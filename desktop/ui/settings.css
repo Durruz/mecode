@@ -230,3 +230,10 @@ dialog.settings-dialog[open] { display: flex; flex-direction: column; }
 .terminal-host .xterm { height: 100%; }
 .terminal-host .xterm-viewport { background: transparent !important; }
 .terminal-toast { position: absolute; right: 10px; top: 8px; z-index: 5; padding: 3px 9px; border-radius: 6px; background: var(--raised); color: var(--text); font-size: 12px; box-shadow: 0 2px 8px #0005; pointer-events: none; }
+
+.project-card { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin-top: 10px; }
+.project-card > summary { cursor: pointer; font-weight: 600; }
+.project-section { display: grid; gap: 6px; margin-top: 12px; }
+.project-section h5 { margin: 0; font-size: 12px; }
+.project-section small { color: var(--muted); }
+.project-section .settings-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

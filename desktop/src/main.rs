@@ -54,6 +54,7 @@ fn main() {
             projects::projects_list,
             projects::projects_register,
             projects::projects_rename,
+            projects::projects_move_room,
             projects::projects_remove,
             workflows::start_workflow,
             workflows::list_workflow_runs,

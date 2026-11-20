@@ -678,6 +678,40 @@ impl Hub {
         Ok(room)
     }
 
+    #[cfg(test)]
+    fn set_agent_session_for_test(&self, room_id: &str, agent: AgentId, session: &str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        if let Some(state) = rooms.get_mut(room_id) {
+            state.room.sessions.insert(agent, session.to_string());
+        }
+    }
+
+    /// Переносит чат в другую папку (проект). Работающий ход или очередь мешают переносу.
+    pub fn set_room_workspace(&self, room_id: &str, workspace: PathBuf) -> anyhow::Result<Room> {
+        anyhow::ensure!(workspace.is_dir(), "папка проекта не найдена");
+        let workspace = workspace.canonicalize().context("не удалось открыть папку проекта")?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        let state = rooms.get_mut(room_id).context("чат не найден")?;
+        anyhow::ensure!(!state.room.workflow, "чат сценария перенести нельзя");
+        anyhow::ensure!(
+            state.running.is_empty() && !turns.waiting.iter().any(|(id, _)| id == room_id),
+            "остановите агентов перед переносом чата"
+        );
+        let mut room = state.room.clone();
+        if room.workspace == workspace {
+            return Ok(room);
+        }
+        room.workspace = workspace;
+        // Сессии Claude Code хранятся по папке: в новом проекте он получит историю чата заново.
+        room.sessions.remove(&AgentId::Claude);
+        room.cursors.remove(&AgentId::Claude);
+        self.store.save_room(&room)?;
+        state.room = room.clone();
+        self.emit(Event::RoomUpdated { room: room.clone() });
+        Ok(room)
+    }
+
     pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
         let source = self.room(source_id)?.room;
         let mut room = self.new_room(title, source.workspace)?;
@@ -1140,6 +1174,15 @@ impl Hub {
             settings.permission = crate::model::Permission::Read;
         }
         let mut system = system_prompt(agent);
+        let project = crate::model::ProjectContext::merged_for(&preferences.project_context, &st.room.workspace);
+        system.push_str(&project.prompt());
+        let mut extra_dirs: Vec<PathBuf> = extra_dirs;
+        for folder in &project.folders {
+            let path = PathBuf::from(folder);
+            if path.is_dir() && !extra_dirs.contains(&path) {
+                extra_dirs.push(path);
+            }
+        }
         if st.room.workflow {
             system.push_str("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.");
         }
@@ -1878,6 +1921,77 @@ name" } })).is_err());
         }
         assert!(answered, "ACP-агент не ответил в чат: {:?}", hub.messages(&room.id)?.iter().map(|m| (m.author, m.kind, m.text.clone())).collect::<Vec<_>>());
         assert_eq!(hub.room(&room.id)?.room.sessions.get(&AgentId::Acp).map(String::as_str), Some("s-test"));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn project_context_merges_by_folder_and_builds_prompt() {
+        use crate::model::{MemoryNote, ProjectContext};
+        let mut map = std::collections::BTreeMap::new();
+        map.insert(
+            "D:\\Work".to_string(),
+            ProjectContext {
+                instructions: "Пиши тесты".into(),
+                folders: vec!["D:\\Shared".into()],
+                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into() }],
+            },
+        );
+        map.insert(
+            "d:/work/app".to_string(),
+            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![] },
+        );
+        let inside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Work\\app\\src"));
+        assert_eq!(inside.instructions, "Пиши тесты\n\nТолько Rust");
+        assert_eq!(inside.folders, ["D:\\Shared"], "папки не дублируются");
+        assert_eq!(inside.memory.len(), 1);
+        let outside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Workshop"));
+        assert_eq!(outside, ProjectContext::default(), "соседняя папка с похожим именем не подходит");
+        let prompt = inside.prompt();
+        assert!(prompt.contains("Project instructions") && prompt.contains("- Сборка: cargo build") && prompt.contains("D:\\Shared"));
+        assert!(ProjectContext::default().prompt().is_empty());
+    }
+
+    #[test]
+    fn project_context_is_validated_and_persisted() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let patch = serde_json::json!({ "project_context": { "D:/p": {
+            "instructions": "Правила", "folders": ["D:/docs"], "memory": [{ "id": "1", "text": "Факт" }] } } });
+        let hub = std::sync::Arc::new(hub);
+        hub.patch_preferences(patch)?;
+        assert_eq!(hub.preferences().project_context["D:/p"].memory[0].text, "Факт");
+        assert!(hub.patch_preferences(serde_json::json!({ "project_context": { "D:/p": { "memory": [{ "id": "", "text": "x" }] } } })).is_err());
+        assert!(hub.patch_preferences(serde_json::json!({ "project_context": { "D:/p": { "folders": ["a\nb"] } } })).is_err());
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.preferences().project_context["D:/p"].instructions, "Правила");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_moves_to_another_project_folder() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        std::fs::create_dir_all(&one)?;
+        std::fs::create_dir_all(&two)?;
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Перенос", &one.to_string_lossy())?;
+        hub.set_agent_session_for_test(&room.id, AgentId::Claude, "old");
+        let moved = hub.set_room_workspace(&room.id, two.clone())?;
+        assert_eq!(moved.workspace, two.canonicalize()?);
+        assert!(!moved.sessions.contains_key(&AgentId::Claude), "сессия Claude привязана к папке");
+        assert_eq!(hub.room(&room.id)?.room.workspace, moved.workspace);
+        assert!(hub.set_room_workspace(&room.id, dir.join("нет-такой")).is_err());
+        // Во время хода переносить нельзя.
+        hub.send(&room.id, "привет", SendOptions::default())?;
+        assert!(hub.set_room_workspace(&room.id, one.clone()).is_err());
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

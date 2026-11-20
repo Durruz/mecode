@@ -404,30 +404,180 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
   if (listing.truncated) page.append(node("p", "settings-empty", "Показана часть файлов в этой папке."));
 }
 
+async function pickProjectFolder(title) {
+  const open = window.__TAURI__?.dialog?.open;
+  if (!open) throw new Error("Выбор папки доступен в приложении Mecode");
+  const folder = await open({ directory: true, multiple: false, title });
+  return typeof folder === "string" ? folder : null;
+}
+
+function projectSection(title, hint) {
+  const section = node("section", "project-section");
+  section.append(node("h5", "", title));
+  if (hint) section.append(node("small", "", hint));
+  return section;
+}
+
 async function renderProjects(page) {
-  const projects = await settingInvoke("projects_list");
-  const list = node("ul", "settings-list");
+  const [config, projects] = await Promise.all([request("/api/settings"), settingInvoke("projects_list")]);
+  const contexts = config.project_context || {};
+  const reload = async () => {
+    page.replaceChildren();
+    await renderProjects(page);
+    void refreshProjects();
+  };
+  const fail = (error) => showError("settings-error", error);
+  const saveContext = async (project, context) => {
+    await saveCoreSettings({ project_context: { [project.workspace]: context } });
+    contexts[project.workspace] = context;
+  };
+  const contextOf = (project) => {
+    const current = contexts[project.workspace] || {};
+    return { instructions: current.instructions || "", folders: [...(current.folders || [])], memory: [...(current.memory || [])] };
+  };
+
+  const top = node("div", "settings-row");
+  top.append(settingsButton("＋ Добавить проект", async () => {
+    try {
+      const folder = await pickProjectFolder("Выберите папку проекта");
+      if (!folder) return;
+      await settingInvoke("projects_register", { workspace: folder, name: null });
+      showError("settings-error", null);
+      await reload();
+    } catch (error) { fail(error); }
+  }));
+  page.append(top);
+  if (!projects.length) page.append(node("p", "settings-empty", "Проектов пока нет. Добавьте папку, чтобы собрать чаты, память и контекст в одном месте."));
+
   for (const project of projects) {
-    const item = node("li");
-    item.append(node("strong", "", project.name), node("small", "settings-code", project.workspace));
-    const row = node("div", "settings-row");
-    if (project.available && connected) {
-      row.append(settingsButton("Новый чат", () => {
-        $("settings-dialog").close();
-        void createQuickChat(project.workspace);
-      }));
-    }
+    const card = node("details", "project-card");
+    card.open = projectToOpen != null && workspaceKey(projectToOpen) === workspaceKey(project.workspace);
+    card.append(node("summary", "", `${project.name} · чатов: ${project.room_ids.length}`));
+    card.append(node("small", "settings-code", project.workspace));
+
+    const actions = node("div", "settings-row");
+    if (project.available && connected) actions.append(settingsButton("Новый чат", () => { $("settings-dialog").close(); void createQuickChat(project.workspace); }));
+    const name = node("input", "bb-input");
+    name.type = "text";
+    name.value = project.name;
+    name.maxLength = 120;
+    name.setAttribute("aria-label", "Название проекта");
+    actions.append(name, settingsButton("Переименовать", async () => {
+      try {
+        await settingInvoke("projects_rename", { projectId: project.id, name: name.value });
+        await reload();
+      } catch (error) { fail(error); }
+    }), settingsButton("Убрать из списка", async () => {
+      if (!window.confirm(`Убрать проект «${project.name}» из списка? Чаты и файлы останутся.`)) return;
+      try {
+        await settingInvoke("projects_remove", { projectId: project.id });
+        await reload();
+      } catch (error) { fail(error); }
+    }));
+    card.append(actions);
+
+    const chats = node("div", "settings-row");
     for (const id of project.room_ids) {
       const room = rooms.get(id);
-      if (room) row.append(settingsButton(room.title, () => {
-        $("settings-dialog").close();
-        selectRoom(id);
-      }));
+      if (room) chats.append(settingsButton(room.title, () => { $("settings-dialog").close(); selectRoom(id); }));
     }
-    item.append(row);
-    list.append(item);
+    if (chats.childElementCount) card.append(projectSection("Чаты"), chats);
+
+    // Инструкции
+    const instr = projectSection("Инструкции проекта", "Добавляются к каждому ходу агентов в этом проекте.");
+    const text = node("textarea", "commit-message");
+    text.rows = 4;
+    text.maxLength = 8192;
+    text.value = contextOf(project).instructions;
+    text.setAttribute("aria-label", "Инструкции проекта");
+    const status = node("small", "settings-status");
+    status.setAttribute("role", "status");
+    instr.append(text, settingsButton("Сохранить", async () => {
+      try {
+        const context = contextOf(project);
+        context.instructions = text.value;
+        await saveContext(project, context);
+        status.textContent = "Сохранено";
+      } catch (error) { fail(error); }
+    }), status);
+    card.append(instr);
+
+    // Память
+    const memory = projectSection("Память проекта", "Короткие факты, которые агенты должны помнить в этом проекте.");
+    const notes = node("ul", "settings-list");
+    const drawNotes = () => {
+      notes.replaceChildren();
+      for (const note of contextOf(project).memory) {
+        const item = node("li");
+        item.append(node("span", "", note.text), settingsButton("✕", async () => {
+          try {
+            const context = contextOf(project);
+            context.memory = context.memory.filter((entry) => entry.id !== note.id);
+            await saveContext(project, context);
+            drawNotes();
+          } catch (error) { fail(error); }
+        }, "icon-button review-tool"));
+        item.lastElementChild.setAttribute("aria-label", "Удалить заметку");
+        notes.append(item);
+      }
+      if (!notes.childElementCount) notes.append(node("li", "settings-empty", "Заметок нет."));
+    };
+    drawNotes();
+    const noteInput = node("input", "bb-input");
+    noteInput.type = "text";
+    noteInput.maxLength = 2000;
+    noteInput.placeholder = "Например: сборка запускается через cargo build";
+    noteInput.setAttribute("aria-label", "Новая заметка");
+    const addNote = async () => {
+      const value = noteInput.value.trim();
+      if (!value) return;
+      try {
+        const context = contextOf(project);
+        context.memory.push({ id: crypto.randomUUID(), text: value });
+        await saveContext(project, context);
+        noteInput.value = "";
+        drawNotes();
+      } catch (error) { fail(error); }
+    };
+    noteInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); void addNote(); } });
+    memory.append(notes, noteInput, settingsButton("Добавить заметку", () => void addNote()));
+    card.append(memory);
+
+    // Дополнительные папки
+    const folders = projectSection("Дополнительные папки", "Агенты смогут читать их вместе с папкой проекта.");
+    const folderList = node("ul", "settings-list");
+    const drawFolders = () => {
+      folderList.replaceChildren();
+      for (const folder of contextOf(project).folders) {
+        const item = node("li");
+        item.append(node("span", "settings-code", folder), settingsButton("✕", async () => {
+          try {
+            const context = contextOf(project);
+            context.folders = context.folders.filter((entry) => entry !== folder);
+            await saveContext(project, context);
+            drawFolders();
+          } catch (error) { fail(error); }
+        }, "icon-button review-tool"));
+        item.lastElementChild.setAttribute("aria-label", "Убрать папку");
+        folderList.append(item);
+      }
+      if (!folderList.childElementCount) folderList.append(node("li", "settings-empty", "Дополнительных папок нет."));
+    };
+    drawFolders();
+    folders.append(folderList, settingsButton("＋ Добавить папку", async () => {
+      try {
+        const folder = await pickProjectFolder("Выберите дополнительную папку");
+        if (!folder) return;
+        const context = contextOf(project);
+        if (!context.folders.includes(folder)) context.folders.push(folder);
+        await saveContext(project, context);
+        drawFolders();
+      } catch (error) { fail(error); }
+    }));
+    card.append(folders);
+    page.append(card);
   }
-  page.append(list);
+  projectToOpen = null;
 }
 
 async function renderMachineSettings(page) {

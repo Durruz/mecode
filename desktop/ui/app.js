@@ -469,6 +469,142 @@ function summarizeCommand(line) {
   return line;
 }
 
+let projectViews = [];
+const collapsedProjects = new Set(JSON.parse(localStorage.getItem("mecode.collapsed-projects") || "[]"));
+
+function workspaceKey(path) {
+  return String(path || "").replace(/^\\\\\?\\/, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function workspaceName(path) {
+  return String(path || "").replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || "Без папки";
+}
+
+async function refreshProjects() {
+  try {
+    projectViews = await window.__TAURI__.core.invoke("projects_list");
+  } catch {
+    projectViews = [];
+  }
+  renderRooms();
+}
+
+function saveCollapsedProjects() {
+  try { localStorage.setItem("mecode.collapsed-projects", JSON.stringify([...collapsedProjects])); } catch { /* без хранилища */ }
+}
+
+async function moveRoomToProject(roomId, workspace) {
+  const room = rooms.get(roomId);
+  if (!room || workspaceKey(room.workspace) === workspaceKey(workspace)) return;
+  try {
+    await window.__TAURI__.core.invoke("projects_move_room", { roomId, workspace });
+    showError("inline-error", null);
+    await refreshProjects();
+  } catch (error) {
+    showError("inline-error", error);
+  }
+}
+
+function projectGroups(sortedRooms, query) {
+  const groups = new Map();
+  const add = (key, workspace, name, project) => {
+    if (!groups.has(key)) groups.set(key, { key, workspace, name, project, rooms: [] });
+    return groups.get(key);
+  };
+  for (const project of projectViews) add(workspaceKey(project.workspace), project.workspace, project.name, project);
+  for (const room of sortedRooms) {
+    const key = workspaceKey(room.workspace);
+    add(key, room.workspace, workspaceName(room.workspace), null).rooms.push(room);
+  }
+  const list = [...groups.values()];
+  // Пустые проекты видны, пока нет поиска.
+  return list.filter((group) => group.rooms.length || (!query && group.project)).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+}
+
+function renderRoomButton(room, focusId) {
+  const button = node("button", "room-button");
+  button.type = "button";
+  button.dataset.room = room.id;
+  button.title = room.title;
+  button.draggable = Boolean(window.__TAURI__?.core?.invoke);
+  button.setAttribute("aria-current", String(room.id === activeId));
+  button.append(node("span", "chat-icon"), node("span", "room-name", room.title));
+  if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
+  button.addEventListener("dragstart", (event) => {
+    event.dataTransfer.setData("text/mecode-room", room.id);
+    event.dataTransfer.effectAllowed = "move";
+    button.classList.add("dragging");
+  });
+  button.addEventListener("dragend", () => button.classList.remove("dragging"));
+  if (focusId === room.id) queueMicrotask(() => button.focus());
+  return button;
+}
+
+function renderProjectGroup(group, focusId) {
+  const section = node("section", "project-group");
+  section.dataset.workspace = group.workspace;
+  const collapsed = collapsedProjects.has(group.key);
+  const head = node("div", "project-head");
+  const toggle = node("button", "project-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.title = group.workspace;
+  toggle.append(node("span", "project-caret", collapsed ? "▸" : "▾"), node("span", "project-name", group.name), node("span", "project-count", String(group.rooms.length)));
+  toggle.addEventListener("click", () => {
+    if (collapsedProjects.has(group.key)) collapsedProjects.delete(group.key);
+    else collapsedProjects.add(group.key);
+    saveCollapsedProjects();
+    renderRooms();
+  });
+  const add = node("button", "project-action", "＋");
+  add.type = "button";
+  add.title = "Новый чат в этом проекте";
+  add.setAttribute("aria-label", `Новый чат в проекте ${group.name}`);
+  add.addEventListener("click", () => void createQuickChat(group.workspace));
+  const settings = node("button", "project-action", group.project ? "⚙" : "◎");
+  settings.type = "button";
+  settings.title = group.project ? "Настройки проекта: память, папки, инструкции" : "Сделать проектом";
+  settings.setAttribute("aria-label", settings.title);
+  settings.addEventListener("click", async () => {
+    try {
+      if (!group.project) {
+        await window.__TAURI__.core.invoke("projects_register", { workspace: group.workspace, name: null });
+        await refreshProjects();
+      }
+      projectToOpen = group.workspace;
+      openSettings("projects");
+    } catch (error) {
+      showError("inline-error", error);
+    }
+  });
+  head.append(toggle, add, settings);
+  section.append(head);
+  if (!collapsed) {
+    const body = node("div", "project-rooms");
+    for (const room of group.rooms) body.append(renderRoomButton(room, focusId));
+    if (!group.rooms.length) body.append(node("p", "rooms-empty", "Чатов нет. Перетащите чат сюда."));
+    section.append(body);
+  }
+  section.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("text/mecode-room")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    section.classList.add("drop-over");
+  });
+  section.addEventListener("dragleave", (event) => {
+    if (!section.contains(event.relatedTarget)) section.classList.remove("drop-over");
+  });
+  section.addEventListener("drop", (event) => {
+    event.preventDefault();
+    section.classList.remove("drop-over");
+    const id = event.dataTransfer.getData("text/mecode-room");
+    if (id) void moveRoomToProject(id, group.workspace);
+  });
+  return section;
+}
+
+let projectToOpen = null;
+
 function renderRooms() {
   const list = $("room-list");
   if (searchingMessages) {
@@ -483,17 +619,7 @@ function renderRooms() {
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query))
     .sort((a, b) => b.created.localeCompare(a.created));
   if (query && !sorted.length) list.append(node("p", "rooms-empty", "Чаты не найдены"));
-  for (const room of sorted) {
-    const button = node("button", "room-button");
-    button.type = "button";
-    button.dataset.room = room.id;
-    button.title = room.title;
-    button.setAttribute("aria-current", String(room.id === activeId));
-    button.append(node("span", "chat-icon"), node("span", "room-name", room.title));
-    if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
-    list.append(button);
-    if (focusId === room.id) button.focus();
-  }
+  for (const group of projectGroups(sorted, query)) list.append(renderProjectGroup(group, focusId));
 }
 
 function renderMessageMatches(list) {
@@ -748,7 +874,12 @@ async function loadLimits(refresh = false) {
     renderLimits();
   }
   try {
-    const path = refresh ? "/api/limits/refresh" : "/api/limits";
+    if (refresh) {
+      // Codex отвечает за доли секунды, Claude ~5 с (настоящий запрос к модели): показываем быстрое сразу.
+      mergeQuotas(await request("/api/limits/refresh?claude=false", "POST"));
+      renderLimits();
+    }
+    const path = refresh ? "/api/limits/refresh?claude=true" : "/api/limits";
     const result = await request(path, refresh ? "POST" : "GET");
     mergeQuotas(result);
     if (refresh && result.failed?.length) {
@@ -932,6 +1063,7 @@ function connect() {
         else applyEvent(event);
       }
       setConnection(true);
+      void refreshProjects();
       renderRooms();
       renderContext();
       void loadLimits();

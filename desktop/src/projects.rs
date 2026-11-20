@@ -350,6 +350,23 @@ pub async fn projects_register(
 }
 
 #[tauri::command]
+pub async fn projects_move_room(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    workspace: String,
+) -> Result<(), String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let workspace = validate_workspace(Path::new(workspace.trim()))?;
+        hub.set_room_workspace(&room_id, workspace)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "Не удалось перенести чат".to_string())?
+}
+
+#[tauri::command]
 pub async fn projects_rename(
     projects: State<'_, Projects>,
     hub: State<'_, Arc<Hub>>,

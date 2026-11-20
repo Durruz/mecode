@@ -204,6 +204,107 @@ pub struct ProviderOptions {
     pub codex_disable_fast: bool,
 }
 
+/// Заметка памяти проекта.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryNote {
+    pub id: String,
+    pub text: String,
+}
+
+/// Контекст проекта: инструкции, память и дополнительные папки. Попадает в каждый ход агента.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectContext {
+    pub instructions: String,
+    pub folders: Vec<String>,
+    pub memory: Vec<MemoryNote>,
+}
+
+fn path_key(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase()
+}
+
+impl ProjectContext {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.instructions.len() <= 8 * 1024, "инструкции проекта больше 8 КиБ");
+        anyhow::ensure!(self.folders.len() <= 16, "не больше 16 дополнительных папок");
+        for folder in &self.folders {
+            anyhow::ensure!(
+                !folder.trim().is_empty() && folder.len() <= 500 && !folder.chars().any(char::is_control),
+                "недопустимая дополнительная папка"
+            );
+        }
+        anyhow::ensure!(self.memory.len() <= 100, "не больше 100 заметок памяти на проект");
+        for note in &self.memory {
+            anyhow::ensure!(
+                !note.id.is_empty() && note.id.len() <= 64 && !note.text.trim().is_empty() && note.text.len() <= 2000,
+                "недопустимая заметка памяти"
+            );
+        }
+        Ok(())
+    }
+
+    /// Контексты проектов, чья папка содержит рабочую папку: внешние раньше вложенных.
+    pub fn merged_for(
+        contexts: &std::collections::BTreeMap<String, ProjectContext>,
+        workspace: &std::path::Path,
+    ) -> ProjectContext {
+        let target = path_key(&workspace.to_string_lossy());
+        let mut matching: Vec<(&String, &ProjectContext)> = contexts
+            .iter()
+            .filter(|(path, _)| {
+                let base = path_key(path);
+                !base.is_empty() && (target == base || target.starts_with(&format!("{base}/")))
+            })
+            .collect();
+        matching.sort_by_key(|(path, _)| path.len());
+        let mut merged = ProjectContext::default();
+        for (_, ctx) in matching {
+            if !ctx.instructions.trim().is_empty() {
+                if !merged.instructions.is_empty() {
+                    merged.instructions.push_str("\n\n");
+                }
+                merged.instructions.push_str(ctx.instructions.trim());
+            }
+            for folder in &ctx.folders {
+                if !merged.folders.contains(folder) {
+                    merged.folders.push(folder.clone());
+                }
+            }
+            merged.memory.extend(ctx.memory.iter().cloned());
+        }
+        merged
+    }
+
+    /// Текст для системного промпта агента.
+    pub fn prompt(&self) -> String {
+        let mut out = String::new();
+        if !self.instructions.trim().is_empty() {
+            out.push_str("\nProject instructions (set by the user for this project):\n");
+            out.push_str(self.instructions.trim());
+            out.push('\n');
+        }
+        if !self.memory.is_empty() {
+            out.push_str("\nProject memory (notes the user saved for this project):\n");
+            for note in &self.memory {
+                out.push_str("- ");
+                out.push_str(&note.text.trim().replace('\n', " "));
+                out.push('\n');
+            }
+        }
+        if !self.folders.is_empty() {
+            out.push_str("\nAdditional folders that belong to this project (you may read them):\n");
+            for folder in &self.folders {
+                out.push_str("- ");
+                out.push_str(folder);
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
 /// Переменные среды для процессов агентов: общие и для отдельных проектов (по пути рабочей папки).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

@@ -36,6 +36,9 @@ pub struct Preferences {
     /// Внешний ACP-агент; имеет приоритет над config.json.
     #[serde(default)]
     pub acp_agent: AcpLaunch,
+    /// Контекст проектов по пути папки: инструкции, память, дополнительные папки.
+    #[serde(default)]
+    pub project_context: std::collections::BTreeMap<String, crate::model::ProjectContext>,
 }
 
 /// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
@@ -92,6 +95,7 @@ impl Preferences {
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
                     acp_agent: AcpLaunch::default(),
+                    project_context: Default::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
                         codex: cfg.codex.defaults(),
@@ -136,6 +140,11 @@ impl Preferences {
         self.agent_defaults.codex.validate()?;
         self.agent_defaults.acp.validate()?;
         self.acp_agent.validate()?;
+        anyhow::ensure!(self.project_context.len() <= 128, "слишком много проектов");
+        for (path, ctx) in &self.project_context {
+            anyhow::ensure!(!path.trim().is_empty() && path.len() <= 1024, "недопустимый путь проекта");
+            ctx.validate()?;
+        }
         Ok(())
     }
 
