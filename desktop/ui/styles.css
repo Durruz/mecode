@@ -554,3 +554,4 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .activity-items { display: grid; gap: 4px; margin-top: 7px; }
 .activity-items .activity-details { background: transparent; border: 0; padding: 2px 0; }
 .activity-thought { padding: 2px 0; color: var(--muted); font-style: italic; }
+.branch-bar { display: grid; gap: 6px; margin-top: 10px; }

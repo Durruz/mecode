@@ -573,6 +573,54 @@ pub async fn workspace_git_commit(
     .map_err(|_| "Не удалось прочитать коммит".to_string())?
 }
 
+/// Проверяет имя ветки Git: без ведущего «-», NUL и по правилам `check-ref-format`.
+fn valid_branch_name(root: &Path, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 200 || name.starts_with('-') || name.contains(' ') {
+        return Err("Недопустимое имя ветки".into());
+    }
+    run_command("git", root, &["check-ref-format", &format!("refs/heads/{name}")])
+        .map(|_| ())
+        .map_err(|_| "Недопустимое имя ветки".to_string())
+}
+
+fn switch_branch(root: &Path, name: &str, create: bool) -> Result<String, String> {
+    let name = name.trim();
+    valid_branch_name(root, name)?;
+    let status = git_status(root);
+    if !status.repository || status.message.is_some() {
+        return Err(status
+            .message
+            .unwrap_or("Рабочая папка не является репозиторием Git")
+            .into());
+    }
+    let args: Vec<&str> = if create { vec!["switch", "-c", name] } else { vec!["switch", name] };
+    git(root, &args).map_err(|_| {
+        if create {
+            "Не удалось создать ветку: возможно, такая уже есть".to_string()
+        } else {
+            "Не удалось переключиться: сохраните или закоммитьте изменения, мешающие переходу".to_string()
+        }
+    })?;
+    Ok(git_text(root, &["branch", "--show-current"]).unwrap_or_else(|| name.to_string()))
+}
+
+#[tauri::command]
+pub async fn workspace_git_switch(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    branch: String,
+    create: bool,
+) -> Result<String, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = room_workspace(&hub, &room_id)?;
+        switch_branch(&root, &branch, create)
+    })
+    .await
+    .map_err(|_| "Не удалось сменить ветку".to_string())?
+}
+
 const MAX_COMMIT_MESSAGE: usize = 4000;
 
 /// Индексирует все изменения рабочей папки и создаёт коммит. Хуки Git не отключаются.
@@ -752,6 +800,12 @@ mod tests {
         );
         assert_eq!(git_status(&root).changes.len(), 1);
         assert!(push_branch(&root).is_err());
+        assert_eq!(switch_branch(&root, "feat/x", true).unwrap(), "feat/x");
+        assert!(switch_branch(&root, "feat/x", true).is_err());
+        assert!(switch_branch(&root, "-bad", true).is_err());
+        assert!(switch_branch(&root, "a..b", true).is_err());
+        assert!(switch_branch(&root, "нет-такой", false).is_err());
+        assert_eq!(switch_branch(&root, "main", false).unwrap(), "main");
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -40,6 +40,7 @@ fn main() {
             workspace::workspace_git_commit,
             workspace::workspace_git_create_commit,
             workspace::workspace_git_push,
+            workspace::workspace_git_switch,
             workspace::workspace_create_worktree,
             workspace::workspace_validate_branch_prefix,
             workspace::workspace_open_git_file,

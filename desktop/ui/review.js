@@ -69,6 +69,44 @@ function fillReviewDiff(view, diff, combined) {
   }
 }
 
+function renderBranchBar(roomId, overview, onDone) {
+  const bar = node("form", "branch-bar");
+  const select = node("select", "review-scope");
+  select.setAttribute("aria-label", "Ветка");
+  addOption(select, "", `Ветка: ${overview.branch || "нет"}`);
+  for (const branch of overview.branches || []) {
+    if (branch.id.startsWith("refs/heads/")) addOption(select, branch.label, branch.label);
+  }
+  const name = node("input", "review-search");
+  name.type = "text";
+  name.placeholder = "Новая ветка";
+  name.setAttribute("aria-label", name.placeholder);
+  const create = node("button", "", "Создать");
+  create.type = "submit";
+  create.disabled = true;
+  name.addEventListener("input", () => { create.disabled = !name.value.trim(); });
+  const feedback = node("p", "review-feedback");
+  feedback.setAttribute("role", "status");
+  const go = async (branch, make) => {
+    feedback.textContent = "Меняем ветку…";
+    select.disabled = true;
+    create.disabled = true;
+    try {
+      await settingInvoke("workspace_git_switch", { roomId, branch, create: make });
+      onDone?.();
+    } catch (error) {
+      feedback.textContent = String(error);
+      select.value = "";
+      select.disabled = false;
+      create.disabled = !name.value.trim();
+    }
+  };
+  select.addEventListener("change", () => { if (select.value) void go(select.value, false); });
+  bar.addEventListener("submit", (event) => { event.preventDefault(); if (name.value.trim()) void go(name.value.trim(), true); });
+  bar.append(select, name, create, feedback);
+  return bar;
+}
+
 function renderCommitBox(roomId, overview, onDone) {
   const box = node("form", "commit-box");
   const files = overview.working.files || [];
