@@ -19,6 +19,7 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 axum = { version = "0.8", features = ["ws"] }
-tower-http = { version = "0.6", features = ["cors"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"

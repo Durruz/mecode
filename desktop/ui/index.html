@@ -16,6 +16,7 @@
   <script src="settings.js" defer></script>
   <script src="review.js" defer></script>
   <script src="automations.js" defer></script>
+  <script src="viewer.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="app.js" defer></script>
@@ -190,6 +191,7 @@
           <button type="button" class="icon-button" data-panel="changes" aria-pressed="false" aria-label="Изменения Git" title="Изменения Git">±</button>
           <button type="button" class="icon-button" data-panel="files" aria-pressed="false" aria-label="Открыть файлы" title="Открыть файлы">＋</button>
           <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал">&gt;_</button>
+          <button type="button" class="icon-button" data-panel="browse" aria-pressed="false" aria-label="Открыть сайт или файл" title="Открыть сайт или файл">◎</button>
           <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель">⤢</button>
         </div>
         <h3 id="agent-list-title" class="section-label" hidden>Агенты</h3>
@@ -197,6 +199,7 @@
         <div class="panel-tabs" role="group" aria-label="Раздел контекста">
           <button type="button" data-panel="activity" aria-pressed="true">Активность</button>
         </div>
+        <div class="viewer-tabs" id="viewer-tabs" role="group" aria-label="Открытые вкладки" hidden></div>
         <div class="panel-content" id="panel-content"></div>
       </div>
     </aside>

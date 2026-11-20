@@ -314,6 +314,7 @@ function messageNode(message) {
     if (answer.text) {
       const body = node("div", "markdown");
       body.innerHTML = markdown.render(answer.text);
+      decorateMessageMedia(body);
       content.append(body);
     }
     if (answer.question) content.append(showAgentQuestion(answer, message.author));
@@ -741,7 +742,9 @@ function renderContext() {
   }
   const list = $("agent-list");
   list.replaceChildren();
-  const isWorkspace = ["workspace", "changes", "files", "terminal"].includes(panel);
+  const isViewer = panel.startsWith("viewer:") || panel === "browse";
+  renderViewerTabs();
+  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal"].includes(panel);
   $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
@@ -756,6 +759,14 @@ function renderContext() {
   const content = $("panel-content");
   if (panel === "terminal") {
     renderTerminalPanel(content, room);
+    return;
+  }
+  if (panel === "browse") {
+    renderBrowsePanel(content);
+    return;
+  }
+  if (panel.startsWith("viewer:")) {
+    renderViewerPanel(content, panel.slice(7));
     return;
   }
   if (isWorkspace) {

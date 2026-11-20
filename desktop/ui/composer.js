@@ -361,6 +361,15 @@ function attachmentChip(file, remove) {
   const name = node("span", "file-name", file.name);
   name.title = file.name;
   chip.append(node("span", "", "↗"), name, node("span", "file-size", fileSize(file.size)));
+  if (!remove && file.path) {
+    chip.classList.add("attachment-open");
+    chip.tabIndex = 0;
+    chip.setAttribute("role", "button");
+    chip.title = `Открыть ${file.name} в панели`;
+    const open = () => openInViewer(file.path, file.name);
+    chip.addEventListener("click", open);
+    chip.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
+  }
   if (remove) {
     const button = node("button", "", "×");
     button.type = "button";
