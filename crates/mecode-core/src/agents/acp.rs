@@ -254,20 +254,30 @@ pub async fn run_turn(
     tx: UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
-    let mut cmd = Command::new(&cfg.bin);
-    cmd.args(&cfg.args)
-        .current_dir(&spec.workspace)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    for (key, value) in &cfg.env {
-        cmd.env(key, value);
+    let spawn = |bin: &str| {
+        let mut cmd = Command::new(bin);
+        cmd.args(&cfg.args)
+            .current_dir(&spec.workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        for (key, value) in &cfg.env {
+            cmd.env(key, value);
+        }
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        cmd.spawn()
+    };
+    let mut started = spawn(&cfg.bin);
+    // Скрипты npm на Windows лежат как `имя.cmd`: пробуем его, если голое имя не найдено.
+    if cfg!(windows)
+        && started.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        && !cfg.bin.contains(['.', '/', '\\'])
+    {
+        started = spawn(&format!("{}.cmd", cfg.bin));
     }
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-    let mut child = cmd
-        .spawn()
+    let mut child = started
         .with_context(|| format!("не удалось запустить `{}`: установлен ли он и есть ли в PATH?", cfg.bin))?;
     let rpc = Rpc { stdin: child.stdin.take().context("нет stdin")?, next_id: 0 };
     let lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
@@ -420,5 +430,30 @@ for raw in sys.stdin:
         let Some(events) = run_mock(false).await else { return };
         assert!(events.contains(&AgentEvent::Activity("Отклонено: Правка".into())));
         assert_eq!(events.last(), Some(&AgentEvent::Text("Ответ: привет / n".into())));
+    }
+
+    /// Ручная проверка на настоящем агенте: MECODE_ACP_BIN и MECODE_ACP_ARGS (через пробел).
+    #[tokio::test]
+    #[ignore]
+    async fn live_agent_turn() {
+        let bin = std::env::var("MECODE_ACP_BIN").expect("MECODE_ACP_BIN");
+        let args = std::env::var("MECODE_ACP_ARGS").unwrap_or_default().split_whitespace().map(String::from).collect();
+        let dir = std::env::temp_dir().join(format!("mecode-acp-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = AcpConfig { bin, args, env: vec![] };
+        let spec = AcpTurn {
+            workspace: dir.clone(),
+            session: None,
+            prompt: "Ответь одним словом: ок. Ничего не редактируй и не запускай.".into(),
+            allow_tools: false,
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let result = tokio::time::timeout(Duration::from_secs(120), run_turn(&cfg, spec, tx, CancellationToken::new())).await;
+        while let Ok(event) = rx.try_recv() {
+            println!("EVENT {event:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("RESULT {result:?}");
+        result.unwrap().unwrap();
     }
 }
