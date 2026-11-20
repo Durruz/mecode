@@ -21,6 +21,7 @@ use tower_http::cors::CorsLayer;
 
 mod preferences;
 mod remote;
+mod skills;
 
 pub use remote::PublicOrigin;
 
@@ -68,6 +69,7 @@ fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Rou
         .route("/api/limits/refresh", post(refresh_limits))
         .route("/api/events", get(events))
         .merge(preferences::routes())
+        .merge(skills::routes())
         .layer(middleware::from_fn(move |request, next| guard(request, next, public_origin.clone())))
         .layer(cors)
         .with_state(hub)

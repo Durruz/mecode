@@ -463,6 +463,57 @@ function handleDraftPaste(event) {
   renderControls();
 }
 
+
+// ---- Навыки, автоматизации и плагины из меню «＋» ----
+let skillsCache = null;
+
+function drawSkills() {
+  const list = $("skills-list");
+  const query = $("skills-search").value.trim().toLocaleLowerCase();
+  list.replaceChildren();
+  const labels = { claude: "Claude", codex: "Codex", project: "Проект" };
+  const matches = (skillsCache || []).filter((skill) => !query || `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(query));
+  for (const skill of matches) {
+    const button = node("button", "skill-item");
+    button.type = "button";
+    button.append(node("strong", "", skill.name), node("small", "", labels[skill.source] || skill.source));
+    if (skill.description) button.append(node("span", "skill-description", skill.description));
+    button.addEventListener("click", () => {
+      const text = `Используй навык «${skill.name}»: `;
+      draft.value = draft.value ? `${draft.value.trimEnd()}\n${text}` : text;
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      $("skills-dialog").close();
+      draft.focus();
+    });
+    list.append(button);
+  }
+  if (!matches.length) list.append(node("p", "settings-empty", skillsCache?.length ? "Ничего не найдено." : "Навыков не найдено. Они ищутся в ~/.claude/skills, ~/.codex/skills и .claude/skills проекта."));
+}
+
+async function openSkills() {
+  closeComposerPopover();
+  showError("skills-error", null);
+  $("skills-search").value = "";
+  $("skills-dialog").showModal();
+  $("skills-list").replaceChildren(node("p", "settings-empty", "Загружаем…"));
+  try {
+    skillsCache = await request(`/api/skills${activeId ? `?room=${encodeURIComponent(activeId)}` : ""}`);
+    drawSkills();
+  } catch (error) {
+    $("skills-list").replaceChildren();
+    showError("skills-error", error);
+  }
+}
+
+function openSettingsPage(id, missing) {
+  closeComposerPopover();
+  if (typeof settingsSections === "undefined" || !settingsSections.some(([key]) => key === id)) {
+    showError("inline-error", missing);
+    return;
+  }
+  openSettings(id);
+}
+
 function togglePlan() {
   if (!activeId || sending.has(activeId)) return;
   if (plannedRooms.has(activeId)) plannedRooms.delete(activeId);
@@ -617,6 +668,11 @@ function initializeComposer() {
   });
   $("attachments-picker").addEventListener("change", addPickedFiles);
   draft.addEventListener("paste", handleDraftPaste);
+  $("open-skills").addEventListener("click", () => void openSkills());
+  $("close-skills").addEventListener("click", () => $("skills-dialog").close());
+  $("skills-search").addEventListener("input", drawSkills);
+  $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
+  $("open-plugins").addEventListener("click", () => openSettingsPage("extensions", "Раздел плагинов недоступен"));
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

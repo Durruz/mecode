@@ -45,6 +45,7 @@ const settingsSections = [
   ["browser", "Браузер", "Browser ссылки", renderBrowserSettings],
   ["files", "Файлы", "Files папки", renderWorkspaceFiles],
   ["projects", "Проекты", "Projects", renderProjects],
+  ["automations", "Автоматизации", "Automations расписание запуск промптов", renderAutomationsSettings],
   ["machines", "Машины", "Machines Keep Awake", renderMachineSettings],
   ["remote", "Подключение и мобильный доступ", "bb connect Mobile сервер HTTPS", renderRemoteSettings],
   ["environment", "Переменные среды", "Environment variables", renderEnvironmentSettings],

@@ -568,3 +568,9 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .project-action:hover { color: var(--text); background: var(--selected, rgba(255,255,255,0.06)); }
 .project-rooms { display: grid; gap: 1px; }
 .room-button.dragging { opacity: 0.45; }
+
+#skills-list { display: grid; gap: 4px; max-height: 50vh; overflow: auto; margin-top: 8px; }
+.skill-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; }
+.skill-item:hover { background: var(--selected, rgba(255,255,255,0.05)); }
+.skill-item small { color: var(--muted); }
+.skill-description { grid-column: 1 / -1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

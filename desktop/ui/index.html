@@ -15,6 +15,7 @@
   <script src="settings-bb.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="review.js" defer></script>
+  <script src="automations.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="app.js" defer></script>
@@ -127,11 +128,11 @@
           <input type="file" id="attachments-picker" multiple hidden>
           <section class="composer-popover tools-popover" id="composer-tools-panel" aria-label="Инструменты сообщения" hidden>
             <button type="button" id="attach-files"><i aria-hidden="true">↗</i> Прикрепить файлы</button>
-            <button type="button" disabled><i aria-hidden="true">◇</i> Навыки <small>скоро</small></button>
+            <button type="button" id="open-skills"><i aria-hidden="true">◇</i> Навыки…</button>
             <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
-            <button type="button" disabled><i aria-hidden="true">◷</i> Автоматизация <small>скоро</small></button>
+            <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
             <button type="button" id="open-prompts"><i aria-hidden="true">›_</i> Промпты…</button>
-            <button type="button" disabled><i aria-hidden="true">⊞</i> Плагины <small>скоро</small></button>
+            <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины…</button>
           </section>
           <section class="composer-popover model-popover" id="composer-model-panel" aria-label="Модель и рассуждение" hidden>
             <div class="picker-mode" id="handoff-mode" hidden>
@@ -218,6 +219,15 @@
       <p class="inline-error" id="room-error" role="alert" hidden></p>
       <button class="send" type="submit" id="save-room">Сохранить</button>
     </form>
+  </dialog>
+  <dialog id="skills-dialog" aria-labelledby="skills-title">
+    <div class="dialog-header">
+      <h2 id="skills-title">Навыки агентов</h2>
+      <button class="icon-button" id="close-skills" type="button" aria-label="Закрыть навыки">×</button>
+    </div>
+    <input type="search" id="skills-search" class="room-search" placeholder="Поиск навыков…" aria-label="Поиск навыков" autocomplete="off">
+    <div id="skills-list"></div>
+    <p class="inline-error" id="skills-error" role="alert" hidden></p>
   </dialog>
   <dialog id="prompts-dialog" aria-labelledby="prompts-title">
     <div class="dialog-header">

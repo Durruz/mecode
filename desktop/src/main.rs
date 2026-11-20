@@ -3,6 +3,7 @@
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
+mod automations;
 mod extensions;
 mod library;
 mod settings;
@@ -16,6 +17,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
+            automations::automations_list,
+            automations::automations_save,
+            automations::automations_delete,
+            automations::automations_run_now,
             extensions::extensions_list,
             extensions::extensions_import_catalog,
             extensions::extensions_install,
@@ -65,6 +70,8 @@ fn main() {
             let config = Config::load_or_create(&data_dir)?;
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
+            let automations = automations::Automations::new(data_dir.join("automations.json"));
+            app.manage(automations.clone());
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));
@@ -86,6 +93,7 @@ fn main() {
                     background.retention_loop().await
                 });
             }
+            automations::start(hub.clone(), automations);
             tauri::async_runtime::spawn(async move { hub.poll_limits().await });
             Ok(())
         })
