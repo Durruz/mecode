@@ -360,6 +360,7 @@ function renderWorkspacePanel(content, room, mode) {
       return;
     }
     if (mode === "changes") {
+      if (overview.working.count) page.append(renderCommitBox(roomId, () => void load(basesByRoom.get(roomId))));
       page.append(renderChangeReview(roomId, overview));
       return;
     }

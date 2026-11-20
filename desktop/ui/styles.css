@@ -532,3 +532,5 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .quota-window .meter::-webkit-progress-value { background: var(--text); }
 .quota-window .meter::-moz-progress-bar { background: var(--text); }
 .quota-card .quota-updated { display: none; }
+.commit-box { display: grid; gap: 6px; margin-top: 10px; }
+.commit-message { resize: vertical; min-height: 44px; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit; }

@@ -69,6 +69,36 @@ function fillReviewDiff(view, diff, combined) {
   }
 }
 
+function renderCommitBox(roomId, onDone) {
+  const box = node("form", "commit-box");
+  const message = node("textarea", "commit-message");
+  message.rows = 2;
+  message.maxLength = 4000;
+  message.placeholder = "Сообщение коммита";
+  message.setAttribute("aria-label", message.placeholder);
+  const feedback = node("p", "review-feedback");
+  feedback.setAttribute("role", "status");
+  const submit = node("button", "", "Закоммитить все изменения");
+  submit.type = "submit";
+  box.append(message, submit, feedback);
+  box.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    feedback.textContent = "Создаём коммит…";
+    try {
+      const id = await settingInvoke("workspace_git_create_commit", { roomId, message: message.value });
+      message.value = "";
+      feedback.textContent = `Коммит ${id} создан`;
+      onDone?.();
+    } catch (error) {
+      feedback.textContent = String(error);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  return box;
+}
+
 function renderChangeReview(roomId, overview) {
   const view = node("section", "change-review");
   const scope = node("select", "review-scope");

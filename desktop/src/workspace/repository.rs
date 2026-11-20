@@ -573,9 +573,104 @@ pub async fn workspace_git_commit(
     .map_err(|_| "Не удалось прочитать коммит".to_string())?
 }
 
+const MAX_COMMIT_MESSAGE: usize = 4000;
+
+/// Индексирует все изменения рабочей папки и создаёт коммит. Хуки Git не отключаются.
+/// Файлы, похожие на секреты, не попадают в коммит автоматически.
+fn create_commit(root: &Path, message: &str) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Введите сообщение коммита".into());
+    }
+    if message.chars().count() > MAX_COMMIT_MESSAGE {
+        return Err("Сообщение коммита слишком длинное".into());
+    }
+    let status = git_status(root);
+    if !status.repository || status.message.is_some() {
+        return Err(status
+            .message
+            .unwrap_or("Рабочая папка не является репозиторием Git")
+            .into());
+    }
+    if status.changes.is_empty() {
+        return Err("Нет изменений для коммита".into());
+    }
+    if status.truncated {
+        return Err("Слишком много изменений, закоммитьте их вручную".into());
+    }
+    if let Some(change) = status
+        .changes
+        .iter()
+        .find(|change| super::is_sensitive_path(Path::new(&change.path)))
+    {
+        return Err(format!(
+            "Файл {} похож на секрет, закоммитьте его вручную при необходимости",
+            change.path
+        ));
+    }
+    git(root, &["add", "-A", "--", "."]).map_err(|_| "Не удалось добавить файлы в индекс")?;
+    git(root, &["commit", "-m", message])
+        .map_err(|_| "Git не создал коммит: проверьте user.name, user.email и хуки")?;
+    git_text(root, &["rev-parse", "--short", "HEAD"]).ok_or_else(|| "Коммит создан".to_string())
+}
+
+#[tauri::command]
+pub async fn workspace_git_create_commit(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    message: String,
+) -> Result<String, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = room_workspace(&hub, &room_id)?;
+        create_commit(&root, &message)
+    })
+    .await
+    .map_err(|_| "Не удалось создать коммит".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn creates_commit_and_refuses_secrets_and_empty_changes() {
+        let Some(executable) = super::super::locate_command("git") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("mecode-commit-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let command = |args: &[&str]| {
+            let result = std::process::Command::new(&executable)
+                .args(args)
+                .current_dir(&root)
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "git {args:?}");
+        };
+        command(&["init", "-b", "main"]);
+        command(&["config", "user.name", "Mecode test"]);
+        command(&["config", "user.email", "mecode@example.invalid"]);
+        assert!(create_commit(&root, "x").is_err());
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        assert!(create_commit(&root, "  ").is_err());
+        std::fs::write(root.join(".env"), "KEY=1\n").unwrap();
+        assert!(create_commit(&root, "Секрет").unwrap_err().contains(".env"));
+        std::fs::remove_file(root.join(".env")).unwrap();
+        let id = create_commit(&root, "Первый коммит").unwrap();
+        assert!(!id.is_empty());
+        let subject = git_text(&root, &["log", "-1", "--format=%s"]).unwrap();
+        assert_eq!(subject, "Первый коммит");
+        assert_eq!(
+            create_commit(&root, "Ещё").unwrap_err(),
+            "Нет изменений для коммита"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn overview_separates_commits_from_working_changes_and_opens_patches() {
