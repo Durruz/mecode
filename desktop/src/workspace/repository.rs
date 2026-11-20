@@ -1,4 +1,4 @@
-use super::{git_status, looks_sensitive, room_workspace, run_command};
+use super::{git_status, looks_sensitive, room_workspace, run_command, run_command_timeout, GitChange};
 use mecode_core::Hub;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -577,7 +577,7 @@ const MAX_COMMIT_MESSAGE: usize = 4000;
 
 /// Индексирует все изменения рабочей папки и создаёт коммит. Хуки Git не отключаются.
 /// Файлы, похожие на секреты, не попадают в коммит автоматически.
-fn create_commit(root: &Path, message: &str) -> Result<String, String> {
+fn create_commit(root: &Path, message: &str, paths: &[String]) -> Result<String, String> {
     let message = message.trim();
     if message.is_empty() {
         return Err("Введите сообщение коммита".into());
@@ -598,8 +598,21 @@ fn create_commit(root: &Path, message: &str) -> Result<String, String> {
     if status.truncated {
         return Err("Слишком много изменений, закоммитьте их вручную".into());
     }
-    if let Some(change) = status
-        .changes
+    let selected: Vec<&GitChange> = if paths.is_empty() {
+        status.changes.iter().collect()
+    } else {
+        let mut chosen = Vec::new();
+        for path in paths {
+            let change = status
+                .changes
+                .iter()
+                .find(|change| &change.path == path)
+                .ok_or("Выбранный файл больше не изменён, обновите список")?;
+            chosen.push(change);
+        }
+        chosen
+    };
+    if let Some(change) = selected
         .iter()
         .find(|change| super::is_sensitive_path(Path::new(&change.path)))
     {
@@ -608,10 +621,67 @@ fn create_commit(root: &Path, message: &str) -> Result<String, String> {
             change.path
         ));
     }
-    git(root, &["add", "-A", "--", "."]).map_err(|_| "Не удалось добавить файлы в индекс")?;
-    git(root, &["commit", "-m", message])
+    let mut add = vec!["add", "-A", "--"];
+    let mut commit = vec!["commit", "-m", message];
+    if paths.is_empty() {
+        add.push(".");
+    } else {
+        commit.push("--");
+        for change in &selected {
+            add.push(&change.path);
+            commit.push(&change.path);
+        }
+    }
+    git(root, &add).map_err(|_| "Не удалось добавить файлы в индекс")?;
+    git(root, &commit)
         .map_err(|_| "Git не создал коммит: проверьте user.name, user.email и хуки")?;
     git_text(root, &["rev-parse", "--short", "HEAD"]).ok_or_else(|| "Коммит создан".to_string())
+}
+
+/// Отправляет текущую ветку. Без upstream допустим только один настроенный remote.
+fn push_branch(root: &Path) -> Result<String, String> {
+    let status = git_status(root);
+    if !status.repository || status.message.is_some() {
+        return Err(status
+            .message
+            .unwrap_or("Рабочая папка не является репозиторием Git")
+            .into());
+    }
+    let branch = status.branch.ok_or("Нельзя отправить отсоединённый HEAD")?;
+    let has_upstream = git_text(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_some();
+    let remotes: Vec<String> = git_text(root, &["remote"])
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let mut args = vec!["push".to_string()];
+    if !has_upstream {
+        match remotes.as_slice() {
+            [remote] => args.extend(["-u".into(), remote.clone(), branch.clone()]),
+            [] => return Err("Не настроен удалённый репозиторий".into()),
+            _ => return Err("Несколько remote: отправьте ветку вручную с -u".into()),
+        }
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut full = vec!["-c", "core.fsmonitor=false"];
+    full.extend(args);
+    run_command_timeout("git", root, &full, std::time::Duration::from_secs(120))
+        .map_err(|_| "Git не отправил ветку: проверьте доступ и вход в GitHub")?;
+    Ok(branch)
+}
+
+#[tauri::command]
+pub async fn workspace_git_push(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+) -> Result<String, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = room_workspace(&hub, &room_id)?;
+        push_branch(&root)
+    })
+    .await
+    .map_err(|_| "Не удалось отправить ветку".to_string())?
 }
 
 #[tauri::command]
@@ -619,11 +689,12 @@ pub async fn workspace_git_create_commit(
     hub: State<'_, Arc<Hub>>,
     room_id: String,
     message: String,
+    paths: Option<Vec<String>>,
 ) -> Result<String, String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = room_workspace(&hub, &room_id)?;
-        create_commit(&root, &message)
+        create_commit(&root, &message, &paths.unwrap_or_default())
     })
     .await
     .map_err(|_| "Не удалось создать коммит".to_string())?
@@ -655,20 +726,32 @@ mod tests {
         command(&["init", "-b", "main"]);
         command(&["config", "user.name", "Mecode test"]);
         command(&["config", "user.email", "mecode@example.invalid"]);
-        assert!(create_commit(&root, "x").is_err());
+        assert!(create_commit(&root, "x", &[]).is_err());
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
-        assert!(create_commit(&root, "  ").is_err());
+        assert!(create_commit(&root, "  ", &[]).is_err());
         std::fs::write(root.join(".env"), "KEY=1\n").unwrap();
-        assert!(create_commit(&root, "Секрет").unwrap_err().contains(".env"));
+        assert!(create_commit(&root, "Секрет", &[]).unwrap_err().contains(".env"));
         std::fs::remove_file(root.join(".env")).unwrap();
-        let id = create_commit(&root, "Первый коммит").unwrap();
+        let id = create_commit(&root, "Первый коммит", &[]).unwrap();
         assert!(!id.is_empty());
         let subject = git_text(&root, &["log", "-1", "--format=%s"]).unwrap();
         assert_eq!(subject, "Первый коммит");
         assert_eq!(
-            create_commit(&root, "Ещё").unwrap_err(),
+            create_commit(&root, "Ещё", &[]).unwrap_err(),
             "Нет изменений для коммита"
         );
+        std::fs::write(root.join("b.txt"), "b
+").unwrap();
+        std::fs::write(root.join("c.txt"), "c
+").unwrap();
+        assert!(create_commit(&root, "Нет", &["zzz.txt".into()]).is_err());
+        create_commit(&root, "Только b", &["b.txt".into()]).unwrap();
+        assert_eq!(
+            git_text(&root, &["show", "--name-only", "--format=", "HEAD"]).unwrap(),
+            "b.txt"
+        );
+        assert_eq!(git_status(&root).changes.len(), 1);
+        assert!(push_branch(&root).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -69,8 +69,23 @@ function fillReviewDiff(view, diff, combined) {
   }
 }
 
-function renderCommitBox(roomId, onDone) {
+function renderCommitBox(roomId, overview, onDone) {
   const box = node("form", "commit-box");
+  const files = overview.working.files || [];
+  const picked = new Set(files.map((file) => file.path));
+  const list = node("div", "commit-files");
+  for (const file of files) {
+    const label = node("label", "commit-file");
+    const check = node("input");
+    check.type = "checkbox";
+    check.checked = true;
+    check.addEventListener("change", () => {
+      if (check.checked) picked.add(file.path); else picked.delete(file.path);
+      submit.disabled = picked.size === 0;
+    });
+    label.append(check, node("span", "", `${file.status} ${file.path}`));
+    list.append(label);
+  }
   const message = node("textarea", "commit-message");
   message.rows = 2;
   message.maxLength = 4000;
@@ -78,26 +93,48 @@ function renderCommitBox(roomId, onDone) {
   message.setAttribute("aria-label", message.placeholder);
   const feedback = node("p", "review-feedback");
   feedback.setAttribute("role", "status");
-  const submit = node("button", "", "Закоммитить все изменения");
+  const submit = node("button", "", "Закоммитить выбранное");
   submit.type = "submit";
-  box.append(message, submit, feedback);
+  const push = node("button", "", "Отправить ветку");
+  push.type = "button";
+  const row = node("div", "review-actions");
+  row.append(submit, push);
+  box.append(list, message, row, feedback);
+  if (files.length > 1) list.hidden = false; else list.hidden = true;
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
     submit.disabled = true;
     feedback.textContent = "Создаём коммит…";
     try {
-      const id = await settingInvoke("workspace_git_create_commit", { roomId, message: message.value });
+      const all = picked.size === files.length && !overview.working.truncated;
+      const id = await settingInvoke("workspace_git_create_commit", { roomId, message: message.value, paths: all ? null : [...picked] });
       message.value = "";
-      feedback.textContent = `Коммит ${id} создан`;
+      reviewNotice = `Коммит ${id} создан`;
       onDone?.();
     } catch (error) {
       feedback.textContent = String(error);
     } finally {
-      submit.disabled = false;
+      submit.disabled = picked.size === 0;
     }
   });
+  push.addEventListener("click", async () => {
+    push.disabled = true;
+    feedback.textContent = "Отправляем ветку…";
+    try {
+      const branch = await settingInvoke("workspace_git_push", { roomId });
+      reviewNotice = `Ветка ${branch} отправлена`;
+      onDone?.();
+    } catch (error) {
+      feedback.textContent = String(error);
+    } finally {
+      push.disabled = false;
+    }
+  });
+  if (reviewNotice) { feedback.textContent = reviewNotice; reviewNotice = ""; }
   return box;
 }
+
+let reviewNotice = "";
 
 function renderChangeReview(roomId, overview) {
   const view = node("section", "change-review");

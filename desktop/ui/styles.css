@@ -534,3 +534,6 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .quota-card .quota-updated { display: none; }
 .commit-box { display: grid; gap: 6px; margin-top: 10px; }
 .commit-message { resize: vertical; min-height: 44px; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit; }
+.commit-files { display: grid; gap: 3px; max-height: 140px; overflow: auto; }
+.commit-file { display: flex; gap: 6px; align-items: center; color: var(--muted); font: 11px/1.4 var(--mono); overflow-wrap: anywhere; }
+.commit-file input { accent-color: var(--accent); margin: 0; }

@@ -461,6 +461,15 @@ fn locate_command(binary: &str) -> Option<PathBuf> {
 }
 
 fn run_command(binary: &str, root: &Path, args: &[&str]) -> Result<Vec<u8>, CommandError> {
+    run_command_timeout(binary, root, args, COMMAND_TIMEOUT)
+}
+
+fn run_command_timeout(
+    binary: &str,
+    root: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, CommandError> {
     let executable = locate_command(binary).ok_or(CommandError::Missing)?;
     let mut command = Command::new(executable);
     command
@@ -501,11 +510,11 @@ fn run_command(binary: &str, root: &Path, args: &[&str]) -> Result<Vec<u8>, Comm
             .map(|_| buffer)
     });
     let start = Instant::now();
-    while start.elapsed() < COMMAND_TIMEOUT {
+    while start.elapsed() < timeout {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => {
                 // A descendant can inherit the pipe. Give the reader the same deadline.
-                while !reader.is_finished() && start.elapsed() < COMMAND_TIMEOUT {
+                while !reader.is_finished() && start.elapsed() < timeout {
                     thread::sleep(Duration::from_millis(20));
                 }
                 if !reader.is_finished() {
