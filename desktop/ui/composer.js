@@ -418,6 +418,51 @@ function addPickedFiles(event) {
   }
 }
 
+// Длинный вставленный текст не раздувает поле ввода, а прикрепляется файлом paste.txt (как в bb).
+const PASTE_MIN_CHARS = 1000;
+const PASTE_MIN_LINES = 15;
+
+function uniqueAttachmentName(files, wanted) {
+  const taken = new Set(files.map((entry) => entry.file.name));
+  if (!taken.has(wanted)) return wanted;
+  const dot = wanted.lastIndexOf(".");
+  const stem = dot > 0 ? wanted.slice(0, dot) : wanted;
+  const ext = dot > 0 ? wanted.slice(dot) : "";
+  for (let index = 2; ; index++) {
+    const candidate = `${stem}-${index}${ext}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+function handleDraftPaste(event) {
+  const id = activeId;
+  if (!id || !rooms.has(id) || rooms.get(id).workflow || sending.has(id)) return;
+  const data = event.clipboardData;
+  if (!data) return;
+  const pastedFiles = [...(data.files || [])];
+  const text = data.getData("text/plain") || "";
+  const longText = text.length >= PASTE_MIN_CHARS || text.split("\n").length >= PASTE_MIN_LINES;
+  if (!pastedFiles.length && !longText) return;
+  event.preventDefault();
+  const current = pendingFiles.get(id) || [];
+  const added = [];
+  const rejected = [];
+  for (const file of pastedFiles) {
+    if (file.size > fileLimit) { rejected.push(file.name || "файл"); continue; }
+    const wanted = file.name && file.name !== "image.png" ? file.name : file.type.startsWith("image/") ? `image.${file.type.slice(6) || "png"}` : "file";
+    added.push({ file: new File([file], uniqueAttachmentName([...current, ...added], wanted), { type: file.type }) });
+  }
+  if (longText) {
+    const blob = new File([text], uniqueAttachmentName([...current, ...added], "paste.txt"), { type: "text/plain" });
+    if (blob.size > fileLimit) rejected.push("paste.txt");
+    else added.push({ file: blob });
+  }
+  pendingFiles.set(id, [...current, ...added]);
+  showError("inline-error", rejected.length ? `Больше 25 МиБ: ${rejected.join(", ")}` : null);
+  renderDraftFiles();
+  renderControls();
+}
+
 function togglePlan() {
   if (!activeId || sending.has(activeId)) return;
   if (plannedRooms.has(activeId)) plannedRooms.delete(activeId);
@@ -571,6 +616,7 @@ function initializeComposer() {
     $("attachments-picker").click();
   });
   $("attachments-picker").addEventListener("change", addPickedFiles);
+  draft.addEventListener("paste", handleDraftPaste);
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

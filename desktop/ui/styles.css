@@ -305,7 +305,7 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .prompt-insert:hover { border-color: var(--accent); }
 .prompt-confirm { color: #efaba3; }
 #prompt-list { max-height: 42dvh; overflow: auto; margin-bottom: 12px; }
-.composer textarea { display: block; width: 100%; min-height: 62px; max-height: 150px; resize: vertical; border: 0; background: transparent; padding: 5px 5px 7px; line-height: 1.45; }
+.composer textarea { display: block; width: 100%; min-height: 62px; max-height: 150px; resize: none; border: 0; background: transparent; padding: 5px 5px 7px; line-height: 1.45; }
 .composer textarea:focus-visible { outline: none; }
 .composer textarea::placeholder { color: var(--muted); }
 .composer-footer, .composer-note { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
