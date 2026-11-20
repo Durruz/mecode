@@ -22,6 +22,59 @@ const rooms = new Map();
 const history = new Map();
 const drafts = new Map();
 const streams = new Map();
+// Состояние хода для строки в ленте: когда начался, что агент делает, когда последний раз подавал признаки жизни.
+const turnInfo = new Map();
+const STALL_SECONDS = 30;
+
+function turnEntry(roomId, agent, create = false) {
+  let byAgent = turnInfo.get(roomId);
+  if (!byAgent) {
+    if (!create) return null;
+    byAgent = new Map();
+    turnInfo.set(roomId, byAgent);
+  }
+  let entry = byAgent.get(agent);
+  if (!entry && create) {
+    entry = { start: Date.now(), last: Date.now(), activity: "" };
+    byAgent.set(agent, entry);
+  }
+  return entry || null;
+}
+
+function turnSignal(roomId, agent, activity) {
+  const entry = turnEntry(roomId, agent);
+  if (!entry) return;
+  entry.last = Date.now();
+  if (activity !== undefined) entry.activity = activity;
+}
+
+function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return total < 60 ? `${total} с` : `${Math.floor(total / 60)} мин ${total % 60} с`;
+}
+
+function agentStatusText(room, agent) {
+  const entry = turnEntry(room.id, agent);
+  if (!room.busy.includes(agent)) return { text: "в очереди", warn: false };
+  const streaming = streams.get(room.id)?.has(agent);
+  const now = Date.now();
+  const phase = streaming ? "пишет ответ" : entry?.activity ? entry.activity : "думает";
+  const silent = entry ? Math.floor((now - entry.last) / 1000) : 0;
+  const elapsed = entry ? ` · ${formatElapsed(now - entry.start)}` : "";
+  if (silent >= STALL_SECONDS) return { text: `${phase}${elapsed} · нет новых событий ${silent} с`, warn: true };
+  return { text: `${phase}${elapsed}`, warn: false };
+}
+
+function tickAgentStatus() {
+  const room = rooms.get(activeId);
+  if (!room) return;
+  for (const row of document.querySelectorAll(".agent-status-row[data-agent]")) {
+    const state = agentStatusText(room, row.dataset.agent);
+    row.querySelector(".agent-status-text").textContent = state.text;
+    row.classList.toggle("stalled", state.warn);
+  }
+}
+setInterval(tickAgentStatus, 1000);
 const sending = new Set();
 const savingTarget = new Map();
 const stopping = new Set();
@@ -273,6 +326,19 @@ function renderStreams() {
     content.append(meta, node("p", "message-body", output));
     message.append(avatar(author), content);
     live.append(message);
+  }
+  const room = rooms.get(activeId);
+  if (!room) return;
+  for (const agent of messageAgents) {
+    if (!room.busy.includes(agent) && !room.queued?.includes(agent)) continue;
+    const state = agentStatusText(room, agent);
+    const row = node("div", `agent-status-row ${agent}${state.warn ? " stalled" : ""}`);
+    row.dataset.agent = agent;
+    row.setAttribute("role", "status");
+    const spinner = node("span", "agent-spinner");
+    spinner.setAttribute("aria-hidden", "true");
+    row.append(spinner, node("strong", "", names[agent]), node("span", "agent-status-text", state.text));
+    live.append(row);
   }
 }
 
@@ -691,14 +757,18 @@ function applyEvent(event) {
     renderRooms();
     if (activeId === id) {
       renderControls();
+      renderStreams();
       renderContext();
     }
   } else if (event.type === "agent_status" && room) {
     const busy = new Set(room.busy);
-    if (event.busy) busy.add(event.agent);
-    else {
+    if (event.busy) {
+      busy.add(event.agent);
+      turnEntry(id, event.agent, true);
+    } else {
       busy.delete(event.agent);
       streams.get(id)?.delete(event.agent);
+      turnInfo.get(id)?.delete(event.agent);
     }
     room.busy = [...busy];
     if (!event.busy) notifyTurnFinished(id, event.agent);
@@ -711,6 +781,7 @@ function applyEvent(event) {
   } else if (event.type === "delta" && room) {
     if (!streams.has(id)) streams.set(id, new Map());
     streams.get(id).set(event.agent, event.text);
+    turnSignal(id, event.agent);
     if (activeId === id) {
       const follow = nearBottom();
       renderStreams();
@@ -719,6 +790,9 @@ function applyEvent(event) {
   } else if (event.type === "message" && room) {
     const message = event.message;
     if (message.kind === "chat") streams.get(id)?.delete(message.author);
+    if (messageAgents.includes(message.author)) {
+      turnSignal(id, message.author, message.kind === "activity" ? message.text.split(String.fromCharCode(10))[0].slice(0, 90) : message.kind === "chat" ? "" : undefined);
+    }
     if (message.kind === "clear" && activeId === id) setTimeout(() => renderFeed(true), 0);
     const messages = messagesFor(id);
     const exists = messages.has(message.seq);

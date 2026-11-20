@@ -539,3 +539,13 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .commit-files { display: grid; gap: 3px; max-height: 140px; overflow: auto; }
 .commit-file { display: flex; gap: 6px; align-items: center; color: var(--muted); font: 11px/1.4 var(--mono); overflow-wrap: anywhere; }
 .commit-file input { accent-color: var(--accent); margin: 0; }
+.agent-status-row { display: flex; align-items: center; gap: 8px; padding: 6px 2px; color: var(--muted); font-size: 12px; min-width: 0; }
+.agent-status-row strong { color: var(--text); font-weight: 600; }
+.agent-status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.agent-status-row.stalled .agent-status-text { color: #e0a64a; }
+.agent-spinner { width: 10px; height: 10px; flex: 0 0 auto; border: 2px solid var(--line-strong, #44413d); border-top-color: var(--accent); border-radius: 50%; animation: agent-spin 0.9s linear infinite; }
+.agent-status-row.claude .agent-spinner { border-top-color: var(--claude); }
+.agent-status-row.codex .agent-spinner { border-top-color: var(--codex); }
+.agent-status-row.acp .agent-spinner { border-top-color: var(--acp, #7bc4a0); }
+@keyframes agent-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .agent-spinner { animation-duration: 3s; } }
