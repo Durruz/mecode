@@ -56,6 +56,7 @@ const settingsSections = [
   ["guide", "Справка Mecode", "BB guide", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
+  ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode", renderAcpSettings, true],
   ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
   ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],

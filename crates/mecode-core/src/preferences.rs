@@ -33,6 +33,26 @@ pub struct Preferences {
     /// Отключённые провайдеры: им не уходят сообщения и ходы.
     #[serde(default)]
     pub disabled_agents: Vec<AgentId>,
+    /// Внешний ACP-агент; имеет приоритет над config.json.
+    #[serde(default)]
+    pub acp_agent: AcpLaunch,
+}
+
+/// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AcpLaunch {
+    pub bin: String,
+    pub args: Vec<String>,
+}
+
+impl AcpLaunch {
+    fn validate(&self) -> anyhow::Result<()> {
+        let clean = |text: &str| text.len() <= 500 && !text.chars().any(|c| c.is_control());
+        anyhow::ensure!(clean(&self.bin), "недопустимая программа ACP-агента");
+        anyhow::ensure!(self.args.len() <= 32 && self.args.iter().all(|arg| clean(arg)), "недопустимые аргументы ACP-агента");
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +91,7 @@ impl Preferences {
                     resume_interrupted: false,
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
+                    acp_agent: AcpLaunch::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
                         codex: cfg.codex.defaults(),
@@ -114,6 +135,7 @@ impl Preferences {
         self.agent_defaults.claude.validate()?;
         self.agent_defaults.codex.validate()?;
         self.agent_defaults.acp.validate()?;
+        self.acp_agent.validate()?;
         Ok(())
     }
 

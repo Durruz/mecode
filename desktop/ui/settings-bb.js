@@ -264,6 +264,41 @@ async function renderProviderOptions(page, agent) {
   page.append(bbCard(agent === "claude" ? "Claude Code" : "Codex", ...rows, ...extra));
 }
 
+async function renderAcpSettings(page) {
+  const config = await request("/api/settings");
+  const launch = config.acp_agent || { bin: "", args: [] };
+  const bin = node("input", "bb-input");
+  bin.type = "text";
+  bin.placeholder = "например, opencode";
+  bin.value = launch.bin || "";
+  bin.setAttribute("aria-label", "Программа ACP-агента");
+  const args = node("input", "bb-input");
+  args.type = "text";
+  args.placeholder = "например, acp";
+  args.value = (launch.args || []).join(" ");
+  args.setAttribute("aria-label", "Аргументы ACP-агента");
+  const status = node("p", "review-feedback");
+  status.setAttribute("role", "status");
+  const save = async () => {
+    status.textContent = "";
+    try {
+      await saveCoreSettings({ acp_agent: { bin: bin.value.trim(), args: args.value.split(/\s+/).filter(Boolean) } });
+      showError("settings-error", null);
+      status.textContent = bin.value.trim()
+        ? "Сохранено. Обратитесь к агенту через @acp."
+        : "Сохранено. Агент выключен, если программа не задана и в config.json.";
+    } catch (error) {
+      showError("settings-error", error);
+    }
+  };
+  bin.addEventListener("change", save);
+  args.addEventListener("change", save);
+  page.append(bbCard("Внешний ACP-агент",
+    bbRow("Программа", "Команда, которая запускает ACP-сервер. Пусто: берётся блок acp из config.json, а если и там пусто, агент выключен.", bin),
+    bbRow("Аргументы", "Через пробел. Для opencode: acp.", args)));
+  page.append(node("p", "", "Mecode не ограничивает ACP-агента песочницей. Режим «Только чтение» отклоняет все его запросы, остальные режимы разрешают их один раз. Лимиты и модели протокол ACP не передаёт."), status);
+}
+
 async function bbFastToggle() {
   const config = await request("/api/settings");
   const input = node("input");

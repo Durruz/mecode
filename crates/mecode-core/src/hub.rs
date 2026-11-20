@@ -419,10 +419,20 @@ impl Hub {
     /// Отключённые в настройках агенты и ACP-агент, у которого не задана программа.
     pub fn disabled_agents(&self, preferences: &Preferences) -> Vec<AgentId> {
         let mut disabled = preferences.disabled_agents.clone();
-        if self.cfg.acp.bin.trim().is_empty() && !disabled.contains(&AgentId::Acp) {
+        if self.effective_config_for(preferences).acp.bin.trim().is_empty() && !disabled.contains(&AgentId::Acp) {
             disabled.push(AgentId::Acp);
         }
         disabled
+    }
+
+    /// Конфигурация с ACP-агентом из настроек: приоритет у настроек, затем config.json.
+    fn effective_config_for(&self, preferences: &Preferences) -> Config {
+        let mut cfg = self.cfg.clone();
+        if !preferences.acp_agent.bin.trim().is_empty() {
+            cfg.acp.bin = preferences.acp_agent.bin.trim().to_string();
+            cfg.acp.extra_args = preferences.acp_agent.args.clone();
+        }
+        cfg
     }
 
     pub fn limits(&self) -> AllLimits {
@@ -1168,7 +1178,10 @@ impl Hub {
         let (etx, mut erx) = mpsc::unbounded_channel();
         let hub = Arc::clone(&self);
         let tok = token.clone();
-        let task = tokio::spawn(async move { agents::run_turn(&hub.cfg, spec, etx, tok).await });
+        let task = tokio::spawn(async move {
+            let cfg = hub.effective_config_for(&hub.preferences());
+            agents::run_turn(&cfg, spec, etx, tok).await
+        });
 
         let mut said = String::new();
         let mut typing = String::new();
@@ -1835,10 +1848,16 @@ for raw in sys.stdin:
         hub.send(&room.id, "@acp привет", SendOptions::default())?;
         assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("отключён")));
         assert!(hub.room(&room.id)?.busy.is_empty());
+        // Настройки из интерфейса включают агента без config.json.
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        hub.patch_preferences(serde_json::json!({ "acp_agent": { "bin": python, "args": ["-X", "utf8", "-I", script.to_string_lossy()] } }))?;
+        assert!(!hub.disabled_agents(&hub.preferences()).contains(&AgentId::Acp));
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_agent": { "bin": "bad
+name" } })).is_err());
         drop(hub);
 
         let mut config = Config::default();
-        config.acp.bin = if cfg!(windows) { "python".into() } else { "python3".into() };
+        config.acp.bin = python.into();
         config.acp.extra_args = vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()];
         let hub = Hub::new(config, &dir.join("configured"))?;
         let room = hub.create_room("ACP", &workspace)?;
