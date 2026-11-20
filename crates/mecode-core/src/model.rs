@@ -10,15 +10,18 @@ use serde::{Deserialize, Serialize};
 pub enum AgentId {
     Claude,
     Codex,
+    /// Внешний агент по Agent Client Protocol; программа задаётся в настройках.
+    Acp,
 }
 
 impl AgentId {
-    pub const ALL: [AgentId; 2] = [AgentId::Claude, AgentId::Codex];
+    pub const ALL: [AgentId; 3] = [AgentId::Claude, AgentId::Codex, AgentId::Acp];
 
     pub fn name(self) -> &'static str {
         match self {
             AgentId::Claude => "claude",
             AgentId::Codex => "codex",
+            AgentId::Acp => "acp",
         }
     }
 
@@ -26,13 +29,16 @@ impl AgentId {
         match self {
             AgentId::Claude => "Claude",
             AgentId::Codex => "Codex",
+            AgentId::Acp => "ACP",
         }
     }
 
+    /// Собеседник, которого агент может позвать по умолчанию.
     pub fn other(self) -> AgentId {
         match self {
             AgentId::Claude => AgentId::Codex,
             AgentId::Codex => AgentId::Claude,
+            AgentId::Acp => AgentId::Claude,
         }
     }
 }
@@ -44,6 +50,7 @@ pub enum Author {
     User,
     Claude,
     Codex,
+    Acp,
     System,
 }
 
@@ -53,6 +60,7 @@ impl Author {
             Author::User => "user",
             Author::Claude => "claude",
             Author::Codex => "codex",
+            Author::Acp => "acp",
             Author::System => "system",
         }
     }
@@ -63,6 +71,7 @@ impl From<AgentId> for Author {
         match a {
             AgentId::Claude => Author::Claude,
             AgentId::Codex => Author::Codex,
+            AgentId::Acp => Author::Acp,
         }
     }
 }
@@ -123,6 +132,7 @@ pub enum Target {
     All,
     Claude,
     Codex,
+    Acp,
 }
 
 /// Что агенту разрешено делать.

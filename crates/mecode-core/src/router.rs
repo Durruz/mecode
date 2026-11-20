@@ -2,7 +2,7 @@
 
 use crate::model::{AgentId, Target};
 
-/// Агенты, упомянутые в тексте. `@all` / `@все` упоминают обоих.
+/// Агенты, упомянутые в тексте. `@all` / `@все` упоминают всех.
 pub fn mentions(text: &str) -> Vec<AgentId> {
     let lower = text.to_lowercase();
     let mut out = Vec::new();
@@ -13,6 +13,9 @@ pub fn mentions(text: &str) -> Vec<AgentId> {
     }
     if all || has(&["codex", "кодекс"]) {
         out.push(AgentId::Codex);
+    }
+    if all || has(&["acp"]) {
+        out.push(AgentId::Acp);
     }
     out
 }
@@ -50,6 +53,7 @@ pub fn user_targets(text: &str, default: Target) -> Vec<AgentId> {
         Target::All => AgentId::ALL.to_vec(),
         Target::Claude => vec![AgentId::Claude],
         Target::Codex => vec![AgentId::Codex],
+        Target::Acp => vec![AgentId::Acp],
     }
 }
 
@@ -84,6 +88,7 @@ mod tests {
     fn agent_does_not_wake_itself() {
         assert!(agent_targets(AgentId::Claude, "я @claude").is_empty());
         assert_eq!(agent_targets(AgentId::Claude, "@codex проверь"), vec![AgentId::Codex]);
-        assert_eq!(agent_targets(AgentId::Codex, "@all готово"), vec![AgentId::Claude]);
+        assert_eq!(agent_targets(AgentId::Codex, "@all готово"), vec![AgentId::Claude, AgentId::Acp]);
+        assert_eq!(mentions("@acp глянь"), vec![AgentId::Acp]);
     }
 }

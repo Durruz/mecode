@@ -39,6 +39,8 @@ pub struct Preferences {
 pub struct AgentDefaults {
     pub claude: AgentSettings,
     pub codex: AgentSettings,
+    #[serde(default)]
+    pub acp: AgentSettings,
 }
 
 impl AgentDefaults {
@@ -46,6 +48,7 @@ impl AgentDefaults {
         match agent {
             AgentId::Claude => &self.claude,
             AgentId::Codex => &self.codex,
+            AgentId::Acp => &self.acp,
         }
     }
 }
@@ -71,6 +74,7 @@ impl Preferences {
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
                         codex: cfg.codex.defaults(),
+                        acp: cfg.acp.defaults(),
                     },
                 });
             }
@@ -103,12 +107,13 @@ impl Preferences {
             anyhow::ensure!((1..=3650).contains(&days), "срок хранения должен быть от 1 до 3650 дней");
         }
         anyhow::ensure!(
-            !AgentId::ALL.iter().all(|agent| self.disabled_agents.contains(agent)),
+            ![AgentId::Claude, AgentId::Codex].iter().all(|agent| self.disabled_agents.contains(agent)),
             "нельзя отключить всех агентов"
         );
         self.environment.validate()?;
         self.agent_defaults.claude.validate()?;
         self.agent_defaults.codex.validate()?;
+        self.agent_defaults.acp.validate()?;
         Ok(())
     }
 

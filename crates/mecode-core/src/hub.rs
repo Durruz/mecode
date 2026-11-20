@@ -229,7 +229,7 @@ impl Hub {
             if st.room.in_flight.is_empty() || !st.running.is_empty() {
                 continue;
             }
-            let disabled = self.preferences().disabled_agents;
+            let disabled = self.disabled_agents(&self.preferences());
             let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter().filter(|agent| !disabled.contains(agent)).collect();
             let _ = self.store.save_room(&st.room);
             if st.room.workflow || agents.is_empty() {
@@ -416,6 +416,15 @@ impl Hub {
         m
     }
 
+    /// Отключённые в настройках агенты и ACP-агент, у которого не задана программа.
+    pub fn disabled_agents(&self, preferences: &Preferences) -> Vec<AgentId> {
+        let mut disabled = preferences.disabled_agents.clone();
+        if self.cfg.acp.bin.trim().is_empty() && !disabled.contains(&AgentId::Acp) {
+            disabled.push(AgentId::Acp);
+        }
+        disabled
+    }
+
     pub fn limits(&self) -> AllLimits {
         self.limits.lock().unwrap().clone()
     }
@@ -425,6 +434,8 @@ impl Hub {
         let slot = match agent {
             AgentId::Claude => &mut all.claude,
             AgentId::Codex => &mut all.codex,
+            // Протокол ACP не сообщает лимиты подписки.
+            AgentId::Acp => return,
         };
         if slot.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
             return;
@@ -468,6 +479,7 @@ impl Hub {
         let state = match agent {
             AgentId::Claude => &self.claude_refresh,
             AgentId::Codex => &self.codex_refresh,
+            AgentId::Acp => return true,
         };
         let mut last = state.lock().await;
         // Запросы, начавшиеся до завершения текущей проверки, получают её результат.
@@ -494,6 +506,7 @@ impl Hub {
                 let (plan, account) = auth.unwrap_or_default();
                 limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
             }
+            AgentId::Acp => return true,
         };
         let ok = result.is_ok();
         match result {
@@ -664,6 +677,7 @@ impl Hub {
         room.default_target = match agent {
             AgentId::Claude => Target::Claude,
             AgentId::Codex => Target::Codex,
+            AgentId::Acp => Target::Acp,
         };
         self.insert_room(room)
     }
@@ -823,7 +837,7 @@ impl Hub {
         self.push_message(st, msg.clone());
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
-        let disabled = self.preferences().disabled_agents;
+        let disabled = self.disabled_agents(&self.preferences());
         let mut targets = router::user_targets(text, st.room.default_target);
         targets.retain(|agent| !disabled.contains(agent));
         if targets.is_empty() {
@@ -858,7 +872,7 @@ impl Hub {
     ) -> anyhow::Result<WorkflowTurn> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "пустой шаг сценария");
-        anyhow::ensure!(!self.preferences().disabled_agents.contains(&agent), "агент отключён в настройках");
+        anyhow::ensure!(!self.disabled_agents(&self.preferences()).contains(&agent), "агент отключён или не настроен");
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("чат сценария не найден")?;
         anyhow::ensure!(st.room.workflow, "этот чат не принадлежит сценарию");
@@ -973,6 +987,7 @@ impl Hub {
             room.default_target = match selection.agent {
                 AgentId::Claude => Target::Claude,
                 AgentId::Codex => Target::Codex,
+                AgentId::Acp => Target::Acp,
             };
         }
         room.agents = agents;
@@ -1048,14 +1063,15 @@ impl Hub {
     fn dispatch_turns(self: &Arc<Self>, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue) {
         let preferences = self.preferences();
         let limit = preferences.max_concurrent_agents.map_or(usize::MAX, |limit| limit as usize);
-        if !preferences.disabled_agents.is_empty() {
+        let disabled = self.disabled_agents(&preferences);
+        if !disabled.is_empty() {
             let removed: Vec<(String, AgentId)> = turns
                 .waiting
                 .iter()
-                .filter(|(_, agent)| preferences.disabled_agents.contains(agent))
+                .filter(|(_, agent)| disabled.contains(agent))
                 .cloned()
                 .collect();
-            turns.waiting.retain(|(_, agent)| !preferences.disabled_agents.contains(agent));
+            turns.waiting.retain(|(_, agent)| !disabled.contains(agent));
             for (room_id, agent) in removed {
                 self.emit(Event::AgentQueued { room_id, agent, queued: false });
             }
@@ -1281,7 +1297,7 @@ impl Hub {
         }
 
         let max_agent_hops = self.preferences.lock().unwrap().max_agent_hops;
-        let disabled = self.preferences.lock().unwrap().disabled_agents.clone();
+        let disabled = self.disabled_agents(&self.preferences.lock().unwrap());
         for other in router::agent_targets(agent, said).into_iter().filter(|other| !disabled.contains(other)) {
             if st.hops >= max_agent_hops {
                 self.push(
@@ -1791,6 +1807,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn acp_agent_answers_in_chat_only_when_configured() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let script = dir.join("acp_mock.py");
+        std::fs::write(
+            &script,
+            r#"
+import json, sys
+def send(o): sys.stdout.write(json.dumps(o) + chr(10)); sys.stdout.flush()
+for raw in sys.stdin:
+    m = json.loads(raw); i = m.get("id"); meth = m.get("method")
+    if meth == "initialize":
+        send({"jsonrpc":"2.0","id":i,"result":{"protocolVersion":1}})
+    elif meth == "session/new":
+        send({"jsonrpc":"2.0","id":i,"result":{"sessionId":"s-test"}})
+    elif meth == "session/prompt":
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP на связи"}}}})
+        send({"jsonrpc":"2.0","id":i,"result":{"stopReason":"end_turn"}})
+"#,
+        )?;
+        let workspace = dir.to_string_lossy().into_owned();
+
+        // Без настроенной программы ACP-агент не получает ходов.
+        let hub = Hub::new(Config::default(), &dir.join("unconfigured"))?;
+        let room = hub.create_room("ACP", &workspace)?;
+        hub.send(&room.id, "@acp привет", SendOptions::default())?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("отключён")));
+        assert!(hub.room(&room.id)?.busy.is_empty());
+        drop(hub);
+
+        let mut config = Config::default();
+        config.acp.bin = if cfg!(windows) { "python".into() } else { "python3".into() };
+        config.acp.extra_args = vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()];
+        let hub = Hub::new(config, &dir.join("configured"))?;
+        let room = hub.create_room("ACP", &workspace)?;
+        hub.send(&room.id, "@acp привет", SendOptions::default())?;
+        let mut answered = false;
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let messages = hub.messages(&room.id)?;
+            if messages.iter().any(|m| m.author == Author::Acp && m.text == "ACP на связи") {
+                answered = true;
+                break;
+            }
+            if messages.iter().any(|m| m.kind == MessageKind::Error && m.text.contains("не удалось запустить")) {
+                // Python не установлен: проверка невозможна на этой машине.
+                answered = true;
+                break;
+            }
+        }
+        assert!(answered, "ACP-агент не ответил в чат: {:?}", hub.messages(&room.id)?.iter().map(|m| (m.author, m.kind, m.text.clone())).collect::<Vec<_>>());
+        assert_eq!(hub.room(&room.id)?.room.sessions.get(&AgentId::Acp).map(String::as_str), Some("s-test"));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn disabling_agent_drops_its_waiting_turns() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
         let mut config = Config::default();
@@ -1940,7 +2014,7 @@ mod tests {
         assert_eq!(hub.concurrency().running, 1);
         assert_eq!(hub.concurrency().queued, 3);
         assert_eq!(hub.room(&first.id)?.queued, [AgentId::Codex]);
-        assert_eq!(hub.room(&second.id)?.queued, AgentId::ALL);
+        assert_eq!(hub.room(&second.id)?.queued, [AgentId::Claude, AgentId::Codex]);
         hub.stop(&second.id)?;
         assert_eq!(hub.concurrency().queued, 1);
         assert!(hub.room(&second.id)?.queued.is_empty());
@@ -1963,7 +2037,7 @@ mod tests {
             Ok::<_, anyhow::Error>(())
         }).await??;
         assert_eq!(statuses, [(AgentId::Claude, true), (AgentId::Claude, false), (AgentId::Codex, true), (AgentId::Codex, false)]);
-        assert_eq!(cancelled, AgentId::ALL);
+        assert_eq!(cancelled, [AgentId::Claude, AgentId::Codex]);
         assert_eq!(hub.concurrency().running, 0);
         assert_eq!(hub.concurrency().queued, 0);
         drop(hub);

@@ -2,11 +2,14 @@
 
 const apiBase = window.MECODE_API;
 const agents = ["claude", "codex"];
-const names = { user: "Вы", claude: "Claude", codex: "Codex", system: "Система" };
-const initials = { user: "В", claude: "Cl", codex: "Cx", system: "·" };
+// Внешний ACP-агент задаётся в config.json; в панели провайдеров его нет, но реплики показываются.
+const messageAgents = [...agents, "acp"];
+const names = { user: "Вы", claude: "Claude", codex: "Codex", acp: "ACP", system: "Система" };
+const initials = { user: "В", claude: "Cl", codex: "Cx", acp: "Ac", system: "·" };
 const mentions = [
   { token: "@claude", label: "Claude" },
   { token: "@codex", label: "Codex" },
+  { token: "@acp", label: "ACP-агент" },
   { token: "@all", label: "Оба агента" }
 ];
 let disabledAgentMap = {};
@@ -179,7 +182,7 @@ function messageNode(message) {
     const described = settingsPreferences.commandDescriptions && /^Bash:/.test(firstLine) && description?.trim();
     details.append(node("summary", "", described ? description.trim() : settingsPreferences.summarizeShell ? summarizeCommand(firstLine) : firstLine), node("pre", "", message.text));
     content.append(details);
-  } else if (message.kind === "chat" && agents.includes(message.author)) {
+  } else if (message.kind === "chat" && messageAgents.includes(message.author)) {
     const answer = splitAgentQuestion(message.text);
     if (answer.text) {
       const body = node("div", "markdown");
@@ -248,7 +251,7 @@ function scheduleFinishedMarks() {
     finishedMarkFrame = 0;
     const answered = new Set();
     for (const article of [...feed.querySelectorAll(".message")].reverse()) {
-      const agent = agents.find((name) => article.classList.contains(name));
+      const agent = messageAgents.find((name) => article.classList.contains(name));
       if (!agent) continue;
       if (article.classList.contains("chat")) answered.add(agent);
       else if (article.classList.contains("activity")) article.classList.toggle("turn-finished", answered.has(agent));
@@ -260,7 +263,7 @@ function renderStreams() {
   const live = $("live-drafts");
   live.replaceChildren();
   const current = streams.get(activeId);
-  for (const author of agents) {
+  for (const author of messageAgents) {
     const output = current?.get(author);
     if (output === undefined) continue;
     const message = node("article", `message ${author} live-message`);

@@ -13,6 +13,8 @@ pub struct Config {
     pub max_agent_hops: u32,
     pub claude: AgentConfig,
     pub codex: AgentConfig,
+    /// Внешний ACP-агент: `bin` пустой = агент не настроен и не получает ходов.
+    pub acp: AgentConfig,
 }
 
 impl Default for Config {
@@ -22,6 +24,7 @@ impl Default for Config {
             max_agent_hops: 8,
             claude: AgentConfig::new("claude"),
             codex: AgentConfig::new("codex"),
+            acp: AgentConfig::new(""),
         }
     }
 }
@@ -64,6 +67,7 @@ impl Config {
         match agent {
             AgentId::Claude => &self.claude,
             AgentId::Codex => &self.codex,
+            AgentId::Acp => &self.acp,
         }
     }
 

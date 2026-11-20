@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mecode</title>
 <style>
-:root{--bg:#1b1a19;--panel:#242321;--line:#34322f;--text:#e9e5df;--muted:#9a948b;--user:#e8b096;--claude:#d97757;--codex:#7aa2f7;--err:#f7768e}
+:root{--bg:#1b1a19;--panel:#242321;--line:#34322f;--text:#e9e5df;--muted:#9a948b;--user:#e8b096;--claude:#d97757;--codex:#7aa2f7;--acp:#7bc4a0;--err:#f7768e}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;display:flex;height:100vh}
 aside{width:260px;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto}
 main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -19,7 +19,7 @@ button{cursor:pointer}.room{padding:8px;border-radius:6px;cursor:pointer}.room.a
 #log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
 .m{max-width:900px}.m .who{font-weight:600;font-size:12px}.m .t{white-space:pre-wrap;word-wrap:break-word}
 .m:focus{outline:2px solid var(--codex);outline-offset:3px;border-radius:3px}
-.user .who{color:var(--user)}.claude .who{color:var(--claude)}.codex .who{color:var(--codex)}.system .who{color:var(--muted)}
+.user .who{color:var(--user)}.claude .who{color:var(--claude)}.codex .who{color:var(--codex)}.acp .who{color:var(--acp)}.system .who{color:var(--muted)}
 .activity{color:var(--muted);font:12px ui-monospace,monospace}.error .t{color:var(--err)}
 footer{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end}
 textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(--muted);font-size:12px;padding:0 16px 6px}
@@ -53,15 +53,15 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
   <div id="log"></div>
   <div id="status"></div>
   <footer>
-    <select id="target"><option value="all">Всем</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
-    <textarea id="text" placeholder="Сообщение… @claude / @codex / @all. Enter — отправить, Shift+Enter — перенос"></textarea>
+    <select id="target"><option value="all">Всем</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="acp">ACP</option></select>
+    <textarea id="text" placeholder="Сообщение… @claude / @codex / @acp / @all. Enter — отправить, Shift+Enter — перенос"></textarea>
     <button id="send">Отправить</button><button id="stop">Стоп</button>
   </footer>
 </main>
 <script>
 const $=s=>document.querySelector(s);let rooms=[],cur=null;
 const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
-const names={user:'Вы',claude:'Claude',codex:'Codex',system:'Система'};
+const names={user:'Вы',claude:'Claude',codex:'Codex',acp:'ACP',system:'Система'};
 const notificationButton = $('#notify');
 const notificationsSupported = 'Notification' in window && 'serviceWorker' in navigator;
 let notificationsEnabled = localStorage.getItem('mecode.web.notifications') === 'true';
@@ -95,7 +95,7 @@ notificationButton.onclick = async () => {
 };
 async function notifyAboutReply(agent) {
   if (!notificationsSupported || !notificationsEnabled || Notification.permission !== 'granted' || !document.hidden) return;
-  if (!Object.hasOwn(names, agent) || !['claude', 'codex'].includes(agent)) return;
+  if (!Object.hasOwn(names, agent) || !['claude', 'codex', 'acp'].includes(agent)) return;
   try {
     const worker = await navigator.serviceWorker.getRegistration('/');
     await worker?.showNotification('Mecode', { body: `${names[agent]} ответил в чате.`, tag: `mecode-${agent}` });

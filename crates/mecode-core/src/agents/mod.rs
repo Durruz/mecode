@@ -70,6 +70,20 @@ pub async fn run_turn(
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     match spec.agent {
+        AgentId::Acp => {
+            let acp = acp::AcpConfig {
+                bin: cfg.acp.bin.clone(),
+                args: cfg.acp.extra_args.clone(),
+                env: spec.env.clone(),
+            };
+            // Mecode не ограничивает ACP-агента песочницей: «только чтение» отклоняет все его запросы.
+            let allow_tools = spec.settings.permission != crate::model::Permission::Read;
+            let prompt = if spec.system.is_empty() { spec.prompt.clone() } else { format!("{}
+
+{}", spec.system, spec.prompt) };
+            let turn = acp::AcpTurn { workspace: spec.workspace.clone(), session: spec.session.clone(), prompt, allow_tools };
+            acp::run_turn(&acp, turn, tx, cancel).await
+        }
         AgentId::Claude => {
             let (cmd, stdin) = claude::command(&cfg.claude, &spec);
             run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
