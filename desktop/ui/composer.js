@@ -523,16 +523,52 @@ function togglePlan() {
   draft.focus();
 }
 
+function insertPromptText(text, dialog) {
+  if (promptRoom !== activeId) return;
+  const start = draft.selectionStart;
+  const end = draft.selectionEnd;
+  draft.setRangeText(text, start, end, "end");
+  drafts.set(activeId, draft.value);
+  dialog.close();
+  renderControls();
+  draft.focus();
+}
+
+function promptSection(title) {
+  const section = node("section", "prompt-section");
+  section.append(node("h3", "prompt-section-title", title));
+  return section;
+}
+
+async function installedPluginPrompts() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return [];
+  try {
+    const snapshot = await invoke("extensions_list");
+    return snapshot.installed
+      .filter((entry) => entry.enabled)
+      .flatMap((entry) => entry.plugin.prompts.map((prompt) => ({ ...prompt, plugin: entry.plugin.name })));
+  } catch {
+    return [];
+  }
+}
+
 async function renderPrompts() {
   const dialog = $("prompts-dialog");
   showError("prompt-error", null);
   const list = $("prompt-list");
   list.replaceChildren(node("p", "empty-panel", "Загружаем…"));
   try {
-    const entries = await request("/api/prompts");
+    const [entries, history, plugins] = await Promise.all([
+      request("/api/prompts"),
+      request("/api/prompts/history").catch(() => []),
+      installedPluginPrompts()
+    ]);
     if (!dialog.open) return;
     list.replaceChildren();
-    if (!entries.length) list.append(node("p", "empty-panel", "Сохранённых промптов пока нет."));
+
+    const saved = promptSection("Сохранённые");
+    if (!entries.length) saved.append(node("p", "empty-panel", "Пока нет. Напишите текст в поле чата и нажмите «Сохранить текущий текст» ниже."));
     for (const entry of entries) {
       const row = node("div", "prompt-row");
       const insert = node("button", "prompt-insert", entry.title);
@@ -540,19 +576,58 @@ async function renderPrompts() {
       insert.title = entry.text;
       remove.setAttribute("aria-label", `Удалить промпт ${entry.title}`);
       insert.type = remove.type = "button";
-      insert.addEventListener("click", () => {
-        if (promptRoom !== activeId) return;
-        const start = draft.selectionStart;
-        const end = draft.selectionEnd;
-        draft.setRangeText(entry.text, start, end, "end");
-        drafts.set(activeId, draft.value);
-        dialog.close();
-        renderControls();
-        draft.focus();
-      });
+      insert.addEventListener("click", () => insertPromptText(entry.text, dialog));
       remove.addEventListener("click", () => confirmPromptRemoval(row, entry, remove));
       row.append(insert, remove);
-      list.append(row);
+      saved.append(row);
+    }
+    list.append(saved);
+
+    if (plugins.length) {
+      const fromPlugins = promptSection("Из плагинов");
+      for (const prompt of plugins) {
+        const row = node("div", "prompt-row");
+        const insert = node("button", "prompt-insert", prompt.title);
+        insert.type = "button";
+        insert.title = prompt.text;
+        insert.append(node("small", "prompt-source", prompt.plugin));
+        insert.addEventListener("click", () => insertPromptText(prompt.text, dialog));
+        row.append(insert);
+        fromPlugins.append(row);
+      }
+      list.append(fromPlugins);
+    } else if (window.__TAURI__?.core?.invoke) {
+      const hint = promptSection("Из плагинов");
+      hint.append(node("p", "empty-panel", "Установите плагины в меню «＋» → Плагины, и их шаблоны появятся здесь."));
+      list.append(hint);
+    }
+
+    if (history.length) {
+      const recent = promptSection("Недавние");
+      for (const item of history.slice(0, 15)) {
+        const row = node("div", "prompt-row");
+        const insert = node("button", "prompt-insert", item.text.replace(/\s+/g, " ").slice(0, 90));
+        insert.type = "button";
+        insert.title = `${item.room_title}\n\n${item.text}`;
+        insert.addEventListener("click", () => insertPromptText(item.text, dialog));
+        const star = node("button", "icon-button prompt-remove", "☆");
+        star.type = "button";
+        star.title = "Сохранить в список";
+        star.setAttribute("aria-label", "Сохранить в список");
+        star.addEventListener("click", async () => {
+          star.disabled = true;
+          try {
+            await request("/api/prompts", "POST", { title: item.text.replace(/\s+/g, " ").slice(0, 60), text: item.text });
+            if (dialog.open) await renderPrompts();
+          } catch (error) {
+            star.disabled = false;
+            showError("prompt-error", error);
+          }
+        });
+        row.append(insert, star);
+        recent.append(row);
+      }
+      list.append(recent);
     }
   } catch (error) {
     list.replaceChildren();
@@ -672,7 +747,14 @@ function initializeComposer() {
   $("close-skills").addEventListener("click", () => $("skills-dialog").close());
   $("skills-search").addEventListener("input", drawSkills);
   $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
-  $("open-plugins").addEventListener("click", () => openSettingsPage("extensions", "Раздел плагинов недоступен"));
+  $("open-plugins").addEventListener("click", async () => {
+    let page = "extensions";
+    try {
+      const snapshot = await window.__TAURI__.core.invoke("extensions_list");
+      if (!snapshot.installed.length) page = "marketplaces";
+    } catch { /* откроем список установленных */ }
+    openSettingsPage(page, "Раздел плагинов недоступен");
+  });
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

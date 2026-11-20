@@ -110,6 +110,14 @@ pub struct HandoffModel {
     pub fast: bool,
 }
 
+/// Недавний запрос пользователя для диалога «Промпты».
+#[derive(Clone, Debug, Serialize)]
+pub struct RecentPrompt {
+    pub text: String,
+    pub room_title: String,
+    pub ts: chrono::DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ConcurrencyStatus {
     pub running: usize,
@@ -560,6 +568,26 @@ impl Hub {
         let rooms = self.rooms.lock().unwrap();
         let turns = self.turns.lock().unwrap();
         Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns))
+    }
+
+    /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
+    pub fn recent_user_prompts(&self, limit: usize) -> Vec<RecentPrompt> {
+        let rooms = self.rooms.lock().unwrap();
+        let mut all: Vec<RecentPrompt> = rooms
+            .values()
+            .flat_map(|state| {
+                state
+                    .messages
+                    .iter()
+                    .filter(|m| m.author == Author::User && m.kind == MessageKind::Chat && !m.text.trim().is_empty())
+                    .map(|m| RecentPrompt { text: m.text.trim().chars().take(4000).collect(), room_title: state.room.title.clone(), ts: m.ts })
+            })
+            .collect();
+        all.sort_by(|a, b| b.ts.cmp(&a.ts));
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|prompt| seen.insert(prompt.text.clone()));
+        all.truncate(limit);
+        all
     }
 
     pub fn messages(&self, room_id: &str) -> anyhow::Result<Vec<Message>> {
@@ -1992,6 +2020,29 @@ name" } })).is_err());
         // Во время хода переносить нельзя.
         hub.send(&room.id, "привет", SendOptions::default())?;
         assert!(hub.set_room_workspace(&room.id, one.clone()).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recent_prompts_are_newest_first_unique_and_user_only() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let work = dir.to_string_lossy().into_owned();
+        let one = hub.create_room("Первый", &work)?;
+        let two = hub.create_room("Второй", &work)?;
+        hub.send(&one.id, "сделай тесты", SendOptions::default())?;
+        hub.send(&two.id, "объясни ошибку", SendOptions::default())?;
+        hub.send(&one.id, "сделай тесты", SendOptions::default())?;
+        let recent = hub.recent_user_prompts(10);
+        let texts: Vec<_> = recent.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["сделай тесты", "объясни ошибку"], "повтор схлопнут, новые первыми");
+        assert_eq!(hub.recent_user_prompts(1).len(), 1);
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

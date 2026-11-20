@@ -574,3 +574,8 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .skill-item:hover { background: var(--selected, rgba(255,255,255,0.05)); }
 .skill-item small { color: var(--muted); }
 .skill-description { grid-column: 1 / -1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.prompt-section { display: grid; gap: 4px; margin-bottom: 12px; }
+.prompt-section-title { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.prompt-source { margin-left: 8px; color: var(--muted); }
+#prompts-dialog { max-height: 80vh; overflow: auto; }

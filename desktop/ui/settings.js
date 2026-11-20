@@ -715,7 +715,7 @@ async function renderExtensionsSettings(page, catalogPage) {
         group.append(plugins);
         list.append(group);
       }
-      if (!snapshot.catalogs.length) list.append(node("li", "settings-empty", "Выберите JSON-каталог расширений Mecode."));
+      if (!snapshot.catalogs.length) list.append(node("li", "settings-empty", "Каталогов пока нет."));
       return;
     }
     for (const entry of snapshot.installed) {
@@ -743,7 +743,11 @@ async function renderExtensionsSettings(page, catalogPage) {
       }
       list.append(item);
     }
-    if (!snapshot.installed.length) list.append(node("li", "settings-empty", "Расширения пока не установлены."));
+    if (!snapshot.installed.length) {
+      const empty = node("li", "settings-empty", "Плагинов пока нет. ");
+      empty.append(settingsButton("Открыть каталог", () => void openSettingsSection("marketplaces")));
+      list.append(empty);
+    }
   }
   if (catalogPage) {
     const importButton = settingsButton("Импортировать JSON-каталог", async () => {

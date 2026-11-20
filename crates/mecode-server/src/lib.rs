@@ -63,6 +63,7 @@ fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Rou
         )
         .route("/api/rooms/{id}/handoff", post(handoff))
         .route("/api/prompts", get(list_prompts).post(save_prompt))
+        .route("/api/prompts/history", get(prompt_history))
         .route("/api/prompts/{id}", axum::routing::delete(delete_prompt))
         .route("/api/models", get(models))
         .route("/api/limits", get(limits))
@@ -229,6 +230,10 @@ async fn messages(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiRes
 #[derive(Deserialize)]
 struct SearchMessages {
     q: String,
+}
+
+async fn prompt_history(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::hub::RecentPrompt>> {
+    Json(hub.recent_user_prompts(40))
 }
 
 async fn search_messages(

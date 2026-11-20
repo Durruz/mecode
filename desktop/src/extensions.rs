@@ -392,12 +392,34 @@ impl Extensions {
     }
 }
 
+const BUILTIN_CATALOG: &str = include_str!("builtin_catalog.json");
+
+fn builtin_catalog() -> Result<Catalog, String> {
+    let mut catalog: Catalog =
+        serde_json::from_str(BUILTIN_CATALOG).map_err(|_| "Повреждён встроенный каталог".to_string())?;
+    catalog.validate()?;
+    Ok(catalog)
+}
+
+/// Добавляет или обновляет встроенный каталог. `true`, если состояние изменилось.
+fn ensure_builtin(state: &mut ExtensionsSnapshot) -> Result<bool, String> {
+    let builtin = builtin_catalog()?;
+    if state
+        .catalogs
+        .iter()
+        .any(|catalog| catalog.id == builtin.id && catalog.plugins == builtin.plugins && catalog.name == builtin.name)
+    {
+        return Ok(false);
+    }
+    state.import(builtin)
+}
+
 #[tauri::command]
 pub async fn extensions_list(
     extensions: State<'_, Extensions>,
 ) -> Result<ExtensionsSnapshot, String> {
     let extensions = extensions.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || extensions.snapshot())
+    tauri::async_runtime::spawn_blocking(move || extensions.change(ensure_builtin))
         .await
         .map_err(|_| "Не удалось загрузить расширения".to_string())?
 }
@@ -459,6 +481,17 @@ mod tests {
         })).unwrap();
         catalog.validate().unwrap();
         catalog
+    }
+
+    #[test]
+    fn builtin_catalog_is_valid_and_gets_installed_into_state_once() {
+        let catalog = builtin_catalog().unwrap();
+        assert!(catalog.plugins.len() >= 5);
+        let mut state = ExtensionsSnapshot::default();
+        assert!(ensure_builtin(&mut state).unwrap());
+        assert!(!ensure_builtin(&mut state).unwrap(), "повторно ничего не меняется");
+        state.install("mecode-builtin", "code-review").unwrap();
+        assert_eq!(state.installed.len(), 1);
     }
 
     #[test]
