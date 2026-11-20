@@ -1,6 +1,7 @@
 //! Запуск агентов через их CLI (`claude -p`, `codex exec`) с потоковым JSONL-выводом.
 //! Работают по подпискам пользователя, API-ключи не нужны.
 
+pub mod acp;
 pub mod claude;
 pub mod codex;
 pub mod info;
