@@ -107,6 +107,8 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                         }
                     }
                     Some("tool_use") => out.push(AgentEvent::Activity(tool_summary(block))),
+                    // Содержимое размышления не показываем: только факт и время (по меткам сообщений).
+                    Some("thinking") => out.push(AgentEvent::Activity(THINKING.into())),
                     _ => {}
                 }
             }
@@ -144,6 +146,9 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
         .collect();
     (!windows.is_empty()).then(|| Limits { plan: None, account: None, windows, updated_at: Utc::now() })
 }
+
+/// Текст действия-размышления; интерфейс узнаёт его по этому значению.
+pub const THINKING: &str = "Размышление";
 
 fn tool_summary(block: &Value) -> String {
     let name = block["name"].as_str().unwrap_or("tool");
@@ -191,6 +196,15 @@ mod tests {
 
         let hook = json!({"type":"system","subtype":"hook_started","session_id":"abc"});
         assert!(parse_line(&hook).is_empty());
+    }
+
+    #[test]
+    fn thinking_block_becomes_activity_without_its_text() {
+        let msg = json!({"type":"assistant","message":{"content":[
+            {"type":"thinking","thinking":"секретные мысли","signature":"x"},
+            {"type":"text","text":"ответ"}
+        ]}});
+        assert_eq!(parse_line(&msg), vec![AgentEvent::Activity("Размышление".into()), AgentEvent::Text("ответ".into())]);
     }
 
     #[test]

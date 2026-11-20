@@ -113,6 +113,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                 Some("web_search") => {
                     out.push(AgentEvent::Activity(format!("поиск: {}", item["query"].as_str().unwrap_or(""))));
                 }
+                Some("reasoning") => out.push(AgentEvent::Activity(super::claude::THINKING.into())),
                 Some("error") => {
                     out.push(AgentEvent::Error(item["message"].as_str().unwrap_or("ошибка Codex").to_string()));
                 }

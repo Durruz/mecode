@@ -211,6 +211,81 @@ function showAgentQuestion(card, author) {
   return question;
 }
 
+
+// ---- Группы действий агента: «Изучено · 2 поиска · 1 файл», размышления с длительностью ----
+const THINKING_TEXT = "Размышление";
+const activityLabels = {
+  search: ["поиск", "поиска", "поисков"],
+  file: ["файл", "файла", "файлов"],
+  command: ["команда", "команды", "команд"],
+  edit: ["правка", "правки", "правок"],
+  think: ["размышление", "размышления", "размышлений"],
+  other: ["действие", "действия", "действий"]
+};
+const activityOrder = ["think", "search", "file", "command", "edit", "other"];
+const activityPlural = new Intl.PluralRules("ru");
+
+function activityCategory(text) {
+  const line = text.trim();
+  if (line === THINKING_TEXT) return "think";
+  if (/^(Read|NotebookRead)\b/.test(line)) return "file";
+  if (/^(Grep|Glob|WebSearch|WebFetch|ToolSearch)\b|^поиск:/.test(line)) return "search";
+  if (/^(Bash|PowerShell)\b|^\$ /.test(line)) return "command";
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)\b|^файлы:/.test(line)) return "edit";
+  return "other";
+}
+
+function activityCountText(count, category) {
+  const [one, few, many] = activityLabels[category];
+  const form = activityPlural.select(count);
+  return `${count} ${form === "one" ? one : form === "few" ? few : many}`;
+}
+
+function activityItem(message, previousTs) {
+  const [firstLine, description] = message.text.split("\n");
+  const details = node("details", "activity-details");
+  if (activityCategory(firstLine) === "think") {
+    const seconds = previousTs ? Math.round((new Date(message.ts) - new Date(previousTs)) / 1000) : 0;
+    const row = node("div", "activity-thought", seconds >= 1 ? `${THINKING_TEXT} · ${seconds} с` : THINKING_TEXT);
+    return row;
+  }
+  const described = settingsPreferences.commandDescriptions && /^Bash:/.test(firstLine) && description?.trim();
+  details.append(node("summary", "", described ? description.trim() : settingsPreferences.summarizeShell ? summarizeCommand(firstLine) : firstLine), node("pre", "", message.text));
+  return details;
+}
+
+function previousMessageTs(message) {
+  const known = history.get(activeId);
+  if (!known) return null;
+  for (let seq = message.seq - 1; seq > 0 && seq > message.seq - 60; seq--) {
+    const previous = known.get(seq);
+    if (previous) return previous.ts;
+  }
+  return null;
+}
+
+function refreshActivityGroup(group) {
+  const items = group.querySelector(".activity-items");
+  const counts = new Map();
+  for (const item of items.children) {
+    const category = item.dataset.category;
+    counts.set(category, (counts.get(category) || 0) + 1);
+  }
+  const summary = group.querySelector(":scope > summary");
+  if (items.children.length === 1) {
+    summary.textContent = items.firstElementChild.querySelector("summary")?.textContent || items.firstElementChild.textContent;
+  } else {
+    summary.textContent = activityOrder.filter((category) => counts.has(category)).map((category) => activityCountText(counts.get(category), category)).join(" · ");
+  }
+}
+
+function addActivityToGroup(group, message, previousTs) {
+  const item = activityItem(message, previousTs);
+  item.dataset.category = activityCategory(message.text.split("\n")[0]);
+  group.querySelector(".activity-items").append(item);
+  refreshActivityGroup(group);
+}
+
 function messageNode(message) {
   const article = node("article", `message ${message.author} ${message.kind}`);
   const content = node("div", "message-content");
@@ -230,11 +305,10 @@ function messageNode(message) {
     return divider;
   }
   if (message.kind === "activity") {
-    const details = node("details", "activity-details");
-    const [firstLine, description] = message.text.split("\n");
-    const described = settingsPreferences.commandDescriptions && /^Bash:/.test(firstLine) && description?.trim();
-    details.append(node("summary", "", described ? description.trim() : settingsPreferences.summarizeShell ? summarizeCommand(firstLine) : firstLine), node("pre", "", message.text));
-    content.append(details);
+    const group = node("details", "activity-group");
+    group.append(node("summary"), node("div", "activity-items"));
+    addActivityToGroup(group, message, previousMessageTs(message));
+    content.append(group);
   } else if (message.kind === "chat" && messageAgents.includes(message.author)) {
     const answer = splitAgentQuestion(message.text);
     if (answer.text) {
@@ -288,6 +362,16 @@ function renderFeed(scrollToEnd = false) {
 }
 
 function appendMessage(message) {
+  if (message.kind === "activity") {
+    const last = feed.lastElementChild;
+    const group = last?.classList.contains("activity") && last.classList.contains(message.author) ? last.querySelector(".activity-group") : null;
+    if (group) {
+      addActivityToGroup(group, message, previousMessageTs(message));
+      last.dataset.seq = String(message.seq);
+      scheduleFinishedMarks();
+      return;
+    }
+  }
   const day = date.format(new Date(message.ts));
   if (feed.lastElementChild?.dataset.day !== day) feed.append(node("div", "day-divider", day));
   const article = messageNode(message);
