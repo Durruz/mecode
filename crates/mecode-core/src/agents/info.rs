@@ -143,14 +143,22 @@ pub async fn codex_limits(bin: &str) -> anyhow::Result<Limits> {
     codex::parse_rate_limits(&r["rateLimits"], "usedPercent", "resetsAt", "planType").context("Codex не вернул лимиты")
 }
 
-/// Тариф Claude (`pro`, `max`…) из `claude auth status --json`. Бесплатно, без запроса к модели.
-pub async fn claude_plan(bin: &str) -> Option<String> {
+/// Почта аккаунта Codex (`account/read`). Бесплатно.
+pub async fn codex_account(bin: &str) -> Option<String> {
+    let r = codex_rpc(bin, "account/read", serde_json::json!({})).await.ok()?;
+    r["account"]["email"].as_str().map(String::from)
+}
+
+/// Тариф (`pro`, `max`…) и почта Claude из `claude auth status --json`. Бесплатно, без запроса к модели.
+pub async fn claude_auth(bin: &str) -> Option<(Option<String>, Option<String>)> {
     let mut cmd = Command::new(bin);
     cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     hidden(&mut cmd);
     let out = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
     let v: Value = serde_json::from_slice(&out.stdout).ok()?;
-    v["subscriptionType"].as_str().or(v["planTier"].as_str()).map(String::from)
+    let plan = v["subscriptionType"].as_str().or(v["planTier"].as_str()).map(String::from);
+    let email = v["email"].as_str().map(String::from);
+    Some((plan, email))
 }
 
 /// Лимиты Claude приходят только вместе с ответом модели, поэтому делаем минимальный запрос
@@ -177,7 +185,8 @@ pub async fn claude_limits_probe(bin: &str, cwd: &Path) -> anyhow::Result<Limits
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v["type"] == "rate_limit_event")
-        .and_then(|v| claude::parse_limits(&v["rate_limit_info"]))
+        .filter(|v| v["type"] == "rate_limit_event")
+        .filter_map(|v| claude::parse_limits(&v["rate_limit_info"]))
+        .last()
         .context("Claude не вернул лимиты")
 }

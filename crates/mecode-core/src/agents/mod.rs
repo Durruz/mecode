@@ -5,8 +5,10 @@ pub mod claude;
 pub mod codex;
 pub mod info;
 
+use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use serde_json::Value;
@@ -52,6 +54,12 @@ pub struct TurnSpec {
     pub images: Vec<PathBuf>,
     /// Папки вложений (Claude получает к ним доступ через `--add-dir`).
     pub extra_dirs: Vec<PathBuf>,
+    /// Повторы только временно неудавшегося запуска процесса.
+    pub launch_retries: u8,
+    /// Параметры запуска провайдеров из настроек.
+    pub options: crate::model::ProviderOptions,
+    /// Переменные среды из настроек (общие и проектные).
+    pub env: Vec<(String, String)>,
 }
 
 pub async fn run_turn(
@@ -63,7 +71,7 @@ pub async fn run_turn(
     match spec.agent {
         AgentId::Claude => {
             let (cmd, stdin) = claude::command(&cfg.claude, &spec);
-            run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel).await
+            run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
         }
         AgentId::Codex => {
             let (cmd, stdin) = codex::command(&cfg.codex, &spec);
@@ -82,6 +90,7 @@ pub async fn run_turn(
                 },
                 &tx,
                 cancel,
+                spec.launch_retries,
             )
             .await;
             // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
@@ -105,6 +114,7 @@ async fn run_jsonl(
     parse: impl Fn(Value) -> Vec<AgentEvent>,
     tx: &UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
+    launch_retries: u8,
 ) -> anyhow::Result<()> {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -117,9 +127,14 @@ async fn run_jsonl(
     }
 
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("не удалось запустить `{program}`: установлен ли он и есть ли в PATH?"))?;
+    let child = spawn_with_retry(|| cmd.spawn(), &cancel, launch_retries, |attempt| {
+        let _ = tx.send(AgentEvent::Activity(format!(
+            "Временная ошибка запуска. Повтор {attempt} из {launch_retries}."
+        )));
+    })
+    .await
+    .with_context(|| format!("не удалось запустить `{program}`: установлен ли он и есть ли в PATH?"))?;
+    let Some(mut child) = child else { return Ok(()) };
 
     let mut stdin = child.stdin.take().context("нет stdin")?;
     let writer = tokio::spawn(async move {
@@ -153,14 +168,69 @@ async fn run_jsonl(
         }
     }
 
-    let _ = writer.await;
-    let status = child.wait().await?;
-    let stderr = stderr_task.await.unwrap_or_default();
+    let status = tokio::select! {
+        _ = cancel.cancelled() => {
+            let _ = child.kill().await;
+            return Ok(());
+        }
+        result = child.wait() => result?,
+    };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), writer).await;
+    // Внук процесса может держать stderr открытым: не ждём дольше нескольких секунд.
+    let stderr = match tokio::time::timeout(std::time::Duration::from_secs(3), stderr_task).await {
+        Ok(Ok(text)) => text,
+        _ => String::new(),
+    };
     if !status.success() {
         let tail: String = stderr.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
         bail!("`{program}` завершился с кодом {:?}\n{tail}", status.code());
     }
     Ok(())
+}
+
+fn transient_spawn_error(error: &io::Error) -> bool {
+    if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // ERROR_SHARING_VIOLATION и ERROR_LOCK_VIOLATION.
+        matches!(error.raw_os_error(), Some(32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Как только spawn вернул процесс, повторы заканчиваются: он уже может изменить проект.
+async fn spawn_with_retry<T>(
+    mut spawn: impl FnMut() -> io::Result<T>,
+    cancel: &CancellationToken,
+    max_retries: u8,
+    mut on_retry: impl FnMut(u8),
+) -> io::Result<Option<T>> {
+    const BACKOFF_MS: [u64; 3] = [250, 500, 1_000];
+    let mut delays = BACKOFF_MS.into_iter().take(max_retries.into()).enumerate();
+    loop {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        match spawn() {
+            Ok(process) => return Ok(Some(process)),
+            Err(error) => {
+                if !transient_spawn_error(&error) {
+                    return Err(error);
+                }
+                let Some((index, delay)) = delays.next() else { return Err(error) };
+                on_retry((index + 1) as u8);
+                tokio::select! {
+                    _ = cancel.cancelled() => return Ok(None),
+                    _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+                }
+            }
+        }
+    }
 }
 
 /// Обрезает строку по символам, а не по байтам.
@@ -170,5 +240,52 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
         s.to_string()
     } else {
         format!("{}…", s.chars().take(max).collect::<String>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retries_transient_launch_error_then_stops_after_spawn() {
+        let mut calls = 0;
+        let mut retries = Vec::new();
+        let result = spawn_with_retry(
+            || {
+                calls += 1;
+                if calls == 1 { Err(io::ErrorKind::WouldBlock.into()) } else { Ok(123) }
+            },
+            &CancellationToken::new(),
+            2,
+            |attempt| retries.push(attempt),
+        ).await.unwrap();
+        assert_eq!(result, Some(123));
+        assert_eq!(calls, 2);
+        assert_eq!(retries, [1]);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_permanent_failure_and_cancels_backoff() {
+        let cancel = CancellationToken::new();
+        let error = spawn_with_retry(
+            || Err::<(), _>(io::ErrorKind::NotFound.into()),
+            &cancel,
+            3,
+            |_| panic!("permanent failure was retried"),
+        ).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let mut calls = 0;
+        let result = spawn_with_retry(
+            || {
+                calls += 1;
+                Err::<(), _>(io::ErrorKind::Interrupted.into())
+            },
+            &cancel,
+            3,
+            |_| cancel.cancel(),
+        ).await.unwrap();
+        assert!(result.is_none());
+        assert_eq!(calls, 1);
     }
 }

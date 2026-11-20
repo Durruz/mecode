@@ -8,7 +8,7 @@
 //!   ограничена `max_agent_hops`, чтобы агенты не переписывались бесконечно.
 //! - Если агент занят, новые сообщения для него копятся, и он отвечает сразу после текущего хода.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::info::{self, ModelInfo};
@@ -25,6 +25,7 @@ use crate::config::Config;
 use crate::model::{
     AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Room, SavedPrompt, Target,
 };
+use crate::preferences::Preferences;
 use crate::router;
 use crate::store::Store;
 
@@ -34,18 +35,35 @@ pub struct RoomView {
     #[serde(flatten)]
     pub room: Room,
     pub busy: Vec<AgentId>,
+    pub queued: Vec<AgentId>,
 }
 
 struct RoomState {
     room: Room,
     messages: Vec<Message>,
     running: HashMap<AgentId, CancellationToken>,
-    /// Агенты, которым пришли новые сообщения, пока они были заняты.
-    pending: HashSet<AgentId>,
     /// Сколько раз подряд агенты разбудили друг друга после последнего сообщения пользователя.
     hops: u32,
     /// Загруженные, но ещё не отправленные вложения.
     uploads: HashMap<String, Attachment>,
+    workflow_turn: Option<WorkflowSignals>,
+}
+
+pub struct WorkflowTurn {
+    pub started: oneshot::Receiver<()>,
+    pub outcome: oneshot::Receiver<WorkflowOutcome>,
+}
+
+pub enum WorkflowOutcome {
+    Completed,
+    Failed(String),
+    Canceled,
+}
+
+struct WorkflowSignals {
+    started: Option<oneshot::Sender<()>>,
+    outcome: oneshot::Sender<WorkflowOutcome>,
+    failure: Option<String>,
 }
 
 impl RoomState {
@@ -53,10 +71,13 @@ impl RoomState {
         self.messages.last().map_or(1, |m| m.seq + 1)
     }
 
-    fn view(&self) -> RoomView {
+    fn view(&self, turns: &TurnQueue) -> RoomView {
         let mut busy: Vec<AgentId> = self.running.keys().copied().collect();
         busy.sort_by_key(|a| a.name());
-        RoomView { room: self.room.clone(), busy }
+        let queued = turns.waiting.iter()
+            .filter_map(|(id, agent)| (id == &self.room.id).then_some(*agent))
+            .collect();
+        RoomView { room: self.room.clone(), busy, queued }
     }
 }
 
@@ -74,32 +95,107 @@ pub struct AllLimits {
     pub codex: Option<Limits>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct LimitsRefresh {
+    #[serde(flatten)]
+    pub limits: AllLimits,
+    pub failed: Vec<AgentId>,
+}
+
+#[derive(Deserialize)]
+pub struct HandoffModel {
+    pub agent: AgentId,
+    pub model: String,
+    pub effort: String,
+    pub fast: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ConcurrencyStatus {
+    pub running: usize,
+    pub queued: usize,
+}
+
+#[derive(Serialize)]
+pub struct MessageMatch {
+    pub room_id: String,
+    pub room_title: String,
+    pub seq: u64,
+    pub author: Author,
+    pub ts: chrono::DateTime<Utc>,
+    pub excerpt: String,
+}
+
+#[derive(Default)]
+struct TurnQueue {
+    running: usize,
+    waiting: VecDeque<(String, AgentId)>,
+}
+
+impl TurnQueue {
+    fn cancel_waiting(&mut self, room_id: &str) -> Vec<AgentId> {
+        let mut cancelled = Vec::new();
+        self.waiting.retain(|(id, agent)| {
+            if id == room_id {
+                cancelled.push(*agent);
+                false
+            } else {
+                true
+            }
+        });
+        cancelled
+    }
+}
+
 /// Сколько держать в памяти список моделей Codex.
 const MODELS_TTL: Duration = Duration::from_secs(600);
+const LIMITS_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 pub struct Hub {
     cfg: Config,
+    preferences: Mutex<Preferences>,
     data_dir: PathBuf,
     store: Store,
     rooms: Mutex<HashMap<String, RoomState>>,
+    // Когда нужны оба замка, сперва берём rooms, затем turns.
+    turns: Mutex<TurnQueue>,
     limits: Mutex<AllLimits>,
+    claude_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
+    codex_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
     models: tokio::sync::Mutex<Option<(Instant, Models)>>,
     tx: broadcast::Sender<Event>,
     prompts_lock: Mutex<()>,
+    /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
+    _data_lock: std::fs::File,
 }
 
 impl Hub {
     pub fn new(cfg: Config, data_dir: &Path) -> anyhow::Result<Arc<Self>> {
         let store = Store::new(data_dir)?;
+        let data_lock = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(data_dir.join("mecode.lock"))
+            .context("не удалось открыть файл блокировки данных")?;
+        if let Err(error) = data_lock.try_lock() {
+            match error {
+                std::fs::TryLockError::WouldBlock => {
+                    bail!("Mecode уже запущен с этой папкой данных ({}). Закройте другой экземпляр.", data_dir.display())
+                }
+                std::fs::TryLockError::Error(error) => return Err(error).context("не удалось заблокировать папку данных"),
+            }
+        }
+        let preferences = Preferences::load(data_dir, &cfg)?;
         let mut rooms = HashMap::new();
         for (mut room, messages) in store.load_rooms()? {
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
             for a in AgentId::ALL {
-                room.agents.entry(a).or_insert_with(|| cfg.agent(a).defaults());
+                room.agents.entry(a).or_insert_with(|| preferences.agent_defaults.get(a).clone());
             }
             rooms.insert(
                 room.id.clone(),
-                RoomState { room, messages, running: HashMap::new(), pending: HashSet::new(), hops: 0, uploads: HashMap::new() },
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None },
             );
         }
         let limits = std::fs::read_to_string(data_dir.join("limits.json"))
@@ -109,18 +205,193 @@ impl Hub {
         let (tx, _) = broadcast::channel(1024);
         Ok(Arc::new(Self {
             cfg,
+            preferences: Mutex::new(preferences),
             data_dir: data_dir.to_path_buf(),
             store,
             rooms: Mutex::new(rooms),
+            turns: Mutex::new(TurnQueue::default()),
             limits: Mutex::new(limits),
+            claude_refresh: tokio::sync::Mutex::new(None),
+            codex_refresh: tokio::sync::Mutex::new(None),
             models: tokio::sync::Mutex::new(None),
             prompts_lock: Mutex::new(()),
             tx,
+            _data_lock: data_lock,
         }))
+    }
+
+    /// Разбирает ходы, оборванные закрытием приложения: либо продолжает их, либо только сообщает о сбое.
+    pub fn recover_interrupted(self: &Arc<Self>) {
+        let resume = self.preferences().resume_interrupted;
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        for st in rooms.values_mut() {
+            if st.room.in_flight.is_empty() || !st.running.is_empty() {
+                continue;
+            }
+            let disabled = self.preferences().disabled_agents;
+            let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter().filter(|agent| !disabled.contains(agent)).collect();
+            let _ = self.store.save_room(&st.room);
+            if st.room.workflow || agents.is_empty() {
+                continue;
+            }
+            let names = agents.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ");
+            if resume {
+                self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
+                st.hops = 0;
+                for agent in agents {
+                    self.queue_turn(&mut turns, &st.room.id, agent);
+                }
+            } else {
+                self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
+            }
+        }
+        self.dispatch_turns(&mut rooms, &mut turns);
+    }
+
+    /// Архивирует давно неактивные чаты и удаляет давно архивные, если это включено в настройках.
+    /// Решение и действие выполняются под одним замком комнат, чтобы не удалить чат, в котором
+    /// только что появилась работа.
+    pub fn apply_retention(self: &Arc<Self>) {
+        let rules = self.preferences().retention;
+        if rules.archive_after_days.is_none() && rules.delete_archived_after_days.is_none() {
+            return;
+        }
+        let now = Utc::now();
+        let mut rooms = self.rooms.lock().unwrap();
+        let waiting: Vec<String> = self.turns.lock().unwrap().waiting.iter().map(|(id, _)| id.clone()).collect();
+        let mut remove = Vec::new();
+        for (id, st) in rooms.iter_mut() {
+            if st.room.workflow
+                || !st.running.is_empty()
+                || st.workflow_turn.is_some()
+                || !st.room.in_flight.is_empty()
+                || waiting.contains(id)
+            {
+                continue;
+            }
+            let last = st.messages.last().map_or(st.room.created, |m| m.ts);
+            if st.room.archived {
+                match (rules.delete_archived_after_days, st.room.archived_at) {
+                    (Some(days), Some(at)) if last <= at && now - at > chrono::Duration::days(i64::from(days)) => remove.push(id.clone()),
+                    // Чат заархивирован до появления отметки времени: начинаем отсчёт с этого момента.
+                    (Some(_), None) => {
+                        st.room.archived_at = Some(now);
+                        let _ = self.store.save_room(&st.room);
+                    }
+                    _ => {}
+                }
+            } else if let Some(days) = rules.archive_after_days
+                && now - last > chrono::Duration::days(i64::from(days))
+            {
+                st.room.archived = true;
+                st.room.archived_at = Some(now);
+                if self.store.save_room(&st.room).is_ok() {
+                    self.emit(Event::RoomUpdated { room: st.room.clone() });
+                }
+            }
+        }
+        for id in remove {
+            if let Some(st) = rooms.remove(&id) {
+                self.cancel_waiting(&id);
+                if self.store.delete_room(&st.room.id).is_ok() {
+                    self.emit(Event::RoomDeleted { room_id: st.room.id });
+                } else {
+                    rooms.insert(id, st);
+                }
+            }
+        }
+    }
+
+    pub async fn retention_loop(self: Arc<Self>) {
+        let mut ticks = tokio::time::interval(Duration::from_secs(3600));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.apply_retention();
+        }
     }
 
     pub fn config(&self) -> &Config {
         &self.cfg
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.preferences.lock().unwrap().clone()
+    }
+
+    pub fn set_preferences(self: &Arc<Self>, preferences: Preferences) -> anyhow::Result<()> {
+        {
+            let mut current = self.preferences.lock().unwrap();
+            preferences.save(&self.data_dir)?;
+            *current = preferences;
+        }
+        // Увеличение лимита позволяет сразу взять ожидающие ходы.
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(())
+    }
+
+    /// Полная замена настроек, при которой переменные среды остаются прежними (их правят отдельно).
+    pub fn replace_preferences_keep_environment(self: &Arc<Self>, mut preferences: Preferences) -> anyhow::Result<Preferences> {
+        {
+            let mut current = self.preferences.lock().unwrap();
+            preferences.environment = current.environment.clone();
+            preferences.save(&self.data_dir)?;
+            *current = preferences.clone();
+        }
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(preferences)
+    }
+
+    /// Меняет только переданные поля настроек под одной блокировкой, чтобы параллельные
+    /// сохранения соседних полей не затирали друг друга.
+    pub fn patch_preferences(self: &Arc<Self>, patch: serde_json::Value) -> anyhow::Result<Preferences> {
+        let next = {
+            let mut current = self.preferences.lock().unwrap();
+            let mut value = serde_json::to_value(&*current)?;
+            merge_json(&mut value, patch);
+            let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
+            next.save(&self.data_dir)?;
+            *current = next.clone();
+            next
+        };
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(next)
+    }
+
+    /// Задаёт или удаляет (`value == None`) одну переменную среды: общую или проектную.
+    pub fn set_env_var(&self, project: Option<&str>, name: &str, value: Option<String>) -> anyhow::Result<()> {
+        let mut current = self.preferences.lock().unwrap();
+        let mut next = current.clone();
+        {
+            let vars = match project {
+                Some(path) => next.environment.projects.entry(path.to_string()).or_default(),
+                None => &mut next.environment.global,
+            };
+            match value {
+                Some(value) => {
+                    vars.insert(name.to_string(), value);
+                }
+                None => {
+                    vars.remove(name);
+                }
+            }
+        }
+        next.environment.projects.retain(|_, vars| !vars.is_empty());
+        next.save(&self.data_dir)?;
+        *current = next;
+        Ok(())
+    }
+
+    pub fn concurrency(&self) -> ConcurrencyStatus {
+        let turns = self.turns.lock().unwrap();
+        ConcurrencyStatus { running: turns.running, queued: turns.waiting.len() }
     }
 
     /// Модели Claude (псевдонимы) и Codex (из `codex app-server`, кэш 10 минут).
@@ -150,54 +421,87 @@ impl Hub {
     }
 
     fn set_limits(&self, agent: AgentId, l: Limits) {
-        let snapshot = {
-            let mut all = self.limits.lock().unwrap();
-            let slot = match agent {
-                AgentId::Claude => &mut all.claude,
-                AgentId::Codex => &mut all.codex,
-            };
-            // У Claude план приходит не в каждом событии — сохраняем известный.
-            let plan = l.plan.clone().or_else(|| slot.as_ref().and_then(|o| o.plan.clone()));
-            *slot = Some(Limits { plan, ..l });
-            all.clone()
+        let mut all = self.limits.lock().unwrap();
+        let slot = match agent {
+            AgentId::Claude => &mut all.claude,
+            AgentId::Codex => &mut all.codex,
         };
-        if let Ok(s) = serde_json::to_string_pretty(&snapshot) {
+        if slot.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
+            return;
+        }
+        // У Claude план приходит не в каждом событии — сохраняем известный.
+        let plan = l.plan.or_else(|| slot.as_ref().and_then(|old| old.plan.clone()));
+        let account = l.account.or_else(|| slot.as_ref().and_then(|old| old.account.clone()));
+        let limits = Limits { plan, account, ..l };
+        *slot = Some(limits.clone());
+        if let Ok(s) = serde_json::to_string_pretty(&*all) {
             let _ = std::fs::write(self.data_dir.join("limits.json"), s);
         }
-        let limits = match agent {
-            AgentId::Claude => snapshot.claude,
-            AgentId::Codex => snapshot.codex,
-        };
-        if let Some(limits) = limits {
-            self.emit(Event::Limits { agent, limits });
-        }
+        self.emit(Event::Limits { agent, limits });
     }
 
     /// Обновляет лимиты. Codex — бесплатно; Claude — только если `claude == true`
     /// (это крошечный запрос к модели).
-    pub async fn refresh_limits(&self, claude: bool) -> AllLimits {
-        let probe_dir = self.data_dir.join("probe");
-        let _ = std::fs::create_dir_all(&probe_dir);
-        let (cx, cl) = tokio::join!(info::codex_limits(&self.cfg.codex.bin), async {
-            if !claude {
-                return None;
-            }
-            let (limits, plan) = tokio::join!(
-                info::claude_limits_probe(&self.cfg.claude.bin, &probe_dir),
-                info::claude_plan(&self.cfg.claude.bin)
-            );
-            Some(limits.map(|l| Limits { plan: plan.or(l.plan.clone()), ..l }))
+    pub async fn refresh_limits(&self, claude: bool) -> LimitsRefresh {
+        let requested = Instant::now();
+        let (codex_ok, claude_ok) = tokio::join!(self.refresh_provider(AgentId::Codex, requested), async {
+            !claude || self.refresh_provider(AgentId::Claude, requested).await
         });
-        match cx {
-            Ok(l) => self.set_limits(AgentId::Codex, l),
-            Err(e) => tracing::warn!("лимиты Codex: {e:#}"),
+        let failed = [(AgentId::Claude, claude_ok), (AgentId::Codex, codex_ok)]
+            .into_iter()
+            .filter_map(|(agent, ok)| (!ok).then_some(agent))
+            .collect();
+        LimitsRefresh { limits: self.limits(), failed }
+    }
+
+    pub async fn poll_limits(&self) {
+        let first = tokio::time::Instant::now() + LIMITS_REFRESH_INTERVAL;
+        let mut ticks = tokio::time::interval_at(first, LIMITS_REFRESH_INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.refresh_limits(true).await;
         }
-        match cl {
-            Some(Ok(l)) => self.set_limits(AgentId::Claude, l),
-            Some(Err(e)) => tracing::warn!("лимиты Claude: {e:#}"),
-            None => {}
+    }
+
+    async fn refresh_provider(&self, agent: AgentId, requested: Instant) -> bool {
+        let state = match agent {
+            AgentId::Claude => &self.claude_refresh,
+            AgentId::Codex => &self.codex_refresh,
+        };
+        let mut last = state.lock().await;
+        // Запросы, начавшиеся до завершения текущей проверки, получают её результат.
+        if let Some((completed, ok)) = *last {
+            if completed >= requested {
+                return ok;
+            }
         }
-        self.limits()
+        let result = match agent {
+            AgentId::Codex => {
+                let (limits, account) = tokio::join!(
+                    info::codex_limits(&self.cfg.codex.bin),
+                    info::codex_account(&self.cfg.codex.bin)
+                );
+                limits.map(|limits| Limits { account, ..limits })
+            }
+            AgentId::Claude => {
+                let probe_dir = self.data_dir.join("probe");
+                let _ = std::fs::create_dir_all(&probe_dir);
+                let (limits, auth) = tokio::join!(
+                    info::claude_limits_probe(&self.cfg.claude.bin, &probe_dir),
+                    info::claude_auth(&self.cfg.claude.bin)
+                );
+                let (plan, account) = auth.unwrap_or_default();
+                limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
+            }
+        };
+        let ok = result.is_ok();
+        match result {
+            Ok(limits) => self.set_limits(agent, limits),
+            Err(error) => tracing::warn!("лимиты {}: {error:#}", agent.name()),
+        }
+        *last = Some((Instant::now(), ok));
+        ok
     }
 
     /// Меняет модель, рассуждение и разрешения агента в чате. Действует со следующего хода.
@@ -205,10 +509,12 @@ impl Hub {
         settings.validate()?;
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
-        st.room.agents.insert(agent, settings);
-        self.store.save_room(&st.room)?;
-        self.emit(Event::RoomUpdated { room: st.room.clone() });
-        Ok(st.room.clone())
+        let mut room = st.room.clone();
+        room.agents.insert(agent, settings);
+        self.store.save_room(&room)?;
+        st.room = room.clone();
+        self.emit(Event::RoomUpdated { room: room.clone() });
+        Ok(room)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -221,14 +527,16 @@ impl Hub {
 
     pub fn list_rooms(&self) -> Vec<RoomView> {
         let rooms = self.rooms.lock().unwrap();
-        let mut out: Vec<RoomView> = rooms.values().map(RoomState::view).collect();
+        let turns = self.turns.lock().unwrap();
+        let mut out: Vec<RoomView> = rooms.values().map(|st| st.view(&turns)).collect();
         out.sort_by_key(|r| std::cmp::Reverse(r.room.created));
         out
     }
 
     pub fn room(&self, room_id: &str) -> anyhow::Result<RoomView> {
         let rooms = self.rooms.lock().unwrap();
-        Ok(rooms.get(room_id).context("комната не найдена")?.view())
+        let turns = self.turns.lock().unwrap();
+        Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns))
     }
 
     pub fn messages(&self, room_id: &str) -> anyhow::Result<Vec<Message>> {
@@ -236,28 +544,170 @@ impl Hub {
         Ok(rooms.get(room_id).context("комната не найдена")?.messages.clone())
     }
 
+    pub fn search_messages(&self, query: &str) -> anyhow::Result<Vec<MessageMatch>> {
+        let query = query.trim();
+        anyhow::ensure!((2..=200).contains(&query.chars().count()), "Введите от 2 до 200 символов");
+        let query = query.to_lowercase();
+        let rooms = self.rooms.lock().unwrap();
+        let mut matches = Vec::new();
+        for state in rooms.values() {
+            let room_matches = state.messages.iter().rev().filter_map(|message| {
+                if message.kind != MessageKind::Chat {
+                    return None;
+                }
+                let (line, around) = message.text.lines().find_map(|line| {
+                    let lowercase = line.to_lowercase();
+                    let offset = lowercase.find(&query)?;
+                    Some((line, lowercase[..offset].chars().count()))
+                })?;
+                let start = around.saturating_sub(45);
+                let mut chars = line.chars().skip(start);
+                let fragment: String = chars.by_ref().take(240).collect();
+                let excerpt = format!("{}{fragment}{}", if start == 0 { "" } else { "…" }, if chars.next().is_some() { "…" } else { "" });
+                Some(MessageMatch {
+                    room_id: state.room.id.clone(),
+                    room_title: state.room.title.clone(),
+                    seq: message.seq,
+                    author: message.author,
+                    ts: message.ts,
+                    excerpt,
+                })
+            }).take(50);
+            matches.extend(room_matches);
+        }
+        matches.sort_unstable_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.seq.cmp(&a.seq)).then_with(|| a.room_id.cmp(&b.room_id)));
+        matches.truncate(50);
+        Ok(matches)
+    }
+
     pub fn create_room(&self, title: &str, workspace: &str) -> anyhow::Result<Room> {
-        let workspace = PathBuf::from(workspace.trim());
+        self.insert_room(self.new_room(title, PathBuf::from(workspace.trim()))?)
+    }
+
+    pub fn create_quick_room(&self, workspace: &str, reuse_empty: Option<&str>) -> anyhow::Result<Room> {
+        let workspace = if workspace.trim().is_empty() {
+            let workspace = self.data_dir.join("workspace");
+            std::fs::create_dir_all(&workspace)?;
+            workspace
+        } else {
+            PathBuf::from(workspace.trim())
+        };
+        let mut room = self.new_room("", workspace)?;
+        room.title = "Новый чат".into();
+        room.title_from_first_message = true;
+        if let Some(id) = reuse_empty {
+            let mut rooms = self.rooms.lock().unwrap();
+            if let Some(state) = rooms.get_mut(id)
+                && state.room.title_from_first_message
+                && !state.room.workflow
+                && !state.room.archived
+                && state.messages.is_empty()
+                && state.running.is_empty()
+                && state.room.sessions.is_empty()
+                && state.uploads.is_empty()
+            {
+                let mut updated = state.room.clone();
+                updated.workspace = room.workspace;
+                self.store.save_room(&updated)?;
+                state.room = updated.clone();
+                self.emit(Event::RoomUpdated { room: updated.clone() });
+                return Ok(updated);
+            }
+        }
+        self.insert_room(room)
+    }
+
+    pub fn create_workspace_fork(&self, source_id: &str, workspace: PathBuf) -> anyhow::Result<Room> {
+        let source = self.room(source_id)?.room;
+        let mut room = self.new_room("", workspace)?;
+        room.title = "Новый чат".into();
+        room.title_from_first_message = true;
+        room.parent_id = Some(source.id);
+        room.agents = source.agents;
+        room.default_target = source.default_target;
+        self.insert_room(room)
+    }
+
+    pub fn room_storage_path(&self, room_id: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!room_id.is_empty() && room_id.bytes().all(|byte| byte.is_ascii_alphanumeric()), "некорректный id чата");
+        self.room(room_id)?;
+        Ok(self.data_dir.join("rooms").join(room_id))
+    }
+
+    pub fn set_room_parent(&self, room_id: &str, parent_id: Option<String>) -> anyhow::Result<Room> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut visited = std::collections::HashSet::new();
+        let mut next = parent_id.as_deref();
+        while let Some(id) = next {
+            anyhow::ensure!(id != room_id && visited.insert(id), "эта связь создаст цикл между чатами");
+            let Some(parent) = rooms.get(id) else {
+                anyhow::ensure!(Some(id) != parent_id.as_deref(), "родительский чат не найден");
+                break;
+            };
+            next = parent.room.parent_id.as_deref();
+        }
+        let state = rooms.get_mut(room_id).context("чат не найден")?;
+        let mut room = state.room.clone();
+        room.parent_id = parent_id;
+        self.store.save_room(&room)?;
+        state.room = room.clone();
+        self.emit(Event::RoomUpdated { room: room.clone() });
+        Ok(room)
+    }
+
+    pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
+        let source = self.room(source_id)?.room;
+        let mut room = self.new_room(title, source.workspace)?;
+        room.parent_id = Some(source.id);
+        room.workflow = true;
+        room.agents = source.agents;
+        room.default_target = match agent {
+            AgentId::Claude => Target::Claude,
+            AgentId::Codex => Target::Codex,
+        };
+        self.insert_room(room)
+    }
+
+    fn new_room(&self, title: &str, workspace: PathBuf) -> anyhow::Result<Room> {
         if !workspace.is_dir() {
             bail!("папка не найдена: {}", workspace.display());
         }
+        let auto_title = title.trim().is_empty();
         let title = match title.trim() {
             "" => workspace.file_name().map_or("Новый чат".into(), |n| n.to_string_lossy().into_owned()),
             t => t.to_string(),
         };
-        let room = Room {
+        let preferences = self.preferences();
+        Ok(Room {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
+            parent_id: None,
+            auto_title,
+            title_from_first_message: false,
+            archived: false,
+            archived_at: None,
+            in_flight: Vec::new(),
+            workflow: false,
             workspace,
             created: Utc::now(),
-            default_target: Target::All,
+            default_target: preferences.default_target,
             sessions: HashMap::new(),
             cursors: HashMap::new(),
-            agents: AgentId::ALL.iter().map(|a| (*a, self.cfg.agent(*a).defaults())).collect(),
+            agents: AgentId::ALL.into_iter().map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
             context: HashMap::new(),
-        };
+        })
+    }
+
+    fn insert_room(&self, room: Room) -> anyhow::Result<Room> {
         self.store.save_room(&room)?;
-        let state = RoomState { room: room.clone(), messages: Vec::new(), running: HashMap::new(), pending: HashSet::new(), hops: 0, uploads: HashMap::new() };
+        let state = RoomState {
+            room: room.clone(),
+            messages: Vec::new(),
+            running: HashMap::new(),
+            hops: 0,
+            uploads: HashMap::new(),
+            workflow_turn: None,
+        };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: room.clone() });
         Ok(room)
@@ -280,6 +730,37 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         st.room.title = title.to_string();
+        st.room.auto_title = false;
+        st.room.title_from_first_message = false;
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: st.room.clone() });
+        Ok(st.room.clone())
+    }
+
+    /// Очищает контекст агентов: новые сессии CLI, прежняя история остаётся только для чтения.
+    pub fn clear_context(self: &Arc<Self>, room_id: &str) -> anyhow::Result<Room> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let waiting = self.turns.lock().unwrap().waiting.iter().any(|(id, _)| id == room_id);
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "в чате сценария контекст очищать нельзя");
+        anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед очисткой контекста");
+        let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
+        st.room.sessions.clear();
+        st.room.context.clear();
+        for agent in AgentId::ALL {
+            st.room.cursors.insert(agent, marker.seq);
+        }
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: st.room.clone() });
+        Ok(st.room.clone())
+    }
+
+    /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
+    pub fn set_archived(&self, room_id: &str, archived: bool) -> anyhow::Result<Room> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        st.room.archived = archived;
+        st.room.archived_at = archived.then(Utc::now);
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
@@ -287,10 +768,16 @@ impl Hub {
 
     /// Удаляет комнату и её историю. Работающие агенты останавливаются.
     pub fn delete(&self, room_id: &str) -> anyhow::Result<()> {
-        let st = self.rooms.lock().unwrap().remove(room_id).context("комната не найдена")?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut st = rooms.remove(room_id).context("комната не найдена")?;
+        self.cancel_waiting(room_id);
+        if let Some(signals) = st.workflow_turn.take() {
+            let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+        }
         for token in st.running.values() {
             token.cancel();
         }
+        drop(rooms);
         self.store.delete_room(&st.room.id)?;
         self.emit(Event::RoomDeleted { room_id: st.room.id });
         Ok(())
@@ -303,6 +790,7 @@ impl Hub {
         anyhow::ensure!(bytes.len() <= MAX, "файл больше 25 МБ");
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "вложения в чате запуска недоступны");
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
         let att = self.store.save_attachment(room_id, &id, name, bytes)?;
         st.uploads.insert(id, att.clone());
@@ -317,6 +805,7 @@ impl Hub {
         }
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "в чате сценария сообщения отправляет сам запуск");
         let mut attachments = Vec::new();
         for id in &opts.attachments {
             attachments.push(st.uploads.remove(id).with_context(|| format!("вложение {id} не найдено"))?);
@@ -330,27 +819,112 @@ impl Hub {
             attachments,
             plan: opts.plan,
         };
+        self.maybe_title_room(st, &msg);
         self.push_message(st, msg.clone());
         st.hops = 0;
-        for agent in router::user_targets(text, st.room.default_target) {
-            self.schedule(st, agent);
+        let mut turns = self.turns.lock().unwrap();
+        let disabled = self.preferences().disabled_agents;
+        let mut targets = router::user_targets(text, st.room.default_target);
+        targets.retain(|agent| !disabled.contains(agent));
+        if targets.is_empty() {
+            // Сообщение уже в истории; ход никто не получит, пока агента не включат.
+            self.push(st, Author::System, MessageKind::Chat, "Адресованный агент отключён в настройках. Включите его или выберите другого.".into());
         }
+        if opts.steer {
+            for agent in &targets {
+                if let Some(token) = st.running.get(agent) {
+                    token.cancel();
+                }
+                let before = turns.waiting.len();
+                turns.waiting.retain(|(id, waiting)| !(id == room_id && waiting == agent));
+                if turns.waiting.len() != before {
+                    self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent: *agent, queued: false });
+                }
+            }
+        }
+        for agent in targets {
+            self.queue_turn(&mut turns, room_id, agent);
+        }
+        self.dispatch_turns(&mut rooms, &mut turns);
         Ok(msg)
+    }
+
+    /// Отправляет один сохранённый шаг без маршрутизации по упоминаниям.
+    pub fn send_workflow_step(
+        self: &Arc<Self>,
+        room_id: &str,
+        text: &str,
+        agent: AgentId,
+    ) -> anyhow::Result<WorkflowTurn> {
+        let text = text.trim();
+        anyhow::ensure!(!text.is_empty(), "пустой шаг сценария");
+        anyhow::ensure!(!self.preferences().disabled_agents.contains(&agent), "агент отключён в настройках");
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("чат сценария не найден")?;
+        anyhow::ensure!(st.room.workflow, "этот чат не принадлежит сценарию");
+        anyhow::ensure!(st.workflow_turn.is_none() && st.running.is_empty(), "шаг уже выполняется");
+        let message = Message {
+            seq: st.next_seq(),
+            author: Author::User,
+            kind: MessageKind::Chat,
+            text: text.to_owned(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        self.store.append_message(&st.room.id, &message)?;
+        self.record_message(st, message);
+        let (start_tx, started) = oneshot::channel();
+        let (outcome_tx, outcome) = oneshot::channel();
+        st.workflow_turn = Some(WorkflowSignals {
+            started: Some(start_tx),
+            outcome: outcome_tx,
+            failure: None,
+        });
+        let mut turns = self.turns.lock().unwrap();
+        self.queue_turn(&mut turns, room_id, agent);
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(WorkflowTurn { started, outcome })
     }
 
     /// Останавливает всех агентов в комнате.
     pub fn stop(&self, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
-        st.pending.clear();
-        if st.running.is_empty() {
+        let cancelled = self.cancel_waiting(room_id);
+        if cancelled == 0 && st.running.is_empty() {
             return Ok(());
         }
         for token in st.running.values() {
             token.cancel();
         }
+        if st.running.is_empty() {
+            if let Some(signals) = st.workflow_turn.take() {
+                let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+            }
+        }
         self.push(st, Author::System, MessageKind::Chat, "Остановлено пользователем.".into());
         Ok(())
+    }
+
+    fn maybe_title_room(&self, st: &mut RoomState, message: &Message) {
+        if !st.room.auto_title
+            || (!st.room.title_from_first_message && !self.preferences.lock().unwrap().auto_title_rooms)
+            || st.messages.iter().any(|previous| previous.author == Author::User)
+        {
+            return;
+        }
+        let Some(title) = title_from_message(message) else { return };
+        let mut room = st.room.clone();
+        room.title = title;
+        room.auto_title = false;
+        room.title_from_first_message = false;
+        if let Err(error) = self.store.save_room(&room) {
+            tracing::warn!("не удалось сохранить автоматический заголовок: {error}");
+            return;
+        }
+        st.room = room.clone();
+        self.emit(Event::RoomUpdated { room });
     }
 
     fn push(&self, st: &mut RoomState, author: Author, kind: MessageKind, text: String) -> Message {
@@ -371,24 +945,40 @@ impl Hub {
         if let Err(e) = self.store.append_message(&st.room.id, &msg) {
             tracing::error!("не удалось сохранить сообщение: {e}");
         }
+        self.record_message(st, msg);
+    }
+
+    fn record_message(&self, st: &mut RoomState, msg: Message) {
         st.messages.push(msg.clone());
         self.emit(Event::Message { room_id: st.room.id.clone(), message: msg });
     }
 
     /// Новый чат в той же папке, куда переносится история текущего (как «Hand off to new thread»).
     /// Агенты начинают новые сессии и получают историю первым сообщением.
-    pub fn handoff(&self, room_id: &str, title: &str) -> anyhow::Result<Room> {
-        let (workspace, old_title, agents, transcript) = {
+    pub fn handoff(&self, room_id: &str, title: &str, model: Option<HandoffModel>) -> anyhow::Result<Room> {
+        let (workspace, old_title, mut agents, transcript) = {
             let rooms = self.rooms.lock().unwrap();
             let st = rooms.get(room_id).context("комната не найдена")?;
             (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), handoff_transcript(&st.messages))
         };
         let title = if title.trim().is_empty() { format!("{old_title} (продолжение)") } else { title.to_string() };
-        let room = self.create_room(&title, &workspace.to_string_lossy())?;
+        let mut room = self.new_room(&title, workspace)?;
+        room.parent_id = Some(room_id.to_owned());
+        if let Some(selection) = model {
+            let settings = agents.entry(selection.agent).or_insert_with(|| room.agents[&selection.agent].clone());
+            settings.model = selection.model;
+            settings.effort = selection.effort;
+            settings.fast = selection.fast;
+            settings.validate()?;
+            room.default_target = match selection.agent {
+                AgentId::Claude => Target::Claude,
+                AgentId::Codex => Target::Codex,
+            };
+        }
+        room.agents = agents;
+        let room = self.insert_room(room)?;
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(&room.id).context("комната не найдена")?;
-        st.room.agents = agents;
-        self.store.save_room(&st.room)?;
         if !transcript.is_empty() {
             self.push(
                 st,
@@ -397,7 +987,6 @@ impl Hub {
                 format!("Продолжение чата «{old_title}». Краткая история:\n\n{transcript}"),
             );
         }
-        self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
     }
 
@@ -441,27 +1030,66 @@ impl Hub {
         Ok(())
     }
 
-    fn schedule(self: &Arc<Self>, st: &mut RoomState, agent: AgentId) {
-        if st.running.contains_key(&agent) {
-            st.pending.insert(agent);
-        } else {
-            self.start_turn(st, agent);
+    fn queue_turn(&self, turns: &mut TurnQueue, room_id: &str, agent: AgentId) {
+        if !turns.waiting.iter().any(|(id, waiting_agent)| id == room_id && *waiting_agent == agent) {
+            turns.waiting.push_back((room_id.to_string(), agent));
+            self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent, queued: true });
         }
     }
 
-    fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId) {
+    fn cancel_waiting(&self, room_id: &str) -> usize {
+        let cancelled = self.turns.lock().unwrap().cancel_waiting(room_id);
+        for &agent in &cancelled {
+            self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent, queued: false });
+        }
+        cancelled.len()
+    }
+
+    fn dispatch_turns(self: &Arc<Self>, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue) {
+        let preferences = self.preferences();
+        let limit = preferences.max_concurrent_agents.map_or(usize::MAX, |limit| limit as usize);
+        if !preferences.disabled_agents.is_empty() {
+            let removed: Vec<(String, AgentId)> = turns
+                .waiting
+                .iter()
+                .filter(|(_, agent)| preferences.disabled_agents.contains(agent))
+                .cloned()
+                .collect();
+            turns.waiting.retain(|(_, agent)| !preferences.disabled_agents.contains(agent));
+            for (room_id, agent) in removed {
+                self.emit(Event::AgentQueued { room_id, agent, queued: false });
+            }
+        }
+        while turns.running < limit {
+            let ready = turns.waiting.iter().position(|(id, agent)| {
+                rooms.get(id).is_some_and(|st| !st.running.contains_key(agent))
+            });
+            let Some(ready) = ready else { break };
+            let (room_id, agent) = turns.waiting.remove(ready).expect("очередь ходов заблокирована");
+            self.emit(Event::AgentQueued { room_id: room_id.clone(), agent, queued: false });
+            let st = rooms.get_mut(&room_id).expect("комнаты заблокированы");
+            if self.start_turn(st, agent, &preferences) {
+                turns.running += 1;
+            } else if let Some(signals) = st.workflow_turn.take() {
+                let _ = signals.outcome.send(WorkflowOutcome::Failed("шаг не удалось запустить".into()));
+            }
+        }
+    }
+
+    fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> bool {
         let cursor = st.room.cursors.get(&agent).copied().unwrap_or(0);
         let fresh: Vec<&Message> = st
             .messages
             .iter()
             .filter(|m| m.seq > cursor && m.kind == MessageKind::Chat && m.author != Author::from(agent))
             .collect();
-        let Some(last) = st.messages.last() else { return };
+        let Some(last) = st.messages.last() else { return false };
         if fresh.is_empty() {
-            return;
+            return false;
         }
         let plan = fresh.iter().any(|m| m.plan);
-        let mut prompt = format_prompt(agent, &fresh);
+        let session = st.room.sessions.get(&agent).cloned();
+        let mut prompt = format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some());
         if plan {
             prompt.push_str(
                 "\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.",
@@ -476,32 +1104,51 @@ impl Hub {
             .into_iter()
             .collect();
         st.room.cursors.insert(agent, last.seq);
+        if !st.room.in_flight.contains(&agent) {
+            st.room.in_flight.push(agent);
+        }
+        let _ = self.store.save_room(&st.room);
 
-        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| self.cfg.agent(agent).defaults());
+        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.agent_defaults.get(agent).clone());
         if plan {
             settings.permission = crate::model::Permission::Read;
+        }
+        let mut system = system_prompt(agent);
+        if st.room.workflow {
+            system.push_str("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.");
         }
         let spec = TurnSpec {
             agent,
             workspace: st.room.workspace.clone(),
-            session: st.room.sessions.get(&agent).cloned(),
+            session,
             prompt,
-            system: system_prompt(agent),
+            system,
             settings,
             images,
             extra_dirs,
+            launch_retries: preferences.provider_start_retries,
+            options: preferences.provider_options.clone(),
+            env: preferences.environment.for_workspace(&st.room.workspace),
         };
         let token = CancellationToken::new();
         st.running.insert(agent, token.clone());
         self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: true });
+        if let Some(started) = st.workflow_turn.as_mut().and_then(|signals| signals.started.take()) {
+            let _ = started.send(());
+        }
 
         let hub = Arc::clone(self);
         let room_id = st.room.id.clone();
-        tokio::spawn(async move { hub.run(room_id, spec, token).await });
+        let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
+        tokio::spawn(async move { hub.run(room_id, spec, token, cursors).await });
+        true
     }
 
-    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken) {
+    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64)) {
         let agent = spec.agent;
+        // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
+        let secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
+        let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         let (etx, mut erx) = mpsc::unbounded_channel();
         let hub = Arc::clone(&self);
         let tok = token.clone();
@@ -510,10 +1157,12 @@ impl Hub {
         let mut said = String::new();
         let mut typing = String::new();
         let mut context_changed = false;
+        // Агент принял промпт: процесс стартовал и что-то ответил.
+        let mut accepted = false;
         while let Some(ev) = erx.recv().await {
             match ev {
                 AgentEvent::Delta(chunk) => {
-                    typing.push_str(&chunk);
+                    typing.push_str(&redact(chunk));
                     self.emit(Event::Delta { room_id: room_id.clone(), agent, text: typing.clone() });
                     continue;
                 }
@@ -527,6 +1176,7 @@ impl Hub {
             let Some(st) = rooms.get_mut(&room_id) else { break };
             match ev {
                 AgentEvent::Session(id) => {
+                    accepted = true;
                     st.room.sessions.insert(agent, id);
                     let _ = self.store.save_room(&st.room);
                 }
@@ -542,15 +1192,28 @@ impl Hub {
                     context_changed = true;
                 }
                 AgentEvent::Text(t) => {
+                    let t = redact(t);
+                    accepted = true;
                     typing.clear();
                     said.push_str(&t);
                     said.push('\n');
+                    if let Some(signals) = st.workflow_turn.as_mut()
+                        && signals.failure.is_none()
+                        && has_workflow_question(&t)
+                    {
+                        signals.failure = Some("Агент попросил уточнение. Откройте чат запуска, чтобы прочитать вопрос.".into());
+                    }
                     self.push(st, agent.into(), MessageKind::Chat, t);
                 }
                 AgentEvent::Activity(a) => {
+                    let a = redact(a);
                     self.push(st, agent.into(), MessageKind::Activity, a);
                 }
                 AgentEvent::Error(e) => {
+                    let e = redact(e);
+                    if let Some(signals) = st.workflow_turn.as_mut() {
+                        signals.failure = Some(e.clone());
+                    }
                     self.push(st, agent.into(), MessageKind::Error, e);
                 }
             }
@@ -558,50 +1221,117 @@ impl Hub {
 
         let failure = match task.await {
             Ok(Ok(())) => None,
-            Ok(Err(e)) => Some(format!("{e:#}")),
+            Ok(Err(e)) => Some(redact(format!("{e:#}"))),
             Err(e) => Some(format!("сбой задачи: {e}")),
         };
+        // CLI не запустился или упал до ответа: возвращаем курсор, чтобы сообщение вошло в повторный ход.
+        if failure.is_some() && !accepted && !token.is_cancelled() {
+            if let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
+                if st.room.cursors.get(&agent).copied() == Some(cursors.1) {
+                    st.room.cursors.insert(agent, cursors.0);
+                }
+            }
+        }
         self.finish(&room_id, agent, &said, failure, token.is_cancelled(), context_changed);
     }
 
     fn finish(self: &Arc<Self>, room_id: &str, agent: AgentId, said: &str, failure: Option<String>, cancelled: bool, context_changed: bool) {
         let mut rooms = self.rooms.lock().unwrap();
-        let Some(st) = rooms.get_mut(room_id) else { return };
+        let mut turns = self.turns.lock().unwrap();
+        turns.running -= 1;
+        if let Some(st) = rooms.get_mut(room_id) {
+            self.finish_room_turn(st, &mut turns, agent, said, failure, cancelled, context_changed);
+        }
+        // Удалённый чат тоже освобождает слот, когда его процесс остановился.
+        self.dispatch_turns(&mut rooms, &mut turns);
+    }
+
+    fn finish_room_turn(
+        &self,
+        st: &mut RoomState,
+        turns: &mut TurnQueue,
+        agent: AgentId,
+        said: &str,
+        failure: Option<String>,
+        cancelled: bool,
+        context_changed: bool,
+    ) {
         st.running.remove(&agent);
+        st.room.in_flight.retain(|a| *a != agent);
         if let Err(e) = self.store.save_room(&st.room) {
             tracing::error!("не удалось сохранить комнату: {e}");
         }
         if context_changed {
             self.emit(Event::RoomUpdated { room: st.room.clone() });
         }
-        if let Some(f) = failure {
-            self.push(st, agent.into(), MessageKind::Error, f);
+        if let Some(f) = &failure {
+            self.push(st, agent.into(), MessageKind::Error, f.clone());
         }
-        self.emit(Event::AgentStatus { room_id: room_id.to_string(), agent, busy: false });
-        if cancelled {
+        self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: false });
+        if let Some(signals) = st.workflow_turn.take() {
+            let outcome = match (cancelled, signals.failure.or(failure)) {
+                (true, _) => WorkflowOutcome::Canceled,
+                (false, Some(error)) => WorkflowOutcome::Failed(error),
+                (false, None) => WorkflowOutcome::Completed,
+            };
+            let _ = signals.outcome.send(outcome);
+        }
+        if cancelled || st.room.workflow {
             return;
         }
 
-        for other in router::agent_targets(agent, said) {
-            if st.hops >= self.cfg.max_agent_hops {
+        let max_agent_hops = self.preferences.lock().unwrap().max_agent_hops;
+        let disabled = self.preferences.lock().unwrap().disabled_agents.clone();
+        for other in router::agent_targets(agent, said).into_iter().filter(|other| !disabled.contains(other)) {
+            if st.hops >= max_agent_hops {
                 self.push(
                     st,
                     Author::System,
                     MessageKind::Chat,
                     format!(
                         "Агенты обменялись {} сообщениями подряд. Пауза до вашего ответа.",
-                        self.cfg.max_agent_hops
+                        max_agent_hops
                     ),
                 );
                 break;
             }
             st.hops += 1;
-            self.schedule(st, other);
-        }
-        if st.pending.remove(&agent) {
-            self.schedule(st, agent);
+            self.queue_turn(turns, &st.room.id, other);
         }
     }
+}
+
+fn merge_json(target: &mut serde_json::Value, patch: serde_json::Value) {
+    match (target, patch) {
+        (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                merge_json(target.entry(key).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        (target, patch) => *target = patch,
+    }
+}
+
+fn has_workflow_question(text: &str) -> bool {
+    let text = text.trim_end();
+    let body = text.strip_prefix("```mecode-question")
+        .or_else(|| text.rsplit_once("\n```mecode-question").map(|(_, body)| body));
+    let Some(json) = body.and_then(|body| body.strip_suffix("\n```")) else { return false; };
+    let Some((opening, json)) = json.split_once('\n') else { return false; };
+    if !opening.trim().is_empty() || json.encode_utf16().count() > 2500 {
+        return false;
+    }
+    #[derive(Deserialize)]
+    struct Question {
+        question: String,
+        options: Vec<String>,
+    }
+    serde_json::from_str::<Question>(json).is_ok_and(|question| {
+        !question.question.trim().is_empty()
+            && question.question.encode_utf16().count() <= 600
+            && (2..=4).contains(&question.options.len())
+            && question.options.iter().all(|option| !option.trim().is_empty() && option.encode_utf16().count() <= 240)
+    })
 }
 
 fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
@@ -620,6 +1350,40 @@ fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
     s
 }
 
+fn title_from_message(message: &Message) -> Option<String> {
+    let title = message.text.lines().find_map(|line| {
+        let words = line.split_whitespace().skip_while(|word| {
+            matches!(
+                word.trim_end_matches([',', ':', ';']).to_lowercase().as_str(),
+                "@claude" | "@клод" | "@codex" | "@кодекс" | "@all" | "@все" | "@both" | "@оба"
+            )
+        });
+        let title = words.collect::<Vec<_>>().join(" ");
+        (!title.is_empty()).then(|| agents::clip(&title, 72))
+    });
+    title.or_else(|| message.attachments.first().map(|file| agents::clip(&file.name, 72)))
+}
+
+fn format_turn_prompt(agent: AgentId, fresh: &[&Message], instructions: &str, resumed: bool) -> String {
+    let mut messages = format_prompt(agent, fresh);
+    if resumed && agent == AgentId::Codex {
+        // Codex resume uses the original session system prompt rather than spec.system.
+        messages = format!("{QUESTION_PROTOCOL}\n\n{messages}");
+    }
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        if resumed {
+            format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}")
+        } else {
+            messages
+        }
+    } else {
+        format!(
+            "Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}"
+        )
+    }
+}
+
 /// Параметры сообщения пользователя.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -627,6 +1391,10 @@ pub struct SendOptions {
     /// `id` вложений, загруженных через `add_attachment`.
     pub attachments: Vec<String>,
     pub plan: bool,
+    /// Перенаправить: остановить текущие ходы адресованных агентов и сразу начать с этого сообщения.
+    /// Другие агенты и их очередь не затрагиваются.
+    #[serde(default)]
+    pub steer: bool,
 }
 
 /// История для нового чата: последние реплики, обрезанные по длине.
@@ -652,6 +1420,11 @@ fn agents_clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.chars().take(max).collect::<String>()) }
 }
 
+const QUESTION_PROTOCOL: &str =
+    "When you genuinely need a user decision, end the response with a separate fenced code block tagged mecode-question. \
+Use valid JSON with a question string and an options array of 2 to 4 distinct option strings. \
+Wait for the user's response before carrying out any option.";
+
 fn system_prompt(agent: AgentId) -> String {
     let me = agent.display();
     let other = agent.other().display();
@@ -665,13 +1438,128 @@ Both of you work in the same project folder.\n\
 Do not mention @{other_tag} when you need nothing from {other}, otherwise you two loop forever.\n\
 - Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
 - The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\
-- Reply in the language the user writes in."
+- Reply in the language the user writes in.\n\
+- {QUESTION_PROTOCOL}"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parent_assignment_persists_and_rejects_cycles() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-parent-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let parent = hub.create_quick_room("", None)?;
+        let child = hub.create_workspace_fork(&parent.id, parent.workspace.clone())?;
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert!(hub.set_room_parent(&parent.id, Some(child.id.clone())).is_err());
+        let next = hub.create_quick_room("", None)?;
+        hub.set_room_parent(&child.id, Some(next.id.clone()))?;
+        assert!(hub.room_storage_path("..").is_err());
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.room(&child.id)?.room.parent_id, Some(next.id));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn quick_chat_uses_default_workspace_and_the_first_message_for_its_title() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-quick-{}", uuid::Uuid::new_v4()));
+        let chosen = dir.join("chosen");
+        std::fs::create_dir_all(&chosen)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(!hub.preferences().auto_title_rooms);
+        let room = hub.create_quick_room("", None)?;
+        assert_eq!(room.workspace, dir.join("workspace"));
+        assert!(room.workspace.is_dir());
+        assert_eq!(room.title, "Новый чат");
+        let reused = hub.create_quick_room(&chosen.to_string_lossy(), Some(&room.id))?;
+        assert_eq!(reused.id, room.id);
+        assert_eq!(reused.workspace, chosen);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&room.id).unwrap();
+            let first = msg(1, Author::User, "@codex\nИсправь сборку\nПодробности");
+            hub.maybe_title_room(state, &first);
+            hub.push_message(state, first);
+            hub.maybe_title_room(state, &msg(2, Author::User, "Другая задача"));
+        }
+        let another = hub.create_quick_room(&dir.to_string_lossy(), Some(&room.id))?;
+        assert_ne!(another.id, room.id);
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let original = hub.room(&room.id)?.room;
+        assert_eq!(original.title, "Исправь сборку");
+        assert_eq!(original.workspace, chosen);
+        assert_eq!(hub.messages(&room.id)?.len(), 1);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn handoff_applies_the_selected_model_to_the_new_room() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-handoff-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let source = hub.create_room("Source", &dir.to_string_lossy())?;
+        let initial = AgentSettings { permission: crate::model::Permission::Read, ..Default::default() };
+        hub.set_agent(&source.id, AgentId::Codex, initial.clone())?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&source.id).unwrap();
+            hub.push(state, Author::User, MessageKind::Chat, "Original context".into());
+        }
+        let invalid = HandoffModel { agent: AgentId::Codex, model: "example model".into(), effort: "high".into(), fast: true };
+        assert!(hub.handoff(&source.id, "", Some(invalid)).is_err());
+        assert_eq!(hub.list_rooms().len(), 1);
+
+        let model = HandoffModel { agent: AgentId::Codex, model: "example-model".into(), effort: "high".into(), fast: true };
+        let next = hub.handoff(&source.id, "", Some(model))?;
+        assert_eq!(next.default_target, Target::Codex);
+        assert_eq!(next.agents[&AgentId::Codex], AgentSettings { model: "example-model".into(), effort: "high".into(), fast: true, ..initial.clone() });
+        assert_eq!(hub.room(&source.id)?.room.agents[&AgentId::Codex], initial);
+        assert!(hub.messages(&next.id)?[0].text.contains("Original context"));
+        assert_eq!(hub.handoff(&source.id, "", None)?.agents[&AgentId::Codex], initial);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn limits_poll_every_fifteen_minutes_and_keep_the_cache_on_failure() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-limits-{}", uuid::Uuid::new_v4()));
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        let mut config = Config::default();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let cached_at = Utc::now();
+        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, windows: vec![], updated_at: cached_at });
+
+        let polling = hub.clone();
+        let task = tokio::spawn(async move { polling.poll_limits().await });
+        tokio::task::yield_now().await;
+        let second = Duration::from_secs(1);
+        tokio::time::sleep(LIMITS_REFRESH_INTERVAL - second).await;
+        assert!(hub.claude_refresh.lock().await.is_none());
+        assert!(hub.codex_refresh.lock().await.is_none());
+
+        tokio::time::sleep(second * 2).await;
+        let (first, ok) = hub.claude_refresh.lock().await.unwrap();
+        assert!(!ok);
+        assert!(hub.codex_refresh.lock().await.is_some());
+        assert!(!hub.refresh_provider(AgentId::Claude, first).await);
+        assert_eq!(hub.claude_refresh.lock().await.unwrap().0, first);
+
+        tokio::time::sleep(LIMITS_REFRESH_INTERVAL).await;
+        assert!(hub.claude_refresh.lock().await.unwrap().0 > first);
+        assert_eq!(hub.limits().claude.unwrap().updated_at, cached_at);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 
     fn msg(seq: u64, author: Author, text: &str) -> Message {
         Message { seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false }
@@ -685,6 +1573,430 @@ mod tests {
         assert!(p.contains("[user]: сделай тесты"));
         assert!(p.contains("[codex]: @claude я беру api.rs"));
         assert!(p.ends_with("Ответь как Claude."));
+    }
+
+    #[test]
+    fn custom_instructions_are_included_on_new_and_resumed_turns() {
+        let message = msg(1, Author::User, "Run tests");
+        for agent in AgentId::ALL {
+            for resumed in [false, true] {
+                let prompt = format_turn_prompt(agent, &[&message], "Use concise answers.", resumed);
+                assert!(prompt.contains("Use concise answers."));
+                assert!(prompt.contains("[user]: Run tests"));
+            }
+            let prompt = format_turn_prompt(agent, &[&message], "", true);
+            assert!(prompt.starts_with("Глобальные инструкции пользователя не заданы."));
+            assert!(system_prompt(agent).contains("mecode-question"));
+            if agent == AgentId::Codex {
+                assert!(prompt.contains("mecode-question"));
+            }
+        }
+    }
+
+    #[test]
+    fn patch_merges_nested_fields_and_old_files_load() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_chrome": true } }))?;
+        let after = hub.patch_preferences(serde_json::json!({ "provider_options": { "codex_disable_fast": true } }))?;
+        assert!(after.provider_options.claude_chrome, "соседнее поле не должно сброситься");
+        assert!(after.provider_options.codex_disable_fast);
+        assert!(hub.patch_preferences(serde_json::json!({ "max_concurrent_agents": 0 })).is_err());
+        assert_eq!(hub.preferences(), after);
+        drop(hub);
+        // Файл от старой версии без provider_options читается со значениями по умолчанию.
+        let path = dir.join("preferences.json");
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        value.as_object_mut().unwrap().remove("provider_options");
+        std::fs::write(&path, serde_json::to_vec(&value)?)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.preferences().provider_options, crate::model::ProviderOptions::default());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn archive_round_trips_and_survives_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Архивный", &workspace)?;
+        assert!(!room.archived);
+        assert!(hub.set_archived(&room.id, true)?.archived);
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(hub.room(&room.id)?.room.archived);
+        assert!(!hub.set_archived(&room.id, false)?.archived);
+        assert!(hub.set_archived("нет-такого", true).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn global_preferences_migrate_and_persist_defaults_for_new_rooms() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config { max_agent_hops: 7, ..Config::default() };
+        config.codex.model = "legacy-model".into();
+        let hub = Hub::new(config.clone(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let original = hub.create_room("Original", &workspace)?;
+        assert_eq!(hub.preferences().max_agent_hops, 7);
+        assert_eq!(original.agents[&AgentId::Codex].model, "legacy-model");
+        let mut prefs = hub.preferences();
+        prefs.default_target = Target::Claude;
+        prefs.custom_instructions = "Соблюдай стиль проекта.".into();
+        prefs.agent_defaults.codex.model = "new-model".into();
+        hub.set_preferences(prefs.clone())?;
+        prefs.max_concurrent_agents = Some(2);
+        hub.set_preferences(prefs.clone())?;
+        let invalid = Preferences { max_concurrent_agents: Some(0), ..prefs.clone() };
+        assert!(hub.set_preferences(invalid).is_err());
+        assert_eq!(hub.preferences(), prefs);
+        drop(hub);
+        let hub = Hub::new(config, &dir)?;
+        let next = hub.create_room("New", &workspace)?;
+        assert_eq!(hub.preferences(), prefs);
+        assert_eq!(next.default_target, Target::Claude);
+        assert_eq!(next.agents[&AgentId::Codex].model, "new-model");
+        assert_eq!(hub.room(&original.id)?.room.agents[&AgentId::Codex].model, "legacy-model");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn environment_variables_apply_by_project_and_validate() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.set_env_var(None, "SHARED", Some("global".into()))?;
+        hub.set_env_var(Some("D:/Work/App"), "SHARED", Some("project".into()))?;
+        hub.set_env_var(Some("D:/Work/App"), "ONLY_APP", Some("1".into()))?;
+        let env = hub.preferences().environment;
+        let app = env.for_workspace(std::path::Path::new("d:/work/app/sub"));
+        assert!(app.contains(&("SHARED".into(), "project".into())));
+        assert!(app.contains(&("ONLY_APP".into(), "1".into())));
+        let other = env.for_workspace(std::path::Path::new("D:/Work/Other"));
+        assert_eq!(other, vec![("SHARED".to_string(), "global".to_string())]);
+        assert!(hub.set_env_var(None, "bad name", Some("x".into())).is_err());
+        assert!(!hub.preferences().environment.global.contains_key("bad name"));
+        hub.set_env_var(Some("D:/Work/App"), "ONLY_APP", None)?;
+        hub.set_env_var(Some("D:/Work/App"), "SHARED", None)?;
+        assert!(hub.preferences().environment.projects.is_empty());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn interrupted_turn_is_reported_or_resumed_after_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config.clone(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Прерван", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            st.room.in_flight = vec![AgentId::Claude];
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        // Без включённого возобновления: только сообщение о прерывании, очередь пуста.
+        let hub = Hub::new(config.clone(), &dir)?;
+        hub.recover_interrupted();
+        let state = hub.room(&room.id)?;
+        assert!(state.room.in_flight.is_empty());
+        assert!(state.queued.is_empty() && state.busy.is_empty());
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("прерван")));
+        // С включённым возобновлением агент снова ставится в очередь.
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&room.id).unwrap().room.in_flight = vec![AgentId::Claude];
+        }
+        let mut prefs = hub.preferences();
+        prefs.resume_interrupted = true;
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        hub.recover_interrupted();
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("Продолжи")));
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn retention_archives_idle_and_deletes_old_archived_rooms() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let idle = hub.create_room("Старый", &workspace)?;
+        let fresh = hub.create_room("Свежий", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&idle.id).unwrap().room.created = Utc::now() - chrono::Duration::days(100);
+        }
+        // Правила выключены: ничего не происходит.
+        hub.apply_retention();
+        assert!(!hub.room(&idle.id)?.room.archived);
+        hub.patch_preferences(serde_json::json!({ "retention": { "archive_after_days": 30, "delete_archived_after_days": 10 } }))?;
+        hub.apply_retention();
+        assert!(hub.room(&idle.id)?.room.archived, "давно неактивный чат архивируется");
+        assert!(!hub.room(&fresh.id)?.room.archived);
+        assert!(hub.room(&idle.id)?.room.archived_at.is_some());
+        // Через 11 дней после архивации чат удаляется.
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&idle.id).unwrap().room.archived_at = Some(Utc::now() - chrono::Duration::days(11));
+        }
+        hub.apply_retention();
+        assert!(hub.room(&idle.id).is_err(), "давно архивный чат удалён");
+        assert!(hub.room(&fresh.id).is_ok());
+        assert!(hub.patch_preferences(serde_json::json!({ "retention": { "archive_after_days": 0 } })).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabled_agent_gets_no_turns_and_cannot_disable_everyone() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        hub.patch_preferences(serde_json::json!({ "disabled_agents": ["codex"] }))?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Отключён", &workspace)?;
+        hub.send(&room.id, "привет обоим", SendOptions::default())?;
+        let state = hub.room(&room.id)?;
+        assert!(state.busy.contains(&AgentId::Claude));
+        assert!(state.queued.is_empty(), "Codex отключён и не встаёт в очередь");
+        // Упоминание только отключённого агента: ходов нет, пользователь получает пояснение.
+        hub.send(&room.id, "@codex ты тут?", SendOptions::default())?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("отключён")));
+        assert!(hub.patch_preferences(serde_json::json!({ "disabled_agents": ["claude", "codex"] })).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabling_agent_drops_its_waiting_turns() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очередь", &workspace)?;
+        hub.send(&room.id, "обоим", SendOptions::default())?;
+        assert_eq!(hub.room(&room.id)?.queued, [AgentId::Codex]);
+        hub.patch_preferences(serde_json::json!({ "disabled_agents": ["codex"] }))?;
+        assert!(hub.room(&room.id)?.queued.is_empty(), "ход отключённого агента убран из очереди");
+        assert_eq!(hub.concurrency().queued, 0);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn second_hub_on_same_data_dir_is_refused() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let first = Hub::new(Config::default(), &dir)?;
+        let second = Hub::new(Config::default(), &dir);
+        assert!(second.is_err(), "второй экземпляр не должен получить те же чаты");
+        assert!(format!("{:#}", second.err().unwrap()).contains("уже запущен"));
+        drop(first);
+        // После закрытия первого экземпляра папку можно открыть снова.
+        let again = Hub::new(Config::default(), &dir)?;
+        drop(again);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn environment_paths_ignore_windows_verbatim_prefix_and_slashes() {
+        let mut env = crate::model::EnvironmentVars::default();
+        env.projects.insert("D:\\Work\\App\\".into(), [("KEY".to_string(), "v".to_string())].into());
+        let found = env.for_workspace(std::path::Path::new("\\\\?\\D:\\work\\app\\sub"));
+        assert_eq!(found, vec![("KEY".to_string(), "v".to_string())]);
+        assert!(env.for_workspace(std::path::Path::new("D:/Work/Application")).is_empty(), "соседняя папка не совпадает");
+    }
+
+    #[tokio::test]
+    async fn clear_context_resets_sessions_and_hides_history_from_agents() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очистка", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.context.insert(AgentId::Claude, ContextUsage { used: 500, window: Some(1000) });
+        }
+        let cleared = hub.clear_context(&room.id)?;
+        assert!(cleared.sessions.is_empty() && cleared.context.is_empty());
+        let marker = hub.messages(&room.id)?.into_iter().find(|m| m.kind == MessageKind::Clear).expect("есть граница");
+        assert_eq!(cleared.cursors[&AgentId::Claude], marker.seq);
+        assert_eq!(cleared.cursors[&AgentId::Codex], marker.seq);
+        // Граница не считается репликой, на которую отвечают агенты.
+        hub.send(&room.id, "@claude новая задача", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        assert!(hub.clear_context(&room.id).is_err(), "во время хода очищать контекст нельзя");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn steer_replaces_only_targeted_agents_waiting_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Steer", &workspace)?;
+        hub.send(&room.id, "первое", SendOptions::default())?;
+        assert_eq!(hub.room(&room.id)?.queued, [AgentId::Codex]);
+        hub.send(&room.id, "@codex поменяй задачу", SendOptions { steer: true, ..SendOptions::default() })?;
+        let state = hub.room(&room.id)?;
+        assert_eq!(state.queued, [AgentId::Codex], "ход Codex заменён, а не продублирован");
+        assert_eq!(hub.concurrency().queued, 1);
+        assert!(state.busy.contains(&AgentId::Claude), "Claude не должен быть остановлен");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_cli_launch_keeps_message_for_next_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сбой", &workspace)?;
+        hub.send(&room.id, "@claude сделай задачу", SendOptions::default())?;
+        for _ in 0..100 {
+            if hub.room(&room.id)?.busy.is_empty() && hub.room(&room.id)?.queued.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let state = hub.room(&room.id)?;
+        assert!(state.busy.is_empty());
+        let cursor = state.room.cursors.get(&AgentId::Claude).copied().unwrap_or(0);
+        assert_eq!(cursor, 0, "курсор не должен уйти за сообщение, которое агент не получил");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn global_limit_queues_turns_across_rooms_and_stop_removes_waiters() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        // Несуществующий путь исключает реальные запросы даже при установленном провайдере.
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let first = hub.create_room("First", &workspace)?;
+        let second = hub.create_room("Second", &workspace)?;
+        let mut events = hub.subscribe();
+        hub.send(&first.id, "first", SendOptions::default())?;
+        hub.send(&second.id, "second", SendOptions::default())?;
+        hub.send(&second.id, "second again", SendOptions::default())?;
+        assert_eq!(hub.concurrency().running, 1);
+        assert_eq!(hub.concurrency().queued, 3);
+        assert_eq!(hub.room(&first.id)?.queued, [AgentId::Codex]);
+        assert_eq!(hub.room(&second.id)?.queued, AgentId::ALL);
+        hub.stop(&second.id)?;
+        assert_eq!(hub.concurrency().queued, 1);
+        assert!(hub.room(&second.id)?.queued.is_empty());
+
+        let mut statuses = Vec::new();
+        let mut cancelled = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while statuses.len() < 4 {
+                match events.recv().await? {
+                    Event::AgentStatus { room_id, agent, busy } => {
+                        assert_eq!(room_id, first.id);
+                        statuses.push((agent, busy));
+                    }
+                    Event::AgentQueued { room_id, agent, queued: false } if room_id == second.id => {
+                        cancelled.push(agent);
+                    }
+                    _ => {}
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        assert_eq!(statuses, [(AgentId::Claude, true), (AgentId::Claude, false), (AgentId::Codex, true), (AgentId::Codex, false)]);
+        assert_eq!(cancelled, AgentId::ALL);
+        assert_eq!(hub.concurrency().running, 0);
+        assert_eq!(hub.concurrency().queued, 0);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_title_uses_first_message_without_changing_manual_titles() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        config.claude.bin = dir.join("not-an-agent").to_string_lossy().into_owned();
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let generated = hub.create_room("", &workspace)?;
+        let manual = hub.create_room("", &workspace)?;
+        hub.rename(&manual.id, "Вручную")?;
+        let mut prefs = hub.preferences();
+        prefs.auto_title_rooms = true;
+        hub.set_preferences(prefs)?;
+        hub.send(&generated.id, "@CLAUDE, Исправь   сборку\nПодробности", SendOptions::default())?;
+        hub.send(&generated.id, "@claude Другая задача", SendOptions::default())?;
+        hub.send(&manual.id, "@claude Исправь сборку", SendOptions::default())?;
+        assert_eq!(hub.room(&generated.id)?.room.title, "Исправь сборку");
+        assert_eq!(hub.room(&manual.id)?.room.title, "Вручную");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while hub.concurrency().running != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await?;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

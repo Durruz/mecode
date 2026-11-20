@@ -9,6 +9,11 @@ const mentions = [
   { token: "@codex", label: "Codex" },
   { token: "@all", label: "Оба агента" }
 ];
+let disabledAgentMap = {};
+function applyDisabledAgents(list) {
+  disabledAgentMap = Object.fromEntries((list || []).map((agent) => [agent, true]));
+  document.documentElement.dataset.disabledAgents = (list || []).join(" ");
+}
 const $ = (id) => document.getElementById(id);
 const rooms = new Map();
 const history = new Map();
@@ -20,19 +25,22 @@ const stopping = new Set();
 const drawerTriggers = new Map();
 const narrowInspector = matchMedia("(max-width: 940px)");
 const narrowSidebar = matchMedia("(max-width: 650px)");
+const panelLayouts = {
+  sidebar: { narrow: narrowSidebar, toggle: $("navigation-toggle") },
+  inspector: { narrow: narrowInspector, toggle: $("inspector-toggle") }
+};
 const permissions = {
-  read: ["Только чтение", "Агент может читать файлы, запись отключена."],
-  edits: ["Accept Edits", "Правки разрешены внутри папки проекта."],
-  auto: ["Approve for me", "Правки ограничены папкой проекта, запросы на действия проверяются автоматически."],
-  full: ["Full Access", "Любые файлы и команды доступны без песочницы и подтверждений."]
+  read: ["Только чтение", "Файлы можно читать. Запись заблокирована песочницей."],
+  edits: ["Разрешать правки", "Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками Codex."],
+  auto: ["Автопроверка", "Правки в рабочей папке разрешены. Запросы на расширение доступа проверяются автоматически."],
+  full: ["Полный доступ", "Codex запускает команды без песочницы и запросов подтверждения."]
 };
 const claudePermissionDescriptions = {
-  read: "Режим dontAsk. Claude читает файлы, действия с запросом разрешения отклоняются.",
-  edits: "Правки проекта принимаются автоматически. Действия, требующие разрешения, отклоняются. Песочницы ОС нет.",
-  auto: "Claude проверяет действия классификатором. Он может разрешить действие вне папки проекта."
+  read: "Claude может читать файлы. Действия, требующие разрешения, отклоняются.",
+  edits: "Claude автоматически принимает правки. Другие действия, требующие разрешения, отклоняются.",
+  auto: "Claude оценивает действия автоматически и может разрешить доступ за пределами рабочей папки.",
+  full: "Claude отключает проверки разрешений. Доступ зависит от прав пользователя и настроек окружения."
 };
-const agentDialog = $("agent-dialog");
-const agentForm = $("agent-form");
 const tokenNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const radios = [...document.querySelectorAll('input[name="target"]')];
 const composer = $("composer");
@@ -45,6 +53,9 @@ const markdown = window.markdownit({ breaks: true, html: false });
 const clock = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", year: "numeric" });
 let activeId = null;
+let defaultWorkspace = localStorage.getItem("mecode.default-workspace") || "";
+let creatingRoom = false;
+let choosingWorkspace = false;
 let desiredRoom = localStorage.getItem("mecode.room");
 let health = null;
 let connected = false;
@@ -54,17 +65,22 @@ let mentionIndex = 0;
 let options = [];
 let roomAction = null;
 let dialogTrigger = null;
-let agentEdit = null;
 let modelCatalog = null;
 let modelCatalogLoadedAt = 0;
 let catalogRequest = null;
 let quotas = null;
 let quotaRequest = false;
+let searchingMessages = false;
+let searchGeneration = 0;
+let searchDelay = 0;
+let messageMatches = null;
+let messageSearchError = "";
 
 // Agent output stays in the chat. Render link text and image captions without loading remote content.
 markdown.renderer.rules.link_open = (tokens, index) => {
   const url = markdown.utils.escapeHtml(tokens[index].attrGet("href") || "");
-  return `<span class="markdown-link" title="${url}">`;
+  const open = /^https?:\/\//i.test(tokens[index].attrGet("href") || "") ? ` data-href="${url}" role="link" tabindex="0"` : "";
+  return `<span class="markdown-link" title="${url}"${open}>`;
 };
 markdown.renderer.rules.link_close = () => "</span>";
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
@@ -106,6 +122,39 @@ function avatar(author) {
   return element;
 }
 
+function splitAgentQuestion(text) {
+  const match = /(?:^|\n)```mecode-question[ \t]*\r?\n([\s\S]{1,2500}?)\r?\n```[ \t]*\s*$/.exec(text);
+  if (!match) return { text };
+  try {
+    const { question, options } = JSON.parse(match[1]);
+    if (typeof question !== "string" || !question.trim() || question.length > 600 || !Array.isArray(options)
+      || options.length < 2 || options.length > 4
+      || options.some((option) => typeof option !== "string" || !option.trim() || option.length > 240)) return { text };
+    return { text: text.slice(0, match.index).trimEnd(), question, options };
+  } catch {
+    return { text };
+  }
+}
+
+function showAgentQuestion(card, author) {
+  const question = node("div", "agent-question");
+  const options = node("div", "settings-row");
+  for (const option of card.options) {
+    if (rooms.get(activeId)?.workflow) {
+      options.append(node("span", "", option));
+      continue;
+    }
+    options.append(settingsButton(option, () => {
+      const text = `@${author} ${option}`;
+      draft.value = [draft.value, text].filter(Boolean).join("\n\n");
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      draft.focus();
+    }));
+  }
+  question.append(node("p", "", card.question), options);
+  return question;
+}
+
 function messageNode(message) {
   const article = node("article", `message ${message.author} ${message.kind}`);
   const content = node("div", "message-content");
@@ -119,14 +168,25 @@ function messageNode(message) {
   article.append(avatar(message.author), content);
   content.append(meta);
 
+  if (message.kind === "clear") {
+    const divider = node("div", "context-clear", message.text);
+    divider.dataset.day = date.format(new Date(message.ts));
+    return divider;
+  }
   if (message.kind === "activity") {
     const details = node("details", "activity-details");
-    details.append(node("summary", "", message.text.split("\n")[0]), node("pre", "", message.text));
+    const [firstLine, description] = message.text.split("\n");
+    const described = settingsPreferences.commandDescriptions && /^Bash:/.test(firstLine) && description?.trim();
+    details.append(node("summary", "", described ? description.trim() : settingsPreferences.summarizeShell ? summarizeCommand(firstLine) : firstLine), node("pre", "", message.text));
     content.append(details);
   } else if (message.kind === "chat" && agents.includes(message.author)) {
-    const body = node("div", "markdown");
-    body.innerHTML = markdown.render(message.text);
-    content.append(body);
+    const answer = splitAgentQuestion(message.text);
+    if (answer.text) {
+      const body = node("div", "markdown");
+      body.innerHTML = markdown.render(answer.text);
+      content.append(body);
+    }
+    if (answer.question) content.append(showAgentQuestion(answer, message.author));
   } else if (message.text) {
     content.append(node("p", "message-body", message.text));
   }
@@ -152,14 +212,21 @@ function renderFeed(scrollToEnd = false) {
   feed.replaceChildren();
   if (!messages.length) {
     const empty = node("div", "empty-feed");
-    const title = activeId ? (historySync === activeId ? "Загружаем историю…" : "Начните разговор") : "Выберите или создайте чат";
-    const description = activeId
-      ? "Напишите задачу. Определите, кто ответит, с помощью адресата или @упоминания."
-      : "Одна история для вас, Claude и Codex.";
-    empty.append(node("h2", "", title), node("p", "", description));
+    const loading = activeId && historySync === activeId;
+    const title = loading ? "Загружаем историю…" : activeId ? "С чего начнём?" : "Выберите или создайте чат";
+    if (!loading) {
+      const mark = node("div", "empty-agents");
+      mark.setAttribute("aria-hidden", "true");
+      mark.append(avatar("claude"), avatar("codex"));
+      empty.append(mark);
+    }
+    empty.append(node("h2", "", title));
+    if (!loading && activeId) empty.append(node("p", "", "Выберите адресата и опишите задачу."));
     feed.append(empty);
   }
-  for (const message of messages) appendMessage(message);
+  const clearSeq = settingsPreferences.showBeforeClear ? 0 : messages.reduce((seq, message) => message.kind === "clear" ? message.seq : seq, 0);
+  for (const message of messages) if (message.seq >= clearSeq) appendMessage(message);
+  renderChatTimeline();
   renderStreams();
   if (scrollToEnd) feedScroll.scrollTop = feedScroll.scrollHeight;
 }
@@ -171,6 +238,22 @@ function appendMessage(message) {
   article.dataset.day = day;
   article.dataset.seq = String(message.seq);
   feed.append(article);
+  scheduleFinishedMarks();
+}
+
+let finishedMarkFrame = 0;
+function scheduleFinishedMarks() {
+  if (finishedMarkFrame) return;
+  finishedMarkFrame = requestAnimationFrame(() => {
+    finishedMarkFrame = 0;
+    const answered = new Set();
+    for (const article of [...feed.querySelectorAll(".message")].reverse()) {
+      const agent = agents.find((name) => article.classList.contains(name));
+      if (!agent) continue;
+      if (article.classList.contains("chat")) answered.add(agent);
+      else if (article.classList.contains("activity")) article.classList.toggle("turn-finished", answered.has(agent));
+    }
+  });
 }
 
 function renderStreams() {
@@ -190,11 +273,63 @@ function renderStreams() {
   }
 }
 
+let showArchive = false;
+function notifyTurnFinished(roomId, agent) {
+  const level = settingsPreferences.notifyLevel;
+  if (level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  if (document.hasFocus() && !document.hidden) return;
+  const last = [...(history.get(roomId)?.values() || [])]
+    .filter((message) => message.author === agent && (message.kind === "chat" || message.kind === "error"))
+    .sort((a, b) => b.seq - a.seq)[0];
+  if (!last) return;
+  const needsInput = last.kind === "error" || Boolean(splitAgentQuestion(last.text).question) || /\?\s*$/.test(last.text.trim());
+  if (level === "input" && !needsInput) return;
+  try {
+    const title = rooms.get(roomId)?.title || "Mecode";
+    const body = `${names[agent]}: ${last.text.replace(/\s+/g, " ").trim().slice(0, 140)}`;
+    const popup = new Notification(title, { body, tag: `mecode-${roomId}-${agent}` });
+    popup.onclick = () => {
+      window.focus();
+      selectRoom(roomId);
+      popup.close();
+    };
+  } catch {
+    // Уведомления не критичны.
+  }
+}
+
+const commandSummaries = [
+  [/^(?:cat|type|get-content|gc|head|tail|less|more|bat)\s+(?:-\S+\s+)*(.+)$/i, "Чтение"],
+  [/^(?:ls|dir|get-childitem|gci|tree)\b\s*(.*)$/i, "Список файлов"],
+  [/^(?:rg|grep|egrep|select-string|findstr|ag)\s+(?:-\S+\s+)*(.+)$/i, "Поиск"],
+  [/^find\s+(.+)$/i, "Поиск файлов"],
+  [/^(?:sed\s+-n\s+\S+|wc\s+-l)\s+(.+)$/i, "Чтение"]
+];
+
+function summarizeCommand(line) {
+  if (/&&|\|\||;|\|/.test(line.slice(0, 400).replace(/^\w+:\s*/, ""))) return line;
+  const text = line.trim().replace(/^(?:Bash|Shell|Command):\s*/i, "").replace(/^[$>]\s*/, "").replace(/^(?:bash|sh|pwsh|powershell)(?:\.exe)?\s+(?:-\w+\s+)*?(?:-\w*c|-command)\s+/i, "").replace(/^["']|["']$/g, "");
+  for (const [pattern, label] of commandSummaries) {
+    const match = pattern.exec(text);
+    if (match) return `${label}${match[1] ? `: ${match[1].trim().slice(0, 80)}` : ""}`;
+  }
+  return line;
+}
+
 function renderRooms() {
   const list = $("room-list");
+  if (searchingMessages) {
+    renderMessageMatches(list);
+    return;
+  }
   const focusId = list.contains(document.activeElement) ? document.activeElement.dataset.room : null;
+  const query = $("room-search").value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  const sorted = [...rooms.values()].sort((a, b) => b.created.localeCompare(a.created));
+  const sorted = [...rooms.values()]
+    .filter((room) => Boolean(room.archived) === showArchive)
+    .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query))
+    .sort((a, b) => b.created.localeCompare(a.created));
+  if (query && !sorted.length) list.append(node("p", "rooms-empty", "Чаты не найдены"));
   for (const room of sorted) {
     const button = node("button", "room-button");
     button.type = "button";
@@ -202,39 +337,87 @@ function renderRooms() {
     button.title = room.title;
     button.setAttribute("aria-current", String(room.id === activeId));
     button.append(node("span", "chat-icon"), node("span", "room-name", room.title));
-    if (room.busy.length) button.append(node("span", "room-working", "●"));
+    if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
     list.append(button);
     if (focusId === room.id) button.focus();
   }
 }
 
+function renderMessageMatches(list) {
+  const focused = list.contains(document.activeElement) ? document.activeElement : null;
+  const roomId = focused?.dataset.room;
+  const seq = focused?.dataset.seq;
+  list.replaceChildren();
+  if (!messageMatches?.length) {
+    const description = messageSearchError || (messageMatches
+      ? "Сообщения не найдены"
+      : $("room-search").value.trim().length < 2 ? "Введите хотя бы два символа" : "Поиск сообщений…");
+    list.append(node("p", "rooms-empty", description));
+    return;
+  }
+  for (const match of messageMatches.filter((item) => Boolean(rooms.get(item.room_id)?.archived) === showArchive)) {
+    const button = node("button", "room-button message-match");
+    button.type = "button";
+    button.dataset.room = match.room_id;
+    button.dataset.seq = String(match.seq);
+    button.append(node("strong", "room-name", match.room_title),
+      node("small", "", `${names[match.author]} · ${match.excerpt}`));
+    list.append(button);
+    if (roomId === button.dataset.room && seq === button.dataset.seq) button.focus();
+  }
+}
+
+function scheduleMessageSearch() {
+  clearTimeout(searchDelay);
+  const generation = ++searchGeneration;
+  messageMatches = null;
+  messageSearchError = "";
+  renderRooms();
+  const query = $("room-search").value.trim();
+  if (!searchingMessages || query.length < 2) return;
+  searchDelay = setTimeout(async () => {
+    try {
+      const result = await request("/api/search/messages?" + new URLSearchParams({ q: query }));
+      if (generation === searchGeneration) messageMatches = result;
+    } catch (error) {
+      if (generation === searchGeneration) messageSearchError = error.message || String(error);
+    }
+    if (generation === searchGeneration) renderRooms();
+  }, 200);
+}
+
 function renderControls() {
   const room = rooms.get(activeId);
-  const workspace = room?.workspace;
+  const workflow = workflowRunsByRoom.get(activeId);
+  const workspace = room?.workspace || defaultWorkspace;
   const title = room?.title || "Чаты проекта";
   $("room-title").textContent = title;
   $("room-actions").hidden = !room;
   $("project-name").textContent = workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || "Выбрать папку";
-  $("change-workspace").title = workspace ? `${workspace}\nНовый чат в другой папке` : "Выбрать папку проекта";
-  $("change-workspace").disabled = !connected;
-  $("workspace-path").textContent = workspace || "Выберите чат";
-  $("workspace-path").title = workspace || "";
-  $("new-room").disabled = !connected;
+  $("change-workspace").title = workspace ? `Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : "Выбрать папку для новых чатов";
+  $("change-workspace").setAttribute("aria-label", workspace ? `Выбрать папку. Сейчас: ${workspace}` : "Выбрать рабочую папку");
+  $("change-workspace").disabled = !connected || creatingRoom || choosingWorkspace || sending.has(activeId) || !window.__TAURI__?.dialog?.open;
+  renderWorkspaceActions(room);
+  $("new-room").disabled = !connected || creatingRoom || choosingWorkspace;
   $("rename-room").disabled = !connected;
+  $("archive-room").disabled = !connected;
+  $("archive-room").textContent = rooms.get(activeId)?.archived ? "Вернуть из архива" : "Архивировать";
+  $("continue-room").disabled = !connected;
+  $("worktree-room").disabled = !connected || !room || worktreesInProgress.has(activeId) || !window.__TAURI__?.core?.invoke;
   $("delete-room").disabled = !connected;
-  draft.disabled = !room;
+  draft.disabled = !room || room.workflow;
   const target = savingTarget.get(activeId) || room?.default_target || "all";
   for (const radio of radios) {
     radio.checked = radio.value === target;
-    radio.disabled = !room || !connected || sending.has(activeId) || savingTarget.has(activeId);
+    radio.disabled = !room || room.workflow || !connected || sending.has(activeId) || savingTarget.has(activeId);
   }
-  $("send").disabled = !room || !connected || (!draft.value.trim() && !pendingFiles.get(activeId)?.length) || sending.has(activeId) || savingTarget.has(activeId);
-  $("stop").hidden = !room?.busy.length;
+  $("send").disabled = !room || room.workflow || !connected || (!draft.value.trim() && !pendingFiles.get(activeId)?.length) || sending.has(activeId) || savingTarget.has(activeId);
+  $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   $("stop").disabled = !connected || stopping.has(activeId);
-  $("queue-status").textContent = room?.busy.map((agent) => `${names[agent]} работает…`).join("  ") || "";
-  for (const agent of agents) {
-    $("status-" + agent).textContent = contextSummary(room?.context?.[agent]);
-  }
+  $("queue-status").textContent = [
+    ...(room?.busy || []).map((agent) => `${names[agent]} работает…`),
+    ...(room?.queued || []).filter((agent) => !room.busy.includes(agent)).map((agent) => `${names[agent]} в очереди`)
+  ].join(" · ") || (workflow ? workflowLabels[workflow.status] : "");
   renderComposerControls(room);
 }
 
@@ -254,36 +437,53 @@ function meter(value, max, label) {
   return element;
 }
 
+function usedContextAgents(room) {
+  if (!room) return [];
+  const used = new Set(agents.filter((agent) => room.sessions?.[agent] || room.context?.[agent]));
+  if (used.size < agents.length) {
+    for (const message of history.get(room.id)?.values() || []) {
+      if ((message.kind === "chat" || message.kind === "activity") && agents.includes(message.author)) {
+        used.add(message.author);
+        if (used.size === agents.length) break;
+      }
+    }
+  }
+  return agents.filter((agent) => used.has(agent));
+}
+
 function renderContext() {
   const room = rooms.get(activeId);
+  const used = usedContextAgents(room);
+  renderContextPopover(room, used);
+  for (const agent of agents) {
+    const status = $("status-" + agent);
+    status.parentElement.hidden = !used.includes(agent);
+    status.textContent = contextSummary(room?.context?.[agent]);
+  }
   const list = $("agent-list");
   list.replaceChildren();
-  for (const agent of agents) {
-    const card = node("div", "agent-card");
-    const working = room?.busy.includes(agent);
-    const status = working ? "Работает" : health && !health[agent] ? "CLI недоступен" : "Ожидает";
+  const isWorkspace = ["workspace", "changes", "files", "terminal"].includes(panel);
+  $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
+  for (const agent of used) {
+    const card = node("div", `agent-card ${agent}`);
+    const working = room.busy.includes(agent);
+    const status = working ? "Работает" : room.queued?.includes(agent) ? "В очереди" : health && !health[agent] ? "CLI недоступен" : "Ожидает";
     const top = node("div", "agent-card-top");
     top.append(avatar(agent), node("strong", "", names[agent]), node("span", working ? "agent-state working" : "agent-state", status));
-    const context = room?.context?.[agent];
-    const usage = node("div", "meter-caption");
-    usage.append(node("span", "", "Контекст"), node("span", "", contextSummary(context)));
-    card.classList.add(agent);
-    card.append(top, usage, meter(context?.used, context?.window, `Контекст ${names[agent]}`));
+    card.append(top, contextLine(agent, room.context?.[agent], "Контекст"));
     if (health?.[agent]) card.title = health[agent];
     list.append(card);
   }
   const content = $("panel-content");
+  if (panel === "terminal") {
+    renderTerminalPanel(content, room);
+    return;
+  }
+  if (isWorkspace) {
+    renderWorkspacePanel(content, room, panel);
+    return;
+  }
   content.replaceChildren();
-  $("limits-toolbar").hidden = panel !== "limits";
-  $("limits-error").hidden = panel !== "limits" || !$("limits-error").textContent;
-  if (panel === "limits") {
-    renderLimits(content);
-    return;
-  }
-  if (panel === "workspace") {
-    content.append(node("p", "workspace-value", room?.workspace || "Выберите чат"));
-    return;
-  }
   const events = [...(history.get(activeId)?.values() || [])]
     .filter((message) => message.kind === "activity" || message.kind === "error")
     .sort((a, b) => b.seq - a.seq).slice(0, 12);
@@ -303,14 +503,14 @@ function renderContext() {
 }
 
 function resetText(epoch) {
-  if (!(epoch > 0)) return "Сброс неизвестен";
+  if (!(epoch > 0)) return "—";
   const minutes = Math.ceil((epoch * 1000 - Date.now()) / 60000);
-  if (minutes <= 0) return "Время сброса прошло";
+  if (minutes <= 0) return "Истёк";
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor(minutes % 1440 / 60);
   const rest = minutes % 60;
-  const parts = [days && `${days} д`, hours && `${hours} ч`, rest && `${rest} мин`].filter(Boolean);
-  return `Сброс через ${parts.join(" ")}`;
+  if (days) return `${days}д ${hours}ч`;
+  return [hours && `${hours}ч`, rest && `${rest}м`].filter(Boolean).join(" ");
 }
 
 function mergeQuotas(next) {
@@ -319,24 +519,43 @@ function mergeQuotas(next) {
     if (!Object.hasOwn(next, agent)) continue;
     const latest = next[agent];
     const current = quotas[agent];
-    if (!latest || !current || Date.parse(latest.updated_at) >= Date.parse(current.updated_at)) quotas[agent] = latest;
+    if (latest && (!current || Date.parse(latest.updated_at) >= Date.parse(current.updated_at))) quotas[agent] = latest;
   }
   const usage = agents.flatMap((agent) => {
     const percent = quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent;
     return Number.isFinite(percent) ? [`${initials[agent]} ${Math.round(percent)}%`] : [];
   });
   $("status-limits").textContent = usage.length ? `5h · ${usage.join(" / ")}` : "";
-  if (panel === "limits") renderContext();
+  renderLimits();
 }
 
-function renderLimits(content) {
+let limitsFilter = "all";
+const providerSvg = {
+  claude: '<svg viewBox="0 0 149 149" width="16" height="16" fill="#d97757" aria-hidden="true"><path d="M29.05 98.54L58.19 82.19L58.68 80.77L58.19 79.98H56.77L51.9 79.68L35.25 79.23L20.81 78.63L6.82 77.88L3.3 77.13L0 72.78L0.340004 70.61L3.3 68.62L7.54 68.99L16.91 69.63L30.97 70.6L41.17 71.2L56.28 72.77H58.68L59.02 71.8L58.2 71.2L57.56 70.6L43.01 60.74L27.26 50.32L19.01 44.32L14.55 41.28L12.3 38.43L11.33 32.21L15.38 27.75L20.82 28.12L22.21 28.49L27.72 32.73L39.49 41.84L54.86 53.16L57.11 55.03L58.01 54.39L58.12 53.94L57.11 52.25L48.75 37.14L39.83 21.77L35.86 15.4L34.81 11.58C34.44 10.01 34.17 8.69 34.17 7.08L38.78 0.820007L41.33 0L47.48 0.820007L50.07 3.07001L53.89 11.81L60.08 25.57L69.68 44.28L72.49 49.83L73.99 54.97L74.55 56.54H75.52V55.64L76.31 45.1L77.77 32.16L79.19 15.51L79.68 10.82L82 5.2L86.61 2.16L90.21 3.88L93.17 8.12L92.76 10.86L91 22.3L87.55 40.22L85.3 52.22H86.61L88.11 50.72L94.18 42.66L104.38 29.91L108.88 24.85L114.13 19.26L117.5 16.6H123.87L128.56 23.57L126.46 30.77L119.9 39.09L114.46 46.14L106.66 56.64L101.79 65.04L102.24 65.71L103.4 65.6L121.02 61.85L130.54 60.13L141.9 58.18L147.04 60.58L147.6 63.02L145.58 68.01L133.43 71.01L119.18 73.86L97.96 78.88L97.7 79.07L98 79.44L107.56 80.34L111.65 80.56H121.66L140.3 81.95L145.17 85.17L148.09 89.11L147.6 92.11L140.1 95.93L129.98 93.53L106.36 87.91L98.26 85.89H97.14V86.56L103.89 93.16L116.26 104.33L131.75 118.73L132.54 122.29L130.55 125.1L128.45 124.8L114.84 114.56L109.59 109.95L97.7 99.94H96.91V100.99L99.65 105L114.12 126.75L114.87 133.42L113.82 135.59L110.07 136.9L105.95 136.15L97.48 124.26L88.74 110.87L81.69 98.87L80.83 99.36L76.67 144.17L74.72 146.46L70.22 148.18L66.47 145.33L64.48 140.72L66.47 131.61L68.87 119.72L70.82 110.27L72.58 98.53L73.63 94.63L73.56 94.37L72.7 94.48L63.85 106.63L50.39 124.82L39.74 136.22L37.19 137.23L32.77 134.94L33.18 130.85L35.65 127.21L50.39 108.46L59.28 96.84L65.02 90.13L64.98 89.16H64.64L25.49 114.58L18.52 115.48L15.52 112.67L15.89 108.06L17.31 106.56L29.08 98.46L29.04 98.5L29.05 98.54Z"/></svg>',
+  codex: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.8956zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
+};
+function providerIcon(agent) {
+  const holder = document.createElement("span");
+  holder.className = `provider-icon ${agent}`;
+  holder.innerHTML = providerSvg[agent] || "";
+  return holder;
+}
+function renderLimits() {
+  const content = $("limits-content");
+  content.replaceChildren();
+  for (const tab of document.querySelectorAll("#limits-tabs [data-filter]")) {
+    tab.setAttribute("aria-selected", String(tab.dataset.filter === limitsFilter));
+  }
   for (const agent of agents) {
+    if (limitsFilter !== "all" && limitsFilter !== agent) continue;
     const limits = quotas?.[agent];
     const group = node("section", `quota-card ${agent}`);
     const heading = node("div", "quota-heading");
     const plan = limits?.plan;
     const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "—";
-    heading.append(node("strong", "", names[agent]), node("span", "", planLabel));
+    const title = node("strong", "quota-account", limits?.account || names[agent]);
+    title.prepend(providerIcon(agent));
+    heading.append(title, node("span", "quota-plan", planLabel));
     group.append(heading);
     if (!limits?.windows?.length) {
       group.append(node("p", "empty-panel", quotaRequest ? "Загружаем…" : "Данных пока нет"));
@@ -344,17 +563,22 @@ function renderLimits(content) {
       for (const id of ["5h", "7d"]) {
         const window = limits.windows.find((item) => item.id === id);
         const value = Number.isFinite(window?.used_percent) ? window.used_percent : null;
-        const caption = node("div", "meter-caption");
-        caption.append(node("span", "", id), node("span", "", value === null ? "—" : `${Math.round(value)}% использовано`));
-        const reset = node("small", "", resetText(window?.resets_at));
+        const row = node("div", "quota-window");
+        const used = node("span", "quota-used", value === null ? "—" : `${Math.round(value)}%`);
+        used.title = "Использовано";
+        const reset = node("span", "quota-reset", resetText(window?.resets_at));
+        reset.title = window?.resets_at ? `Сброс: ${new Date(window.resets_at * 1000).toLocaleString()}` : "Время сброса неизвестно";
         if (window?.resets_at) reset.dataset.reset = String(window.resets_at);
-        group.append(caption, meter(value, 100, `${names[agent]}, ${id}`), reset);
+        row.append(node("span", "", id), meter(value, 100, `${names[agent]}, ${id}`), used, reset);
+        group.append(row);
       }
     }
     if (limits?.updated_at) {
       const updated = new Date(limits.updated_at);
       if (!Number.isNaN(updated.getTime())) {
-        group.title = `Обновлено ${date.format(updated)} в ${clock.format(updated)}`;
+        const today = updated.toDateString() === new Date().toDateString();
+        const label = today ? clock.format(updated) : `${date.format(updated)} · ${clock.format(updated)}`;
+        group.append(node("small", "quota-updated", `Обновлено ${label}`));
       }
     }
     content.append(group);
@@ -362,22 +586,30 @@ function renderLimits(content) {
 }
 
 async function loadLimits(refresh = false) {
-  if (quotaRequest) return;
-  quotaRequest = true;
-  $("refresh-limits").disabled = true;
-  $("refresh-limits").textContent = refresh ? "Обновляем…" : "↻ Обновить";
-  showError("limits-error", null);
-  if (panel === "limits") renderContext();
+  if (quotaRequest || (refresh && !connected)) return;
+  if (refresh) {
+    quotaRequest = true;
+    $("refresh-limits").disabled = true;
+    $("refresh-limits").classList.add("spinning");
+    showError("limits-error", null);
+    renderLimits();
+  }
   try {
     const path = refresh ? "/api/limits/refresh" : "/api/limits";
-    mergeQuotas(await request(path, refresh ? "POST" : "GET"));
+    const result = await request(path, refresh ? "POST" : "GET");
+    mergeQuotas(result);
+    if (refresh && result.failed?.length) {
+      showError("limits-error", `Не удалось обновить лимиты: ${result.failed.map((agent) => names[agent]).join(", ")}.`);
+    }
   } catch (error) {
-    if (refresh || panel === "limits") showError("limits-error", error);
+    if (refresh || (!quotaRequest && !quotas)) showError("limits-error", error);
   } finally {
-    quotaRequest = false;
-    $("refresh-limits").disabled = !connected;
-    $("refresh-limits").textContent = "↻ Обновить";
-    if (panel === "limits") renderContext();
+    if (refresh) {
+      quotaRequest = false;
+      $("refresh-limits").disabled = !connected;
+      $("refresh-limits").classList.remove("spinning");
+      renderLimits();
+    }
   }
 }
 
@@ -399,7 +631,10 @@ async function loadHistory(id, scrollToEnd = false) {
 
 function selectRoom(id, { load = true } = {}) {
   closeComposerPopover();
+  setLaunchMenu(false);
   activeId = id;
+  const target = rooms.get(id)?.default_target;
+  if (agents.includes(target)) composerAgent = target;
   if (id) localStorage.setItem("mecode.room", id);
   else localStorage.removeItem("mecode.room");
   draft.value = drafts.get(id) || "";
@@ -411,19 +646,21 @@ function selectRoom(id, { load = true } = {}) {
   renderControls();
   renderFeed(true);
   renderContext();
+  if (rooms.get(id)?.workflow) void loadWorkflowRuns().catch(() => {});
   if (id && load) loadHistory(id, true).catch((error) => {
     if (activeId === id) showError("inline-error", error);
   });
 }
 
 function forgetRoom(id) {
+  if (typeof closeTerminalFor === "function") closeTerminalFor(id);
   rooms.delete(id);
   history.delete(id);
   streams.delete(id);
   drafts.delete(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
-  if (activeId === id) selectRoom(rooms.keys().next().value || null);
+  if (activeId === id) selectRoom([...rooms.values()].find((item) => Boolean(item.archived) === showArchive)?.id || null);
   else renderRooms();
 }
 
@@ -432,7 +669,7 @@ function applyEvent(event) {
   const room = rooms.get(id);
   if (event.type === "room_updated") {
     const previous = rooms.get(event.room.id);
-    rooms.set(event.room.id, { ...event.room, busy: previous?.busy || [] });
+    rooms.set(event.room.id, { ...event.room, busy: previous?.busy || [], queued: previous?.queued || [] });
     if (!activeId) selectRoom(event.room.id);
     else {
       renderRooms();
@@ -443,6 +680,16 @@ function applyEvent(event) {
     if (event.limits) mergeQuotas({ [event.agent]: event.limits });
   } else if (event.type === "room_deleted") {
     forgetRoom(id);
+  } else if (event.type === "agent_queued" && room) {
+    const queued = new Set(room.queued);
+    if (event.queued) queued.add(event.agent);
+    else queued.delete(event.agent);
+    room.queued = [...queued];
+    renderRooms();
+    if (activeId === id) {
+      renderControls();
+      renderContext();
+    }
   } else if (event.type === "agent_status" && room) {
     const busy = new Set(room.busy);
     if (event.busy) busy.add(event.agent);
@@ -451,6 +698,7 @@ function applyEvent(event) {
       streams.get(id)?.delete(event.agent);
     }
     room.busy = [...busy];
+    if (!event.busy) notifyTurnFinished(id, event.agent);
     renderRooms();
     if (activeId === id) {
       renderControls();
@@ -468,6 +716,7 @@ function applyEvent(event) {
   } else if (event.type === "message" && room) {
     const message = event.message;
     if (message.kind === "chat") streams.get(id)?.delete(message.author);
+    if (message.kind === "clear" && activeId === id) setTimeout(() => renderFeed(true), 0);
     const messages = messagesFor(id);
     const exists = messages.has(message.seq);
     messages.set(message.seq, message);
@@ -475,11 +724,13 @@ function applyEvent(event) {
       const follow = nearBottom();
       if (!exists) {
         const last = Number(feed.lastElementChild?.dataset.seq);
-        if (last < message.seq) appendMessage(message);
-        else renderFeed();
+        if (last < message.seq) {
+          appendMessage(message);
+          if (message.kind === "chat") renderChatTimeline();
+        } else renderFeed();
       }
       renderStreams();
-      if (message.kind !== "chat") renderContext();
+      if (message.kind !== "chat" || agents.includes(message.author)) renderContext();
       if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
     }
   }
@@ -572,7 +823,7 @@ function acceptMention(token) {
 
 function renderMentions(reset = false) {
   const mention = mentionAtCursor();
-  options = mention ? mentions.filter((option) => option.token.startsWith(mention.token)) : [];
+  options = mention ? mentions.filter((option) => option.token.startsWith(mention.token) && !(option.token.slice(1) in disabledAgentMap)) : [];
   if (!options.length) return closeMentions();
   if (reset || mentionIndex >= options.length) mentionIndex = 0;
   const list = $("mention-list");
@@ -604,15 +855,19 @@ draft.addEventListener("keydown", (event) => {
     event.preventDefault();
     mentionIndex = (mentionIndex + (event.key === "ArrowUp" ? -1 : 1) + options.length) % options.length;
     renderMentions();
-  } else if (options.length && (event.key === "Tab" && !event.shiftKey || event.key === "Enter" && !event.shiftKey)) {
+  } else if (options.length && !event.shiftKey && !event.ctrlKey && ["Tab", "Enter"].includes(event.key)) {
     event.preventDefault();
     acceptMention(options[mentionIndex].token);
   } else if (options.length && event.key === "Escape") {
     event.preventDefault();
     closeMentions();
-  } else if (event.key === "Enter" && !event.shiftKey) {
+  } else if (event.key === "Enter" && !event.shiftKey && (settingsPreferences.sendKey === "enter" || event.ctrlKey)) {
     event.preventDefault();
-    if (!$("send").disabled) composer.requestSubmit();
+    if (!$("send").disabled) {
+      composer.dataset.invert = settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey) ? "1" : "";
+      composer.requestSubmit();
+      composer.dataset.invert = "";
+    }
   }
 });
 
@@ -625,6 +880,7 @@ composer.addEventListener("change", async (event) => {
   try {
     await request(roomPath(id, "/target"), "PUT", { target });
     if (rooms.has(id)) rooms.get(id).default_target = target;
+    if (activeId === id && agents.includes(target)) composerAgent = target;
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
   } finally {
@@ -636,10 +892,20 @@ composer.addEventListener("change", async (event) => {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("send").disabled) return;
+  if (draft.value.trim() === "/clear") {
+    draft.value = "";
+    drafts.delete(activeId);
+    void clearRoomContext();
+    return;
+  }
   const id = activeId;
   const raw = draft.value;
   const files = pendingFiles.get(id) || [];
   const plan = plannedRooms.has(id);
+  const invert = composer.dataset.invert === "1";
+  composer.dataset.invert = "";
+  const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
+  const steer = busy && ((settingsPreferences.followup === "steer") !== invert);
   sending.add(id);
   renderDraftFiles();
   closeMentions();
@@ -649,6 +915,7 @@ composer.addEventListener("submit", async (event) => {
     const payload = { text: raw.trim() };
     if (files.length) payload.attachments = await uploadFiles(id, files);
     if (plan) payload.plan = true;
+    if (steer) payload.steer = true;
     await request(roomPath(id, "/messages"), "POST", payload);
     pendingFiles.delete(id);
     if (plan) plannedRooms.delete(id);
@@ -671,7 +938,10 @@ $("stop").addEventListener("click", async () => {
   stopping.add(id);
   renderControls();
   try {
-    await request(roomPath(id, "/stop"), "POST");
+    if (rooms.get(id)?.workflow) {
+      const run = await settingInvoke("cancel_workflow", { runId: id });
+      workflowRunsByRoom.set(id, run);
+    } else await request(roomPath(id, "/stop"), "POST");
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
   } finally {
@@ -680,66 +950,138 @@ $("stop").addEventListener("click", async () => {
   }
 });
 
-function openRoomDialog(mode, trigger = null) {
+async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeId)?.workspace || "", reuseEmpty = null) {
+  if (!connected || creatingRoom) return;
+  const origin = activeId;
+  creatingRoom = true;
+  renderControls();
+  showError("inline-error", null);
+  try {
+    const room = await request("/api/rooms", "POST", { quick: true, workspace, reuse_empty: reuseEmpty });
+    defaultWorkspace = room.workspace;
+    localStorage.setItem("mecode.default-workspace", defaultWorkspace);
+    applyEvent({ type: "room_updated", room });
+    if ((activeId === origin || activeId === room.id) && settingsPreferences.navigateOnCreate) {
+      selectRoom(room.id);
+      setDrawer($("sidebar"), false);
+      requestAnimationFrame(() => {
+        if (activeId === room.id) draft.focus();
+      });
+    }
+  } catch (error) {
+    if (activeId === origin) showError("inline-error", error);
+  } finally {
+    creatingRoom = false;
+    renderControls();
+  }
+}
+
+async function chooseWorkspace() {
+  if ($("change-workspace").disabled) return;
+  const origin = activeId;
+  choosingWorkspace = true;
+  renderControls();
+  try {
+    const current = rooms.get(origin)?.workspace || defaultWorkspace;
+    const folder = await window.__TAURI__.dialog.open({
+      directory: true,
+      multiple: false,
+      title: "Выберите рабочую папку",
+      defaultPath: current || undefined
+    });
+    if (typeof folder !== "string" || activeId !== origin) return;
+    if (folder === rooms.get(origin)?.workspace) {
+      defaultWorkspace = folder;
+      localStorage.setItem("mecode.default-workspace", folder);
+    } else {
+      await createQuickChat(folder, origin);
+    }
+  } catch (error) {
+    if (activeId === origin) showError("inline-error", error);
+  } finally {
+    choosingWorkspace = false;
+    renderControls();
+  }
+}
+
+function openRoomDialog(mode) {
   const room = rooms.get(activeId);
-  const creating = mode === "create";
+  if (!room) return;
   const deleting = mode === "delete";
   const titleInput = roomForm.elements.title;
-  const workspace = roomForm.elements.workspace;
-  roomAction = { mode, id: room?.id };
-  dialogTrigger = trigger || (creating ? $("new-room") : $("room-actions-toggle"));
+  roomAction = { mode, id: room.id };
+  dialogTrigger = $("room-actions-toggle");
   setRoomMenu(false);
   roomForm.reset();
-  titleInput.value = creating ? "" : room.title;
-  workspace.value = creating ? (room?.workspace || "") : "";
+  titleInput.value = room.title;
   titleInput.closest("label").hidden = deleting;
   titleInput.required = mode === "rename";
-  $("workspace-field").hidden = !creating;
-  $("workspace-note").hidden = !creating;
-  workspace.required = creating;
   $("delete-warning").hidden = !deleting;
   if (deleting) $("delete-warning").textContent = `История чата «${room.title}» будет удалена. Работа агентов в этом чате остановится.`;
-  $("room-dialog-title").textContent = creating ? "Новый чат" : deleting ? "Удалить чат?" : "Переименовать чат";
-  $("create-room").textContent = creating ? "Создать чат" : deleting ? "Удалить чат" : "Сохранить";
-  $("create-room").classList.toggle("danger", deleting);
+  $("room-dialog-title").textContent = deleting ? "Удалить чат?" : "Переименовать чат";
+  $("save-room").textContent = deleting ? "Удалить чат" : "Сохранить";
+  $("save-room").classList.toggle("danger", deleting);
   showError("room-error", null);
   dialog.showModal();
   if (deleting) $("cancel-room").focus();
   else titleInput.focus();
 }
 
-$("new-room").addEventListener("click", () => openRoomDialog("create"));
-$("change-workspace").addEventListener("click", () => {
-  openRoomDialog("create", $("change-workspace"));
-  if (!$("pick-folder").hidden) $("pick-folder").click();
-  else roomForm.elements.workspace.focus();
-});
+$("new-room").addEventListener("click", () => void createQuickChat());
+$("change-workspace").addEventListener("click", () => void chooseWorkspace());
 $("rename-room").addEventListener("click", () => openRoomDialog("rename"));
 $("delete-room").addEventListener("click", () => openRoomDialog("delete"));
+async function clearRoomContext() {
+  const id = activeId;
+  if (!id || !rooms.get(id) || !window.confirm("Агенты забудут разговор до этого места. История останется в чате. Очистить контекст?")) return;
+  try {
+    const room = await request(roomPath(id, "/clear-context"), "POST");
+    applyEvent({ type: "room_updated", room });
+    await loadHistory(id, true);
+  } catch (error) {
+    if (activeId === id) showError("inline-error", error);
+  }
+}
+$("clear-context").addEventListener("click", () => void clearRoomContext());
+$("archive-toggle").addEventListener("click", () => {
+  showArchive = !showArchive;
+  $("archive-toggle").setAttribute("aria-pressed", String(showArchive));
+  $("archive-toggle").textContent = showArchive ? "Показать чаты" : "Показать архив";
+  renderRooms();
+});
+$("archive-room").addEventListener("click", async () => {
+  const id = activeId;
+  const room = rooms.get(id);
+  if (!room) return;
+  const archiving = !room.archived;
+  const children = [...rooms.values()].filter((item) => item.parent_id === id && !item.archived);
+  if (archiving && settingsPreferences.archiveConfirm && children.length
+    && !window.confirm(`В чате есть неархивные дочерние чаты (${children.length}). Архивировать «${room.title}»?`)) return;
+  try {
+    const updated = await request(roomPath(id, "/archive"), "PUT", { archived: archiving });
+    applyEvent({ type: "room_updated", room: updated });
+    if (archiving && activeId === id && !showArchive) {
+      const next = [...rooms.values()].filter((item) => !item.archived).sort((a, b) => b.created.localeCompare(a.created))[0];
+      if (next) selectRoom(next.id);
+    }
+  } catch (error) {
+    showError("inline-error", error);
+  }
+});
 $("cancel-room").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   if (dialogTrigger?.getClientRects().length) dialogTrigger.focus();
   else if ($("new-room").getClientRects().length) $("new-room").focus();
 });
 dialog.addEventListener("cancel", (event) => {
-  if ($("create-room").disabled) event.preventDefault();
-});
-$("pick-folder").hidden = !window.__TAURI__?.dialog;
-$("pick-folder").addEventListener("click", async () => {
-  try {
-    const folder = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: "Выберите папку проекта" });
-    if (folder && dialog.open && roomAction.mode === "create") roomForm.elements.workspace.value = folder;
-  } catch (error) {
-    showError("room-error", error);
-  }
+  if ($("save-room").disabled) event.preventDefault();
 });
 roomForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const { id, mode } = roomAction;
-  const submit = $("create-room");
+  const submit = $("save-room");
   const cancel = $("cancel-room");
   const title = roomForm.elements.title.value.trim();
-  const workspace = roomForm.elements.workspace.value.trim();
   submit.disabled = cancel.disabled = true;
   showError("room-error", null);
   try {
@@ -747,23 +1089,21 @@ roomForm.addEventListener("submit", async (event) => {
       await request(roomPath(id), "DELETE");
       forgetRoom(id);
     } else {
-      const room = mode === "create"
-        ? await request("/api/rooms", "POST", { title, workspace })
-        : await request(roomPath(id), "PATCH", { title });
+      const room = await request(roomPath(id), "PATCH", { title });
       applyEvent({ type: "room_updated", room });
-      if (mode === "create") selectRoom(room.id);
     }
     dialog.close();
-    if (mode === "create") {
-      setDrawer($("sidebar"), false);
-      requestAnimationFrame(() => draft.focus());
-    }
   } catch (error) {
     showError("room-error", error);
   } finally {
     submit.disabled = cancel.disabled = false;
   }
 });
+
+request("/api/settings").then((config) => {
+  applyDisabledAgents(config.disabled_agents);
+  setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
+}).catch(() => {});
 
 async function loadModels() {
   if (modelCatalog && Date.now() - modelCatalogLoadedAt < 600000) return modelCatalog;
@@ -784,79 +1124,44 @@ function addOption(select, value, label) {
   select.append(element);
 }
 
-function updatePermission() {
-  const { permission, confirmFull } = agentForm.elements;
-  const full = permission.value === "full";
-  const providerDescription = agentEdit.agent === "claude" && claudePermissionDescriptions[permission.value];
-  $("permission-description").textContent = providerDescription || permissions[permission.value][1];
-  $("permission-description").classList.toggle("full-access", full);
-  $("full-warning").hidden = !full || agentEdit.originalPermission === "full";
-  confirmFull.required = !$("full-warning").hidden;
-  confirmFull.checked = false;
-}
-
-function openAgentSettings(button) {
-  const agent = composerAgent;
-  const settings = rooms.get(activeId)?.agents?.[agent];
-  if (!settings || !connected) return;
-  agentEdit = { id: activeId, agent, originalPermission: settings.permission, button };
-  agentForm.reset();
-  $("agent-dialog-title").textContent = `Настройки ${names[agent]}`;
-  const { permission } = agentForm.elements;
-  permission.replaceChildren();
-  for (const [id, [label]] of Object.entries(permissions)) addOption(permission, id, label);
-  permission.value = Object.hasOwn(permissions, settings.permission) ? settings.permission : "read";
-  updatePermission();
-  showError("agent-error", null);
-  $("save-agent").disabled = false;
-  agentDialog.showModal();
-  permission.focus();
-}
-
-agentForm.elements.permission.addEventListener("change", updatePermission);
-$("cancel-agent").addEventListener("click", () => agentDialog.close());
-agentDialog.addEventListener("cancel", (event) => {
-  if ($("cancel-agent").disabled) event.preventDefault();
-});
-agentDialog.addEventListener("close", () => {
-  agentEdit?.button.focus();
-  agentEdit = null;
-});
-agentForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!agentEdit || !connected || $("save-agent").disabled) return;
-  const { id, agent } = agentEdit;
-  const current = rooms.get(id)?.agents?.[agent];
-  if (!current) return;
-  const settings = { ...current, permission: agentForm.elements.permission.value };
-  $("cancel-agent").disabled = $("save-agent").disabled = true;
-  showError("agent-error", null);
-  try {
-    await persistAgent(id, agent, settings);
-    agentDialog.close();
-  } catch (error) {
-    showError("agent-error", error);
-  } finally {
-    $("cancel-agent").disabled = $("save-agent").disabled = false;
+function syncPanelLayout(drawer) {
+  const { narrow, toggle } = panelLayouts[drawer.id];
+  const saved = localStorage.getItem(`mecode.panel.${drawer.id}`);
+  const collapsed = !narrow.matches && (saved ?? (drawer.id === "inspector" ? "closed" : "open")) === "closed";
+  const open = narrow.matches ? drawer.classList.contains("is-open") : !collapsed;
+  const containsFocus = drawer.contains(document.activeElement);
+  document.querySelector(".shell").classList.toggle(`hide-${drawer.id}`, collapsed);
+  if (!open && containsFocus) {
+    const origin = drawerTriggers.get(drawer);
+    (origin?.getClientRects().length ? origin : toggle).focus();
   }
-});
+  drawer.inert = !open;
+  drawer.setAttribute("aria-hidden", String(!open));
+  toggle.setAttribute("aria-expanded", String(open));
+  if (drawer.id === "inspector") $("open-changes").setAttribute("aria-expanded", String(open && panel === "changes"));
+}
 
 function setDrawer(drawer, open, trigger = null) {
-  const containsFocus = drawer.contains(document.activeElement);
+  if (!panelLayouts[drawer.id].narrow.matches) return;
   drawer.classList.toggle("is-open", open);
-  const toggles = [...document.querySelectorAll(`[aria-controls="${drawer.id}"]`)];
-  for (const button of toggles) button.setAttribute("aria-expanded", String(open));
   if (open) {
     drawerTriggers.set(drawer, trigger);
+    syncPanelLayout(drawer);
     drawer.querySelector("button")?.focus();
   } else {
-    const origin = drawerTriggers.get(drawer);
-    if (containsFocus) {
-      const target = origin?.getClientRects().length ? origin : toggles.find((button) => button.getClientRects().length);
-      target?.focus();
-    }
+    syncPanelLayout(drawer);
     drawerTriggers.delete(drawer);
   }
+}
+
+function setPanelVisibility(drawer, open, trigger) {
+  if (panelLayouts[drawer.id].narrow.matches) {
+    if (open) setDrawer($(drawer.id === "sidebar" ? "inspector" : "sidebar"), false);
+    setDrawer(drawer, open, trigger);
+    return;
+  }
+  localStorage.setItem(`mecode.panel.${drawer.id}`, open ? "open" : "closed");
+  syncPanelLayout(drawer);
 }
 
 function setRoomMenu(open) {
@@ -865,55 +1170,98 @@ function setRoomMenu(open) {
 }
 
 $("room-actions-toggle").addEventListener("click", () => setRoomMenu($("room-action-list").hidden));
-$("room-list").addEventListener("click", (event) => {
+$("worktree-room").addEventListener("click", () => {
+  setRoomMenu(false);
+  void createWorktreeChat(rooms.get(activeId));
+});
+$("continue-room").addEventListener("click", () => {
+  setRoomMenu(false);
+  void handoffComposer();
+});
+$("room-search").addEventListener("input", scheduleMessageSearch);
+$("message-search-toggle").addEventListener("click", () => {
+  searchingMessages = !searchingMessages;
+  $("message-search-toggle").setAttribute("aria-pressed", String(searchingMessages));
+  const query = $("room-search");
+  const label = searchingMessages ? "Поиск сообщений" : "Поиск чатов";
+  query.setAttribute("aria-label", label);
+  query.placeholder = label + "…";
+  query.focus();
+  scheduleMessageSearch();
+});
+$("room-list").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-room]");
   if (!button) return;
-  selectRoom(button.dataset.room);
+  const { room, seq } = button.dataset;
+  if (!rooms.has(room)) {
+    scheduleMessageSearch();
+    return;
+  }
+  selectRoom(room, { load: !seq });
   setDrawer($("sidebar"), false);
+  if (seq) {
+    try {
+      await loadHistory(room);
+      if (activeId !== room) return;
+      const message = feed.querySelector(`[data-seq="${seq}"]`);
+      if (message) jumpToChatMessage(message);
+    } catch (error) {
+      if (activeId === room) showError("inline-error", error);
+    }
+  }
 });
-$("navigation-toggle").addEventListener("click", () => {
-  setDrawer($("inspector"), false);
-  setDrawer($("sidebar"), !$("sidebar").classList.contains("is-open"), $("navigation-toggle"));
-});
-for (const toggle of document.querySelectorAll(".panel-toggle")) {
+for (const [id, { narrow, toggle }] of Object.entries(panelLayouts)) {
+  const drawer = $(id);
   toggle.addEventListener("click", () => {
-    setDrawer($("sidebar"), false);
-    setDrawer($("inspector"), !$("inspector").classList.contains("is-open"), toggle);
+    setPanelVisibility(drawer, toggle.getAttribute("aria-expanded") !== "true", toggle);
   });
+  narrow.addEventListener("change", () => {
+    drawer.classList.remove("is-open");
+    drawerTriggers.delete(drawer);
+    syncPanelLayout(drawer);
+  });
+  syncPanelLayout(drawer);
 }
-narrowInspector.addEventListener("change", (event) => {
-  if (!event.matches) setDrawer($("inspector"), false);
-});
-narrowSidebar.addEventListener("change", (event) => {
-  if (!event.matches) setDrawer($("sidebar"), false);
-});
-document.querySelector(".panel-close").addEventListener("click", () => setDrawer($("inspector"), false));
+requestAnimationFrame(() => document.querySelector(".shell").classList.add("panels-ready"));
+document.querySelector(".panel-close").addEventListener("click", () => setPanelVisibility($("inspector"), false));
 function selectPanel(next) {
   panel = next;
+  const shown = $("inspector-toggle").getAttribute("aria-expanded") === "true";
+  $("open-changes").setAttribute("aria-expanded", String(shown && panel === "changes"));
   for (const tab of document.querySelectorAll("[data-panel]")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === next));
   }
   renderContext();
-  if (panel === "limits" && !quotas && connected) void loadLimits();
 }
 
 for (const button of document.querySelectorAll("[data-panel]")) {
   button.addEventListener("click", () => selectPanel(button.dataset.panel));
 }
 $("open-limits").addEventListener("click", () => {
-  setDrawer($("sidebar"), false);
-  if (narrowInspector.matches) setDrawer($("inspector"), true, $("open-limits"));
-  selectPanel("limits");
-  document.querySelector('[data-panel="limits"]').focus();
+  setPanelVisibility($("sidebar"), true, $("open-limits"));
+  setLimitsCollapsed(false);
+  $("refresh-limits").focus();
+  void loadLimits(true);
 });
 $("refresh-limits").addEventListener("click", () => void loadLimits(true));
+function setLimitsCollapsed(collapsed) {
+  $("limits-body").hidden = collapsed;
+  $("sidebar-limits").classList.toggle("collapsed", collapsed);
+  $("limits-collapse").setAttribute("aria-expanded", String(!collapsed));
+}
+$("limits-collapse").addEventListener("click", () => setLimitsCollapsed(!$("limits-body").hidden));
 setInterval(() => {
   for (const element of document.querySelectorAll("[data-reset]")) {
     element.textContent = resetText(Number(element.dataset.reset));
   }
 }, 30000);
+setInterval(() => {
+  if (rooms.get(activeId)?.workflow && isActiveWorkflow(workflowRunsByRoom.get(activeId))) {
+    void loadWorkflowRuns().catch(() => {});
+  }
+}, 2000);
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || event.defaultPrevented || dialog.open || agentDialog.open) return;
+  if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
   if (!$("room-action-list").hidden) {
     setRoomMenu(false);
     $("room-actions-toggle").focus();
@@ -927,6 +1275,15 @@ document.addEventListener("click", (event) => {
 });
 
 initializeComposer();
+initializeSettings();
+initializeWorkspaceUi();
+$("limits-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest("[data-filter]");
+  if (!tab) return;
+  limitsFilter = tab.dataset.filter;
+  renderLimits();
+});
+renderLimits();
 selectRoom(null, { load: false });
 if (apiBase) {
   connect();
@@ -937,3 +1294,17 @@ if (apiBase) {
 } else {
   $("connection-text").textContent = "Сервер недоступен";
 }
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("#feed [data-href]");
+  if (!link || event.defaultPrevented) return;
+  let url;
+  try { url = new URL(link.dataset.href); } catch { return; }
+  if (!["http:", "https:"].includes(url.protocol)) return;
+  event.preventDefault();
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const here = location.hostname;
+  if (settingsPreferences.rewriteLocalhost && !window.__TAURI__ && local && here && !["localhost", "127.0.0.1", "[::1]", ""].includes(here)) url.hostname = here;
+  if (window.__TAURI__) settingInvoke("settings_open_url", { url: url.href }).catch((error) => showError("inline-error", error));
+  else window.open(url.href, "_blank", "noopener");
+});

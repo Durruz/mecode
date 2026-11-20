@@ -16,13 +16,19 @@ async fn main() -> anyhow::Result<()> {
     let mut port = None;
     let mut data_dir = mecode_server::default_data_dir();
     let mut open = true;
+    let mut public_origin = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" => port = args.next().and_then(|p| p.parse().ok()),
             "--data-dir" => data_dir = args.next().map(Into::into).unwrap_or(data_dir),
             "--no-open" => open = false,
+            "--public-origin" => {
+                let origin = args.next().ok_or_else(|| anyhow::anyhow!("Укажите HTTPS origin"))?;
+                public_origin = Some(mecode_server::PublicOrigin::parse(&origin)?);
+                open = false;
+            }
             "-h" | "--help" => {
-                println!("mecode [--port N] [--data-dir PATH] [--no-open]");
+                println!("mecode [--port N] [--data-dir PATH] [--no-open] [--public-origin https://example.com]");
                 return Ok(());
             }
             other => anyhow::bail!("неизвестный аргумент: {other}"),
@@ -32,7 +38,9 @@ async fn main() -> anyhow::Result<()> {
     let cfg = Config::load_or_create(&data_dir)?;
     let port = port.unwrap_or(cfg.port);
     let hub = Hub::new(cfg, &data_dir)?;
-    let (addr, server) = mecode_server::serve(hub, port).await?;
+    hub.recover_interrupted();
+    tokio::spawn(hub.clone().retention_loop());
+    let (addr, server) = mecode_server::serve_with_origin(hub, port, public_origin).await?;
     let url = format!("http://{addr}");
     println!("Mecode: {url}");
     println!("Данные и настройки: {}", data_dir.display());

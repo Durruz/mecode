@@ -11,12 +11,28 @@ aside{width:260px;border-right:1px solid var(--line);padding:12px;display:flex;f
 main{flex:1;display:flex;flex-direction:column;min-width:0}
 button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
 button{cursor:pointer}.room{padding:8px;border-radius:6px;cursor:pointer}.room.active{background:var(--panel)}
+#history-search{display:grid;gap:6px}
+#history-results{display:grid;gap:4px}
+.history-match{text-align:left;overflow-wrap:anywhere}
+.history-match span{display:block;color:var(--muted)}
+#history-status:empty{display:none}
 #log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
 .m{max-width:900px}.m .who{font-weight:600;font-size:12px}.m .t{white-space:pre-wrap;word-wrap:break-word}
+.m:focus{outline:2px solid var(--codex);outline-offset:3px;border-radius:3px}
 .user .who{color:var(--user)}.claude .who{color:var(--claude)}.codex .who{color:var(--codex)}.system .who{color:var(--muted)}
 .activity{color:var(--muted);font:12px ui-monospace,monospace}.error .t{color:var(--err)}
 footer{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end}
 textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(--muted);font-size:12px;padding:0 16px 6px}
+@media(max-width:650px){
+  body{flex-direction:column;height:100dvh}
+  aside{width:100%;max-height:25dvh;border-right:0;border-bottom:1px solid var(--line);padding:8px}
+  main{min-height:0}
+  #rooms{display:flex;gap:3px;overflow:auto;min-height:32px}
+  .room{white-space:nowrap}
+  #health{display:none}
+  footer{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
+  textarea{grid-column:1/-1;grid-row:1}
+}
 </style>
 </head>
 <body>
@@ -24,7 +40,13 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
   <b>Mecode</b>
   <input id="ws" placeholder="Папка проекта, напр. D:\proj">
   <button id="new">+ Новый чат</button>
+  <button id="notify" type="button" hidden></button>
   <div id="rooms"></div>
+  <div id="history-search" role="search" aria-label="История сообщений">
+    <input id="history-query" type="search" maxlength="400" aria-label="Поиск по сообщениям" placeholder="Поиск по сообщениям" aria-controls="history-results">
+    <div id="history-status" role="status"></div>
+    <div id="history-results"></div>
+  </div>
   <div id="health" style="color:var(--muted);font-size:12px;margin-top:auto"></div>
 </aside>
 <main>
@@ -40,29 +62,164 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
 const $=s=>document.querySelector(s);let rooms=[],cur=null;
 const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
 const names={user:'Вы',claude:'Claude',codex:'Codex',system:'Система'};
-function render(m){const d=document.createElement('div');d.className=`m ${m.author} ${m.kind}`;
- if(m.kind==='activity'){d.textContent=`${names[m.author]} · ${m.text}`}else{d.innerHTML='<div class="who"></div><div class="t"></div>';d.querySelector('.who').textContent=names[m.author];d.querySelector('.t').textContent=m.text}
- const log=$('#log'),stick=log.scrollTop+log.clientHeight>=log.scrollHeight-40;log.appendChild(d);if(stick)log.scrollTop=log.scrollHeight}
-function drawRooms(){$('#rooms').innerHTML='';for(const r of rooms){const d=document.createElement('div');d.className='room'+(cur&&r.id===cur.id?' active':'');d.textContent=r.title+(r.busy?.length?' ●':'');d.title=r.workspace;d.onclick=()=>open(r.id);$('#rooms').appendChild(d)}}
+const notificationButton = $('#notify');
+const notificationsSupported = 'Notification' in window && 'serviceWorker' in navigator;
+let notificationsEnabled = localStorage.getItem('mecode.web.notifications') === 'true';
+function renderNotifications() {
+  if (!notificationsSupported) return;
+  const active = notificationsEnabled && Notification.permission === 'granted';
+  notificationButton.hidden = false;
+  notificationButton.textContent = active ? 'Отключить уведомления' : 'Включить уведомления';
+  notificationButton.setAttribute('aria-pressed', String(active));
+}
+notificationButton.onclick = async () => {
+  notificationButton.disabled = true;
+  try {
+    if (notificationsEnabled && Notification.permission === 'granted') {
+      notificationsEnabled = false;
+    } else {
+      if (await Notification.requestPermission() !== 'granted') {
+        $('#status').textContent = 'Браузер не предоставил разрешение на уведомления.';
+        return;
+      }
+      await navigator.serviceWorker.register('/notifications.js');
+      notificationsEnabled = true;
+    }
+    localStorage.setItem('mecode.web.notifications', String(notificationsEnabled));
+  } catch {
+    $('#status').textContent = 'Уведомления в этом браузере недоступны.';
+  } finally {
+    notificationButton.disabled = false;
+    renderNotifications();
+  }
+};
+async function notifyAboutReply(agent) {
+  if (!notificationsSupported || !notificationsEnabled || Notification.permission !== 'granted' || !document.hidden) return;
+  if (!Object.hasOwn(names, agent) || !['claude', 'codex'].includes(agent)) return;
+  try {
+    const worker = await navigator.serviceWorker.getRegistration('/');
+    await worker?.showNotification('Mecode', { body: `${names[agent]} ответил в чате.`, tag: `mecode-${agent}` });
+  } catch {
+    // Notifications are optional; browser permission can change while the page is open.
+  }
+}
+renderNotifications();
+const historyQuery = $('#history-query');
+const historyResults = $('#history-results');
+const historyStatus = $('#history-status');
+let searchDelay, searchRequest, openingRoom;
+const renderedMessages = new Set();
+
+historyQuery.addEventListener('input', () => {
+  clearTimeout(searchDelay);
+  searchRequest?.abort();
+  historyResults.replaceChildren();
+  const query = historyQuery.value.trim();
+  const length = Array.from(query).length;
+  historyStatus.textContent = '';
+  if (!length) return;
+  if (length < 2 || length > 200) {
+    historyStatus.textContent = 'Введите от 2 до 200 символов.';
+    return;
+  }
+  const controller = new AbortController();
+  searchRequest = controller;
+  historyStatus.textContent = 'Поиск…';
+  searchDelay = setTimeout(async () => {
+    try {
+      const matches = await api('/api/search/messages?' + new URLSearchParams({ q: query }), {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      historyStatus.textContent = matches.length ? '' : 'Сообщения не найдены.';
+      for (const match of matches) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'history-match';
+        const label = document.createElement('strong');
+        label.textContent = `${match.room_title} · ${names[match.author]}`;
+        const excerpt = document.createElement('span');
+        excerpt.textContent = match.excerpt;
+        button.append(label, excerpt);
+        button.onclick = () => open(match.room_id, match.seq);
+        historyResults.append(button);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) historyStatus.textContent = error.message;
+    }
+  }, 200);
+});
+
+function render(message) {
+  if (renderedMessages.has(message.seq)) return;
+  renderedMessages.add(message.seq);
+  const item = document.createElement('div');
+  item.className = `m ${message.author} ${message.kind}`;
+  item.dataset.seq = message.seq;
+  if (message.kind === 'activity') {
+    item.textContent = `${names[message.author]} · ${message.text}`;
+  } else {
+    item.innerHTML = '<div class="who"></div><div class="t"></div>';
+    item.querySelector('.who').textContent = names[message.author];
+    item.querySelector('.t').textContent = message.text;
+  }
+  const log = $('#log');
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  log.append(item);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+function drawRooms(){$('#rooms').innerHTML='';for(const r of rooms){if(r.archived)continue;const d=document.createElement('button');d.type='button';d.className='room'+(cur&&r.id===cur.id?' active':'');d.textContent=r.title+(r.busy?.length?' ●':'');d.title=r.workspace;d.onclick=()=>open(r.id);$('#rooms').appendChild(d)}}
 function drawStatus(){const r=rooms.find(x=>cur&&x.id===cur.id);$('#status').textContent=r?.busy?.length?r.busy.map(a=>names[a]).join(', ')+' работает…':''}
 async function loadRooms(){rooms=await api('/api/rooms');drawRooms();drawStatus()}
-async function open(id){cur=rooms.find(r=>r.id===id);$('#target').value=cur.default_target;$('#log').innerHTML='';(await api(`/api/rooms/${id}/messages`)).forEach(render);drawRooms();drawStatus()}
+async function open(id, seq) {
+  const navigation = { id, messages: new Map() };
+  openingRoom = navigation;
+  try {
+    const room = rooms.find(r => r.id === id) || await api(`/api/rooms/${id}`);
+    const messages = await api(`/api/rooms/${id}/messages`);
+    if (openingRoom !== navigation) return;
+    cur = rooms.find(r => r.id === id) || room;
+    $('#target').value = cur.default_target;
+    const log = $('#log');
+    log.replaceChildren();
+    renderedMessages.clear();
+    messages.forEach(render);
+    [...navigation.messages.values()].sort((a, b) => a.seq - b.seq).forEach(render);
+    drawRooms();
+    drawStatus();
+    if (seq === undefined) {
+      log.scrollTop = log.scrollHeight;
+      return;
+    }
+    const selected = log.querySelector(`[data-seq="${Number(seq)}"]`);
+    if (!selected) return;
+    selected.tabIndex = -1;
+    selected.focus({ preventScroll: true });
+    selected.scrollIntoView({ block: 'center' });
+  } catch (error) {
+    if (openingRoom === navigation) $('#status').textContent = error.message;
+  } finally {
+    if (openingRoom === navigation) openingRoom = null;
+  }
+}
 $('#new').onclick=async()=>{try{const r=await api('/api/rooms',{method:'POST',body:JSON.stringify({workspace:$('#ws').value})});await loadRooms();open(r.id)}catch(e){alert(e.message)}};
 async function send(){const t=$('#text').value.trim();if(!t||!cur)return;$('#text').value='';try{await api(`/api/rooms/${cur.id}/messages`,{method:'POST',body:JSON.stringify({text:t})})}catch(e){alert(e.message)}}
 $('#send').onclick=send;$('#text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
 $('#stop').onclick=()=>cur&&api(`/api/rooms/${cur.id}/stop`,{method:'POST'});
 $('#target').onchange=()=>cur&&api(`/api/rooms/${cur.id}/target`,{method:'PUT',body:JSON.stringify({target:$('#target').value})});
-function connect(){const ws=new WebSocket(`ws://${location.host}/api/events`);
+function connect(){const scheme=location.protocol==='https:'?'wss:':'ws:';const ws=new WebSocket(`${scheme}//${location.host}/api/events`);
  ws.onmessage=e=>{const ev=JSON.parse(e.data);
   if(ev.type==='delta'){if(cur&&ev.room_id===cur.id){let d=document.getElementById('typing-'+ev.agent);if(!d){d=document.createElement('div');d.id='typing-'+ev.agent;d.className='m '+ev.agent;d.innerHTML='<div class="who"></div><div class="t"></div>';d.querySelector('.who').textContent=names[ev.agent]+' печатает…';$('#log').appendChild(d)}d.querySelector('.t').textContent=ev.text;$('#log').scrollTop=$('#log').scrollHeight}return}
-  if(ev.type==='message'||(ev.type==='agent_status'&&!ev.busy)){const a=ev.message?.author||ev.agent;if(ev.type!=='message'||ev.message.kind==='chat')document.getElementById('typing-'+a)?.remove()}
-  if(ev.type==='room_deleted'){if(cur&&cur.id===ev.room_id){cur=null;$('#log').innerHTML=''}loadRooms();return}
+  if(cur?.id===ev.room_id&&(ev.type==='message'||(ev.type==='agent_status'&&!ev.busy))){const a=ev.message?.author||ev.agent;if(ev.type!=='message'||ev.message.kind==='chat')document.getElementById('typing-'+a)?.remove()}
+  if(ev.type==='room_deleted'){if(openingRoom?.id===ev.room_id)openingRoom=null;if(cur&&cur.id===ev.room_id){cur=null;$('#log').innerHTML=''}loadRooms();return}
+  if(ev.type==='message'&&ev.message.kind==='chat')void notifyAboutReply(ev.message.author);
+  if(ev.type==='message'&&openingRoom?.id===ev.room_id)openingRoom.messages.set(ev.message.seq,ev.message);
   if(ev.type==='message'&&cur&&ev.room_id===cur.id)render(ev.message);
   else if(ev.type==='agent_status'){const r=rooms.find(x=>x.id===ev.room_id);if(r){r.busy=(r.busy||[]).filter(a=>a!==ev.agent);if(ev.busy)r.busy.push(ev.agent)}drawRooms();drawStatus()}
   else if(ev.type==='room_updated'||ev.type==='resync')loadRooms()};
  ws.onclose=()=>setTimeout(connect,1000)}
 api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`);
-loadRooms().then(()=>rooms[0]&&open(rooms[0].id));connect();
+loadRooms().then(()=>{const first=rooms.find(r=>!r.archived);if(!cur&&!openingRoom&&first)open(first.id)});connect();
 </script>
 </body>
 </html>

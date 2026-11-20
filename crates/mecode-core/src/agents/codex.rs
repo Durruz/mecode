@@ -43,8 +43,13 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if !s.effort.is_empty() {
         cmd.args(["-c", &format!("model_reasoning_effort=\"{}\"", s.effort)]);
     }
-    if s.fast {
+    if s.fast && !spec.options.codex_disable_fast {
         cmd.args(["-c", "service_tier=\"priority\""]);
+    }
+    cmd.envs(spec.env.iter().cloned());
+    cmd.args(["-c", if spec.options.codex_memories { "features.memories=true" } else { "features.memories=false" }]);
+    if spec.options.codex_disable_subagents {
+        cmd.args(["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"]);
     }
     cmd.args(&cfg.extra_args);
     // `-i` принимает несколько файлов подряд, поэтому `--` отделяет их от id сессии и `-`.
@@ -195,6 +200,7 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
         .collect();
     (!windows.is_empty()).then(|| Limits {
         plan: r[plan].as_str().map(|s| s.to_string()),
+        account: None,
         windows,
         updated_at: Utc::now(),
     })

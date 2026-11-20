@@ -4,17 +4,20 @@ const pendingFiles = new Map();
 const plannedRooms = new Set();
 const fileLimit = 25 * 1024 * 1024;
 const effortLabels = {
-  low: "Low", medium: "Medium", high: "High",
-  xhigh: "Extra High", max: "Max", ultra: "Ultra"
+  low: "Низкое", medium: "Среднее", high: "Высокое",
+  xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод"
 };
 const composerPanels = {
   "tools-toggle": "composer-tools-panel",
   "model-toggle": "composer-model-panel",
+  "permission-toggle": "composer-permission-panel",
   "context-toggle": "composer-context-panel"
 };
 let composerAgent = "claude";
 let composerPanel = null;
 let modelEdit = null;
+let agentWritePending = false;
+let permissionAgent = null;
 let handoffPending = false;
 let pickedForRoom = null;
 let promptRoom = null;
@@ -32,24 +35,30 @@ function modelLabel(agent, id) {
 function renderComposerControls(room) {
   const settings = room?.agents?.[composerAgent];
   const model = modelEntry(composerAgent, settings?.model || "");
-  const effort = settings?.effort || model?.default_effort;
+  const effort = settings?.effort || "";
   $("model-dot").className = `agent-dot ${composerAgent}`;
   $("model-current").textContent = `${names[composerAgent]} · ${modelLabel(composerAgent, settings?.model || "")}`;
-  $("effort-current").textContent = effortLabels[effort] || effort || "";
-  $("model-toggle").title = $("model-current").textContent;
-  $("model-toggle").disabled = !settings || !connected;
-  $("permission-toggle").disabled = !settings || !connected;
+  const effortLabel = effortLabels[effort] || effort || "Авто";
+  $("effort-current").textContent = effortLabel;
+  const modelSummary = [$("model-current").textContent, effortLabel].filter(Boolean).join(" · ");
+  $("model-toggle").title = `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
+  $("model-toggle").disabled = !settings || room.workflow || !connected;
+  $("permission-toggle").disabled = !settings || room.workflow || !connected;
   $("permission-toggle").classList.toggle("full-access", settings?.permission === "full");
   $("permission-current").textContent = permissions[settings?.permission]?.[0] || "Доступ";
+  $("permission-toggle").title = `Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
+  if (composerPanel === "permission-toggle") {
+    if (permissionAgent === composerAgent) renderPermissionPicker(settings);
+    else closeComposerPopover();
+  }
   $("context-toggle").disabled = !room;
-  $("tools-toggle").disabled = !room || !connected;
+  $("tools-toggle").disabled = !room || room.workflow || !connected;
   $("attach-files").disabled = sending.has(activeId);
   $("toggle-plan").disabled = sending.has(activeId);
   const planned = plannedRooms.has(activeId);
   $("plan-chip").hidden = !planned;
   $("plan-chip").disabled = sending.has(activeId);
   $("toggle-plan").setAttribute("aria-pressed", String(planned));
-  renderContextPopover(room);
 }
 
 function contextPercent(usage) {
@@ -57,29 +66,40 @@ function contextPercent(usage) {
     ? Math.min(100, Math.max(0, Math.round(usage.used / usage.window * 100))) : null;
 }
 
-function contextLine(agent, usage) {
+function contextLine(agent, usage, label = names[agent]) {
   const percentage = contextPercent(usage);
-  const first = node("div", "meter-caption");
-  first.append(node("strong", "", names[agent]), node("span", "", percentage === null ? "—" : `${percentage}% занято`));
-  const second = node("div", "meter-caption");
-  const tokens = usage?.window > 0 ? `${contextSummary(usage)} ток.` : contextSummary(usage);
-  second.append(node("span", "", usage?.used == null ? "Нет данных" : tokens),
-    node("span", "", percentage === null ? "" : `${100 - percentage}% свободно`));
   const block = node("div", `context-line ${agent}`);
-  block.append(first, meter(usage?.used, usage?.window, `Контекст ${names[agent]}`), second);
+  const heading = node("div", "context-line-heading");
+  heading.append(node("span", "context-line-label", label));
+  block.append(heading);
+  if (percentage !== null) {
+    heading.append(node("strong", "", `${percentage}% занято`));
+    block.append(meter(usage.used, usage.window, `Контекст ${names[agent]}`));
+  }
+  const stats = node("div", "context-line-stats");
+  const tokens = usage?.window > 0 ? `${contextSummary(usage)} ток.` : contextSummary(usage);
+  stats.append(node("span", "", usage?.used == null ? "Нет данных о токенах" : tokens));
+  if (percentage !== null) stats.append(node("span", "", `${100 - percentage}% свободно`));
+  block.append(stats);
   return block;
 }
 
-function renderContextPopover(room) {
-  const usage = room?.context?.[composerAgent];
-  const percentage = contextPercent(usage);
+function renderContextPopover(room, used = usedContextAgents(room)) {
+  const measured = used.map((agent) => ({ agent, percent: contextPercent(room.context?.[agent]) }))
+    .filter(({ percent }) => percent !== null);
+  const largest = measured.reduce((max, entry) => !max || entry.percent > max.percent ? entry : max, null);
   const ring = $("context-ring");
-  ring.classList.toggle("known", percentage !== null);
-  ring.style.setProperty("--used", `${percentage || 0}%`);
-  $("context-toggle").title = `${names[composerAgent]} · ${percentage === null ? "Контекст" : `${percentage}% контекста`}`;
+  ring.className = largest ? `known ${largest.agent}` : "";
+  ring.style.setProperty("--used", `${largest?.percent ?? 0}%`);
+  const summary = measured.map(({ agent, percent }) => `${names[agent]} ${percent}%`).join(" · ");
+  const toggle = $("context-toggle");
+  toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
+  toggle.setAttribute("aria-label", toggle.title);
   if (composerPanel !== "context-toggle") return;
-  $("composer-context").replaceChildren(contextLine(composerAgent, usage));
-  $("context-agents").replaceChildren(...agents.map((agent) => contextLine(agent, room?.context?.[agent])));
+  const contents = used.length
+    ? used.map((agent) => contextLine(agent, room.context?.[agent]))
+    : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
+  $("composer-context").replaceChildren(...contents);
 }
 
 function closeComposerPopover(restoreFocus = false) {
@@ -89,11 +109,13 @@ function closeComposerPopover(restoreFocus = false) {
   opener.setAttribute("aria-expanded", "false");
   composerPanel = null;
   modelEdit = null;
+  permissionAgent = null;
   if (restoreFocus) opener.focus();
 }
 
 function showComposerPopover(key) {
   const togglingOff = composerPanel === key;
+  if (agentWritePending && !togglingOff && (key === "model-toggle" || key === "permission-toggle")) return;
   closeComposerPopover(togglingOff);
   if (togglingOff) return;
   closeMentions();
@@ -104,10 +126,15 @@ function showComposerPopover(key) {
     $("model-search").value = "";
     loadModelEditor();
     $("model-search").focus();
+  } else if (key === "permission-toggle") {
+    permissionAgent = composerAgent;
+    $("permission-confirm").hidden = true;
+    showError("permission-error", null);
+    renderPermissionPicker(rooms.get(activeId)?.agents?.[composerAgent]);
+    ($("permission-options").querySelector('[aria-pressed="true"]') || $("permission-options").firstElementChild)?.focus();
   } else if (key === "context-toggle") {
-    $("composer-context-details").open = false;
     renderContextPopover(rooms.get(activeId));
-    $("composer-context-details").querySelector("summary").focus();
+    $("composer-context-panel").focus({ preventScroll: true });
   } else {
     $("attach-files").focus();
   }
@@ -122,10 +149,61 @@ async function persistAgent(id, agent, settings) {
   }
 }
 
-async function loadModelEditor() {
+function renderPermissionPicker(settings) {
+  const agent = composerAgent;
+  $("permission-title").textContent = `Разрешения · ${names[agent]}`;
+  const disabled = !settings || !connected || agentWritePending;
+  for (const button of $("permission-options").children) {
+    const mode = button.dataset.permission;
+    button.setAttribute("aria-pressed", String(settings?.permission === mode));
+    button.querySelector(".permission-description").textContent = (agent === "claude" && claudePermissionDescriptions[mode]) || permissions[mode][1];
+    button.disabled = disabled;
+  }
+  $("confirm-full-permission").disabled = disabled;
+  $("cancel-full-permission").disabled = agentWritePending;
+}
+
+function cancelFullPermission() {
+  $("permission-confirm").hidden = true;
+  $("permission-options").querySelector('[data-permission="full"]').focus();
+}
+
+async function savePermission(mode) {
+  const id = activeId;
+  const agent = composerAgent;
+  const current = rooms.get(id)?.agents?.[agent];
+  if (!current || !connected || agentWritePending || composerPanel !== "permission-toggle" || permissionAgent !== agent) return;
+  if (current.permission === mode) {
+    closeComposerPopover(true);
+    return;
+  }
+  const isCurrent = () => activeId === id && composerAgent === agent && composerPanel === "permission-toggle";
+  agentWritePending = true;
+  renderPermissionPicker(current);
+  showError("permission-error", null);
+  try {
+    await persistAgent(id, agent, { ...current, permission: mode });
+    if (isCurrent()) closeComposerPopover(true);
+  } catch (error) {
+    if (isCurrent()) showError("permission-error", error);
+  } finally {
+    agentWritePending = false;
+    if (isCurrent()) {
+      renderPermissionPicker(rooms.get(id)?.agents?.[agent]);
+      if (document.activeElement === document.body) {
+        const button = $("permission-confirm").hidden
+          ? $("permission-options").querySelector(`[data-permission="${mode}"]`)
+          : $("confirm-full-permission");
+        button.focus();
+      }
+    }
+  }
+}
+
+async function loadModelEditor(agent = composerAgent, handoff = false) {
   const room = rooms.get(activeId);
-  if (!room?.agents?.[composerAgent]) return;
-  const edit = { id: activeId, agent: composerAgent, ...room.agents[composerAgent], loading: true, saving: false };
+  if (!room?.agents?.[agent]) return;
+  const edit = { id: activeId, agent, ...room.agents[agent], loading: true, handoff };
   modelEdit = edit;
   showError("model-error", null);
   renderModelPicker();
@@ -145,95 +223,120 @@ function renderModelPicker() {
   const edit = modelEdit;
   if (!edit) return;
   const list = $("model-options");
+  const scrollTop = list.scrollTop;
   const levels = $("reasoning-options");
   const activeModel = modelEntry(edit.agent, edit.model);
   const entries = [...(modelCatalog?.[edit.agent] || [])];
   if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
   if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
   const search = $("model-search").value.trim().toLowerCase();
-  const busy = edit.loading || edit.saving || handoffPending;
+  const busy = edit.loading || agentWritePending || handoffPending;
+  $("handoff-mode").hidden = !edit.handoff;
+  $("cancel-handoff").disabled = handoffPending;
+  $("handoff").hidden = edit.handoff;
+  $("confirm-handoff").hidden = !edit.handoff;
+  $("confirm-handoff").disabled = busy || !connected;
   for (const tab of document.querySelectorAll("[data-picker-agent]")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.pickerAgent === edit.agent));
-    tab.disabled = edit.saving || handoffPending;
+    tab.disabled = agentWritePending || handoffPending;
   }
   list.replaceChildren();
   const matches = entries.filter((entry) => `${entry.name} ${entry.id}`.toLowerCase().includes(search));
   if (!matches.length) list.append(node("p", "empty-panel", "Модели не найдены"));
   for (const entry of matches) {
     const item = node("button", "model-option");
-    const caption = node("span", "model-option-caption");
-    caption.append(node("strong", "", entry.name));
-    if (entry.description) caption.append(node("small", "", entry.description));
+    if (entry.description) item.title = entry.description;
     item.type = "button";
     item.disabled = busy;
     item.dataset.model = entry.id;
     item.setAttribute("aria-pressed", String(edit.model === entry.id));
-    item.append(caption, node("span", "model-check", edit.model === entry.id ? "✓" : ""));
+    const check = node("span", "model-check", edit.model === entry.id ? "✓" : "");
+    check.setAttribute("aria-hidden", "true");
+    item.append(node("span", "", entry.name), check);
     item.addEventListener("click", () => {
       if (edit.model !== entry.id) {
-        edit.model = entry.id;
-        edit.effort = "";
-        if (!entry.fast) edit.fast = false;
-        renderModelPicker();
-        [...list.children].find((button) => button.dataset.model === entry.id)?.focus();
+        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && entry.fast) }, item);
       }
     });
     list.append(item);
   }
+  list.scrollTop = scrollTop;
   levels.replaceChildren();
   const efforts = new Set(["", ...(activeModel?.efforts || [])]);
   if (edit.effort) efforts.add(edit.effort);
   for (const value of efforts) {
     const defaultName = effortLabels[activeModel?.default_effort] || activeModel?.default_effort;
-    const label = value ? (effortLabels[value] || value) : (defaultName ? `Авто · ${defaultName}` : "Авто");
+    const label = value ? (effortLabels[value] || value) : "Авто";
     const chip = node("button", "reason-chip", label);
+    if (!value && defaultName) chip.title = `По умолчанию: ${defaultName}`;
     chip.type = "button";
     chip.disabled = busy;
     chip.dataset.effort = value;
     chip.setAttribute("aria-pressed", String(edit.effort === value));
     chip.addEventListener("click", () => {
-      edit.effort = value;
-      for (const button of levels.children) button.setAttribute("aria-pressed", String(button === chip));
+      if (edit.effort !== value) void changeModelSettings({ effort: value }, chip);
     });
     levels.append(chip);
   }
-  $("fast-option").hidden = !activeModel?.fast;
+  $("fast-option").hidden = !activeModel?.fast || !settingsPreferences.allowFast;
   $("fast-mode").disabled = busy;
   $("fast-mode").checked = Boolean(edit.fast && activeModel?.fast);
-  $("apply-model").disabled = busy || !modelCatalog || !connected;
   $("handoff").disabled = busy || !connected;
 }
 
-async function saveModelEditor() {
+async function changeModelSettings(change, trigger) {
   const edit = modelEdit;
-  if (!edit || $("apply-model").disabled) return;
-  const { id, agent, model, effort } = edit;
+  if (!edit || edit.loading || agentWritePending || handoffPending || !connected) return;
+  const { id, agent } = edit;
   const current = rooms.get(id)?.agents?.[agent];
   if (!current) return;
-  edit.saving = true;
-  renderModelPicker();
+  const parent = trigger.parentElement;
+  const dataKey = trigger.dataset.model !== undefined ? "model" : "effort";
+  const value = trigger.dataset[dataKey];
+  const restoreFocus = () => {
+    if (value === undefined) $("fast-mode").focus({ preventScroll: true });
+    else [...parent.children].find((button) => button.dataset[dataKey] === value)?.focus({ preventScroll: true });
+  };
+  Object.assign(edit, change);
   showError("model-error", null);
+  if (edit.handoff) {
+    renderModelPicker();
+    restoreFocus();
+    return;
+  }
+  agentWritePending = true;
+  renderModelPicker();
   try {
     await persistAgent(id, agent, {
-      ...current, model, effort, fast: Boolean(edit.fast && modelEntry(agent, model)?.fast)
+      ...current, model: edit.model, effort: edit.effort, fast: edit.fast
     });
-    if (modelEdit === edit) closeComposerPopover(true);
   } catch (error) {
+    Object.assign(edit, rooms.get(id)?.agents?.[agent] || current);
     if (modelEdit === edit) showError("model-error", error);
   } finally {
-    edit.saving = false;
-    if (modelEdit === edit) renderModelPicker();
+    agentWritePending = false;
+    if (modelEdit === edit) {
+      renderModelPicker();
+      if (document.activeElement === document.body) restoreFocus();
+    }
   }
 }
 
-async function handoffComposer() {
-  if (!activeId || handoffPending || $("handoff").disabled) return;
+function switchModelEditor(agent, handoff) {
+  $("model-search").value = "";
+  $("model-options").scrollTop = 0;
+  void loadModelEditor(agent, handoff);
+}
+
+async function handoffComposer(edit = null) {
+  if (!activeId || !connected || handoffPending) return;
   const id = activeId;
+  const body = edit ? { model: { agent: edit.agent, model: edit.model, effort: edit.effort, fast: edit.fast } } : {};
   handoffPending = true;
   renderModelPicker();
   showError("model-error", null);
   try {
-    const room = await request(roomPath(id, "/handoff"), "POST", {});
+    const room = await request(roomPath(id, "/handoff"), "POST", body);
     applyEvent({ type: "room_updated", room });
     if (activeId === id) {
       selectRoom(room.id);
@@ -391,23 +494,73 @@ function confirmPromptRemoval(row, entry, remove) {
 
 function initializeComposer() {
   for (const key of Object.keys(composerPanels)) $(key).addEventListener("click", () => showComposerPopover(key));
-  $("permission-toggle").addEventListener("click", () => {
-    closeComposerPopover();
-    openAgentSettings($("permission-toggle"));
+  for (const [mode, [label]] of Object.entries(permissions)) {
+    const button = node("button", `permission-option ${mode}`);
+    const check = node("span", "permission-check", "✓");
+    check.setAttribute("aria-hidden", "true");
+    button.type = "button";
+    button.dataset.permission = mode;
+    button.append(node("strong", "", label), check, node("span", "permission-description"));
+    button.addEventListener("click", () => {
+      const current = rooms.get(activeId)?.agents?.[composerAgent]?.permission;
+      if (mode === "full" && current !== mode) {
+        showError("permission-error", null);
+        $("permission-confirm").hidden = false;
+        $("cancel-full-permission").focus();
+      } else {
+        $("permission-confirm").hidden = true;
+        void savePermission(mode);
+      }
+    });
+    $("permission-options").append(button);
+  }
+  $("permission-options").addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const options = [...$("permission-options").querySelectorAll("button:enabled")];
+    const index = options.indexOf(event.target);
+    if (index < 0) return;
+    const positions = { ArrowDown: (index + 1) % options.length, ArrowUp: (index + options.length - 1) % options.length, Home: 0, End: options.length - 1 };
+    event.preventDefault();
+    options[positions[event.key]].focus();
   });
-  $("model-search").addEventListener("input", renderModelPicker);
+  $("cancel-full-permission").addEventListener("click", cancelFullPermission);
+  $("confirm-full-permission").addEventListener("click", () => {
+    if (!$("permission-confirm").hidden) void savePermission("full");
+  });
+  $("model-search").addEventListener("input", () => {
+    $("model-options").scrollTop = 0;
+    renderModelPicker();
+  });
+  $("model-search").addEventListener("keydown", (event) => {
+    if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const first = $("model-options").querySelector("button:enabled");
+    if (event.key === "Enter") first?.click();
+    else first?.focus();
+  });
   $("fast-mode").addEventListener("change", (event) => {
-    if (modelEdit) modelEdit.fast = event.target.checked;
+    void changeModelSettings({ fast: event.target.checked }, event.target);
   });
-  $("apply-model").addEventListener("click", () => void saveModelEditor());
-  $("handoff").addEventListener("click", () => void handoffComposer());
+  $("handoff").addEventListener("click", () => {
+    switchModelEditor(composerAgent, true);
+    $("model-search").focus();
+  });
+  $("cancel-handoff").addEventListener("click", () => {
+    switchModelEditor(composerAgent, false);
+    $("model-search").focus();
+  });
+  $("confirm-handoff").addEventListener("click", () => {
+    if (modelEdit?.handoff) void handoffComposer(modelEdit);
+  });
   for (const button of document.querySelectorAll("[data-picker-agent]")) {
     button.addEventListener("click", () => {
-      if (composerAgent === button.dataset.pickerAgent) return;
-      composerAgent = button.dataset.pickerAgent;
-      $("model-search").value = "";
-      renderControls();
-      void loadModelEditor();
+      const agent = button.dataset.pickerAgent;
+      if (!modelEdit || modelEdit.agent === agent) return;
+      if (!modelEdit.handoff) {
+        composerAgent = agent;
+        renderControls();
+      }
+      switchModelEditor(agent, modelEdit.handoff);
     });
   }
   $("toggle-plan").addEventListener("click", togglePlan);
@@ -451,7 +604,8 @@ function initializeComposer() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && composerPanel) {
-      closeComposerPopover(true);
+      if (composerPanel === "permission-toggle" && !$("permission-confirm").hidden && !agentWritePending) cancelFullPermission();
+      else closeComposerPopover(true);
       event.preventDefault();
     }
   });

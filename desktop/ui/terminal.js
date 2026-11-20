@@ -1,0 +1,153 @@
+"use strict";
+// Встроенный терминал: xterm.js поверх оболочки, которую запускает приложение (команды terminal_*).
+
+const terminalSessions = new Map();
+
+function terminalSupported() {
+  return Boolean(window.__TAURI__?.core?.invoke && window.Terminal && window.FitAddon);
+}
+
+function terminalTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const read = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  return {
+    background: read("--page", "#161819"),
+    foreground: read("--text", "#f0f2ef"),
+    cursor: read("--accent", "#9ed5be"),
+    selectionBackground: read("--selected-border", "#465e53")
+  };
+}
+
+function terminalToast(host, text) {
+  const note = node("div", "terminal-toast", text);
+  host.append(note);
+  setTimeout(() => note.remove(), 1400);
+}
+
+async function terminalStart(session, room) {
+  const { term, fit } = session;
+  session.exited = false;
+  const invoke = window.__TAURI__.core.invoke;
+  let id;
+  try {
+    fit.fit();
+    id = await invoke("terminal_open", { cwd: room.workspace, rows: term.rows, cols: term.cols });
+    if (session.disposed) return;
+    session.id = id;
+    while (!session.disposed) {
+      const result = await invoke("terminal_read", { id });
+      if (session.disposed) return;
+      if (result.data) term.write(result.data);
+      if (result.exited) break;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+  } catch (error) {
+    if (!session.disposed) term.write(`\r\n${error}\r\n`);
+  } finally {
+    session.id = 0;
+    if (id) await invoke("terminal_close", { id }).catch(() => {});
+    if (!session.disposed) {
+      session.exited = true;
+      term.write("\r\n[Нажмите Enter, чтобы запустить терминал заново]\r\n");
+    }
+  }
+}
+
+function terminalEnsure(room) {
+  let session = terminalSessions.get(room.id);
+  if (session) return session;
+  const host = node("div", "terminal-host");
+  const term = new window.Terminal({
+    fontFamily: 'Consolas, "Cascadia Mono", monospace',
+    fontSize: settingsPreferences.terminalFontSize,
+    cursorBlink: true,
+    scrollback: 5000,
+    theme: terminalTheme(),
+    allowProposedApi: true
+  });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  session = { roomId: room.id, host, term, fit, id: 0, exited: false, opened: false, started: false };
+  terminalSessions.set(room.id, session);
+  term.onData((data) => {
+    if (session.exited) {
+      if (data === "\r") void terminalStart(session, rooms.get(room.id) || room);
+      return;
+    }
+    if (session.id) window.__TAURI__.core.invoke("terminal_write", { id: session.id, data }).catch(() => {});
+  });
+  term.onSelectionChange(() => {
+    if (!settingsPreferences.copyOnSelect || !term.hasSelection()) return;
+    navigator.clipboard?.writeText(term.getSelection()).then(() => terminalToast(host, "Скопировано")).catch(() => {});
+  });
+  let resizeTimer = 0;
+  session.observer = new ResizeObserver(() => {
+    if (!host.isConnected || !host.clientWidth) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      try {
+        session.fit.fit();
+        if (session.id) window.__TAURI__.core.invoke("terminal_resize", { id: session.id, rows: term.rows, cols: term.cols }).catch(() => {});
+      } catch {
+        // Панель скрыта: размер подберётся при показе.
+      }
+    }, 60);
+  });
+  session.observer.observe(host);
+  return session;
+}
+
+function renderTerminalPanel(content, room) {
+  if (!room) {
+    content.replaceChildren(node("p", "empty-panel", "Выберите чат, чтобы открыть терминал в его папке."));
+    return;
+  }
+  if (!terminalSupported()) {
+    content.replaceChildren(node("p", "empty-panel", "Терминал доступен в приложении Mecode."));
+    return;
+  }
+  const session = terminalEnsure(room);
+  if (content.firstElementChild !== session.host || content.childElementCount !== 1) content.replaceChildren(session.host);
+  requestAnimationFrame(() => {
+    if (session.disposed || !session.host.isConnected) return;
+    if (!session.opened) {
+      session.term.open(session.host);
+      session.opened = true;
+    }
+    if (!session.started) {
+      session.started = true;
+      void terminalStart(session, room);
+    } else {
+      try { session.fit.fit(); } catch { /* панель ещё не видна */ }
+    }
+  });
+}
+
+function focusTerminal() {
+  const session = terminalSessions.get(activeId);
+  if (session?.opened) session.term.focus();
+}
+
+function closeTerminalFor(roomId) {
+  const session = terminalSessions.get(roomId);
+  if (!session) return;
+  session.disposed = true;
+  session.observer.disconnect();
+  session.term.dispose();
+  terminalSessions.delete(roomId);
+}
+
+function refreshTerminalAppearance() {
+  for (const session of terminalSessions.values()) {
+    session.term.options.fontSize = settingsPreferences.terminalFontSize;
+    session.term.options.theme = terminalTheme();
+    try { session.fit.fit(); } catch { /* скрыт */ }
+  }
+}
+
+function openTerminalPanel() {
+  const inspector = $("inspector");
+  setPanelVisibility(inspector, true, $("inspector-toggle"));
+  selectPanel("terminal");
+  setTimeout(focusTerminal, 120);
+}

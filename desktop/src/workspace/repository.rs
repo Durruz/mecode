@@ -1,0 +1,690 @@
+use super::{git_status, looks_sensitive, room_workspace, run_command};
+use mecode_core::Hub;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::State;
+
+const MAX_COMMITS: usize = 50;
+
+#[derive(Clone, Default, Serialize)]
+pub struct LineCounts {
+    added: u64,
+    removed: u64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ChangedFile {
+    path: String,
+    status: String,
+    lines: Option<LineCounts>,
+    version: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize)]
+pub struct ChangeList {
+    files: Vec<ChangedFile>,
+    lines: LineCounts,
+    count: usize,
+    truncated: bool,
+}
+
+impl ChangeList {
+    fn add(&mut self, file: ChangedFile) {
+        self.count += 1;
+        if let Some(lines) = &file.lines {
+            self.lines.added = self.lines.added.saturating_add(lines.added);
+            self.lines.removed = self.lines.removed.saturating_add(lines.removed);
+        }
+        if self.files.len() < super::MAX_GIT_CHANGES {
+            self.files.push(file);
+        } else {
+            self.truncated = true;
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Branch {
+    id: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct Commit {
+    id: String,
+    short: String,
+    date: i64,
+    subject: String,
+}
+
+#[derive(Default, Serialize)]
+pub struct RepositoryOverview {
+    branch: Option<String>,
+    repository: bool,
+    worktree: bool,
+    base: Option<String>,
+    comparison: Option<String>,
+    head: Option<String>,
+    branches: Vec<Branch>,
+    ahead: Option<u32>,
+    behind: Option<u32>,
+    commits: Vec<Commit>,
+    commits_truncated: bool,
+    committed: ChangeList,
+    working: ChangeList,
+    all: ChangeList,
+    message: Option<String>,
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let mut safe_args = vec!["-c", "core.fsmonitor=false"];
+    safe_args.extend_from_slice(args);
+    run_command("git", root, &safe_args).map_err(|error| match error {
+        super::CommandError::Timeout => "Git не ответил вовремя".into(),
+        super::CommandError::OutputLimit => "Вывод Git превысил допустимый размер".into(),
+        _ => "Не удалось прочитать данные Git".into(),
+    })
+}
+
+fn git_text(root: &Path, args: &[&str]) -> Option<String> {
+    let bytes = git(root, args).ok()?;
+    String::from_utf8(bytes)
+        .ok()
+        .map(|value| value.trim_end().to_string())
+}
+
+pub(super) fn valid_commit(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn parse_commits(raw: &[u8]) -> Vec<Commit> {
+    let fields: Vec<_> = raw.split(|byte| *byte == 0).collect();
+    fields
+        .chunks_exact(4)
+        .filter_map(|parts| {
+            let id = std::str::from_utf8(parts[0]).ok()?;
+            if !valid_commit(id) {
+                return None;
+            }
+            let subject = String::from_utf8_lossy(parts[3]);
+            Some(Commit {
+                id: id.into(),
+                short: String::from_utf8_lossy(parts[1]).into_owned(),
+                date: std::str::from_utf8(parts[2]).ok()?.parse().ok()?,
+                subject: if looks_sensitive(&subject) {
+                    "Описание скрыто".into()
+                } else {
+                    subject.into_owned()
+                },
+            })
+        })
+        .collect()
+}
+
+fn parse_numstat(raw: &[u8]) -> ChangeList {
+    let mut result = ChangeList::default();
+    let mut entries = raw.split(|byte| *byte == 0);
+    let mut statuses = std::collections::BTreeMap::new();
+    while let Some(record) = entries.next() {
+        let record = String::from_utf8_lossy(record);
+        let record = record.trim_start_matches('\n');
+        if record.starts_with(':') {
+            let status = record.split_whitespace().last().unwrap_or("");
+            let Some(old) = entries.next() else { break };
+            let path = if status.starts_with(['R', 'C']) {
+                entries.next().unwrap_or(old)
+            } else {
+                old
+            };
+            statuses.insert(
+                String::from_utf8_lossy(path).into_owned(),
+                status.to_owned(),
+            );
+            continue;
+        }
+        let mut columns = record.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) =
+            (columns.next(), columns.next(), columns.next())
+        else {
+            continue;
+        };
+        let (path, status) = if path.is_empty() {
+            // При переименовании Git пишет отдельно старое и новое имена.
+            let (Some(_old), Some(new)) = (entries.next(), entries.next()) else {
+                break;
+            };
+            (String::from_utf8_lossy(new).into_owned(), "R")
+        } else {
+            (path.to_string(), "±")
+        };
+        let lines = added
+            .parse()
+            .ok()
+            .zip(removed.parse().ok())
+            .map(|(added, removed)| LineCounts { added, removed });
+        result.add(ChangedFile {
+            status: statuses
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| status.into()),
+            path,
+            lines,
+            version: None,
+        });
+    }
+    result
+}
+
+pub(super) fn repository_root(root: &Path) -> Result<PathBuf, String> {
+    let path =
+        git_text(root, &["rev-parse", "--show-toplevel"]).ok_or("Корень репозитория недоступен")?;
+    PathBuf::from(path)
+        .canonicalize()
+        .map_err(|_| "Корень репозитория недоступен".into())
+}
+
+fn untracked_lines(repo: &Path, path: &str) -> Option<LineCounts> {
+    let relative = Path::new(path);
+    if super::is_sensitive_path(relative) {
+        return None;
+    }
+    let file = repo.join(relative);
+    if !file.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let file = file.canonicalize().ok()?;
+    if !file.starts_with(repo) {
+        return None;
+    }
+    let bytes = super::fs::File::open(file).ok()?;
+    let mut text = String::new();
+    use std::io::Read;
+    bytes
+        .take(super::MAX_TEXT_PREVIEW + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > super::MAX_TEXT_PREVIEW || text.contains('\0') {
+        return None;
+    }
+    Some(LineCounts {
+        added: text.lines().count() as u64,
+        removed: 0,
+    })
+}
+
+fn available_branches(root: &Path, current: Option<&str>) -> Result<Vec<Branch>, String> {
+    let raw = git(
+        root,
+        &[
+            "for-each-ref",
+            "--sort=refname",
+            "--count=250",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    )?;
+    Ok(String::from_utf8_lossy(&raw)
+        .lines()
+        .filter(|reference| Some(*reference) != current && !reference.ends_with("/HEAD"))
+        .map(|id| Branch {
+            id: id.into(),
+            label: id
+                .trim_start_matches("refs/heads/")
+                .trim_start_matches("refs/remotes/")
+                .into(),
+        })
+        .collect())
+}
+
+fn overview(root: &Path, preferred_base: Option<&str>) -> Result<RepositoryOverview, String> {
+    let status = git_status(root);
+    let mut result = RepositoryOverview {
+        branch: status.branch.clone(),
+        repository: status.repository,
+        message: status.message.map(str::to_string),
+        ..Default::default()
+    };
+    if !result.repository || result.message.is_some() {
+        return Ok(result);
+    }
+    let repo = repository_root(root)?;
+    result.worktree = git_text(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    )
+    .and_then(|paths| {
+        paths
+            .split_once('\n')
+            .map(|(local, common)| local.trim_end() != common)
+    })
+    .unwrap_or(false);
+    let current = git_text(root, &["symbolic-ref", "-q", "HEAD"]);
+    let upstream = git_text(root, &["rev-parse", "--symbolic-full-name", "@{upstream}"]);
+    result.branches = available_branches(root, current.as_deref())?;
+    let base = preferred_base
+        .or(upstream.as_deref())
+        .and_then(|id| result.branches.iter().find(|branch| branch.id == id))
+        .or_else(|| {
+            result.branches.iter().find(|branch| {
+                matches!(
+                    branch.label.as_str(),
+                    "main" | "master" | "origin/main" | "origin/master"
+                )
+            })
+        });
+    result.head = git_text(root, &["rev-parse", "--verify", "HEAD"]);
+    let has_head = result.head.is_some();
+    let mut work_args = vec![
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--raw",
+        "--numstat",
+        "-z",
+    ];
+    work_args.push(if has_head { "HEAD" } else { "--cached" });
+    work_args.extend(["--", "."]);
+    result.working = parse_numstat(&git(root, &work_args)?);
+    include_working_files(&mut result.working, &repo, &status, true);
+    result.all = result.working.clone();
+    if !has_head {
+        return Ok(result);
+    }
+    let mut range = "HEAD".to_string();
+    if let Some(base) = base {
+        result.base = Some(base.id.clone());
+        if let Some(common) =
+            git_text(root, &["merge-base", &base.id, "HEAD"]).filter(|value| valid_commit(value))
+        {
+            result.committed = parse_numstat(&git(
+                root,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--raw",
+                    "--numstat",
+                    "-z",
+                    &common,
+                    "HEAD",
+                    "--",
+                    ".",
+                ],
+            )?);
+            result.all = parse_numstat(&git(
+                root,
+                &[
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--raw",
+                    "--numstat",
+                    "-z",
+                    &common,
+                    "--",
+                    ".",
+                ],
+            )?);
+            include_working_files(&mut result.all, &repo, &status, false);
+            range = format!("{}..HEAD", base.id);
+            result.comparison = Some(common);
+            let counts = git_text(
+                root,
+                &[
+                    "rev-list",
+                    "--left-right",
+                    "--count",
+                    &format!("{}...HEAD", base.id),
+                ],
+            );
+            if let Some((behind, ahead)) = counts.as_deref().and_then(|line| line.split_once('\t'))
+            {
+                result.behind = behind.parse().ok();
+                result.ahead = ahead.parse().ok();
+            }
+        } else {
+            result.message = Some("У веток нет общего предка".into());
+        }
+    }
+    let limit = format!("--max-count={}", MAX_COMMITS + 1);
+    result.commits = parse_commits(&git(
+        root,
+        &[
+            "log",
+            "-z",
+            &limit,
+            "--format=%H%x00%h%x00%ct%x00%s",
+            &range,
+        ],
+    )?);
+    result.commits_truncated = result.commits.len() > MAX_COMMITS;
+    result.commits.truncate(MAX_COMMITS);
+    Ok(result)
+}
+
+fn include_working_files(
+    list: &mut ChangeList,
+    repo: &Path,
+    status: &super::GitStatus,
+    include_all: bool,
+) {
+    let mut changes: std::collections::BTreeMap<_, _> = status
+        .changes
+        .iter()
+        .map(|change| (change.path.as_str(), change))
+        .collect();
+    let version = |change: &super::GitChange| {
+        let file = repo.join(&change.path).symlink_metadata().ok();
+        let modified = file.as_ref().and_then(|file| file.modified().ok());
+        format!(
+            "{}:{modified:?}:{:?}",
+            change.index,
+            file.map(|file| file.len())
+        )
+    };
+    for file in &mut list.files {
+        if let Some(change) = changes.remove(file.path.as_str()) {
+            file.status = change.status.clone();
+            file.version = Some(version(change));
+        }
+    }
+    if !list.truncated {
+        for (path, change) in changes {
+            if !include_all && change.status != "?" {
+                continue;
+            }
+            list.add(ChangedFile {
+                path: path.into(),
+                status: change.status.clone(),
+                lines: (change.status == "?")
+                    .then(|| untracked_lines(repo, path))
+                    .flatten(),
+                version: Some(version(change)),
+            });
+        }
+    }
+    list.truncated |= status.truncated;
+}
+
+fn add_worktree(repo: &Path, target: &Path, branch: &str) -> Result<(), String> {
+    let target = target
+        .to_str()
+        .ok_or("Путь рабочего дерева должен быть в UTF-8")?;
+    git(
+        repo,
+        &[
+            "-c",
+            "core.hooksPath=",
+            "worktree",
+            "add",
+            "-b",
+            branch,
+            target,
+            "HEAD",
+        ],
+    )
+    .map(|_| ())
+    .map_err(|error| format!("Не удалось создать рабочее дерево: {error}"))
+}
+
+#[tauri::command]
+pub async fn workspace_validate_branch_prefix(prefix: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        worktree_branch(&std::env::temp_dir(), &prefix, "chat-123").map(|_| ())
+    })
+    .await
+    .map_err(|_| "Не удалось проверить префикс ветки".to_owned())?
+}
+
+fn worktree_branch(dir: &Path, prefix: &str, label: &str) -> Result<String, String> {
+    let branch = format!("{prefix}{label}");
+    if branch.starts_with('-') || branch.contains('\0') {
+        return Err("Недопустимый префикс для имени ветки Git".into());
+    }
+    run_command(
+        "git",
+        dir,
+        &["check-ref-format", &format!("refs/heads/{branch}")],
+    )
+    .map_err(|error| match error {
+        super::CommandError::Missing => "Git не найден",
+        super::CommandError::Failed => "Недопустимый префикс для имени ветки Git",
+        _ => "Не удалось проверить имя ветки Git",
+    })?;
+    Ok(branch)
+}
+
+#[tauri::command]
+pub async fn workspace_create_worktree(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    branch_prefix: Option<String>,
+) -> Result<mecode_core::Room, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        create_worktree_chat(
+            &hub,
+            &room_id,
+            branch_prefix.as_deref().unwrap_or("mecode/"),
+        )
+    })
+    .await
+    .map_err(|_| "Не удалось создать рабочее дерево".to_string())?
+}
+
+fn create_worktree_chat(
+    hub: &Hub,
+    room_id: &str,
+    prefix: &str,
+) -> Result<mecode_core::Room, String> {
+    let source = room_workspace(hub, room_id)?;
+    let repo = repository_root(&source)?;
+    let room_path = hub
+        .room_storage_path(room_id)
+        .map_err(|error| error.to_string())?;
+    let storage = room_path
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("Хранилище недоступно")?
+        .join("worktrees");
+    std::fs::create_dir_all(&storage).map_err(|error| error.to_string())?;
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?;
+    let label = format!("{}-{:x}", room_id, time.as_nanos());
+    let target = std::path::absolute(storage.join(&label)).map_err(|error| error.to_string())?;
+    let branch = worktree_branch(&repo, prefix, &label)?;
+    if git_text(&repo, &["rev-parse", "--verify", "HEAD"]).is_none() {
+        return Err("Для отдельной ветки нужен хотя бы один коммит в репозитории".into());
+    }
+    add_worktree(&repo, &target, &branch)?;
+    let nested = target.join(
+        source
+            .strip_prefix(&repo)
+            .map_err(|_| "Рабочая папка вне репозитория")?,
+    );
+    let workspace = if nested.is_dir() {
+        nested
+    } else {
+        target.clone()
+    };
+    hub.create_workspace_fork(room_id, workspace)
+        .map_err(|error| {
+            format!(
+                "Рабочее дерево создано в {}. Не удалось открыть чат: {error}",
+                target.display()
+            )
+        })
+}
+
+#[tauri::command]
+pub async fn workspace_git_overview(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    base: Option<String>,
+) -> Result<RepositoryOverview, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        overview(&room_workspace(&hub, &room_id)?, base.as_deref())
+    })
+    .await
+    .map_err(|_| "Не удалось получить сведения Git".to_string())?
+}
+
+#[tauri::command]
+pub async fn workspace_git_commit(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    revision: String,
+) -> Result<ChangeList, String> {
+    if !valid_commit(&revision) {
+        return Err("Некорректный идентификатор коммита".into());
+    }
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = room_workspace(&hub, &room_id)?;
+        git(
+            &root,
+            &[
+                "show",
+                "--format=",
+                "--first-parent",
+                "--diff-merges=first-parent",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--raw",
+                "--numstat",
+                "-z",
+                &revision,
+                "--",
+                ".",
+            ],
+        )
+        .map(|bytes| parse_numstat(&bytes))
+    })
+    .await
+    .map_err(|_| "Не удалось прочитать коммит".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overview_separates_commits_from_working_changes_and_opens_patches() {
+        let Some(executable) = super::super::locate_command("git") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("mecode-git-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let command = |args: &[&str]| {
+            let result = std::process::Command::new(&executable)
+                .args(args)
+                .current_dir(&root)
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+        command(&["init", "-b", "main"]);
+        command(&["config", "user.name", "Mecode test"]);
+        command(&["config", "user.email", "mecode@example.invalid"]);
+        let path = "file with spaces.txt";
+        std::fs::write(root.join(path), "base\n").unwrap();
+        command(&["add", "--", path]);
+        command(&["commit", "-m", "Base"]);
+        command(&["checkout", "-b", "feature"]);
+        std::fs::write(root.join(path), "base\ncommitted\n").unwrap();
+        command(&["commit", "-am", "Feature subject"]);
+        std::fs::write(root.join(path), "base\ncommitted\nworking\n").unwrap();
+        std::fs::write(root.join("new.txt"), "one\ntwo\n").unwrap();
+
+        let data = overview(&root, None).unwrap();
+        assert_eq!(data.base.as_deref(), Some("refs/heads/main"));
+        assert_eq!(data.ahead, Some(1));
+        assert_eq!(data.behind, Some(0));
+        assert_eq!(data.commits.len(), 1);
+        assert_eq!(data.commits[0].subject, "Feature subject");
+        assert_eq!(data.committed.files[0].path, path);
+        assert_eq!(data.committed.lines.added, 1);
+        assert_eq!(data.working.count, 2);
+        assert_eq!(data.working.lines.added, 3);
+        assert_eq!(data.all.count, 2);
+        assert_eq!(data.all.lines.added, 4);
+        assert_eq!(data.committed.files[0].status, "M");
+        let canonical = root.canonicalize().unwrap();
+        let patch = super::super::git_diff(
+            &canonical,
+            Path::new(path),
+            data.comparison.as_deref().map(|id| (id, false)),
+            false,
+        )
+        .unwrap();
+        assert!(patch.staged.unwrap().contains("+committed"));
+        let patch = super::super::git_diff(
+            &canonical,
+            Path::new(path),
+            Some((&data.commits[0].id, true)),
+            false,
+        )
+        .unwrap();
+        assert!(patch.staged.unwrap().contains("+committed"));
+        let patch = super::super::git_diff(
+            &canonical,
+            Path::new(path),
+            data.comparison.as_deref().map(|id| (id, false)),
+            true,
+        )
+        .unwrap();
+        assert!(patch.staged.unwrap().contains("+working"));
+        let patch = super::super::git_diff(&canonical, Path::new("new.txt"), None, false).unwrap();
+        assert!(patch.untracked);
+        assert_eq!(
+            patch.unstaged.as_deref(),
+            Some("@@ -0,0 +1,2 @@\n+one\n+two\n")
+        );
+        let worktree = root.join("worktree checkout");
+        add_worktree(&root, &worktree, "mecode/test").unwrap();
+        assert!(overview(&worktree, None).unwrap().worktree);
+        let data_dir = root.join("app-data");
+        let hub = Hub::new(mecode_core::Config::default(), &data_dir).unwrap();
+        let parent = hub.create_room("Source", root.to_str().unwrap()).unwrap();
+        assert!(create_worktree_chat(&hub, &parent.id, "../bad/").is_err());
+        for prefix in ["topic/", "", "fix-"] {
+            let child = create_worktree_chat(&hub, &parent.id, prefix).unwrap();
+            assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+            let branch = git_text(&child.workspace, &["branch", "--show-current"]).unwrap();
+            assert!(branch.starts_with(&format!("{prefix}{}-", parent.id)));
+            assert_eq!(
+                git_text(&child.workspace, &["rev-parse", "HEAD"]),
+                data.head
+            );
+            assert!(!child.workspace.join("new.txt").exists());
+            assert_eq!(
+                git_text(&root, &["branch", "--show-current"]).as_deref(),
+                Some("feature")
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(worktree.join(path))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "base\ncommitted\n"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

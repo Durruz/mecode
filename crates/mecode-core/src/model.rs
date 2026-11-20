@@ -77,6 +77,8 @@ pub enum MessageKind {
     Activity,
     /// Ошибка запуска или работы агента.
     Error,
+    /// Граница очистки контекста: агенты не видят всё, что было раньше.
+    Clear,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -168,6 +170,93 @@ pub struct ContextUsage {
     pub window: Option<u64>,
 }
 
+/// Дополнительные параметры запуска CLI-провайдеров (страницы Claude Code и Codex в настройках).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderOptions {
+    /// Отключить автопамять Claude Code.
+    pub claude_disable_memory: bool,
+    /// Скрыть у Claude Code собственные субагенты.
+    pub claude_disable_subagents: bool,
+    /// Скрыть у Claude Code инструмент Workflow.
+    pub claude_disable_workflow: bool,
+    /// Отключить окно контекста в 1M токенов.
+    pub claude_disable_1m: bool,
+    /// Запускать Claude Code с браузерными инструментами Claude in Chrome.
+    pub claude_chrome: bool,
+    /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
+    pub claude_sandbox: bool,
+    /// Включить память Codex (`features.memories`).
+    pub codex_memories: bool,
+    /// Запретить Codex собственные субагенты.
+    pub codex_disable_subagents: bool,
+    /// Не включать быстрый тариф Codex, даже если он сохранён в чате.
+    pub codex_disable_fast: bool,
+}
+
+/// Переменные среды для процессов агентов: общие и для отдельных проектов (по пути рабочей папки).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvironmentVars {
+    pub global: std::collections::BTreeMap<String, String>,
+    pub projects: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl EnvironmentVars {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let check = |vars: &std::collections::BTreeMap<String, String>| -> anyhow::Result<()> {
+            anyhow::ensure!(vars.len() <= 100, "слишком много переменных");
+            for (name, value) in vars {
+                let mut chars = name.chars();
+                let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+                anyhow::ensure!(
+                    first_ok && name.len() <= 64 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "недопустимое имя переменной «{name}»"
+                );
+                anyhow::ensure!(value.len() <= 4096 && !value.contains('\0'), "значение «{name}» недопустимо");
+            }
+            Ok(())
+        };
+        check(&self.global)?;
+        anyhow::ensure!(self.projects.len() <= 100, "слишком много проектов");
+        for (path, vars) in &self.projects {
+            anyhow::ensure!(!path.trim().is_empty() && path.len() <= 1024, "недопустимый путь проекта");
+            check(vars)?;
+        }
+        Ok(())
+    }
+
+    /// Общие переменные, затем переменные проектов, чья папка содержит рабочую папку (вложенные перекрывают).
+    pub fn for_workspace(&self, workspace: &std::path::Path) -> Vec<(String, String)> {
+        let norm = |p: &str| p.replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase();
+        let target = norm(&workspace.to_string_lossy());
+        let mut merged = self.global.clone();
+        let mut matching: Vec<(&String, &std::collections::BTreeMap<String, String>)> = self
+            .projects
+            .iter()
+            .filter(|(path, _)| {
+                let base = norm(path);
+                target == base || target.starts_with(&format!("{base}/"))
+            })
+            .collect();
+        matching.sort_by_key(|(path, _)| path.len());
+        for (_, vars) in matching {
+            merged.extend(vars.clone());
+        }
+        merged.into_iter().collect()
+    }
+}
+
+/// Автоматическая очистка чатов. `None` отключает правило.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Retention {
+    /// Архивировать чаты без активности столько дней.
+    pub archive_after_days: Option<u32>,
+    /// Безвозвратно удалять архивные чаты через столько дней после архивации.
+    pub delete_archived_after_days: Option<u32>,
+}
+
 /// Окно лимита подписки (5 часов, 7 дней).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LimitWindow {
@@ -181,6 +270,9 @@ pub struct LimitWindow {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
     pub plan: Option<String>,
+    /// Почта аккаунта (для подписи в панели лимитов).
+    #[serde(default)]
+    pub account: Option<String>,
     pub windows: Vec<LimitWindow>,
     pub updated_at: DateTime<Utc>,
 }
@@ -190,6 +282,25 @@ pub struct Limits {
 pub struct Room {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Имя выбрано автоматически при создании чата без введённого названия.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_title: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub title_from_first_message: bool,
+    /// Отдельный чат последовательного запуска, где ходы назначает сценарий.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workflow: bool,
+    /// Чат убран из основного списка, но история сохранена.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// Когда чат отправлен в архив (для автоудаления).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+    /// Агенты, ход которых идёт сейчас. Остаётся непустым, если приложение закрыли посреди хода.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_flight: Vec<AgentId>,
     pub workspace: PathBuf,
     pub created: DateTime<Utc>,
     #[serde(default)]
@@ -214,6 +325,7 @@ pub struct Room {
 pub enum Event {
     Message { room_id: String, message: Message },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
+    AgentQueued { room_id: String, agent: AgentId, queued: bool },
     RoomUpdated { room: Room },
     RoomDeleted { room_id: String },
     /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.

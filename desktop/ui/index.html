@@ -5,30 +5,64 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mecode</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="settings.css">
   <script src="vendor/markdown-it.min.js" defer></script>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <script src="vendor/xterm.js" defer></script>
+  <script src="vendor/xterm-addon-fit.js" defer></script>
   <script src="composer.js" defer></script>
+  <script src="terminal.js" defer></script>
+  <script src="settings-bb.js" defer></script>
+  <script src="settings.js" defer></script>
+  <script src="review.js" defer></script>
+  <script src="workspace.js" defer></script>
+  <script src="panels.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <button class="icon-button navigation-toggle" id="navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Чаты">☰</button>
+    <button class="icon-button layout-toggle" id="navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Чаты" title="Панель чатов"><span class="layout-icon" aria-hidden="true"></span></button>
     <div class="brand"><span class="brand-mark" aria-hidden="true">&gt;_</span>Mecode</div>
-    <button class="project-name" id="change-workspace" type="button" title="Новый чат в другой папке" aria-label="Выбрать папку проекта" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span aria-hidden="true">▾</span></button>
     <div class="top-actions">
-      <button class="icon-button panel-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Открыть контекст" title="Контекст">◫</button>
+      <div class="workspace-launcher" id="workspace-launcher">
+        <div class="launch-split">
+          <button id="launch-workspace" type="button" class="icon-button" aria-label="Открыть рабочую папку" disabled><span id="launch-symbol" class="workspace-app-icon app-vs-code" aria-hidden="true"></span></button>
+          <button id="launch-menu-toggle" type="button" class="icon-button" aria-label="Выбрать приложение" aria-controls="launch-menu" aria-expanded="false" disabled><span class="menu-chevron" aria-hidden="true"></span></button>
+        </div>
+        <div class="launch-menu" id="launch-menu" role="group" aria-label="Открыть рабочую папку в приложении" hidden></div>
+      </div>
+      <button class="icon-button layout-toggle" id="open-changes" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Изменения Git" title="Изменения Git" disabled><span aria-hidden="true">☷</span></button>
+      <button class="icon-button layout-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Контекст" title="Панель контекста"><span class="layout-icon layout-icon-end" aria-hidden="true"></span></button>
     </div>
   </header>
 
-  <div class="shell">
+  <div class="shell hide-inspector">
     <aside class="sidebar" id="sidebar" aria-label="Чаты проекта">
       <button type="button" class="new-room" id="new-room"><span aria-hidden="true">＋</span> Новый чат</button>
       <h2 class="section-label">Чаты проекта</h2>
+      <input type="search" class="room-search" id="room-search" aria-label="Поиск чатов" placeholder="Поиск чатов…" autocomplete="off" maxlength="200">
+      <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false">Искать в сообщениях</button>
+      <button type="button" class="search-mode" id="archive-toggle" aria-pressed="false">Показать архив</button>
       <nav id="room-list" class="room-list" aria-label="Список чатов"></nav>
-      <div class="side-bottom">
-        <span class="folder-icon" aria-hidden="true"></span>
-        <div><strong>Рабочая папка</strong><small id="workspace-path">Выберите чат</small></div>
-      </div>
+      <section id="sidebar-limits" class="sidebar-limits" aria-label="Лимиты">
+        <div class="limits-bar">
+          <div class="limits-tabs" id="limits-tabs" role="tablist" aria-label="Фильтр лимитов">
+            <button type="button" role="tab" data-filter="all" aria-selected="true">All</button>
+            <button type="button" role="tab" data-filter="codex" aria-selected="false" aria-label="Codex" title="Codex"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.8956zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></button>
+            <button type="button" role="tab" data-filter="claude" aria-selected="false" aria-label="Claude" title="Claude"><svg viewBox="0 0 149 149" width="16" height="16" fill="#d97757" aria-hidden="true"><path d="M29.05 98.54L58.19 82.19L58.68 80.77L58.19 79.98H56.77L51.9 79.68L35.25 79.23L20.81 78.63L6.82 77.88L3.3 77.13L0 72.78L0.340004 70.61L3.3 68.62L7.54 68.99L16.91 69.63L30.97 70.6L41.17 71.2L56.28 72.77H58.68L59.02 71.8L58.2 71.2L57.56 70.6L43.01 60.74L27.26 50.32L19.01 44.32L14.55 41.28L12.3 38.43L11.33 32.21L15.38 27.75L20.82 28.12L22.21 28.49L27.72 32.73L39.49 41.84L54.86 53.16L57.11 55.03L58.01 54.39L58.12 53.94L57.11 52.25L48.75 37.14L39.83 21.77L35.86 15.4L34.81 11.58C34.44 10.01 34.17 8.69 34.17 7.08L38.78 0.820007L41.33 0L47.48 0.820007L50.07 3.07001L53.89 11.81L60.08 25.57L69.68 44.28L72.49 49.83L73.99 54.97L74.55 56.54H75.52V55.64L76.31 45.1L77.77 32.16L79.19 15.51L79.68 10.82L82 5.2L86.61 2.16L90.21 3.88L93.17 8.12L92.76 10.86L91 22.3L87.55 40.22L85.3 52.22H86.61L88.11 50.72L94.18 42.66L104.38 29.91L108.88 24.85L114.13 19.26L117.5 16.6H123.87L128.56 23.57L126.46 30.77L119.9 39.09L114.46 46.14L106.66 56.64L101.79 65.04L102.24 65.71L103.4 65.6L121.02 61.85L130.54 60.13L141.9 58.18L147.04 60.58L147.6 63.02L145.58 68.01L133.43 71.01L119.18 73.86L97.96 78.88L97.7 79.07L98 79.44L107.56 80.34L111.65 80.56H121.66L140.3 81.95L145.17 85.17L148.09 89.11L147.6 92.11L140.1 95.93L129.98 93.53L106.36 87.91L98.26 85.89H97.14V86.56L103.89 93.16L116.26 104.33L131.75 118.73L132.54 122.29L130.55 125.1L128.45 124.8L114.84 114.56L109.59 109.95L97.7 99.94H96.91V100.99L99.65 105L114.12 126.75L114.87 133.42L113.82 135.59L110.07 136.9L105.95 136.15L97.48 124.26L88.74 110.87L81.69 98.87L80.83 99.36L76.67 144.17L74.72 146.46L70.22 148.18L66.47 145.33L64.48 140.72L66.47 131.61L68.87 119.72L70.82 110.27L72.58 98.53L73.63 94.63L73.56 94.37L72.7 94.48L63.85 106.63L50.39 124.82L39.74 136.22L37.19 137.23L32.77 134.94L33.18 130.85L35.65 127.21L50.39 108.46L59.28 96.84L65.02 90.13L64.98 89.16H64.64L25.49 114.58L18.52 115.48L15.52 112.67L15.89 108.06L17.31 106.56L29.08 98.46L29.04 98.5L29.05 98.54Z"/></svg></button>
+          </div>
+          <span class="limits-scope">MAIN</span>
+          <button class="limits-icon" id="refresh-limits" type="button" disabled aria-label="Обновить лимиты" title="Обновить. Автообновление каждые 15 мин. Проверка Claude расходует немного лимита."><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/></svg></button>
+          <button class="limits-icon" id="limits-collapse" type="button" aria-expanded="true" aria-controls="limits-body" aria-label="Свернуть лимиты" title="Свернуть"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        </div>
+        <div id="limits-body">
+          <p class="inline-error" id="limits-error" role="alert" hidden></p>
+          <div id="limits-content"></div>
+        </div>
+      </section>
     </aside>
+    <div class="panel-resizer panel-resizer-sidebar" data-panel="sidebar" role="separator" aria-orientation="vertical" aria-label="Ширина списка чатов" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
+    <div class="panel-resizer panel-resizer-inspector" data-panel="inspector" role="separator" aria-orientation="vertical" aria-label="Ширина панели контекста" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
 
     <main class="conversation" aria-labelledby="room-title">
       <header class="conversation-header">
@@ -37,7 +71,6 @@
           <div class="participants" aria-label="Участники чата">
             <span class="participant"><span class="agent-dot claude"></span>Claude</span>
             <span class="participant"><span class="agent-dot codex"></span>Codex</span>
-            <span class="participant-caption">Общая история</span>
           </div>
         </div>
         <div class="header-actions">
@@ -45,22 +78,29 @@
             <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом">···</button>
             <div class="room-action-list" id="room-action-list" hidden>
               <button type="button" id="rename-room">Переименовать</button>
+              <button type="button" id="continue-room">Продолжить в новом чате</button>
+              <button type="button" id="worktree-room">Новый чат в отдельной ветке Git</button>
+              <button type="button" id="clear-context">Очистить контекст</button>
+              <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
           </div>
-          <button class="context-button panel-toggle" type="button" aria-controls="inspector" aria-expanded="false"><span aria-hidden="true">◫</span> Контекст</button>
         </div>
       </header>
 
-      <div class="feed-scroll" id="feed-scroll">
-        <div class="feed" id="feed" role="log" aria-label="История чата" aria-live="polite"></div>
-        <div class="live-drafts feed" id="live-drafts"></div>
+      <div class="conversation-body">
+        <div class="feed-scroll" id="feed-scroll">
+          <div class="feed" id="feed" role="log" aria-label="История чата" aria-live="polite"></div>
+          <div class="live-drafts feed" id="live-drafts"></div>
+        </div>
+        <nav id="chat-timeline" class="chat-timeline" aria-label="Переход к сообщениям" hidden></nav>
       </div>
 
       <div class="composer-area">
         <form class="composer" id="composer">
           <div class="mention-list" id="mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
+            <span class="routing-label" aria-hidden="true">Кому</span>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend>
               <label><input type="radio" name="target" value="all" checked><span>Обоим</span></label>
@@ -74,12 +114,12 @@
           <div class="composer-footer">
             <div class="composer-tools">
               <button class="icon-button composer-icon" type="button" id="tools-toggle" aria-controls="composer-tools-panel" aria-expanded="false" aria-label="Инструменты сообщения" title="Инструменты сообщения">+</button>
-              <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель"><span class="agent-dot claude" id="model-dot"></span><strong id="model-current"></strong><span id="effort-current"></span><span aria-hidden="true">⌄</span></button>
+              <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель и уровень рассуждения"><span class="agent-dot claude" id="model-dot"></span><strong id="model-current"></strong><span id="effort-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
             </div>
+            <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
             <div class="message-actions">
-              <button type="button" class="permission-control" id="permission-toggle" aria-controls="agent-dialog"><span id="permission-current"></span> <span aria-hidden="true">⌄</span></button>
+              <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
               <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span></button>
-              <button type="button" class="icon-button composer-icon microphone" aria-label="Микрофон — скоро" title="Микрофон — скоро" disabled><span aria-hidden="true"></span></button>
               <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><b aria-hidden="true">↑</b></button>
             </div>
@@ -94,33 +134,46 @@
             <button type="button" disabled><i aria-hidden="true">⊞</i> Плагины <small>скоро</small></button>
           </section>
           <section class="composer-popover model-popover" id="composer-model-panel" aria-label="Модель и рассуждение" hidden>
-            <div class="picker-agents" role="group" aria-label="Агент">
-              <button type="button" data-picker-agent="claude" aria-pressed="true"><span class="agent-dot claude"></span>Claude</button>
-              <button type="button" data-picker-agent="codex" aria-pressed="false"><span class="agent-dot codex"></span>Codex</button>
+            <div class="picker-mode" id="handoff-mode" hidden>
+              <button type="button" id="cancel-handoff" aria-label="Назад к выбору модели">‹</button>
+              <strong>Продолжить в новом чате</strong>
             </div>
-            <input type="search" id="model-search" aria-label="Поиск моделей" placeholder="Поиск моделей…">
-            <div class="picker-section">
-              <div class="section-label">Модель</div>
+            <div class="picker-agents" role="group" aria-label="Провайдер модели">
+              <button type="button" data-picker-agent="codex" aria-pressed="false"><span class="avatar codex" aria-hidden="true">Cx</span>Codex</button>
+              <button type="button" data-picker-agent="claude" aria-pressed="true"><span class="avatar claude" aria-hidden="true">Cl</span>Claude</button>
+            </div>
+            <div class="picker-search"><span aria-hidden="true"></span><input type="search" id="model-search" aria-label="Поиск моделей" placeholder="Поиск моделей…" autocomplete="off"></div>
+            <div class="picker-models">
+              <div class="section-label">Модели</div>
               <div id="model-options" class="model-options" role="group" aria-label="Модели"></div>
             </div>
-            <div class="picker-section">
+            <div class="picker-reasoning">
               <div class="section-label">Рассуждение</div>
               <div id="reasoning-options" class="reasoning-options" role="group" aria-label="Уровень рассуждения"></div>
             </div>
-            <label class="fast-option" id="fast-option" hidden><input id="fast-mode" type="checkbox"> ⚡ Fast mode</label>
+            <label class="fast-option" id="fast-option" hidden><span>Быстрый режим</span><input id="fast-mode" type="checkbox" role="switch"></label>
             <p id="model-error" class="inline-error" role="alert" hidden></p>
-            <div class="picker-actions">
-              <button type="button" id="handoff" class="icon-button">↗ В новый чат</button>
-              <button type="button" id="apply-model" class="send">Применить</button>
-            </div>
+            <button type="button" id="handoff" class="picker-handoff"><span aria-hidden="true">↗</span> Продолжить в новом чате</button>
+            <button type="button" id="confirm-handoff" class="picker-handoff" hidden>Создать чат <span aria-hidden="true">↗</span></button>
           </section>
-          <section class="composer-popover context-popover" id="composer-context-panel" aria-label="Контекст модели" hidden>
-            <div class="section-label context-estimate">Оценка контекста</div>
+          <section class="composer-popover permission-popover" id="composer-permission-panel" aria-labelledby="permission-title" hidden>
+            <h2 class="section-label" id="permission-title">Разрешения</h2>
+            <div id="permission-options" role="group" aria-labelledby="permission-title"></div>
+            <div class="permission-confirm" id="permission-confirm" hidden>
+              <p>Включить полный доступ для этого агента в текущем чате?</p>
+              <div class="permission-confirm-actions">
+                <button class="icon-button" type="button" id="cancel-full-permission">Отмена</button>
+                <button class="icon-button" type="button" id="confirm-full-permission">Включить полный доступ</button>
+              </div>
+            </div>
+            <p class="inline-error" id="permission-error" role="alert" hidden></p>
+          </section>
+          <section class="composer-popover context-popover" id="composer-context-panel" aria-labelledby="context-title" tabindex="-1" hidden>
+            <h2 id="context-title" class="section-label">Окно контекста</h2>
             <div id="composer-context"></div>
-            <details id="composer-context-details"><summary>Подробнее</summary><div id="context-agents"></div></details>
           </section>
         </form>
-        <div class="composer-note"><span>Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
+        <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
       </div>
     </main>
@@ -131,27 +184,28 @@
         <button class="icon-button panel-close" type="button" aria-label="Закрыть контекст">×</button>
       </div>
       <div class="inspector-body">
-        <h3 class="section-label">Агенты</h3>
+        <div class="workspace-toolbar" role="group" aria-label="Рабочая область">
+          <button type="button" class="icon-button" data-panel="workspace" aria-pressed="false" aria-label="Сведения о чате" title="Сведения о чате">ⓘ</button>
+          <button type="button" class="icon-button" data-panel="changes" aria-pressed="false" aria-label="Изменения Git" title="Изменения Git">±</button>
+          <button type="button" class="icon-button" data-panel="files" aria-pressed="false" aria-label="Открыть файлы" title="Открыть файлы">＋</button>
+          <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал">&gt;_</button>
+          <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель">⤢</button>
+        </div>
+        <h3 id="agent-list-title" class="section-label" hidden>Агенты</h3>
         <div class="agent-list" id="agent-list"></div>
         <div class="panel-tabs" role="group" aria-label="Раздел контекста">
           <button type="button" data-panel="activity" aria-pressed="true">Активность</button>
-          <button type="button" data-panel="limits" aria-pressed="false">Лимиты</button>
-          <button type="button" data-panel="workspace" aria-pressed="false">Папка</button>
         </div>
-        <div class="limits-toolbar" id="limits-toolbar" hidden>
-          <button class="icon-button" id="refresh-limits" type="button">↻ Обновить</button>
-          <span class="settings-note" id="limits-hint">Проверка Claude расходует немного лимита.</span>
-        </div>
-        <p class="inline-error" id="limits-error" role="alert" hidden></p>
         <div class="panel-content" id="panel-content"></div>
       </div>
     </aside>
   </div>
   <footer class="statusbar" aria-label="Состояние Mecode">
+    <button class="icon-button settings-toggle" id="settings-toggle" type="button" aria-label="Настройки" title="Настройки" aria-controls="settings-dialog" aria-haspopup="dialog"><span aria-hidden="true">⚙︎</span></button>
+    <button type="button" id="open-limits" aria-controls="sidebar-limits" title="Показать слева и обновить лимиты">Лимиты <span id="status-limits"></span> ↻</button>
     <span class="connection-label" id="connection" role="status"><span class="status-dot"></span><span id="connection-text">Подключение…</span></span>
-    <span class="status-context claude"><i class="agent-dot claude"></i> Claude <span id="status-claude">—</span></span>
-    <span class="status-context codex"><i class="agent-dot codex"></i> Codex <span id="status-codex">—</span></span>
-    <button type="button" id="open-limits" aria-controls="inspector">Лимиты <span id="status-limits"></span> ↗</button>
+    <span class="status-context claude" hidden><i class="agent-dot claude"></i> Claude <span id="status-claude">—</span></span>
+    <span class="status-context codex" hidden><i class="agent-dot codex"></i> Codex <span id="status-codex">—</span></span>
   </footer>
   <dialog id="room-dialog" aria-labelledby="room-dialog-title">
     <form id="room-form">
@@ -160,30 +214,9 @@
         <button class="icon-button" id="cancel-room" type="button" aria-label="Закрыть">×</button>
       </div>
       <label>Название <input name="title" autocomplete="off" maxlength="100" placeholder="Например, Разбор проекта"></label>
-      <div class="workspace-field" id="workspace-field">
-        <label>Рабочая папка <input name="workspace" required autocomplete="off" placeholder="D:\Projects\my-app"></label>
-        <button class="icon-button" type="button" id="pick-folder">Обзор…</button>
-      </div>
-      <p class="settings-note" id="workspace-note" hidden>В выбранной папке откроется новый чат.</p>
       <p id="delete-warning" hidden>История чата будет удалена. Работа агентов в этом чате остановится.</p>
       <p class="inline-error" id="room-error" role="alert" hidden></p>
-      <button class="send" type="submit" id="create-room">Создать чат</button>
-    </form>
-  </dialog>
-  <dialog id="agent-dialog" aria-labelledby="agent-dialog-title">
-    <form id="agent-form">
-      <div class="dialog-header">
-        <h2 id="agent-dialog-title">Настройки агента</h2>
-        <button class="icon-button" id="cancel-agent" type="button" aria-label="Закрыть настройки">×</button>
-      </div>
-      <div class="settings-fields">
-        <label>Разрешения <select name="permission"></select></label>
-        <p class="settings-note" id="permission-description"></p>
-        <label class="full-warning" id="full-warning" hidden><input type="checkbox" name="confirmFull"> Подтверждаю полный доступ без песочницы и подтверждений</label>
-      </div>
-      <p class="settings-note">Настройки действуют со следующего хода агента в этом чате.</p>
-      <p class="inline-error" id="agent-error" role="alert" hidden></p>
-      <button class="send" type="submit" id="save-agent">Сохранить</button>
+      <button class="send" type="submit" id="save-room">Сохранить</button>
     </form>
   </dialog>
   <dialog id="prompts-dialog" aria-labelledby="prompts-title">
@@ -197,6 +230,23 @@
       <button class="send" type="submit" id="save-prompt">Сохранить текущий текст</button>
     </form>
     <p class="inline-error" id="prompt-error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <header class="settings-header">
+      <h2 id="settings-title">Настройки</h2>
+      <button type="button" id="settings-close" class="icon-button" aria-label="Закрыть настройки">×</button>
+    </header>
+    <div class="settings-layout">
+      <aside class="settings-sidebar">
+        <input id="settings-search" type="search" aria-label="Поиск разделов" placeholder="Поиск разделов…" autocomplete="off">
+        <nav id="settings-nav" aria-label="Разделы настроек"></nav>
+      </aside>
+      <section class="settings-main" aria-labelledby="settings-page-title">
+        <h3 id="settings-page-title"></h3>
+        <div id="settings-content"></div>
+        <p class="inline-error" id="settings-error" role="alert" hidden></p>
+      </section>
+    </div>
   </dialog>
 </body>
 </html>

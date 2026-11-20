@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -19,6 +19,11 @@ use serde::Deserialize;
 use serde_json::json;
 use tower_http::cors::CorsLayer;
 
+mod preferences;
+mod remote;
+
+pub use remote::PublicOrigin;
+
 /// Источники, которым разрешено обращаться к API (кроме самого сервера).
 const TAURI_ORIGINS: [&str; 3] = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
@@ -28,6 +33,10 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 pub fn router(hub: Arc<Hub>) -> Router {
+    router_with_origin(hub, None)
+}
+
+fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(TAURI_ORIGINS.map(|o| HeaderValue::from_static(o)))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
@@ -35,12 +44,17 @@ pub fn router(hub: Arc<Hub>) -> Router {
 
     Router::new()
         .route("/", get(index))
+        .route("/notifications.js", get(notification_worker))
         .route("/api/health", get(health))
+        .route("/api/search/messages", get(search_messages))
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/{id}", get(get_room).patch(rename_room).delete(delete_room))
         .route("/api/rooms/{id}/messages", get(messages).post(send))
         .route("/api/rooms/{id}/stop", post(stop))
+        .route("/api/rooms/{id}/archive", put(set_archived))
+        .route("/api/rooms/{id}/clear-context", post(clear_context))
         .route("/api/rooms/{id}/target", put(set_target))
+        .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
         .route(
             "/api/rooms/{id}/attachments",
@@ -53,16 +67,21 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/api/limits", get(limits))
         .route("/api/limits/refresh", post(refresh_limits))
         .route("/api/events", get(events))
-        .layer(middleware::from_fn(guard))
+        .merge(preferences::routes())
+        .layer(middleware::from_fn(move |request, next| guard(request, next, public_origin.clone())))
         .layer(cors)
         .with_state(hub)
 }
 
 /// Запускает сервер на 127.0.0.1:<port>. Возвращает фактический адрес (port 0 = любой свободный).
 pub async fn serve(hub: Arc<Hub>, port: u16) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    serve_with_origin(hub, port, None).await
+}
+
+pub async fn serve_with_origin(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOrigin>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
-    let app = router(hub);
+    let app = router_with_origin(hub, public_origin);
     let handle = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
             tracing::error!("сервер остановился: {e}");
@@ -72,10 +91,19 @@ pub async fn serve(hub: Arc<Hub>, port: u16) -> anyhow::Result<(SocketAddr, toki
 }
 
 /// Защита от DNS rebinding и запросов с чужих страниц.
-async fn guard(req: Request, next: Next) -> Response {
+async fn guard(req: Request, next: Next, public_origin: Option<PublicOrigin>) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     let host_name = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
+        if public_origin.as_ref().is_some_and(|origin| origin.accepts(host, req.method(), req.headers(), req.uri().path())) {
+            let mut response = next.run(req).await;
+            let headers = response.headers_mut();
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+            headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+            headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+            return response;
+        }
         return (StatusCode::FORBIDDEN, "bad host").into_response();
     }
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
@@ -107,6 +135,13 @@ async fn index() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
 }
 
+async fn notification_worker() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../web/notifications.js"),
+    )
+}
+
 /// Проверяет, что CLI агентов установлены.
 async fn health(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
     async fn version(bin: &str) -> Option<String> {
@@ -130,15 +165,32 @@ async fn list_rooms(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::hub::R
 struct CreateRoom {
     #[serde(default)]
     title: String,
+    #[serde(default)]
     workspace: String,
+    #[serde(default)]
+    quick: bool,
+    reuse_empty: Option<String>,
 }
 
 async fn create_room(State(hub): State<Arc<Hub>>, Json(body): Json<CreateRoom>) -> ApiResult<mecode_core::Room> {
-    Ok(Json(hub.create_room(&body.title, &body.workspace)?))
+    if body.quick {
+        Ok(Json(hub.create_quick_room(&body.workspace, body.reuse_empty.as_deref())?))
+    } else {
+        Ok(Json(hub.create_room(&body.title, &body.workspace)?))
+    }
 }
 
 async fn get_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::hub::RoomView> {
     Ok(Json(hub.room(&id)?))
+}
+
+#[derive(Deserialize)]
+struct ParentRoom {
+    parent_id: Option<String>,
+}
+
+async fn set_parent(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<ParentRoom>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.set_room_parent(&id, body.parent_id)?))
 }
 
 #[derive(Deserialize)]
@@ -150,6 +202,19 @@ async fn rename_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(b
     Ok(Json(hub.rename(&id, &body.title)?))
 }
 
+#[derive(Deserialize)]
+struct Archive {
+    archived: bool,
+}
+
+async fn set_archived(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<Archive>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.set_archived(&id, body.archived)?))
+}
+
+async fn clear_context(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.clear_context(&id)?))
+}
+
 async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
     hub.delete(&id)?;
     Ok(Json(json!({ "ok": true })))
@@ -157,6 +222,18 @@ async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Api
 
 async fn messages(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<Vec<mecode_core::Message>> {
     Ok(Json(hub.messages(&id)?))
+}
+
+#[derive(Deserialize)]
+struct SearchMessages {
+    q: String,
+}
+
+async fn search_messages(
+    State(hub): State<Arc<Hub>>,
+    Query(search): Query<SearchMessages>,
+) -> ApiResult<Vec<mecode_core::hub::MessageMatch>> {
+    Ok(Json(hub.search_messages(&search.q)?))
 }
 
 #[derive(Deserialize)]
@@ -190,11 +267,12 @@ async fn upload(
 struct Handoff {
     #[serde(default)]
     title: String,
+    model: Option<mecode_core::hub::HandoffModel>,
 }
 
 async fn handoff(State(hub): State<Arc<Hub>>, Path(id): Path<String>, body: Option<Json<Handoff>>) -> ApiResult<mecode_core::Room> {
-    let title = body.map(|b| b.0.title).unwrap_or_default();
-    Ok(Json(hub.handoff(&id, &title)?))
+    let body = body.map(|Json(body)| body).unwrap_or_default();
+    Ok(Json(hub.handoff(&id, &body.title, body.model)?))
 }
 
 async fn list_prompts(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::SavedPrompt>> {
@@ -264,7 +342,7 @@ fn yes() -> bool {
 async fn refresh_limits(
     State(hub): State<Arc<Hub>>,
     axum::extract::Query(q): axum::extract::Query<RefreshQuery>,
-) -> Json<mecode_core::hub::AllLimits> {
+) -> Json<mecode_core::hub::LimitsRefresh> {
     Json(hub.refresh_limits(q.claude).await)
 }
 

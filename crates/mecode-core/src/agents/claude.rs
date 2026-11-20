@@ -39,6 +39,28 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if let Some(s) = &spec.session {
         cmd.args(["--resume", s]);
     }
+    cmd.envs(spec.env.iter().cloned());
+    let o = &spec.options;
+    let mut denied = Vec::new();
+    if o.claude_disable_subagents {
+        denied.extend(["Task", "Agent"]);
+    }
+    if o.claude_disable_workflow {
+        denied.push("Workflow");
+    }
+    if !denied.is_empty() {
+        cmd.args(["--disallowedTools", &denied.join(",")]);
+    }
+    cmd.arg(if o.claude_chrome { "--chrome" } else { "--no-chrome" });
+    if o.claude_sandbox && matches!(s.permission, Permission::Edits | Permission::Auto) {
+        cmd.args(["--settings", r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true}}"#]);
+    }
+    if o.claude_disable_1m {
+        cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
+    }
+    if o.claude_disable_memory {
+        cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+    }
     cmd.args(&cfg.extra_args);
     (cmd, spec.prompt.clone())
 }
@@ -120,7 +142,7 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
             })
         })
         .collect();
-    (!windows.is_empty()).then(|| Limits { plan: None, windows, updated_at: Utc::now() })
+    (!windows.is_empty()).then(|| Limits { plan: None, account: None, windows, updated_at: Utc::now() })
 }
 
 fn tool_summary(block: &Value) -> String {
@@ -130,6 +152,10 @@ fn tool_summary(block: &Value) -> String {
         .iter()
         .find_map(|k| input[*k].as_str());
     match key {
+        // У Bash вторая строка хранит описание команды, которое Claude написал человеческим языком.
+        Some(arg) if name == "Bash" && input["command"].is_string() && input["description"].as_str().is_some_and(|d| !d.trim().is_empty()) => {
+            format!("{name}: {}\n{}", clip(arg, 160), clip(input["description"].as_str().unwrap_or_default().trim(), 160))
+        }
         Some(arg) => format!("{name}: {}", clip(arg, 160)),
         None => format!("{name} {}", clip(&input.to_string(), 160)),
     }
@@ -139,6 +165,15 @@ fn tool_summary(block: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn bash_activity_keeps_description_on_second_line() {
+        let msg = json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","name":"Bash","input":{"command":"cargo test","description":"Запускает тесты"}}
+        ]}});
+        assert_eq!(parse_line(&msg), vec![AgentEvent::Activity("Bash: cargo test
+Запускает тесты".into())]);
+    }
 
     #[test]
     fn parses_init_text_and_tools() {
