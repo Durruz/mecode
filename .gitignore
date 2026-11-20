@@ -5,3 +5,4 @@ node_modules/
 .env
 .env.*
 target-new/
+connect-corti.ps1
