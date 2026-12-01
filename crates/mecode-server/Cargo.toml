@@ -24,5 +24,7 @@ tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"
 base64 = "0.22"
+sha2 = "0.10"
+uuid.workspace = true
 p256 = { version = "0.13", features = ["pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

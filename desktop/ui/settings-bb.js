@@ -362,6 +362,115 @@ async function renderAcpSettings(page) {
     launch: { bin: program.value.trim(), args: argv.value.split(/\r?\n/).map((arg) => arg.trim()).filter(Boolean) },
   }));
   page.append(create, node("p", "", "Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента."));
+
+  await renderMcpSettings(page);
+}
+
+// Реестр MCP-серверов: внешние инструменты для ACP-агентов.
+async function renderMcpSettings(page) {
+  const status = node("p", "review-feedback");
+  status.setAttribute("role", "status");
+  const list = node("div", "settings-list");
+  const fail = (error) => showError("settings-error", error);
+  const name = profileFieldMcp("Имя сервера", "Filesystem");
+  const command = profileFieldMcp("Команда", "npx");
+  const args = node("textarea", "bb-input");
+  args.rows = 2;
+  args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n/workspace";
+  args.setAttribute("aria-label", "Аргументы MCP-сервера");
+  const env = node("textarea", "bb-input");
+  env.rows = 2;
+  env.placeholder = "API_KEY=значение";
+  env.setAttribute("aria-label", "Переменные среды MCP-сервера");
+  let editing = null;
+  const formCard = bbCard("MCP-сервер");
+  const saveServer = async () => {
+    status.textContent = "";
+    const id = editing || ("mcp" + crypto.randomUUID().replace(/-/g, "")).slice(0, 24);
+    const environment = {};
+    for (const line of env.value.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const index = trimmed.indexOf("=");
+      if (index <= 0) throw new Error(`Строка переменной среды без «=»: ${trimmed}`);
+      environment[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1);
+    }
+    const server = {
+      name: name.value.trim(),
+      command: command.value.trim(),
+      args: args.value.split("\n").map((arg) => arg.trim()).filter(Boolean),
+      env: environment,
+    };
+    if (!server.name || !server.command) {
+      fail(new Error("Укажите имя и команду MCP-сервера."));
+      return;
+    }
+    try {
+      await request(`/api/mcp/servers/${id}`, "PUT", server);
+      showError("settings-error", null);
+      editing = null;
+      name.value = "";
+      command.value = "";
+      args.value = "";
+      env.value = "";
+      status.textContent = "Сохранено. Сервер передаётся ACP-агентам при создании сессии.";
+      await reload();
+    } catch (error) { fail(error); }
+  };
+  const reload = async () => {
+    try {
+      const servers = await request("/api/mcp/servers");
+      list.replaceChildren();
+      if (!servers.length) list.append(node("p", "settings-empty", "MCP-серверов пока нет. Добавьте сервер, чтобы его инструменты были доступны агентам."));
+      for (const server of servers) {
+        const card = bbCard(`${server.name}${server.disabled ? " · выключен" : ""}`,
+          bbRow("Команда", "", node("code", "", [server.command, ...(server.args || [])].join(" "))));
+        const actions = node("div", "settings-row");
+        actions.append(settingsButton(server.disabled ? "Включить" : "Выключить", async () => {
+          try {
+            await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "PUT", { ...server, disabled: !server.disabled });
+            showError("settings-error", null);
+            await reload();
+          } catch (error) { fail(error); }
+        }));
+        actions.append(settingsButton("Изменить", () => {
+          editing = server.id;
+          name.value = server.name;
+          command.value = server.command;
+          args.value = (server.args || []).join("\n");
+          env.value = Object.entries(server.env || {}).map(([key, value]) => `${key}=${value}`).join("\n");
+          status.textContent = `Изменяется сервер «${server.name}». «Добавить сервер» сохранит правки.`;
+        }));
+        actions.append(settingsButton("Удалить", async () => {
+          if (!window.confirm(`Удалить MCP-сервер «${server.name}»?`)) return;
+          try {
+            await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "DELETE");
+            if (editing === server.id) editing = null;
+            showError("settings-error", null);
+            await reload();
+          } catch (error) { fail(error); }
+        }));
+        card.append(actions);
+        list.append(card);
+      }
+    } catch (error) { fail(error); }
+  };
+  settingsForm(formCard, [
+    bbRow("Имя", "Название для интерфейса и журнала.", name),
+    bbRow("Команда", "Имя команды или полный путь к исполняемому файлу.", command),
+    bbRow("Аргументы", "Один аргумент на строку.", args),
+    bbRow("Переменные среды", "Строки вида КЛЮЧ=значение.", env),
+  ], "Добавить сервер", saveServer);
+  page.append(node("p", "", "MCP-серверы — внешние инструменты для ACP-агентов. Отключённый сервер не передаётся агентам."), list, status, formCard);
+  await reload();
+}
+
+function profileFieldMcp(title, placeholder) {
+  const input = node("input", "bb-input");
+  input.type = "text";
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", title);
+  return input;
 }
 
 async function bbFastToggle() {

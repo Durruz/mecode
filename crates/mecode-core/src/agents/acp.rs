@@ -19,12 +19,16 @@ const PROTOCOL_VERSION: u64 = 1;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
+use crate::mcp::McpServerConfig;
+
 /// Как запустить ACP-агента.
 #[derive(Clone, Debug, Default)]
 pub struct AcpConfig {
     pub bin: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// MCP-серверы для передачи агенту.
+    pub mcp_servers: Vec<McpServerConfig>,
 }
 
 /// Один ход ACP-агента.
@@ -132,6 +136,7 @@ struct Session<'a, R> {
     tx: &'a UnboundedSender<AgentEvent>,
     allow_tools: bool,
     message: String,
+    mcp_servers: Vec<McpServerConfig>,
 }
 
 impl<R: AsyncBufRead + Unpin> Session<'_, R> {
@@ -218,9 +223,12 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
             None
         };
 
+        let mcp_servers: Vec<serde_json::Value> = self.mcp_servers.iter().map(|s| {
+            json!({"command": s.command, "args": s.args, "env": s.env})
+        }).collect();
         let session = match spec.session.as_deref().zip(restore_method) {
             Some((existing, method)) => {
-                let params = json!({"sessionId": existing, "cwd": cwd, "mcpServers": []});
+                let params = json!({"sessionId": existing, "cwd": cwd, "mcpServers": mcp_servers});
                 if self.setup(method, params, false, cancel).await?.is_none() {
                     return Ok(());
                 }
@@ -293,7 +301,7 @@ pub async fn run_turn(
         .with_context(|| format!("не удалось запустить `{}`: установлен ли он и есть ли в PATH?", cfg.bin))?;
     let rpc = Rpc { stdin: child.stdin.take().context("нет stdin")?, next_id: 0 };
     let lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
-    let mut session = Session { rpc, lines, tx: &tx, allow_tools: spec.allow_tools, message: String::new() };
+    let mut session = Session { rpc, lines, tx: &tx, allow_tools: spec.allow_tools, message: String::new(), mcp_servers: cfg.mcp_servers.clone() };
 
     let result = session.drive(&spec, &cancel).await;
     if !session.message.is_empty() {
@@ -390,6 +398,7 @@ for raw in sys.stdin:
             bin: if cfg!(windows) { "python".into() } else { "python3".into() },
             args: vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()],
             env: vec![],
+            mcp_servers: vec![],
         };
         let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: true };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -428,6 +437,7 @@ for raw in sys.stdin:
             bin: if cfg!(windows) { "python".into() } else { "python3".into() },
             args: vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()],
             env: vec![],
+            mcp_servers: vec![],
         };
         if resume {
             cfg.args.push("resume".into());
@@ -479,7 +489,7 @@ for raw in sys.stdin:
         let args = std::env::var("MECODE_ACP_ARGS").unwrap_or_default().split_whitespace().map(String::from).collect();
         let dir = std::env::temp_dir().join(format!("mecode-acp-live-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir)?;
-        let cfg = AcpConfig { bin, args, env: vec![] };
+        let cfg = AcpConfig { bin, args, env: vec![], mcp_servers: vec![] };
         let result = async {
             let mut session = None;
             for prompt in ["Ответь одним словом: ок.", "Ответь одним словом: продолжено."] {

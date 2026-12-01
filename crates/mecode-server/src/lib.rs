@@ -19,7 +19,9 @@ use serde::Deserialize;
 use serde_json::json;
 use tower_http::cors::CorsLayer;
 
+mod devices;
 mod files;
+mod mcp_api;
 mod preferences;
 mod push;
 mod remote;
@@ -37,10 +39,15 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 pub fn router(hub: Arc<Hub>) -> Router {
-    router_with_origin(hub, None, None)
+    router_with_origin(hub, None, None, None)
 }
 
-fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>, push: Option<Arc<WebPush>>) -> Router {
+fn router_with_origin(
+    hub: Arc<Hub>,
+    remote: Option<PublicOrigin>,
+    push: Option<Arc<WebPush>>,
+    devices: Option<Arc<devices::Devices>>,
+) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(TAURI_ORIGINS.map(|o| HeaderValue::from_static(o)))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
@@ -79,13 +86,20 @@ fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>, push: 
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(skills::routes())
-        .merge(files::routes());
+        .merge(files::routes())
+        .merge(mcp_api::routes());
     let router = match push {
         Some(push) => router.merge(push.routes()),
         None => router,
     };
+    let router = match &devices {
+        Some(devices) => router.merge(devices::routes(devices.clone())),
+        None => router,
+    };
     router
-        .layer(middleware::from_fn(move |request, next| guard(request, next, public_origin.clone())))
+        .layer(middleware::from_fn(move |request, next| {
+            guard(request, next, remote.clone(), devices.clone())
+        }))
         .layer(cors)
         .with_state(hub)
 }
@@ -104,7 +118,8 @@ pub async fn serve_web(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOri
     let addr = listener.local_addr()?;
     let events = hub.subscribe();
     let push = push.map(Arc::new);
-    let app = router_with_origin(hub, public_origin, push.clone());
+    let devices = devices::Devices::open(hub.data_dir())?;
+    let app = router_with_origin(hub, public_origin, push.clone(), Some(devices));
     let handle = tokio::spawn(async move {
         let server = async {
             if let Err(e) = axum::serve(listener, app).await {
@@ -123,12 +138,55 @@ pub async fn serve_web(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOri
     Ok((addr, handle))
 }
 
+/// Извлекает токен сессии устройства из заголовка Cookie.
+fn device_token(headers: &axum::http::HeaderMap) -> Option<String> {
+    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+    cookies.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name == "mecode_device").then(|| value.to_string())
+    })
+}
+
+/// Оболочка интерфейса и обмен кода привязки доступны без входа: данных о чатах они не содержат.
+fn is_public_interface(path: &str) -> bool {
+    matches!(
+        path,
+        "/" | "/notifications.js" | "/mecode.webmanifest" | "/mecode.png" | "/api/devices/pair"
+    )
+}
+
 /// Защита от DNS rebinding и запросов с чужих страниц.
-async fn guard(req: Request, next: Next, public_origin: Option<PublicOrigin>) -> Response {
+async fn guard(
+    req: Request,
+    next: Next,
+    remote: Option<PublicOrigin>,
+    devices: Option<Arc<devices::Devices>>,
+) -> Response {
     let host = req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
     let host_name = host.rsplit_once(':').map_or(host, |(h, _)| h);
     if !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
-        if public_origin.as_ref().is_some_and(|origin| origin.accepts(host, req.method(), req.headers(), req.uri().path())) {
+        let method = req.method().clone();
+        let path = req.uri().path().to_string();
+        let owner = remote.as_ref().is_some_and(|origin| {
+            origin.accepts(host, &method, req.headers(), &path)
+        });
+        let device = match (remote.as_ref(), devices.as_ref()) {
+            (Some(origin), Some(devices)) => {
+                let token = device_token(req.headers());
+                // Устройство не управляет списком устройств: выдача кодов и отзыв — только владелец.
+                !path.starts_with("/api/devices")
+                    && origin.accepts_device(host, &method, req.headers(), &path)
+                    && match token {
+                        Some(token) => devices.authorize(&token).await,
+                        None => false,
+                    }
+            }
+            _ => false,
+        };
+        let anonymous = remote.as_ref().is_some_and(|origin| {
+            is_public_interface(&path) && origin.accepts_device(host, &method, req.headers(), &path)
+        });
+        if owner || device || anonymous {
             let mut response = next.run(req).await;
             let headers = response.headers_mut();
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

@@ -3,6 +3,7 @@
 pub mod agents;
 pub mod config;
 pub mod hub;
+pub mod mcp;
 pub mod model;
 pub mod preferences;
 pub mod router;

@@ -20,6 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
+use crate::mcp::McpServerConfig;
 use crate::model::{AgentId, AgentSettings, Limits, Permission};
 
 /// Что агент сообщает во время хода.
@@ -164,6 +165,7 @@ impl Adapter {
                     bin: cfg.acp.bin.clone(),
                     args: cfg.acp.extra_args.clone(),
                     env: spec.env.clone(),
+                    mcp_servers: spec.mcp_servers.clone(),
                 };
                 // Mecode не ограничивает ACP-агента песочницей: Read отклоняет все запросы,
                 // Edits разрешает. Остальные режимы для ACP не заявлены.
@@ -250,6 +252,8 @@ pub struct TurnSpec {
     pub options: crate::model::ProviderOptions,
     /// Переменные среды из настроек (общие и проектные).
     pub env: Vec<(String, String)>,
+    /// MCP-серверы для ACP-сессии.
+    pub mcp_servers: Vec<McpServerConfig>,
 }
 
 /// Совместимая обёртка: ход выполняет адаптер, соответствующий `spec.agent`.

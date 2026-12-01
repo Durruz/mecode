@@ -57,7 +57,7 @@ const settingsSections = [
   ["guide", "Справка Mecode", "BB guide", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
-  ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode", renderAcpSettings, true],
+  ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
   ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
   ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],
@@ -347,6 +347,52 @@ function renderRemoteSettings(page) {
     open.disabled = !origin;
   });
   page.append(open);
+  renderDeviceSettings(page);
+}
+
+// Привязанные устройства: телефоны и другие браузеры с доступом к чатам.
+function renderDeviceSettings(page) {
+  const section = projectSection("Устройства", "Телефон или другой браузер получает доступ к чатам по одноразовому коду. Отзыв немедленно закрывает доступ.");
+  const codeBox = node("p", "settings-code");
+  const list = node("div", "settings-list");
+  const fail = (error) => showError("settings-error", error);
+  const reload = async () => {
+    try {
+      const result = await request("/api/devices");
+      const devices = result.devices || [];
+      list.replaceChildren();
+      if (!devices.length) list.append(node("p", "settings-empty", "Привязанных устройств нет."));
+      for (const device of devices) {
+        const row = node("div", "settings-row");
+        const time = (value) => value ? new Date(value * 1000).toLocaleString() : "ни разу";
+        row.append(node("span", "", `${device.name}${device.revoked ? " · отозвано" : ""} · привязано ${time(device.created_at)} · последний вход: ${time(device.last_seen_at)}`));
+        if (!device.revoked) {
+          row.append(settingsButton("Отозвать", async () => {
+            if (!window.confirm(`Отозвать доступ устройства «${device.name}»?`)) return;
+            try {
+              await request(`/api/devices/${encodeURIComponent(device.id)}`, "DELETE");
+              showError("settings-error", null);
+              await reload();
+            } catch (error) { fail(error); }
+          }));
+        }
+        list.append(row);
+      }
+    } catch (error) { fail(error); }
+  };
+  section.append(
+    settingsButton("Выдать код привязки", async () => {
+      try {
+        const result = await request("/api/devices/pairing-codes", "POST");
+        codeBox.textContent = `Код: ${result.code} · действует ${Math.round(result.ttl_sec / 60)} мин. Введите его в веб-чате на новом устройстве.`;
+        showError("settings-error", null);
+      } catch (error) { fail(error); }
+    }),
+    codeBox,
+    list,
+  );
+  page.append(section);
+  void reload();
 }
 
 async function openMecodeUrl(url) {

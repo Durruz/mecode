@@ -45,6 +45,9 @@ pub struct Preferences {
     /// Максимальный режим разрешений агента по папке проекта: путь папки → агент → предел.
     #[serde(default)]
     pub project_agent_permissions: BTreeMap<String, BTreeMap<AgentId, Permission>>,
+    /// Реестр MCP-серверов.
+    #[serde(default)]
+    pub mcp_servers: crate::mcp::McpRegistry,
 }
 
 /// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
@@ -158,6 +161,7 @@ impl Preferences {
                     acp_profiles: AcpProfiles::default(),
                     project_context: Default::default(),
                     project_agent_permissions: Default::default(),
+                    mcp_servers: Default::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
                         codex: cfg.codex.defaults(),
@@ -224,6 +228,7 @@ impl Preferences {
             // Агенты известны по типу: AgentId разворачивается из строки только для валидных значений.
             anyhow::ensure!(!agents.is_empty(), "у проекта нет правил разрешений");
         }
+        self.mcp_servers.validate()?;
         Ok(())
     }
 
@@ -346,6 +351,7 @@ mod tests {
             acp_profiles: AcpProfiles::default(),
             project_context: Default::default(),
             project_agent_permissions: Default::default(),
+            mcp_servers: Default::default(),
         }
     }
 

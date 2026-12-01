@@ -335,6 +335,11 @@ impl Hub {
         &self.cfg
     }
 
+    /// Каталог данных: здесь сервер хранит и службы доступа (например, устройства).
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub fn preferences(&self) -> Preferences {
         self.preferences.lock().unwrap().clone()
     }
@@ -1291,6 +1296,7 @@ impl Hub {
             launch_retries: preferences.provider_start_retries,
             options: preferences.provider_options.clone(),
             env: preferences.environment.for_workspace(&st.room.workspace),
+            mcp_servers: preferences.mcp_servers.enabled_servers().into_iter().map(|s| s.into()).collect(),
         };
         let token = CancellationToken::new();
         st.running.insert(agent, token.clone());

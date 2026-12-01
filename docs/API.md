@@ -93,8 +93,17 @@ interface Limits { plan: string | null; account: string | null;
 | GET | `/api/push/key` | — | `{public_key: string}`. Открытый ключ VAPID в Base64URL без заполнения |
 | PUT | `/api/push/subscriptions` | `{endpoint: string}` | HTTP 204 после добавления адреса подписки или при повторной регистрации того же адреса |
 | DELETE | `/api/push/subscriptions` | `{endpoint: string}` | HTTP 204 после снятия подписки, в том числе если её уже нет |
+| GET | `/api/mcp/servers` | — | `McpServerView[]` — реестр MCP-серверов целиком, включая отключённые (`disabled: true`). Поля — `id, name, command, args, env, disabled?` |
+| PUT | `/api/mcp/servers/{id}` | `{name, command, args, env, disabled?}` | `McpServerView[]` после сохранения. ID — латинские буквы и цифры, до 64 символов |
+| DELETE | `/api/mcp/servers/{id}` | — | `McpServerView[]` после удаления |
+| GET | `/api/devices` | — | `{devices: {id, name, created_at, last_seen_at, revoked}[]}` — привязанные устройства |
+| POST | `/api/devices/pairing-codes` | — | `{code, ttl_sec}` — одноразовый код привязки. Действует 5 минут, не более 8 активных одновременно |
+| POST | `/api/devices/pair` | `{code, name?}` | `{id, name, token}` и `Set-Cookie: mecode_device=…` на год. Код одноразовый; на сервере хранится только SHA-256 токена |
+| DELETE | `/api/devices/{id}` | — | `{ok}` — отзыв доступа: сессия устройства перестаёт действовать немедленно |
 
 Ошибки операций ядра возвращаются как HTTP 400 с JSON `{error: string}`. У файлового маршрута ответы 403 и 404 текстовые. Поля `Preferences` и их значения по умолчанию описаны в [структуре настроек ядра](../crates/mecode-core/src/preferences.rs).
+
+Доступ через HTTPS-прокси: данные и команды требуют входа владельца (заголовок `X-Mecode-Authenticated`, который выставляет прокси) или cookie привязанного устройства. Без входа отдаются только оболочка интерфейса (`/`, `/notifications.js`, `/mecode.webmanifest`, `/mecode.png`) и обмен кодом привязки (`/api/devices/pair`); данные комнат ими недоступны. Устройство не управляет списком устройств: выдача кодов и отзыв — только владелец.
 
 Именованные профили ACP хранятся в `acp_profiles` с версией схемы `1`. При создании клиент генерирует UUID и отправляет PATCH в `/api/settings`.
 

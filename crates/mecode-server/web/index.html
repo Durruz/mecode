@@ -37,6 +37,11 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
   footer{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
   textarea{grid-column:1/-1;grid-row:1}
 }
+#pair{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;z-index:10}
+#pair[hidden]{display:none}
+#pair h2{margin:0}#pair p{max-width:26rem;color:var(--muted);text-align:center}
+#pair input{width:min(20rem,80vw)}
+#pair-status{color:var(--err);min-height:1.2em}
 </style>
 </head>
 <body>
@@ -63,9 +68,17 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
     <button id="send">Отправить</button><button id="stop">Стоп</button>
   </footer>
 </main>
+<div id="pair" hidden role="dialog" aria-label="Привязка устройства">
+  <h2>Привязка устройства</h2>
+  <p>Этот браузер ещё не привязан к Mecode. Откройте на компьютере «Настройки → Подключение и мобильный доступ», нажмите «Выдать код привязки» и введите код здесь.</p>
+  <input id="pair-name" placeholder="Название устройства (например, Телефон)" maxlength="64">
+  <input id="pair-code" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
+  <button id="pair-go">Привязать</button>
+  <div id="pair-status" role="status"></div>
+</div>
 <script>
 const $=s=>document.querySelector(s);let rooms=[],cur=null;
-const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});if(r.status===204)return null;const j=await r.json();if(!r.ok)throw new Error(j.error);return j};
+const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});if(r.status===204)return null;const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(j&&j.error||'Ошибка '+r.status);e.status=r.status;throw e}return j};
 const names={user:'Вы',claude:'Claude',codex:'Codex',acp:'ACP',system:'Система'};
 let profiles = [];
 let disabledAgents = [];
@@ -372,7 +385,28 @@ function applyEvent(ev){
   else if(ev.type==='room_updated')loadRooms().catch(showStatusError);
 }
 function showStatusError(error) { $('#status').textContent = error.message; }
+function showPairing() {
+  if (!$('#pair').hidden) return;
+  $('#status').textContent = '';
+  $('#pair').hidden = false;
+}
+$('#pair-go').onclick = async () => {
+  const code = $('#pair-code').value.trim();
+  const name = $('#pair-name').value.trim();
+  const status = $('#pair-status');
+  if (!code) { status.textContent = 'Введите код привязки.'; return; }
+  $('#pair-go').disabled = true;
+  status.textContent = '';
+  try {
+    await api('/api/devices/pair', { method: 'POST', body: JSON.stringify({ code, name }) });
+    location.reload();
+  } catch (error) {
+    status.textContent = error.message;
+    $('#pair-go').disabled = false;
+  }
+};
 function connect() {
+  if (!$('#pair').hidden) return;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${scheme}//${location.host}/api/events`);
   let pending = null;
@@ -399,6 +433,7 @@ function connect() {
       if (queued.some(ev => ev.type === 'resync')) void sync();
     } catch (error) {
       showStatusError(error);
+      if (error.status === 403) showPairing();
       ws.close();
     }
   }
@@ -414,7 +449,7 @@ function connect() {
     setTimeout(connect, 1000);
   };
 }
-api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`);
+api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`).catch(error=>{if(error.status===403)showPairing();else showStatusError(error)});
 connect();
 </script>
 </body>
