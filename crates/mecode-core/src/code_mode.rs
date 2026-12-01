@@ -557,6 +557,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn container_access_is_removed_after_the_run() -> anyhow::Result<()> {
+        if !os_isolation_available() {
+            return Ok(());
+        }
+        let Some(sid) = crate::sandbox::container_sid() else {
+            return Ok(());
+        };
+        let dir = workspace_with_file()?;
+        let out = run_code(run(dir.clone(), "print(list_files('.'))", &["list_files"]), CodeLimits::default(), CancellationToken::new()).await;
+        assert_eq!(out.status, CodeStatus::Ok, "{:?}", out.error);
+        // После вызова ACE контейнера в списке доступа папки проекта не остаётся.
+        let acl = std::process::Command::new("icacls").arg(&dir).output()?;
+        let text = String::from_utf8_lossy(&acl.stdout).into_owned();
+        assert!(!text.contains(&sid), "ACE контейнера остался в ACL папки проекта");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn isolated_run_cannot_read_outside_the_workspace() -> anyhow::Result<()> {
         if !os_isolation_available() {
             return Ok(());

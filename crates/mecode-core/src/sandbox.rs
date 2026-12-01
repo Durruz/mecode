@@ -140,6 +140,18 @@ pub fn available() -> bool {
 /// Имя контейнера. Профиль создаётся один раз и переиспользуется между запусками.
 pub const CONTAINER_NAME: &str = "MecodeCodeSandbox";
 
+/// SID контейнера в строковом виде: по нему видно выданные папкам ACE.
+pub fn container_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        windows_impl::container().ok().map(|container| container.sid_string.clone())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Запускает интерпретатор с обёрткой в изолированном процессе.
 pub fn spawn(spec: &SandboxSpec) -> anyhow::Result<SandboxChild> {
     #[cfg(windows)]
@@ -183,7 +195,7 @@ mod windows_impl {
     use std::ffi::c_void;
     use std::fs::File;
     use std::os::windows::io::{FromRawHandle, RawHandle};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
 
     use windows_sys::Win32::Foundation::{
@@ -216,9 +228,9 @@ mod windows_impl {
     const POLL_MS: u32 = 20;
 
     /// Профиль контейнера: SID создаётся один раз за процесс приложения.
-    struct Container {
+    pub(super) struct Container {
         sid: PSID,
-        sid_string: String,
+        pub(super) sid_string: String,
     }
 
     // SID — обычный указатель на память, выделенную LocalAlloc; он живёт до конца процесса
@@ -226,7 +238,7 @@ mod windows_impl {
     unsafe impl Send for Container {}
     unsafe impl Sync for Container {}
 
-    fn container() -> anyhow::Result<&'static Container> {
+    pub(super) fn container() -> anyhow::Result<&'static Container> {
         static CELL: OnceLock<Result<Container, String>> = OnceLock::new();
         let value = CELL.get_or_init(|| create_container().map_err(|e| format!("{e:#}")));
         match value {
@@ -283,26 +295,97 @@ mod windows_impl {
         }
     }
 
-    /// Выдаёт контейнеру read-доступ к папке. Повторная выдача того же ACE безвредна.
-    fn grant_read(path: &Path, sid: &str) -> anyhow::Result<()> {
-        grant(path, sid, ":(OI)(CI)(RX)")
+    /// Список папок, на которые контейнеру уже выдан доступ, с числом активных вызовов.
+    /// Доступ снимается, когда завершается последний вызов этой папки: ACE не остаётся
+    /// в списке доступа после работы Code Mode.
+    fn registry() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, (usize, &'static str)>> {
+        static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, (usize, &'static str)>>> =
+            std::sync::OnceLock::new();
+        ACTIVE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
     }
 
-    /// Выдаёт контейнеру запись: каталог вызова служит ему TEMP.
-    fn grant_write(path: &Path, sid: &str) -> anyhow::Result<()> {
-        grant(path, sid, ":(OI)(CI)(M)")
+    /// Выданные права на время вызова. Снимает ACE, когда уничтожается последний держатель.
+    pub(super) struct AclGuard {
+        held: Vec<PathBuf>,
+    }
+
+    impl AclGuard {
+        fn new() -> Self {
+            Self { held: Vec::new() }
+        }
+
+        fn add(&mut self, path: &Path, rights: &'static str) -> anyhow::Result<()> {
+            let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            acquire(&path, rights)?;
+            self.held.push(path);
+            Ok(())
+        }
+
+        fn release(&mut self) {
+            for path in self.held.drain(..) {
+                release(&path);
+            }
+        }
+    }
+
+    impl Drop for AclGuard {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    fn acquire(path: &Path, rights: &'static str) -> anyhow::Result<()> {
+        let sid = &container()?.sid_string;
+        let mut active = registry().lock().unwrap();
+        match active.get_mut(path) {
+            Some((count, granted)) => {
+                if *granted != rights {
+                    grant(path, sid, rights)?;
+                    *granted = rights;
+                }
+                *count += 1;
+            }
+            None => {
+                // Прошлые сборки оставляли ACE навсегда: снимаем остаток перед выдачей.
+                let _ = icacls(path, "/remove:g", &format!("*{sid}"));
+                grant(path, sid, rights)?;
+                active.insert(path.to_path_buf(), (1, rights));
+            }
+        }
+        Ok(())
+    }
+
+    fn release(path: &Path) {
+        let Some(sid) = container().ok().map(|container| container.sid_string.clone()) else {
+            return;
+        };
+        let mut active = registry().lock().unwrap();
+        let Some((count, _)) = active.get_mut(path) else { return };
+        *count = count.saturating_sub(1);
+        if *count > 0 {
+            return;
+        }
+        if let Err(e) = icacls(path, "/remove:g", &format!("*{sid}")) {
+            tracing::warn!("не удалось снять доступ контейнера к {}: {e:#}", path.display());
+        }
+        active.remove(path);
     }
 
     fn grant(path: &Path, sid: &str, rights: &str) -> anyhow::Result<()> {
+        icacls(path, "/grant", &format!("*{sid}{rights}"))
+    }
+
+    /// Вызов `icacls` для одной папки. Ошибка содержит вывод утилиты.
+    fn icacls(path: &Path, flag: &str, argument: &str) -> anyhow::Result<()> {
         let output = std::process::Command::new("icacls")
             .arg(path)
-            .arg("/grant")
-            .arg(format!("*{sid}{rights}"))
+            .arg(flag)
+            .arg(argument)
             .arg("/Q")
             .output()?;
         anyhow::ensure!(
             output.status.success(),
-            "icacls не выдал доступ к {}: {}",
+            "icacls {flag} {}: {}",
             path.display(),
             String::from_utf8_lossy(&output.stderr).trim()
         );
@@ -328,6 +411,7 @@ mod windows_impl {
         pub(super) stderr: Option<File>,
         process: HANDLE,
         job: HANDLE,
+        acl: AclGuard,
     }
 
     unsafe impl Send for Child {}
@@ -335,6 +419,8 @@ mod windows_impl {
     impl Drop for Child {
         fn drop(&mut self) {
             self.kill();
+            // Процесс уже завершён: доступ контейнера к папкам больше не нужен.
+            self.acl.release();
             unsafe {
                 if !self.process.is_null() {
                     CloseHandle(self.process);
@@ -391,10 +477,12 @@ mod windows_impl {
 
     pub(super) fn spawn(spec: &SandboxSpec) -> anyhow::Result<Child> {
         let container = container()?;
-        grant_read(&spec.workspace, &container.sid_string)?;
-        grant_write(&spec.scratch, &container.sid_string)?;
+        // Доступ выдаётся на время вызова и снимается вместе с процессом.
+        let mut acl = AclGuard::new();
+        acl.add(&spec.workspace, ":(OI)(CI)(RX)")?;
+        acl.add(&spec.scratch, ":(OI)(CI)(M)")?;
         if let Some(dir) = spec.interpreter.parent() {
-            grant_read(dir, &container.sid_string)?;
+            acl.add(dir, ":(OI)(CI)(RX)")?;
         }
 
         // Job Object: уничтожение при закрытии ручки и предел памяти на процесс.
@@ -528,6 +616,7 @@ mod windows_impl {
             stderr: Some(unsafe { File::from_raw_handle(stderr_read as RawHandle) }),
             process: process.hProcess,
             job,
+            acl,
         })
     }
 }
