@@ -595,6 +595,13 @@ pub struct Limits {
 }
 
 /// Комната (чат) с рабочей папкой проекта.
+/// Откуда отделена ветка: чат и сообщение, после которого начинается новая история.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchOrigin {
+    pub room: String,
+    pub seq: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Room {
     pub id: String,
@@ -640,6 +647,9 @@ pub struct Room {
     /// Действующая сводка сжатия (граница по номеру сообщения). Переживает перезапуск.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compact: Option<Compaction>,
+    /// Чат — ветка другого чата от выбранного сообщения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchOrigin>,
 }
 
 /// События для интерфейса (уходят по WebSocket).
@@ -660,6 +670,8 @@ pub enum Event {
     MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String> },
     /// Запуск Code Mode завершён, отменён или завершился ошибкой.
     CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
+    /// Запуск агента начался, завершился, отменён или оборван.
+    RunUpdated { run: crate::runs::RunRecord },
 }
 
 #[cfg(test)]

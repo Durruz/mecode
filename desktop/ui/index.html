@@ -86,6 +86,7 @@
               <button type="button" id="compact-context">Сжать контекст (сводка)</button>
               <button type="button" id="token-report">Расход токенов</button>
               <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
+              <button type="button" id="run-journal">Журнал запусков</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
@@ -266,6 +267,15 @@
     <p class="inline-error" id="code-error" role="alert" hidden></p>
     <pre class="code-output" id="code-output" hidden></pre>
     <p class="code-meta" id="code-meta"></p>
+  </dialog>
+  <dialog id="runs-dialog" aria-labelledby="runs-title">
+    <div class="dialog-header">
+      <h2 id="runs-title">Журнал запусков</h2>
+      <button class="icon-button" id="close-runs" type="button" aria-label="Закрыть журнал запусков">×</button>
+    </div>
+    <p>Каждый ход агента: состояние, длительность и причина сбоя. Сбойный ход можно повторить — агент получит те же сообщения.</p>
+    <div id="runs-list" class="runs-list"></div>
+    <p class="inline-error" id="runs-error" role="alert" hidden></p>
   </dialog>
   <dialog id="skills-dialog" aria-labelledby="skills-title">
     <div class="dialog-header">

@@ -71,6 +71,9 @@ fn router_with_origin(
         .route("/api/rooms/{id}/code", post(run_code))
         .route("/api/rooms/{id}/code/cancel", post(cancel_code))
         .route("/api/rooms/{id}/code-runs", get(code_runs))
+        .route("/api/rooms/{id}/runs", get(room_runs))
+        .route("/api/rooms/{id}/branch", post(branch))
+        .route("/api/runs/{id}/retry", post(retry_run))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -369,6 +372,37 @@ async fn run_code(
         allow_unsandboxed: false,
     };
     Ok(Json(hub.run_code(&id, run, limits).await?))
+}
+
+#[derive(Deserialize)]
+struct BranchBody {
+    seq: u64,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// Ветка от сообщения: новый чат с копией истории до `seq`.
+async fn branch(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Json(body): Json<BranchBody>,
+) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.branch(&id, body.seq, body.title)?))
+}
+
+/// Повтор сбойного запуска: агент заново обрабатывает те же сообщения.
+async fn retry_run(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.retry_run(&id)?))
+}
+
+/// Журнал запусков чата: состояние, длительность и причина сбоя каждого хода.
+async fn room_runs(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Query(query): Query<CodeRunsQuery>,
+) -> Json<Vec<mecode_core::runs::RunRecord>> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    Json(hub.runs(Some(&id), limit))
 }
 
 async fn cancel_code(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Json<serde_json::Value> {

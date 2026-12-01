@@ -374,6 +374,13 @@ function messageNode(message) {
   time.title = date.format(new Date(message.ts));
   meta.append(label, time);
   if (message.plan) meta.append(node("span", "plan-chip", "План"));
+  if (message.kind === "chat" && message.seq) {
+    const branchButton = node("button", "message-branch", "Ветка");
+    branchButton.type = "button";
+    branchButton.title = "Новый чат с историей до этого сообщения";
+    branchButton.addEventListener("click", () => void branchFromMessage(message.seq));
+    meta.append(branchButton);
+  }
   article.append(avatar(message.author), content);
   content.append(meta);
 
@@ -1575,6 +1582,94 @@ async function cancelCodeProgram() {
     showError("code-error", error);
   }
 }
+
+const runsDialog = $("runs-dialog");
+const runStatuses = {
+  running: "Выполняется",
+  ok: "Готово",
+  failed: "Сбой",
+  canceled: "Отменено",
+  interrupted: "Оборван перезапуском"
+};
+
+async function branchFromMessage(seq) {
+  const id = activeId;
+  const room = rooms.get(id);
+  if (!room) return;
+  const title = `${room.title} (ветка)`;
+  if (!window.confirm(`Создать новый чат с историей до этого сообщения? Текущий чат не изменится.`)) return;
+  try {
+    const branch = await request(roomPath(id, "/branch"), "POST", { seq, title });
+    desiredRoom = branch.id;
+    applyEvent({ type: "room_updated", room: branch });
+    selectRoom(branch.id);
+  } catch (error) {
+    showError("inline-error", error);
+  }
+}
+
+function renderRuns(runs) {
+  const list = $("runs-list");
+  list.replaceChildren();
+  if (!runs.length) {
+    list.append(node("p", "tokens-empty", "Запусков пока нет."));
+    return;
+  }
+  for (const run of runs) {
+    const row = node("div", "run-row");
+    const status = node("span", `run-status ${run.status}`, runStatuses[run.status] || run.status);
+    const when = new Date(run.created);
+    const head = node("div", "run-head");
+    head.append(
+      status,
+      node("span", "run-agent", names[run.agent] || run.agent),
+      node("span", "run-time", Number.isNaN(when.getTime()) ? "" : when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
+      node("span", "run-duration", run.duration_ms === null || run.duration_ms === undefined ? "" : `${run.duration_ms} мс`)
+    );
+    row.append(head);
+    const details = [];
+    if (run.retry_of) details.push("повтор сбойного запуска");
+    if (run.branch) details.push("ветка");
+    if (details.length) row.append(node("p", "run-note", details.join(" · ")));
+    if (run.error) row.append(node("p", "run-error", run.error));
+    if (["failed", "canceled", "interrupted"].includes(run.status)) {
+      const retry = node("button", "run-retry", "Повторить");
+      retry.type = "button";
+      retry.addEventListener("click", async () => {
+        retry.disabled = true;
+        try {
+          await request(`/api/runs/${encodeURIComponent(run.id)}/retry`, "POST");
+          runsDialog.close();
+        } catch (error) {
+          showError("runs-error", error);
+          retry.disabled = false;
+        }
+      });
+      row.append(retry);
+    }
+    list.append(row);
+  }
+}
+
+async function openRunJournal() {
+  const id = activeId;
+  if (!id || !rooms.get(id)) return;
+  showError("runs-error", null);
+  $("runs-list").replaceChildren(node("p", "tokens-empty", "Загружаю…"));
+  runsDialog.showModal();
+  try {
+    const runs = await request(roomPath(id, "/runs?limit=50"));
+    if (runsDialog.open) renderRuns(runs);
+  } catch (error) {
+    if (runsDialog.open) showError("runs-error", error);
+  }
+}
+
+$("run-journal").addEventListener("click", () => {
+  document.getElementById("room-action-list")?.setAttribute("hidden", "");
+  void openRunJournal();
+});
+$("close-runs").addEventListener("click", () => runsDialog.close());
 
 initCodeOps();
 $("code-mode").addEventListener("click", () => {

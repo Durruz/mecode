@@ -623,3 +623,22 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .code-actions .send { margin: 0; }
 .code-output { max-height: 34vh; overflow: auto; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
 .code-meta { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+
+.message-branch { margin-left: auto; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: 11px; padding: 1px 7px; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.message:hover .message-branch, .message-branch:focus-visible { opacity: 1; }
+.message-branch:hover { color: var(--text); border-color: var(--line-strong); }
+#runs-dialog { width: min(620px, calc(100% - 28px)); max-height: 84vh; overflow: auto; }
+.runs-list { display: grid; gap: 6px; max-height: 54vh; overflow: auto; }
+.run-row { display: grid; gap: 4px; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+.run-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; }
+.run-status { border-radius: 5px; padding: 0 6px; font-size: 11px; border: 1px solid var(--line-strong); }
+.run-status.ok { color: #7ddc9a; border-color: #7ddc9a55; }
+.run-status.failed, .run-status.interrupted { color: #ff8f8f; border-color: #ff8f8f55; }
+.run-status.canceled { color: var(--muted); }
+.run-status.running { color: var(--accent); }
+.run-agent { font-weight: 600; }
+.run-time, .run-duration { color: var(--muted); font: 11px/1.4 var(--mono); }
+.run-note { margin: 0; color: var(--muted); font-size: 11px; }
+.run-error { margin: 0; color: #ff8f8f; font-size: 11px; white-space: pre-wrap; }
+.run-retry { justify-self: start; margin-top: 2px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--body); font-size: 11px; padding: 2px 8px; cursor: pointer; }
+.run-retry:hover { color: var(--text); border-color: var(--line-strong); }

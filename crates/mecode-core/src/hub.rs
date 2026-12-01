@@ -48,6 +48,10 @@ struct RoomState {
     /// Загруженные, но ещё не отправленные вложения.
     uploads: HashMap<String, Attachment>,
     workflow_turn: Option<WorkflowSignals>,
+    /// ID выполняющегося запуска по агенту: журнал связывает старт и завершение.
+    run_ids: HashMap<AgentId, String>,
+    /// Повтор, ожидающий очереди: агент → запуск, который повторяют.
+    retry: HashMap<AgentId, String>,
 }
 
 pub struct WorkflowTurn {
@@ -191,6 +195,8 @@ pub struct Hub {
     code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
     /// Порядок записи журнала `code-runs.jsonl`.
     code_log_lock: Mutex<()>,
+    /// Журнал запусков агентов: последние записи по всем чатам.
+    runs: Mutex<Vec<crate::runs::RunRecord>>,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
     _data_lock: std::fs::File,
 }
@@ -221,7 +227,7 @@ impl Hub {
             }
             rooms.insert(
                 room.id.clone(),
-                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None },
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new() },
             );
         }
         let limits = std::fs::read_to_string(data_dir.join("limits.json"))
@@ -233,6 +239,13 @@ impl Hub {
             .ok()
             .map(|text| text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
             .unwrap_or_default();
+        // Запуски, пережившие закрытие приложения, помечаются оборванными.
+        let mut runs: Vec<crate::runs::RunRecord> = crate::runs::read(&data_dir.join("runs.jsonl"), None, 500);
+        for run in runs.iter_mut().filter(|run| !run.status.is_terminal()) {
+            run.status = crate::runs::RunStatus::Interrupted;
+            run.finished = Some(Utc::now());
+            crate::runs::append(&data_dir.join("runs.jsonl"), run);
+        }
         // В памяти держим только свежие записи журнала.
         let extra = code_records.len().saturating_sub(200);
         code_records.drain(..extra);
@@ -251,6 +264,7 @@ impl Hub {
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
             code_log_lock: Mutex::new(()),
+            runs: Mutex::new(runs),
             tx,
             _data_lock: data_lock,
         }))
@@ -881,6 +895,7 @@ impl Hub {
                 .map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
             context: HashMap::new(),
             compact: None,
+            branch: None,
         })
     }
 
@@ -893,6 +908,8 @@ impl Hub {
             hops: 0,
             uploads: HashMap::new(),
             workflow_turn: None,
+            run_ids: HashMap::new(),
+            retry: HashMap::new(),
         };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: room.clone() });
@@ -1488,6 +1505,137 @@ impl Hub {
         crate::tokens::compare_compaction(&self.token_usage(room_id, usize::MAX))
     }
 
+    /// Журнал запусков: записи чата (или все), новые первыми.
+    pub fn runs(&self, room_id: Option<&str>, limit: usize) -> Vec<crate::runs::RunRecord> {
+        let runs = self.runs.lock().unwrap();
+        runs.iter()
+            .rev()
+            .filter(|run| room_id.is_none_or(|id| run.room_id == id))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
+
+    /// Открывает запись запуска: она сразу попадает в журнал со статусом `running`,
+    /// поэтому оборванный ход виден после перезапуска.
+    fn begin_run(&self, st: &mut RoomState, agent: AgentId, prompt_seq: u64, retry_of: Option<String>) -> String {
+        let record = crate::runs::RunRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            room_id: st.room.id.clone(),
+            agent,
+            created: Utc::now(),
+            finished: None,
+            status: crate::runs::RunStatus::Running,
+            prompt_seq,
+            last_seq: st.messages.last().map_or(0, |m| m.seq),
+            retry_of,
+            branch: st.room.branch.clone(),
+            error: None,
+            duration_ms: None,
+            response_seq: None,
+        };
+        st.run_ids.insert(agent, record.id.clone());
+        crate::runs::append(&self.data_dir.join("runs.jsonl"), &record);
+        {
+            let mut runs = self.runs.lock().unwrap();
+            runs.push(record.clone());
+            let extra = runs.len().saturating_sub(500);
+            runs.drain(..extra);
+        }
+        self.emit(Event::RunUpdated { run: record.clone() });
+        record.id
+    }
+
+    /// Закрывает запись запуска: статус, длительность, причина сбоя и сообщение с ответом.
+    fn end_run(&self, st: &mut RoomState, agent: AgentId, status: crate::runs::RunStatus, error: Option<String>) {
+        let Some(id) = st.run_ids.remove(&agent) else { return };
+        let finished = Utc::now();
+        let snapshot = {
+            let mut runs = self.runs.lock().unwrap();
+            let Some(run) = runs.iter_mut().find(|run| run.id == id) else { return };
+            run.status = status;
+            run.finished = Some(finished);
+            run.duration_ms = Some((finished - run.created).num_milliseconds().max(0) as u64);
+            run.error = error;
+            run.response_seq = st
+                .messages
+                .iter()
+                .rev()
+                .find(|message| {
+                    message.kind == MessageKind::Chat && message.author == Author::from(agent) && message.seq > run.last_seq
+                })
+                .map(|message| message.seq);
+            run.clone()
+        };
+        crate::runs::append(&self.data_dir.join("runs.jsonl"), &snapshot);
+        self.emit(Event::RunUpdated { run: snapshot });
+    }
+
+    /// Ветка от сообщения: новый чат с копией истории до `seq` и без сессий агентов.
+    /// Агенты получают скопированную историю в первом же ходе.
+    pub fn branch(&self, room_id: &str, seq: u64, title: Option<String>) -> anyhow::Result<Room> {
+        let (workspace, origin_title, agents, messages) = {
+            let rooms = self.rooms.lock().unwrap();
+            let st = rooms.get(room_id).context("комната не найдена")?;
+            let last = st.messages.last().map_or(0, |message| message.seq);
+            anyhow::ensure!(seq > 0 && seq <= last, "сообщение для ветки не найдено");
+            let messages: Vec<Message> = st.messages.iter().filter(|message| message.seq <= seq).cloned().collect();
+            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), messages)
+        };
+        let title = title.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| format!("{origin_title} (ветка)"));
+        let mut room = self.new_room(&title, workspace)?;
+        room.parent_id = Some(room_id.to_string());
+        room.branch = Some(crate::model::BranchOrigin { room: room_id.to_string(), seq });
+        room.agents = agents;
+        room.auto_title = false;
+        room.title_from_first_message = false;
+        let room = self.insert_room(room)?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).context("комната не найдена")?;
+        for message in messages {
+            self.push_message(st, message);
+        }
+        st.room.cursors.clear();
+        let _ = self.store.save_room(&st.room);
+        Ok(st.room.clone())
+    }
+
+    /// Повтор сбойного запуска: агент заново обрабатывает те же сообщения.
+    pub fn retry_run(self: &Arc<Self>, run_id: &str) -> anyhow::Result<Room> {
+        let run = self
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|run| run.id == run_id)
+            .cloned()
+            .context("запуск не найден")?;
+        anyhow::ensure!(run.status.is_terminal(), "запуск ещё выполняется");
+        anyhow::ensure!(
+            !matches!(run.status, crate::runs::RunStatus::Ok),
+            "повторяют только сбойные запуски и отменённые ходы"
+        );
+        let preferences = self.preferences();
+        anyhow::ensure!(self.agent_enabled(&preferences, run.agent), "агент отключён в настройках");
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        let room = {
+            let st = rooms.get_mut(&run.room_id).context("комната не найдена")?;
+            anyhow::ensure!(!st.running.contains_key(&run.agent), "агент уже выполняет ход");
+            // Курсор возвращается к сообщению, на котором ход сорвался: агент получит те же входные данные.
+            st.room.cursors.insert(run.agent, run.prompt_seq.saturating_sub(1));
+            st.retry.insert(run.agent, run.id.clone());
+            if !st.room.queued.contains(&run.agent) {
+                st.room.queued.push(run.agent);
+            }
+            let _ = self.store.save_room(&st.room);
+            st.room.clone()
+        };
+        self.queue_turn(&mut turns, &room.id, run.agent);
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(room)
+    }
+
     /// Завершённый ход попадает в журнал токенов: оценка запроса и ответа плюс
     /// измерение провайдера. Журнал сравнивает одинаковые задачи до и после сжатия.
     fn record_tokens(&self, room_id: &str, agent: AgentId, prompt_tokens: u64, said: &str) {
@@ -1559,6 +1707,9 @@ impl Hub {
             st.room.in_flight.push(agent);
         }
         let _ = self.store.save_room(&st.room);
+        // Запись запуска открывается до старта процесса: оборванный ход виден в журнале.
+        let retry_of = st.retry.remove(&agent);
+        self.begin_run(st, agent, cursor, retry_of);
 
         let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.agent_defaults.get(agent).clone());
         if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent) {
@@ -1741,6 +1892,14 @@ impl Hub {
     ) {
         st.running.remove(&agent);
         st.room.in_flight.retain(|a| *a != agent);
+        let status = if cancelled {
+            crate::runs::RunStatus::Canceled
+        } else if failure.is_some() {
+            crate::runs::RunStatus::Failed
+        } else {
+            crate::runs::RunStatus::Ok
+        };
+        self.end_run(st, agent, status, failure.clone());
         if context_changed {
             self.emit(Event::RoomUpdated { room: st.room.clone() });
         }
@@ -3339,5 +3498,131 @@ for raw in sys.stdin:
         assert!(!dir.join("rooms").join(&room.id).exists());
         assert!(hub.delete("../x").is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn missing_agents(dir: &std::path::Path) -> Config {
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        config
+    }
+
+    /// Ждёт, пока все ходы комнаты закончатся (или истечёт срок).
+    async fn settle(hub: &Arc<Hub>, room_id: &str) {
+        let deadline = std::time::Instant::now();
+        while deadline.elapsed() < std::time::Duration::from_secs(10) {
+            let view = hub.room(room_id).unwrap();
+            if view.busy.is_empty() && view.queued.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("ходы комнаты не завершились");
+    }
+
+    #[tokio::test]
+    async fn failed_run_is_journalled_and_retry_links_to_it() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(missing_agents(&dir), &dir)?;
+        let room = hub.create_room("Журнал", &dir.to_string_lossy())?;
+        hub.send(&room.id, "Сделай шаг", SendOptions::default())?;
+        settle(&hub, &room.id).await;
+
+        // Сообщение без упоминаний уходит всем включённым агентам: запись на каждый ход.
+        let runs = hub.runs(Some(&room.id), 10);
+        assert_eq!(runs.len(), 2, "оба хода попали в журнал: {runs:?}");
+        let failed = runs.iter().find(|run| run.agent == AgentId::Claude).expect("запуск Claude");
+        assert_eq!(failed.status, crate::runs::RunStatus::Failed);
+        assert!(failed.error.is_some(), "у сбойного запуска есть причина");
+        assert_eq!(failed.last_seq, 1);
+        assert!(failed.duration_ms.is_some());
+        assert!(failed.response_seq.is_none(), "ответа не было");
+
+        hub.retry_run(&failed.id)?;
+        settle(&hub, &room.id).await;
+        let runs = hub.runs(Some(&room.id), 10);
+        assert_eq!(runs.len(), 3, "повтор добавил новый запуск");
+        let retried = runs.iter().find(|run| run.retry_of.as_deref() == Some(failed.id.as_str()));
+        assert!(retried.is_some(), "новый запуск ссылается на исходный: {runs:?}");
+
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn branch_copies_history_to_the_message_and_starts_fresh_sessions() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Ветка", &dir.to_string_lossy())?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            let message = |seq, author, text: &str| Message {
+                seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false,
+            };
+            hub.push_message(st, message(1, Author::User, "первый шаг"));
+            hub.push_message(st, message(2, Author::Claude, "ответ"));
+            hub.push_message(st, message(3, Author::User, "позже"));
+            // У исходного чата есть продолжение сессии: ветка его не наследует.
+            st.room.sessions.insert(AgentId::Claude, "session-1".into());
+            st.room.cursors.insert(AgentId::Claude, 3);
+            hub.store.save_room(&st.room)?;
+        }
+        let branch = hub.branch(&room.id, 2, None)?;
+        assert_eq!(branch.parent_id.as_deref(), Some(room.id.as_str()));
+        assert_eq!(branch.branch.as_ref().map(|origin| (origin.room.as_str(), origin.seq)), Some((room.id.as_str(), 2)));
+        assert!(branch.title.ends_with("(ветка)"), "название ветки: {}", branch.title);
+        assert!(branch.sessions.is_empty(), "ветка начинает новые сессии");
+        assert!(branch.cursors.is_empty(), "агенты получают скопированную историю в первом ходе");
+
+        let messages = hub.messages(&branch.id)?;
+        assert_eq!(messages.len(), 2, "копия истории до выбранного сообщения");
+        assert_eq!(messages[1].text, "ответ");
+        drop(hub);
+
+        // История ветки независима: новое сообщение продолжает её, исходный чат не меняется.
+        let hub = Hub::new(Config::default(), &dir)?;
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.branch, None);
+        let mut rooms = hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&branch.id).unwrap();
+        hub.push(st, Author::User, MessageKind::Chat, "дальше".into());
+        assert_eq!(st.messages.last().unwrap().seq, 3);
+        drop(rooms);
+        assert_eq!(hub.messages(&room.id)?.len(), 3, "исходный чат не изменился");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn abandoned_run_marked_interrupted_after_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let record = crate::runs::RunRecord {
+            id: "run-1".into(),
+            room_id: "room".into(),
+            agent: AgentId::Claude,
+            created: Utc::now(),
+            finished: None,
+            status: crate::runs::RunStatus::Running,
+            prompt_seq: 1,
+            last_seq: 2,
+            retry_of: None,
+            branch: None,
+            error: None,
+            duration_ms: None,
+            response_seq: None,
+        };
+        crate::runs::append(&dir.join("runs.jsonl"), &record);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let runs = hub.runs(None, 10);
+        assert_eq!(runs[0].status, crate::runs::RunStatus::Interrupted, "оборванный запуск помечен");
+        assert!(runs[0].finished.is_some());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }
