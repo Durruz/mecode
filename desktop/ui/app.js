@@ -1502,6 +1502,92 @@ compactForm.addEventListener("submit", async (event) => {
   }
 });
 
+const codeDialog = $("code-dialog");
+const codeOps = ["list_files", "read_file", "search", "count_lines"];
+const codeOpLabels = { list_files: "Список файлов", read_file: "Чтение файла", search: "Поиск", count_lines: "Число строк" };
+const codeStatus = { ok: "Готово", error: "Ошибка", limit: "Лимит подзапросов", timeout: "Тайм-аут", canceled: "Отменено", disabled: "Выполнение отключено" };
+
+function initCodeOps() {
+  const box = $("code-ops");
+  for (const op of codeOps) {
+    const label = node("label", "code-op");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = op;
+    input.checked = true;
+    label.append(input, node("span", "", codeOpLabels[op] || op));
+    box.append(label);
+  }
+}
+
+function showCodeResult(record) {
+  const output = $("code-output");
+  const meta = $("code-meta");
+  const text = [record.output, record.error].filter(Boolean).join("\n").trim();
+  output.textContent = text || "Программа не вернула текст.";
+  output.hidden = false;
+  const parts = [
+    codeStatus[record.status] || record.status,
+    `${record.duration_ms} мс`,
+    `подзапросов: ${record.subqueries}`,
+    record.sandboxed ? "изоляция ОС" : "без изоляции"
+  ];
+  if (record.sandboxed === false) parts[parts.length - 1] = "без изоляции";
+  if (record.truncated) parts.push("результат обрезан");
+  meta.textContent = parts.join(" · ");
+}
+
+async function runCodeProgram() {
+  const id = activeId;
+  if (!id || !rooms.get(id)) return;
+  const program = $("code-program").value;
+  const ops = [...document.querySelectorAll("#code-ops input:checked")].map((input) => input.value);
+  if (!program.trim()) return showError("code-error", new Error("Введите программу"));
+  if (!ops.length) return showError("code-error", new Error("Выберите хотя бы одну операцию"));
+  const run = $("code-run");
+  const stop = $("code-cancel");
+  showError("code-error", null);
+  $("code-output").hidden = true;
+  $("code-meta").textContent = "";
+  run.disabled = true;
+  stop.hidden = false;
+  stop.disabled = false;
+  try {
+    const record = await request(roomPath(id, "/code"), "POST", { program, ops });
+    showCodeResult(record);
+    if (record.status === "disabled") showError("code-error", new Error(record.error || "выполнение отключено"));
+  } catch (error) {
+    showError("code-error", error);
+  } finally {
+    run.disabled = false;
+    stop.hidden = true;
+  }
+}
+
+async function cancelCodeProgram() {
+  const id = activeId;
+  if (!id) return;
+  const stop = $("code-cancel");
+  stop.disabled = true;
+  try {
+    await request(roomPath(id, "/code/cancel"), "POST");
+  } catch (error) {
+    showError("code-error", error);
+  }
+}
+
+initCodeOps();
+$("code-mode").addEventListener("click", () => {
+  document.getElementById("room-action-list")?.setAttribute("hidden", "");
+  if (!activeId || !rooms.get(activeId)) return;
+  showError("code-error", null);
+  codeDialog.showModal();
+  $("code-program").focus();
+});
+$("close-code").addEventListener("click", () => codeDialog.close());
+$("code-run").addEventListener("click", () => void runCodeProgram());
+$("code-cancel").addEventListener("click", () => void cancelCodeProgram());
+
 const tokensDialog = $("tokens-dialog");
 
 function formatCount(value) {

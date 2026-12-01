@@ -85,6 +85,7 @@
               <button type="button" id="clear-context">Очистить контекст</button>
               <button type="button" id="compact-context">Сжать контекст (сводка)</button>
               <button type="button" id="token-report">Расход токенов</button>
+              <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
@@ -249,6 +250,22 @@
     <div id="tokens-summary" class="tokens-summary"></div>
     <div id="tokens-list" class="tokens-list"></div>
     <p class="inline-error" id="tokens-error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="code-dialog" aria-labelledby="code-title">
+    <div class="dialog-header">
+      <h2 id="code-title">Code Mode</h2>
+      <button class="icon-button" id="close-code" type="button" aria-label="Закрыть Code Mode">×</button>
+    </div>
+    <p>Короткая программа на Python обрабатывает файлы папки проекта. Выполняется в изолированном процессе: без сети и без доступа за пределы папки. Доступны <code>list_files</code>, <code>read_file</code>, <code>search</code>, <code>count_lines</code>; всё напечатанное и переменная <code>result</code> попадают в итог.</p>
+    <fieldset id="code-ops" class="code-ops"><legend>Разрешённые операции</legend></fieldset>
+    <label>Программа <textarea id="code-program" rows="8" maxlength="20000" spellcheck="false" placeholder="files = list_files('.', '*.md')&#10;result = len(files)"></textarea></label>
+    <div class="code-actions">
+      <button type="button" id="code-run" class="send">Выполнить</button>
+      <button type="button" id="code-cancel" hidden>Остановить</button>
+    </div>
+    <p class="inline-error" id="code-error" role="alert" hidden></p>
+    <pre class="code-output" id="code-output" hidden></pre>
+    <p class="code-meta" id="code-meta"></p>
   </dialog>
   <dialog id="skills-dialog" aria-labelledby="skills-title">
     <div class="dialog-header">

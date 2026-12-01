@@ -1,12 +1,11 @@
 //! Code Mode: пакетная обработка файлов и логов короткой программой в отдельном процессе.
 //!
-//! ВАЖНО про безопасность: обёртка Python — НЕ песочница. Фильтр встроенных и белый список
-//! операций в `code_mode_harness.py` — лишь защита от случайного злоупотребления: у
-//! враждебной программы есть обходы (например, через `read_file.__globals__`), а процесс
-//! работает под тем же пользователем и видит всю файловую систему. Надёжное ограничение
-//! даёт только изоляция на уровне ОС (ограниченный токен и Job Object на Windows,
-//! namespaces и seccomp на Linux) — пока её нет, программа выполняется только при явном
-//! подтверждении `CodeRun::allow_unsandboxed` (эквивалент запуска `python` вручную).
+//! Граница безопасности — изоляция на уровне ОС: на Windows процесс запускается в
+//! AppContainer без возможностей (нет сети, нет доступа к профилю и чужим файлам) и в
+//! Job Object (уничтожение дерева процессов, лимит памяти). Read-доступ выдаётся только
+//! на папку проекта, каталог вызова и каталог интерпретатора. Белый список операций в
+//! `code_mode_harness.py` остаётся вторым слоем: он ограничивает сами операции чтения.
+//! Без изоляции (например, Linux) запуск требует явного `CodeRun::allow_unsandboxed`.
 //!
 //! Постоянными остаются запись вызова в журнале и ограниченный результат; промежуточные
 //! переменные живут до конца вызова. Тайм-аут и отмена завершают дерево процессов вызова.
@@ -94,6 +93,9 @@ pub struct CodeRunRecord {
     pub duration_ms: u64,
     pub subqueries: u32,
     pub truncated: bool,
+    /// Вызов выполнялся в изоляции ОС.
+    #[serde(default)]
+    pub sandboxed: bool,
 }
 
 /// Итог выполнения программы.
@@ -109,6 +111,8 @@ pub struct CodeOutput {
     pub subqueries: u32,
     pub truncated: bool,
     pub duration_ms: u64,
+    /// Программа выполнялась в изоляции ОС (AppContainer + Job Object).
+    pub sandboxed: bool,
 }
 
 /// Проверяет, что все запрошенные операции известны.
@@ -128,12 +132,10 @@ pub fn check_program(program: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Есть ли у запуска надёжная изоляция на уровне ОС: ограничённый токен и Job Object
-/// на Windows, namespaces и seccomp на Linux. Сейчас не реализована нигде — процесс
-/// работает под тем же пользователем, что и приложение, поэтому Python-обёртка остаётся
-/// удобством, а не границей безопасности. Когда изоляция появится, здесь будет её проверка.
+/// Есть ли у запуска надёжная изоляция на уровне ОС: AppContainer и Job Object на Windows.
+/// На остальных платформах изоляции нет, и запуск требует явного подтверждения.
 pub fn os_isolation_available() -> bool {
-    false
+    super::sandbox::available()
 }
 
 /// Запуск интерпретатора Python: сначала `python3`, затем `python`.
@@ -160,14 +162,17 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
         subqueries: 0,
         truncated: false,
         duration_ms: 0,
+        sandboxed: false,
     };
     // Шлюз безопасности: без изоляции на уровне ОС программа выполняется только при явном
     // подтверждении запуска без неё. Фильтры обёртки не сдерживают враждебный код.
-    if !os_isolation_available() && !run.allow_unsandboxed {
+    let isolation = super::sandbox::availability();
+    if isolation.is_err() && !run.allow_unsandboxed {
         output.status = CodeStatus::Disabled;
-        output.error = Some(
-            "Code Mode отключён: изоляции на уровне ОС нет, а выполнение без неё не подтверждено (allow_unsandboxed)".into(),
-        );
+        let reason = isolation.err().map(|e| format!("{e:#}")).unwrap_or_default();
+        output.error = Some(format!(
+            "Code Mode отключён: изоляция ОС недоступна ({reason}), а выполнение без неё не подтверждено (allow_unsandboxed)"
+        ));
         output.duration_ms = started.elapsed().as_millis() as u64;
         return output;
     }
@@ -193,61 +198,105 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
     });
     let task_json = task.to_string();
 
-    let mut child = None;
-    for python in python_candidates() {
-        let mut cmd = tokio::process::Command::new(&python);
-        cmd.arg(&harness_path)
-            .current_dir(&run.workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("SYSTEMROOT", std::env::var_os("SYSTEMROOT").unwrap_or_default())
-            .env("PYTHONIOENCODING", "utf-8");
-        // Дерево процессов вызова завершается одной командой при отмене и тайм-ауте.
-        #[cfg(unix)]
-        cmd.process_group(0);
-        match cmd.spawn() {
-            Ok(started_child) => {
-                child = Some(started_child);
-                break;
+    // Изоляция на уровне ОС: AppContainer без возможностей и Job Object на Windows.
+    let mut proc: Option<Proc> = None;
+    if super::sandbox::available() {
+        if let Some(interpreter) = sandbox_interpreter() {
+            let spec = super::sandbox::SandboxSpec {
+                workspace: run.workspace.clone(),
+                interpreter,
+                harness: harness_path.clone(),
+                scratch: scratch.clone(),
+                memory_limit_bytes: 512 * 1024 * 1024,
+            };
+            match super::sandbox::spawn(&spec) {
+                Ok(child) => proc = Some(Proc::Sandbox(child)),
+                Err(e) => {
+                    // Изоляция не поднялась: без явного подтверждения программу не запускаем.
+                    if !run.allow_unsandboxed {
+                        output.status = CodeStatus::Disabled;
+                        output.error = Some(format!("Code Mode отключён: не удалось поднять изоляцию ОС ({e:#})"));
+                        let _ = std::fs::remove_dir_all(&scratch);
+                        output.duration_ms = started.elapsed().as_millis() as u64;
+                        return output;
+                    }
+                }
             }
-            Err(_) => continue,
         }
     }
-    let Some(mut child) = child else {
+    if proc.is_none() {
+        for python in python_candidates() {
+            let mut cmd = tokio::process::Command::new(&python);
+            cmd.arg(&harness_path)
+                .current_dir(&run.workspace)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("SYSTEMROOT", std::env::var_os("SYSTEMROOT").unwrap_or_default())
+                .env("PYTHONIOENCODING", "utf-8");
+            // Дерево процессов вызова завершается одной командой при отмене и тайм-ауте.
+            #[cfg(unix)]
+            cmd.process_group(0);
+            match cmd.spawn() {
+                Ok(started_child) => {
+                    proc = Some(Proc::Direct(started_child));
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+    }
+    let Some(mut proc) = proc else {
         output.error = Some("не найден интерпретатор Python для Code Mode".into());
         let _ = std::fs::remove_dir_all(&scratch);
         output.duration_ms = started.elapsed().as_millis() as u64;
         return output;
     };
+    output.sandboxed = matches!(proc, Proc::Sandbox(_));
 
-    if let Some(mut stdin) = child.stdin.take() {
+    let (stdin, stdout, stderr) = match &mut proc {
+        Proc::Sandbox(child) => (
+            child.stdin().map(as_writer),
+            child.stdout().map(as_reader),
+            child.stderr().map(as_reader),
+        ),
+        Proc::Direct(child) => (
+            child.stdin.take().map(as_writer),
+            child.stdout.take().map(as_reader),
+            child.stderr.take().map(as_reader),
+        ),
+    };
+
+    if let Some(mut stdin) = stdin {
         let _ = stdin.write_all(task_json.as_bytes()).await;
         let _ = stdin.shutdown().await;
     }
-    let stdout = child.stdout.take();
     let reader = tokio::spawn(read_capped(stdout, limits.max_output_bytes.saturating_mul(2).max(4096)));
-    let mut stderr_task = tokio::spawn(read_capped(child.stderr.take(), 16 * 1024));
+    let mut stderr_task = tokio::spawn(read_capped(stderr, 16 * 1024));
 
     enum End {
         Exit,
         TimedOut,
         Cancel,
-        SpawnError(String),
     }
-    let end = tokio::select! {
-        status = child.wait() => match status {
-            Ok(_) => End::Exit,
-            Err(e) => End::SpawnError(e.to_string()),
-        },
-        _ = tokio::time::sleep(std::time::Duration::from_millis(limits.timeout_ms)) => End::TimedOut,
-        _ = cancel.cancelled() => End::Cancel,
+    let deadline = std::time::Duration::from_millis(limits.timeout_ms);
+    let end = loop {
+        if proc.exited() {
+            break End::Exit;
+        }
+        if started.elapsed() >= deadline {
+            break End::TimedOut;
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => break End::Cancel,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        }
     };
 
     // На всякий случай добиваем всё дерево процессов вызова.
-    kill_tree(&mut child).await;
+    proc.kill().await;
 
     let stdout_bytes = reader.await.unwrap_or_default();
     let stderr_bytes = (&mut stderr_task).await.unwrap_or_default();
@@ -258,7 +307,7 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
     let raw_stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
     let raw_stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
     match end {
-        End::Exit | End::SpawnError(_) => {}
+        End::Exit => {}
         End::TimedOut => {
             output.status = CodeStatus::Timeout;
             output.error = Some(format!("Code Mode остановлен по тайм-ауту {} мс вместе с дочерними процессами", limits.timeout_ms));
@@ -319,30 +368,78 @@ async fn read_capped<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, cap: us
     out
 }
 
-/// Завершает дерево процессов вызова: `taskkill /T` на Windows, группа процессов на Unix.
-async fn kill_tree(child: &mut tokio::process::Child) {
-    if let Some(pid) = child.id() {
-        #[cfg(windows)]
-        {
-            let _ = tokio::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-        #[cfg(unix)]
-        {
-            let _ = tokio::process::Command::new("kill")
-                .args(["-9", &format!("-{pid}")])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
+/// Запущенный процесс: изолированный или обычный.
+enum Proc {
+    Sandbox(super::sandbox::SandboxChild),
+    Direct(tokio::process::Child),
+}
+
+impl Proc {
+    fn exited(&mut self) -> bool {
+        match self {
+            Proc::Sandbox(child) => child.has_exited(),
+            Proc::Direct(child) => !matches!(child.try_wait(), Ok(None)),
         }
     }
-    let _ = child.start_kill();
-    let _ = child.wait().await;
+
+    /// Уничтожает дерево процессов вызова: Job Object на Windows, группа процессов на Unix.
+    async fn kill(&mut self) {
+        match self {
+            Proc::Sandbox(child) => child.kill(),
+            Proc::Direct(child) => {
+                if let Some(pid) = child.id() {
+                    #[cfg(windows)]
+                    {
+                        let _ = tokio::process::Command::new("taskkill")
+                            .args(["/PID", &pid.to_string(), "/T", "/F"])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status()
+                            .await;
+                    }
+                    #[cfg(unix)]
+                    {
+                        let _ = tokio::process::Command::new("kill")
+                            .args(["-9", &format!("-{pid}")])
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status()
+                            .await;
+                    }
+                }
+                let _ = child.start_kill();
+                let _ = child.wait().await;
+            }
+        }
+    }
+}
+
+fn as_reader<R: tokio::io::AsyncRead + Send + Unpin + 'static>(stream: R) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
+    Box::new(stream)
+}
+
+fn as_writer<W: tokio::io::AsyncWrite + Send + Unpin + 'static>(stream: W) -> Box<dyn tokio::io::AsyncWrite + Send + Unpin> {
+    Box::new(stream)
+}
+
+/// Путь к настоящему интерпретатору для песочницы: venv-обёртку контейнер открыть не сможет.
+fn sandbox_interpreter() -> Option<std::path::PathBuf> {
+    for candidate in python_candidates() {
+        let Ok(out) = std::process::Command::new(&candidate)
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if std::path::Path::new(&path).is_file() {
+            return Some(super::sandbox::resolve_interpreter(std::path::Path::new(&path)));
+        }
+    }
+    None
 }
 
 /// Обрезает UTF-8 по границе символов.
@@ -377,6 +474,7 @@ impl CodeRunRecord {
             duration_ms: out.duration_ms,
             subqueries: out.subqueries,
             truncated: out.truncated,
+            sandboxed: out.sandboxed,
         }
     }
 }
@@ -433,22 +531,79 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nothing_runs_without_isolation_or_confirmation() -> anyhow::Result<()> {
+    async fn without_confirmation_program_runs_only_inside_isolation() -> anyhow::Result<()> {
         let dir = workspace_with_file()?;
-        // Без изоляции ОС и без явного подтверждения программа не выполняется вовсе.
+        // Без явного подтверждения запуск разрешён только при изоляции на уровне ОС.
         let out = run_code(
-            CodeRun { allow_unsandboxed: false, ..run(dir.clone(), "print('не должен выполниться')", &["list_files"]) },
+            CodeRun { allow_unsandboxed: false, ..run(dir.clone(), "print('выполнено')", &["list_files"]) },
             CodeLimits::default(),
             CancellationToken::new(),
         )
         .await;
-        assert_eq!(out.status, CodeStatus::Disabled);
-        let error = out.error.unwrap_or_default();
-        assert!(error.contains("allow_unsandboxed"), "неожиданная ошибка: {error}");
-        assert!(out.output.is_empty(), "программа не должна выполняться: {:?}", out.output);
-        assert!(out.used_ops.is_empty());
+        if os_isolation_available() {
+            assert_eq!(out.status, CodeStatus::Ok, "изолированный запуск без подтверждения: {:?}", out.error);
+            assert!(out.sandboxed, "вызов должен идти через изоляцию ОС");
+            assert!(out.output.contains("выполнено"), "программа не выполнилась: {:?}", out.output);
+        } else {
+            assert_eq!(out.status, CodeStatus::Disabled);
+            let error = out.error.unwrap_or_default();
+            assert!(error.contains("allow_unsandboxed"), "неожиданная ошибка: {error}");
+            assert!(out.output.is_empty(), "программа не должна выполняться: {:?}", out.output);
+            assert!(out.used_ops.is_empty());
+            assert!(!out.sandboxed);
+        }
         std::fs::remove_dir_all(dir)?;
-        assert_eq!(os_isolation_available(), false, "пока изоляции ОС нет — тест фиксирует это");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn isolated_run_cannot_read_outside_the_workspace() -> anyhow::Result<()> {
+        if !os_isolation_available() {
+            return Ok(());
+        }
+        let dir = workspace_with_file()?;
+        // Канарейка вне папки проекта: изолированный процесс не должен её прочитать.
+        let canary = std::env::temp_dir().join(format!("mecode-canary-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&canary, "СЕКРЕТ")?;
+        let Some(interpreter) = sandbox_interpreter() else {
+            std::fs::remove_dir_all(dir)?;
+            let _ = std::fs::remove_file(&canary);
+            return Ok(());
+        };
+        let scratch = dir.join(".code-run");
+        std::fs::create_dir_all(&scratch)?;
+        let script = scratch.join("probe.py");
+        std::fs::write(
+            &script,
+            format!(
+                "try:
+    print('прочитано:', open(r'{}', encoding='utf-8').read())
+except Exception as e:
+    print('отказано:', type(e).__name__)
+",
+                canary.display()
+            ),
+        )?;
+        let spec = super::super::sandbox::SandboxSpec {
+            workspace: dir.clone(),
+            interpreter,
+            harness: script,
+            scratch: scratch.clone(),
+            memory_limit_bytes: 256 * 1024 * 1024,
+        };
+        let mut child = super::super::sandbox::spawn(&spec)?;
+        let stdout = child.stdout().map(as_reader);
+        let reader = tokio::spawn(read_capped(stdout, 8192));
+        drop(child.stdin());
+        let deadline = std::time::Instant::now();
+        while !child.has_exited() && deadline.elapsed() < std::time::Duration::from_secs(20) {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        child.kill();
+        let text = String::from_utf8_lossy(&reader.await.unwrap_or_default()).into_owned();
+        std::fs::remove_dir_all(dir)?;
+        let _ = std::fs::remove_file(&canary);
+        assert!(text.contains("отказано"), "контейнер прочитал файл вне проекта: {text}");
         Ok(())
     }
 
@@ -575,6 +730,7 @@ mod tests {
             subqueries: 0,
             truncated: false,
             duration_ms: 5,
+            sandboxed: false,
         });
         assert!(record.program.chars().count() == 201, "программа в журнале обрезана");
     }

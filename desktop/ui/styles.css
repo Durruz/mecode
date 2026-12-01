@@ -614,3 +614,12 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .tokens-numbers, .tokens-context { color: var(--body); }
 .tokens-badge { margin-left: auto; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; color: var(--muted); font-size: 10px; }
 .tokens-empty { color: var(--muted); font-size: 12px; }
+
+#code-dialog { width: min(620px, calc(100% - 28px)); max-height: 86vh; overflow: auto; }
+.code-ops { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin: 10px 0; }
+.code-ops legend { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 4px; }
+.code-op { display: inline-flex; align-items: center; gap: 5px; color: var(--body); font-size: 12px; }
+.code-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.code-actions .send { margin: 0; }
+.code-output { max-height: 34vh; overflow: auto; margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.code-meta { margin: 6px 0 0; color: var(--muted); font-size: 11px; }

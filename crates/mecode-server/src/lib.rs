@@ -68,6 +68,9 @@ fn router_with_origin(
         .route("/api/rooms/{id}/clear-context", post(clear_context))
         .route("/api/rooms/{id}/compact-preview", get(compact_preview))
         .route("/api/rooms/{id}/compact", post(compact))
+        .route("/api/rooms/{id}/code", post(run_code))
+        .route("/api/rooms/{id}/code/cancel", post(cancel_code))
+        .route("/api/rooms/{id}/code-runs", get(code_runs))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -339,6 +342,51 @@ async fn compact(
     Json(body): Json<CompactBody>,
 ) -> ApiResult<mecode_core::Room> {
     Ok(Json(hub.compact(&id, &body.summary)?))
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    program: String,
+    #[serde(default)]
+    ops: Vec<String>,
+    #[serde(default)]
+    limits: Option<mecode_core::code_mode::CodeLimits>,
+}
+
+/// Запуск программы Code Mode в изоляции ОС. Подтверждение «без песочницы» через API
+/// не выдаётся: интерфейс не может доказать, что пользователь понимает риск.
+async fn run_code(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Json(body): Json<CodeBody>,
+) -> ApiResult<mecode_core::code_mode::CodeRunRecord> {
+    let limits = body.limits.unwrap_or_default();
+    limits.validate()?;
+    let run = mecode_core::code_mode::CodeRun {
+        workspace: PathBuf::new(),
+        program: body.program,
+        ops: body.ops,
+        allow_unsandboxed: false,
+    };
+    Ok(Json(hub.run_code(&id, run, limits).await?))
+}
+
+async fn cancel_code(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Json<serde_json::Value> {
+    Json(json!({ "canceled": hub.cancel_code_run(&id) }))
+}
+
+#[derive(Deserialize)]
+struct CodeRunsQuery {
+    limit: Option<usize>,
+}
+
+async fn code_runs(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Query(query): Query<CodeRunsQuery>,
+) -> Json<Vec<mecode_core::code_mode::CodeRunRecord>> {
+    let limit = query.limit.unwrap_or(20).clamp(1, 200);
+    Json(hub.code_runs(Some(&id), limit))
 }
 
 async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {

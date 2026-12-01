@@ -85,6 +85,9 @@ interface Limits { plan: string | null; account: string | null;
 | GET | `/api/limits` | — | `{claude: Limits\|null, codex: Limits\|null}` — последние известные, хранятся между запусками |
 | POST | `/api/limits/refresh` | — | `{claude, codex, failed: AgentId[]}`. При сбое возвращает последние известные лимиты и указывает провайдера в `failed`. Параметр `?claude=false` запрашивает только Codex |
 | GET | `/api/tokens?room_id=…&limit=…` | — | `{entries: TokenUsage[], comparison: {before, after}}` — журнал расхода токенов, новые сверху, и сравнение ходов до и после сжатия. `limit` — 1…1000, по умолчанию 100. `comparison` считается по всему журналу чата: `turns, prompt_tokens, response_tokens, average_prompt_tokens`. Оценка — около трёх символов на токен, `context_used` и `window` приходят от провайдера |
+| POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |
+| POST | `/api/rooms/{id}/code/cancel` | — | `{canceled: bool}` — отмена действующего вызова; завершается дерево процессов |
+| GET | `/api/rooms/{id}/code-runs?limit=…` | — | `CodeRunRecord[]` — журнал вызовов чата, новые первыми, `limit` 1…200 |
 | GET | `/api/skills?room=…` | — | Массив объектов `{name, description, source}`, где источник — `claude`, `codex` или `project`. ID чата нужен для включения навыков его проекта |
 | GET | `/api/settings` | — | `Preferences`. В словарях переменных среды значения заменены пустыми строками |
 | PUT | `/api/settings` | `Preferences` | Заменяет общие настройки, сохраняя переменные среды. Возвращает `Preferences` |
