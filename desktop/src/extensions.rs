@@ -374,6 +374,7 @@ impl Extensions {
         Ok(())
     }
 
+    #[cfg(test)]
     fn snapshot(&self) -> Result<ExtensionsSnapshot, String> {
         let _lock = self.lock()?;
         self.read()

@@ -2,7 +2,6 @@
 
 const apiBase = window.MECODE_API;
 const agents = ["claude", "codex"];
-// Внешний ACP-агент задаётся в config.json; в панели провайдеров его нет, но реплики показываются.
 const messageAgents = [...agents, "acp"];
 const names = { user: "Вы", claude: "Claude", codex: "Codex", acp: "ACP", system: "Система" };
 const initials = { user: "В", claude: "Cl", codex: "Cx", acp: "Ac", system: "·" };
@@ -10,8 +9,68 @@ const mentions = [
   { token: "@claude", label: "Claude" },
   { token: "@codex", label: "Codex" },
   { token: "@acp", label: "ACP-агент" },
-  { token: "@all", label: "Оба агента" }
+  { token: "@all", label: "Все агенты" }
 ];
+let acpProfiles = [];
+let acpTargetSignature = "";
+let agentStopsSignature = "";
+
+async function loadAcpProfiles() {
+  const result = await request("/api/acp-profiles");
+  acpProfiles = result.profiles;
+  for (const profile of acpProfiles) {
+    names[profile.id] = profile.name;
+    initials[profile.id] = Array.from(profile.name).slice(0, 2).join("");
+    if (!messageAgents.includes(profile.id)) messageAgents.push(profile.id);
+  }
+  applyDisabledAgents(result.disabled_agents);
+}
+
+function renderAcpTarget(target, disabled) {
+  const select = $("acp-target");
+  const profiles = [{ id: "acp", name: "ACP", enabled: !disabledAgentMap.acp }, ...acpProfiles];
+  const options = profiles.filter((profile) => profile.enabled || profile.id === target);
+  const signature = JSON.stringify(options);
+  if (signature !== acpTargetSignature) {
+    acpTargetSignature = signature;
+    select.replaceChildren(new Option("Агенты ACP", "", true, true));
+    select.options[0].disabled = true;
+    for (const { id, name, enabled } of options) {
+      const option = new Option(enabled ? name : `${name} (отключён)`, id);
+      option.disabled = !enabled;
+      select.add(option);
+    }
+  }
+  select.hidden = !options.length;
+  select.disabled = disabled;
+  select.value = options.some((profile) => profile.id === target) ? target : "";
+}
+
+function renderAgentStops(room) {
+  const active = [...new Set([...(room?.busy || []), ...(room?.queued || [])])];
+  const signature = JSON.stringify([room?.id, connected, active.map((id) => [id, names[id]])]);
+  if (signature === agentStopsSignature) return;
+  agentStopsSignature = signature;
+  const group = $("agent-stops");
+  group.hidden = active.length < 2;
+  group.replaceChildren();
+  if (group.hidden) return;
+  for (const id of active) {
+    const button = node("button", "", `Стоп · ${names[id] || id}`);
+    button.type = "button";
+    button.disabled = !connected;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await request(roomPath(room.id, `/agents/${encodeURIComponent(id)}/stop`), "POST");
+      } catch (error) {
+        showError("inline-error", error);
+        button.disabled = false;
+      }
+    });
+    group.append(button);
+  }
+}
 let disabledAgentMap = {};
 function applyDisabledAgents(list) {
   disabledAgentMap = Object.fromEntries((list || []).map((agent) => [agent, true]));
@@ -112,7 +171,13 @@ let activeId = null;
 let defaultWorkspace = localStorage.getItem("mecode.default-workspace") || "";
 let creatingRoom = false;
 let choosingWorkspace = false;
-let desiredRoom = localStorage.getItem("mecode.room");
+let desiredRoom = window.MECODE_OPEN_ROOM || localStorage.getItem("mecode.room");
+window.addEventListener("mecode-open-room", () => {
+  const id = window.MECODE_OPEN_ROOM;
+  window.MECODE_OPEN_ROOM = null;
+  if (rooms.has(id)) selectRoom(id);
+  else desiredRoom = id;
+});
 let health = null;
 let connected = false;
 let historySync = null;
@@ -195,13 +260,15 @@ function splitAgentQuestion(text) {
 function showAgentQuestion(card, author) {
   const question = node("div", "agent-question");
   const options = node("div", "settings-row");
+  const profile = acpProfiles.find(({ id }) => id === author);
   for (const option of card.options) {
-    if (rooms.get(activeId)?.workflow) {
+    if (rooms.get(activeId)?.workflow || (profile && !profile.enabled)) {
       options.append(node("span", "", option));
       continue;
     }
     options.append(settingsButton(option, () => {
-      const text = `@${author} ${option}`;
+      const alias = profile?.alias || author;
+      const text = `@${alias} ${option}`;
       draft.value = [draft.value, text].filter(Boolean).join("\n\n");
       draft.dispatchEvent(new Event("input", { bubbles: true }));
       draft.focus();
@@ -428,19 +495,17 @@ function renderStreams() {
 }
 
 let showArchive = false;
-function notifyTurnFinished(roomId, agent) {
+async function notifyTurnFinished(roomId, agent, last) {
   const level = settingsPreferences.notifyLevel;
-  if (level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  if (!last || level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (document.hasFocus() && !document.hidden) return;
-  const last = [...(history.get(roomId)?.values() || [])]
-    .filter((message) => message.author === agent && (message.kind === "chat" || message.kind === "error"))
-    .sort((a, b) => b.seq - a.seq)[0];
-  if (!last) return;
   const needsInput = last.kind === "error" || Boolean(splitAgentQuestion(last.text).question) || /\?\s*$/.test(last.text.trim());
   if (level === "input" && !needsInput) return;
   try {
     const title = rooms.get(roomId)?.title || "Mecode";
     const body = `${names[agent]}: ${last.text.replace(/\s+/g, " ").trim().slice(0, 140)}`;
+    if (/Windows/.test(navigator.userAgent)
+        && await settingInvoke("show_windows_notification", { title, body, roomId })) return;
     const popup = new Notification(title, { body, tag: `mecode-${roomId}-${agent}` });
     popup.onclick = () => {
       window.focus();
@@ -687,10 +752,12 @@ function renderControls() {
   $("delete-room").disabled = !connected;
   draft.disabled = !room || room.workflow;
   const target = savingTarget.get(activeId) || room?.default_target || "all";
+  const targetDisabled = !room || room.workflow || !connected || sending.has(activeId) || savingTarget.has(activeId);
   for (const radio of radios) {
     radio.checked = radio.value === target;
-    radio.disabled = !room || room.workflow || !connected || sending.has(activeId) || savingTarget.has(activeId);
+    radio.disabled = targetDisabled;
   }
+  renderAcpTarget(target, targetDisabled);
   $("send").disabled = !room || room.workflow || !connected || (!draft.value.trim() && !pendingFiles.get(activeId)?.length) || sending.has(activeId) || savingTarget.has(activeId);
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   $("stop").disabled = !connected || stopping.has(activeId);
@@ -698,6 +765,7 @@ function renderControls() {
     ...(room?.busy || []).map((agent) => `${names[agent]} работает…`),
     ...(room?.queued || []).filter((agent) => !room.busy.includes(agent)).map((agent) => `${names[agent]} в очереди`)
   ].join(" · ") || (workflow ? workflowLabels[workflow.status] : "");
+  renderAgentStops(room);
   renderComposerControls(room);
 }
 
@@ -929,7 +997,8 @@ function selectRoom(id, { load = true } = {}) {
   setLaunchMenu(false);
   activeId = id;
   const target = rooms.get(id)?.default_target;
-  if (agents.includes(target)) composerAgent = target;
+  if (messageAgents.includes(target)) composerAgent = target;
+  else if (!agents.includes(composerAgent)) composerAgent = agents[0];
   if (id) localStorage.setItem("mecode.room", id);
   else localStorage.removeItem("mecode.room");
   draft.value = drafts.get(id) || "";
@@ -952,6 +1021,7 @@ function forgetRoom(id) {
   rooms.delete(id);
   history.delete(id);
   streams.delete(id);
+  turnInfo.delete(id);
   drafts.delete(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
@@ -962,7 +1032,14 @@ function forgetRoom(id) {
 function applyEvent(event) {
   const id = event.room_id;
   const room = rooms.get(id);
-  if (event.type === "room_updated") {
+  if (event.type === "acp_profiles_changed") {
+    void loadAcpProfiles().then(() => {
+      renderFeed(false);
+      renderStreams();
+      renderControls();
+      renderContext();
+    }).catch((error) => showError("inline-error", error));
+  } else if (event.type === "room_updated") {
     const previous = rooms.get(event.room.id);
     rooms.set(event.room.id, { ...event.room, busy: previous?.busy || [], queued: previous?.queued || [] });
     if (!activeId) selectRoom(event.room.id);
@@ -994,10 +1071,11 @@ function applyEvent(event) {
     } else {
       busy.delete(event.agent);
       streams.get(id)?.delete(event.agent);
+      const reply = turnEntry(id, event.agent)?.reply;
       turnInfo.get(id)?.delete(event.agent);
+      void notifyTurnFinished(id, event.agent, reply);
     }
     room.busy = [...busy];
-    if (!event.busy) notifyTurnFinished(id, event.agent);
     renderRooms();
     if (activeId === id) {
       renderControls();
@@ -1018,6 +1096,9 @@ function applyEvent(event) {
     if (message.kind === "chat") streams.get(id)?.delete(message.author);
     if (messageAgents.includes(message.author)) {
       turnSignal(id, message.author, message.kind === "activity" ? message.text.split(String.fromCharCode(10))[0].slice(0, 90) : message.kind === "chat" ? "" : undefined);
+      if (room.busy.includes(message.author) && (message.kind === "chat" || message.kind === "error")) {
+        turnEntry(id, message.author, true).reply = message;
+      }
     }
     if (message.kind === "clear" && activeId === id) setTimeout(() => renderFeed(true), 0);
     const messages = messagesFor(id);
@@ -1055,12 +1136,12 @@ function connect() {
     if (pendingEvents) return;
     pendingEvents = [];
     try {
-      const snapshot = await request("/api/rooms");
+      const [snapshot] = await Promise.all([request("/api/rooms"), loadAcpProfiles()]);
       if (socket.readyState !== WebSocket.OPEN) return;
       rooms.clear();
       for (const room of snapshot) rooms.set(room.id, room);
-      const id = rooms.has(activeId) ? activeId
-        : rooms.has(desiredRoom) ? desiredRoom : (rooms.keys().next().value || null);
+      const id = rooms.has(desiredRoom) ? desiredRoom
+        : rooms.has(activeId) ? activeId : (rooms.keys().next().value || null);
       desiredRoom = null;
       if (id !== activeId) selectRoom(id, { load: false });
       streams.clear();
@@ -1091,6 +1172,7 @@ function connect() {
   socket.addEventListener("close", () => {
     setConnection(false);
     streams.clear();
+    turnInfo.clear();
     renderStreams();
     setTimeout(connect, 1500);
   });
@@ -1104,7 +1186,7 @@ function connect() {
 
 function mentionAtCursor() {
   const before = draft.value.slice(0, draft.selectionStart);
-  const match = /(?:^|\s)(@[a-z]*)$/i.exec(before);
+  const match = /(?:^|\s)(@[a-z\d_]*)$/i.exec(before);
   return match ? { start: before.length - match[1].length, token: match[1].toLowerCase() } : null;
 }
 
@@ -1117,7 +1199,7 @@ function closeMentions() {
 function acceptMention(token) {
   const match = mentionAtCursor();
   if (!match) return;
-  const remainder = /^[a-z]*/i.exec(draft.value.slice(draft.selectionStart))[0];
+  const remainder = /^[a-z\d_]*/i.exec(draft.value.slice(draft.selectionStart))[0];
   draft.setRangeText(token + " ", match.start, draft.selectionStart + remainder.length, "end");
   drafts.set(activeId, draft.value);
   closeMentions();
@@ -1127,7 +1209,10 @@ function acceptMention(token) {
 
 function renderMentions(reset = false) {
   const mention = mentionAtCursor();
-  options = mention ? mentions.filter((option) => option.token.startsWith(mention.token) && !(option.token.slice(1) in disabledAgentMap)) : [];
+  const available = mentions.filter(({ token }) => !(token.slice(1) in disabledAgentMap));
+  available.push(...acpProfiles.filter((profile) => profile.enabled)
+    .map(({ alias, name }) => ({ token: `@${alias}`, label: name })));
+  options = mention ? available.filter(({ token }) => token.startsWith(mention.token)) : [];
   if (!options.length) return closeMentions();
   if (reset || mentionIndex >= options.length) mentionIndex = 0;
   const list = $("mention-list");
@@ -1184,7 +1269,10 @@ composer.addEventListener("change", async (event) => {
   try {
     await request(roomPath(id, "/target"), "PUT", { target });
     if (rooms.has(id)) rooms.get(id).default_target = target;
-    if (activeId === id && agents.includes(target)) composerAgent = target;
+    if (activeId === id) {
+      if (messageAgents.includes(target)) composerAgent = target;
+      else if (!agents.includes(composerAgent)) composerAgent = agents[0];
+    }
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
   } finally {
@@ -1405,7 +1493,7 @@ roomForm.addEventListener("submit", async (event) => {
 });
 
 request("/api/settings").then((config) => {
-  applyDisabledAgents(config.disabled_agents);
+  acpDefaults = config.agent_defaults?.acp || acpDefaults;
   setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
 }).catch(() => {});
 

@@ -326,6 +326,8 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .targets input:checked + span { background: var(--selected); border-color: var(--selected-border); color: var(--text); }
 .targets label:hover > span { color: var(--text); }
 .targets .agent-dot { width: 5px; height: 5px; }
+.targets select { max-width: 13rem; min-width: 0; font-size: 11px; }
+#agent-stops { justify-content: flex-end; flex-wrap: wrap; }
 .send { display: flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; padding: 6px 9px; }
 .send b { font-size: 16px; line-height: 1; }
 .send:hover:not(:disabled) { background: var(--accent-hover); }

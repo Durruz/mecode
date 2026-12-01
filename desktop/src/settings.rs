@@ -33,6 +33,72 @@ pub fn settings_version() -> &'static str {
 }
 
 #[tauri::command]
+#[cfg(windows)]
+pub async fn settings_notification_permission(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+) -> Result<(), String> {
+    use tokio::sync::oneshot;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Profile4, ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+    };
+    use webview2_com::SetPermissionStateCompletedHandler;
+    use windows_core::{HSTRING, Interface, PCWSTR};
+
+    let url = window.url().map_err(|error| error.to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str() != Some("tauri.localhost")
+        || url.port().is_some()
+    {
+        return Err("Разрешение доступно только для локальной страницы Mecode".into());
+    }
+    let origin = HSTRING::from(url.origin().ascii_serialization());
+    let state = if enabled {
+        COREWEBVIEW2_PERMISSION_STATE_ALLOW
+    } else {
+        COREWEBVIEW2_PERMISSION_STATE_DEFAULT
+    };
+    let (start_tx, start_rx) = oneshot::channel();
+    let (done_tx, done_rx) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            let done = SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+                let _ = done_tx.send(result.map_err(|error| error.to_string()));
+                Ok(())
+            }));
+            // The controller and its profile are used only on the WebView2 UI thread.
+            let result = unsafe {
+                webview
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.cast::<ICoreWebView2_13>())
+                    .and_then(|core| core.Profile())
+                    .and_then(|profile| profile.cast::<ICoreWebView2Profile4>())
+                    .and_then(|profile| {
+                        profile.SetPermissionState(
+                            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+                            PCWSTR(origin.as_ptr()),
+                            state,
+                            &done,
+                        )
+                    })
+            };
+            let _ = start_tx.send(result.map_err(|error| error.to_string()));
+        })
+        .map_err(|error| error.to_string())?;
+    start_rx.await.map_err(|error| error.to_string())??;
+    done_rx.await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+#[cfg(not(windows))]
+pub fn settings_notification_permission(enabled: bool) -> Result<(), String> {
+    let _ = enabled;
+    Err("Настройка разрешения WebView2 доступна в Windows".into())
+}
+
+#[tauri::command]
 pub fn settings_open_url(url: &str) -> Result<(), String> {
     if url.len() > 8192 {
         return Err("Адрес слишком длинный".into());

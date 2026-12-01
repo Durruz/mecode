@@ -81,7 +81,14 @@ function renderGeneralSettings(page) {
 
 async function renderCoreGeneral(page) {
   const config = await request("/api/settings");
-  const target = settingsSelect(settingsTargets, config.default_target);
+  const targets = [...settingsTargets];
+  for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
+    if (!profile.archived || config.default_target === id) {
+      targets.push([id, profile.archived ? `${profile.name} (отключён)` : profile.name]);
+    }
+  }
+  if (config.default_target === "acp" || config.acp_agent?.bin) targets.push(["acp", "ACP"]);
+  const target = settingsSelect(targets, config.default_target);
   target.className = "bb-select";
   const hops = node("input", "bb-input");
   hops.type = "number";
@@ -296,7 +303,65 @@ async function renderAcpSettings(page) {
   page.append(bbCard("Внешний ACP-агент",
     bbRow("Программа", "Команда, которая запускает ACP-сервер. Пусто: берётся блок acp из config.json, а если и там пусто, агент выключен.", bin),
     bbRow("Аргументы", "Через пробел. Для opencode: acp.", args)));
-  page.append(node("p", "", "Mecode не ограничивает ACP-агента песочницей. Режим «Только чтение» отклоняет все его запросы, остальные режимы разрешают их один раз. Лимиты и модели протокол ACP не передаёт."), status);
+  page.append(status);
+
+  const profileField = (title, placeholder, value = "") => {
+    const input = node("input", "bb-input");
+    input.type = "text";
+    input.placeholder = placeholder;
+    input.value = value;
+    input.required = true;
+    input.setAttribute("aria-label", title);
+    return input;
+  };
+  const saveProfile = async (id, patch) => {
+    await saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
+    await openSettingsSection("acp-agent");
+  };
+  const profiles = Object.entries(config.acp_profiles?.entries || {});
+  for (const [id, profile] of profiles) {
+    const name = profileField("Имя профиля", "OpenCode", profile.name);
+    const alias = profileField("Упоминание профиля", "opencode", profile.alias);
+    alias.pattern = "[a-z][a-z0-9_]{0,31}";
+    const card = bbCard(profile.name,
+      bbRow("Команда", "", node("code", "", [profile.launch.bin, ...profile.launch.args].join(" "))));
+    if (!profile.archived) {
+      settingsForm(card, [
+        bbRow("Имя", "", name),
+        bbRow("Упоминание", `@${profile.alias}`, alias)
+      ], "Сохранить имя и упоминание", () => saveProfile(id, { name: name.value.trim(), alias: alias.value.trim() }));
+    } else {
+      card.append(bbRow("Упоминание", `@${profile.alias}`, node("span", "", "В архиве")));
+    }
+    card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+      try {
+        await saveProfile(id, { archived: !profile.archived });
+      } catch (error) {
+        showError("settings-error", error);
+      }
+    }));
+    page.append(card);
+  }
+  const name = profileField("Имя нового профиля", "DeepSeek Harness");
+  const alias = profileField("Упоминание нового профиля", "dsh");
+  alias.pattern = "[a-z][a-z0-9_]{0,31}";
+  const program = profileField("Программа нового профиля", "dsh");
+  const argv = node("textarea", "bb-input");
+  argv.rows = 2;
+  argv.placeholder = "--profile\nacp";
+  argv.setAttribute("aria-label", "Аргументы нового профиля");
+  const create = bbCard("Новый профиль ACP");
+  settingsForm(create, [
+    bbRow("Имя", "", name),
+    bbRow("Упоминание", "Строчные латинские буквы, цифры и подчёркивания. Первый символ — буква.", alias),
+    bbRow("Программа", "Имя команды или полный путь к файлу.", program),
+    bbRow("Аргументы", "Один аргумент на строку.", argv),
+  ], "Добавить профиль", () => saveProfile(`acp-${crypto.randomUUID()}`, {
+    name: name.value.trim(),
+    alias: alias.value.trim(),
+    launch: { bin: program.value.trim(), args: argv.value.split(/\r?\n/).map((arg) => arg.trim()).filter(Boolean) },
+  }));
+  page.append(create, node("p", "", "Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента."));
 }
 
 async function bbFastToggle() {
@@ -379,6 +444,7 @@ async function bbCycleAgentSettings(kind, direction) {
 }
 
 function bbCycleProvider(direction) {
+  if (!agents.includes(composerAgent)) return;
   const enabled = agents.filter((agent) => !(agent in disabledAgentMap));
   if (!enabled.length) return;
   composerAgent = bbCycle(enabled, composerAgent, direction);
@@ -631,12 +697,14 @@ async function renderStorageSettings(page) {
 
 async function renderNotificationSettings(page) {
   const supported = typeof Notification !== "undefined";
+  const webview2 = Boolean(window.__TAURI__) && /Windows/.test(navigator.userAgent);
   const status = node("p", "settings-note");
   const describe = () => {
     status.textContent = !supported
       ? "Это окно не поддерживает системные уведомления."
       : Notification.permission === "granted" ? "Разрешение на уведомления получено."
-        : Notification.permission === "denied" ? "Уведомления запрещены для этого окна. Разрешите их в настройках системы."
+        : webview2 ? "Выберите уровень уведомлений, чтобы включить их для Mecode."
+          : Notification.permission === "denied" ? "Уведомления запрещены для этого окна. Разрешите их в настройках системы."
           : "Разрешение появится при включении.";
   };
   describe();
@@ -648,21 +716,44 @@ async function renderNotificationSettings(page) {
   select.disabled = !supported;
   select.setAttribute("aria-label", "Уведомления рабочего стола");
   select.addEventListener("change", async () => {
-    if (select.value !== "off" && Notification.permission === "default") {
-      try { await Notification.requestPermission(); } catch { /* оставляем как есть */ }
+    const level = select.value;
+    select.disabled = true;
+    if (level === "off") setDesktopPreference("notifyLevel", "off");
+    try {
+      if (webview2) {
+        await settingInvoke("settings_notification_permission", { enabled: level !== "off" });
+      } else if (level !== "off" && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+      if (level !== "off" && Notification.permission !== "granted") {
+        throw new Error("Не удалось получить разрешение на уведомления.");
+      }
+      if (level !== "off") setDesktopPreference("notifyLevel", level);
+      describe();
+    } catch (error) {
+      select.value = settingsPreferences.notifyLevel;
+      status.textContent = error.message || String(error);
+    } finally {
+      select.disabled = false;
     }
-    if (select.value !== "off" && Notification.permission !== "granted") {
-      select.value = "off";
-      setDesktopPreference("notifyLevel", "off");
+  });
+  const test = settingsButton("Проверить", async () => {
+    if (!supported || Notification.permission !== "granted") {
       describe();
       return;
     }
-    setDesktopPreference("notifyLevel", select.value);
-    describe();
-  });
-  const test = settingsButton("Проверить", () => {
-    if (supported && Notification.permission === "granted") new Notification("Mecode", { body: "Уведомления работают." });
-    else describe();
+    try {
+      const body = "Уведомления работают.";
+      if (webview2 && await settingInvoke("show_windows_notification", { title: "Mecode", body })) {
+        status.textContent = "Тестовое уведомление отправлено в Windows.";
+        return;
+      }
+      const notification = new Notification("Mecode", { body });
+      notification.onshow = () => { status.textContent = "Тестовое уведомление показано."; };
+      notification.onerror = () => { status.textContent = "Не удалось показать тестовое уведомление."; };
+    } catch (error) {
+      status.textContent = error.message || String(error);
+    }
   }, "bb-button");
   page.append(
     node("p", "settings-note", "Уведомление приходит, когда агент закончил ход, а окно Mecode не в фокусе. Клик по уведомлению открывает чат."),

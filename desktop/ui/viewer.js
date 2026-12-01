@@ -56,7 +56,8 @@ function normalizeViewerTarget(value) {
   if (!text) return "";
   if (isWebUrl(text) || /^file:\/\//i.test(text) || /^[A-Za-z]:[\\/]/.test(text) || /^[\\/.]/.test(text)) return text;
   // «example.com/page» без схемы
-  if (/^[\w-]+(\.[\w-]+)+([/?#:].*)?$/.test(text)) return `https://${text}`;
+  const host = text.match(/^[\w-]+(?:\.[\w-]+)+(?=[/?#:]|$)/)?.[0];
+  if (host && viewerKind(host) === "other") return `https://${text}`;
   return text;
 }
 

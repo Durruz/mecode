@@ -1,5 +1,12 @@
 "use strict";
 
+self.addEventListener("push", (event) => {
+  event.waitUntil(self.registration.showNotification("Mecode", {
+    body: "Агент ответил в чате.",
+    tag: "mecode-reply",
+  }));
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {

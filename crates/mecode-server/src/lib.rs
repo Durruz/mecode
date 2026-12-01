@@ -21,10 +21,12 @@ use tower_http::cors::CorsLayer;
 
 mod files;
 mod preferences;
+mod push;
 mod remote;
 mod skills;
 
 pub use remote::PublicOrigin;
+pub use push::WebPush;
 
 /// Источники, которым разрешено обращаться к API (кроме самого сервера).
 const TAURI_ORIGINS: [&str; 3] = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
@@ -35,18 +37,20 @@ pub fn default_data_dir() -> PathBuf {
 }
 
 pub fn router(hub: Arc<Hub>) -> Router {
-    router_with_origin(hub, None)
+    router_with_origin(hub, None, None)
 }
 
-fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Router {
+fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>, push: Option<Arc<WebPush>>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(TAURI_ORIGINS.map(|o| HeaderValue::from_static(o)))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE]);
 
-    Router::new()
+    let router = Router::new()
         .route("/", get(index))
         .route("/notifications.js", get(notification_worker))
+        .route("/mecode.webmanifest", get(web_manifest))
+        .route("/mecode.png", get(web_icon))
         .route("/api/health", get(health))
         .route("/api/search/messages", get(search_messages))
         .route("/api/rooms", get(list_rooms).post(create_room))
@@ -58,6 +62,7 @@ fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Rou
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
+        .route("/api/rooms/{id}/agents/{agent}/stop", post(stop_agent))
         .route(
             "/api/rooms/{id}/attachments",
             post(upload).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)),
@@ -67,12 +72,19 @@ fn router_with_origin(hub: Arc<Hub>, public_origin: Option<PublicOrigin>) -> Rou
         .route("/api/prompts/history", get(prompt_history))
         .route("/api/prompts/{id}", axum::routing::delete(delete_prompt))
         .route("/api/models", get(models))
+        .route("/api/providers", get(providers))
+        .route("/api/acp-profiles", get(acp_profiles))
         .route("/api/limits", get(limits))
         .route("/api/limits/refresh", post(refresh_limits))
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(skills::routes())
-        .merge(files::routes())
+        .merge(files::routes());
+    let router = match push {
+        Some(push) => router.merge(push.routes()),
+        None => router,
+    };
+    router
         .layer(middleware::from_fn(move |request, next| guard(request, next, public_origin.clone())))
         .layer(cors)
         .with_state(hub)
@@ -84,12 +96,28 @@ pub async fn serve(hub: Arc<Hub>, port: u16) -> anyhow::Result<(SocketAddr, toki
 }
 
 pub async fn serve_with_origin(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOrigin>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    serve_web(hub, port, public_origin, None).await
+}
+
+pub async fn serve_web(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOrigin>, push: Option<WebPush>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
-    let app = router_with_origin(hub, public_origin);
+    let events = hub.subscribe();
+    let push = push.map(Arc::new);
+    let app = router_with_origin(hub, public_origin, push.clone());
     let handle = tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
-            tracing::error!("сервер остановился: {e}");
+        let server = async {
+            if let Err(e) = axum::serve(listener, app).await {
+                tracing::error!("сервер остановился: {e}");
+            }
+        };
+        if let Some(push) = push {
+            tokio::select! {
+                _ = server => {},
+                _ = push.deliver_replies(events) => {},
+            }
+        } else {
+            server.await;
         }
     });
     Ok((addr, handle))
@@ -138,6 +166,20 @@ type ApiResult<T> = Result<Json<T>, ApiError>;
 
 async fn index() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
+}
+
+async fn web_manifest() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json")],
+        include_str!("../web/mecode.webmanifest"),
+    )
+}
+
+async fn web_icon() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/png")],
+        include_bytes!("../../../desktop/icons/mecode.png").as_slice(),
+    )
 }
 
 async fn notification_worker() -> impl IntoResponse {
@@ -311,6 +353,23 @@ async fn stop(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<
     Ok(Json(json!({ "ok": true })))
 }
 
+async fn stop_agent(
+    State(hub): State<Arc<Hub>>,
+    Path((id, agent)): Path<(String, AgentId)>,
+) -> ApiResult<serde_json::Value> {
+    hub.stop_agent(&id, agent)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn acp_profiles(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
+    let preferences = hub.preferences();
+    let disabled = hub.disabled_agents(&preferences);
+    let profiles: Vec<_> = preferences.acp_profiles.iter().map(|(id, profile)| {
+        json!({"id": id, "name": profile.name, "alias": profile.alias, "enabled": !disabled.contains(&id)})
+    }).collect();
+    Json(json!({"profiles": profiles, "disabled_agents": disabled}))
+}
+
 #[derive(Deserialize)]
 struct SetTarget {
     target: Target,
@@ -331,6 +390,10 @@ async fn set_agent(
 
 async fn models(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::Models> {
     Json(hub.models().await)
+}
+
+async fn providers(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::hub::ProviderInfo>> {
+    Json(hub.providers())
 }
 
 async fn limits(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::AllLimits> {

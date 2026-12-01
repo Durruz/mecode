@@ -249,7 +249,7 @@ function saveCoreSettings(changes) {
   return request("/api/settings", "PATCH", changes);
 }
 
-const settingsTargets = [["all", "Обоим"], ["claude", "Claude"], ["codex", "Codex"]];
+const settingsTargets = [["all", "Всем"], ["claude", "Claude"], ["codex", "Codex"]];
 
 async function renderAiSettings(page) {
   const config = await request("/api/settings");

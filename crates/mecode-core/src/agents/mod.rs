@@ -7,11 +7,12 @@ pub mod codex;
 pub mod info;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -19,7 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
-use crate::model::{AgentId, AgentSettings, Limits};
+use crate::model::{AgentId, AgentSettings, Limits, Permission};
 
 /// Что агент сообщает во время хода.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +37,194 @@ pub enum AgentEvent {
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },
     Limits(Limits),
+}
+
+/// Возможности адаптера. Сериализуются в API, чтобы интерфейс не показывал
+/// недоступные действия: `models`/`limits` — есть ли список моделей и лимиты подписки,
+/// `permissions` — какие варианты `Permission` адаптер действительно учитывает.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities {
+    pub models: bool,
+    pub limits: bool,
+    pub permissions: Vec<Permission>,
+    /// `true` — режимы разрешений задают изоляцию процесса провайдера.
+    /// `false` — режимы только выбирают ответ на запросы разрешения агента (ACP):
+    /// сам агент работает без песочницы Mecode, и это не скрывается.
+    pub sandbox: bool,
+}
+
+impl Capabilities {
+    pub fn supports_permission(&self, permission: Permission) -> bool {
+        self.permissions.contains(&permission)
+    }
+}
+
+/// Общий тип адаптера провайдера: фиксированные ID `claude`/`codex` и внешний ACP-агент,
+/// включая профили `acp-<uuid>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Adapter {
+    Claude,
+    Codex,
+    Acp,
+}
+
+impl Adapter {
+    /// Имя типа в API и настройках.
+    pub fn name(self) -> &'static str {
+        match self {
+            Adapter::Claude => "claude",
+            Adapter::Codex => "codex",
+            Adapter::Acp => "acp",
+        }
+    }
+
+    /// Агент по умолчанию для этого типа; профиль ACP подставляется отдельно.
+    pub fn agent(self) -> AgentId {
+        match self {
+            Adapter::Claude => AgentId::Claude,
+            Adapter::Codex => AgentId::Codex,
+            Adapter::Acp => AgentId::Acp,
+        }
+    }
+
+    /// Что адаптер умеет на самом деле.
+    /// ACP не сообщает список моделей и не отдаёт лимиты подписки, поэтому `models`/`limits` = false.
+    /// Для ACP `Read`/`Edits` задают лишь ответ на `session/request_permission`:
+    /// `Read` отклоняет все запросы, `Edits` разрешает их. Песочницы и проверки `Auto`/`Full` нет,
+    /// поэтому эти варианты не заявлены.
+    pub fn capabilities(self) -> Capabilities {
+        match self {
+            Adapter::Claude => Capabilities {
+                models: true,
+                limits: true,
+                permissions: vec![Permission::Read, Permission::Edits, Permission::Auto, Permission::Full],
+                sandbox: true,
+            },
+            Adapter::Codex => Capabilities {
+                models: true,
+                limits: true,
+                permissions: vec![Permission::Read, Permission::Edits, Permission::Auto, Permission::Full],
+                sandbox: true,
+            },
+            Adapter::Acp => Capabilities {
+                models: false,
+                limits: false,
+                permissions: vec![Permission::Read, Permission::Edits],
+                sandbox: false,
+            },
+        }
+    }
+
+    /// Модели адаптера. Claude отдаёт известные псевдонимы, Codex спрашивает `app-server`,
+    /// ACP списка моделей не предоставляет.
+    pub async fn models(self, cfg: &Config) -> anyhow::Result<Vec<info::ModelInfo>> {
+        match self {
+            Adapter::Claude => Ok(info::claude_models()),
+            Adapter::Codex => info::codex_models(&cfg.codex.bin).await,
+            Adapter::Acp => bail!("ACP-агент не сообщает список моделей"),
+        }
+    }
+
+    /// Лимиты подписки. Claude тратит крошечную часть лимита на пробный запрос,
+    /// Codex спрашивает `account/rateLimits/read`; `probe_dir` нужен только Claude.
+    /// ACP лимитов не отдаёт.
+    pub async fn limits(self, cfg: &Config, probe_dir: &Path) -> anyhow::Result<Limits> {
+        match self {
+            Adapter::Claude => {
+                let (limits, auth) = tokio::join!(
+                    info::claude_limits_probe(&cfg.claude.bin, probe_dir),
+                    info::claude_auth(&cfg.claude.bin)
+                );
+                let (plan, account) = auth.unwrap_or_default();
+                limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
+            }
+            Adapter::Codex => {
+                let (limits, account) = tokio::join!(
+                    info::codex_limits(&cfg.codex.bin),
+                    info::codex_account(&cfg.codex.bin)
+                );
+                limits.map(|limits| Limits { account, ..limits })
+            }
+            Adapter::Acp => bail!("ACP-агент не сообщает лимиты подписки"),
+        }
+    }
+
+    /// Один ход агента: запуск процесса, поток событий и отмена по `cancel`.
+    pub async fn run_turn(
+        self,
+        cfg: &Config,
+        spec: TurnSpec,
+        tx: UnboundedSender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<()> {
+        match self {
+            Adapter::Acp => {
+                let acp = acp::AcpConfig {
+                    bin: cfg.acp.bin.clone(),
+                    args: cfg.acp.extra_args.clone(),
+                    env: spec.env.clone(),
+                };
+                // Mecode не ограничивает ACP-агента песочницей: Read отклоняет все запросы,
+                // Edits разрешает. Остальные режимы для ACP не заявлены.
+                let allow_tools = spec.settings.permission != Permission::Read;
+                let prompt = if spec.system.is_empty() { spec.prompt.clone() } else { format!("{}\n\n{}", spec.system, spec.prompt) };
+                let turn = acp::AcpTurn { workspace: spec.workspace.clone(), session: spec.session.clone(), prompt, allow_tools };
+                acp::run_turn(&acp, turn, tx, cancel).await
+            }
+            Adapter::Claude => {
+                let (cmd, stdin) = claude::command(&cfg.claude, &spec);
+                run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
+            }
+            Adapter::Codex => {
+                let (cmd, stdin) = codex::command(&cfg.codex, &spec);
+                let session = std::sync::Mutex::new(spec.session.clone());
+                let res = run_jsonl(
+                    cmd,
+                    stdin,
+                    |v| {
+                        let evs = codex::parse_line(&v);
+                        for ev in &evs {
+                            if let AgentEvent::Session(id) = ev {
+                                *session.lock().unwrap() = Some(id.clone());
+                            }
+                        }
+                        evs
+                    },
+                    &tx,
+                    cancel,
+                    spec.launch_retries,
+                )
+                .await;
+                // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
+                if let Some(id) = session.into_inner().unwrap() {
+                    if let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
+                        for ev in evs {
+                            let _ = tx.send(ev);
+                        }
+                    }
+                }
+                res
+            }
+        }
+    }
+}
+
+impl From<AgentId> for Adapter {
+    /// Профиль `acp-<uuid>` использует тот же адаптер, что и базовый ACP.
+    fn from(agent: AgentId) -> Self {
+        match agent {
+            AgentId::Claude => Adapter::Claude,
+            AgentId::Codex => Adapter::Codex,
+            AgentId::Acp | AgentId::AcpProfile(_) => Adapter::Acp,
+        }
+    }
+}
+
+impl From<Adapter> for AgentId {
+    fn from(adapter: Adapter) -> Self {
+        adapter.agent()
+    }
 }
 
 /// Один ход агента.
@@ -63,62 +252,15 @@ pub struct TurnSpec {
     pub env: Vec<(String, String)>,
 }
 
+/// Совместимая обёртка: ход выполняет адаптер, соответствующий `spec.agent`.
+/// `AcpProfile(..)` идёт через `Adapter::Acp`, конфигурация профиля уже подставлена в `cfg`.
 pub async fn run_turn(
     cfg: &Config,
     spec: TurnSpec,
     tx: UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
-    match spec.agent {
-        AgentId::Acp => {
-            let acp = acp::AcpConfig {
-                bin: cfg.acp.bin.clone(),
-                args: cfg.acp.extra_args.clone(),
-                env: spec.env.clone(),
-            };
-            // Mecode не ограничивает ACP-агента песочницей: «только чтение» отклоняет все его запросы.
-            let allow_tools = spec.settings.permission != crate::model::Permission::Read;
-            let prompt = if spec.system.is_empty() { spec.prompt.clone() } else { format!("{}
-
-{}", spec.system, spec.prompt) };
-            let turn = acp::AcpTurn { workspace: spec.workspace.clone(), session: spec.session.clone(), prompt, allow_tools };
-            acp::run_turn(&acp, turn, tx, cancel).await
-        }
-        AgentId::Claude => {
-            let (cmd, stdin) = claude::command(&cfg.claude, &spec);
-            run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
-        }
-        AgentId::Codex => {
-            let (cmd, stdin) = codex::command(&cfg.codex, &spec);
-            let session = std::sync::Mutex::new(spec.session.clone());
-            let res = run_jsonl(
-                cmd,
-                stdin,
-                |v| {
-                    let evs = codex::parse_line(&v);
-                    for ev in &evs {
-                        if let AgentEvent::Session(id) = ev {
-                            *session.lock().unwrap() = Some(id.clone());
-                        }
-                    }
-                    evs
-                },
-                &tx,
-                cancel,
-                spec.launch_retries,
-            )
-            .await;
-            // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
-            if let Some(id) = session.into_inner().unwrap() {
-                if let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
-                    for ev in evs {
-                        let _ = tx.send(ev);
-                    }
-                }
-            }
-            res
-        }
-    }
+    Adapter::from(spec.agent).run_turn(cfg, spec, tx, cancel).await
 }
 
 /// Запускает процесс, пишет промпт в stdin (без лимита длины командной строки Windows),
@@ -261,6 +403,33 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_agent_ids_and_profiles_to_one_adapter() {
+        assert_eq!(Adapter::from(AgentId::Claude), Adapter::Claude);
+        assert_eq!(Adapter::from(AgentId::Codex), Adapter::Codex);
+        assert_eq!(Adapter::from(AgentId::Acp), Adapter::Acp);
+        let profile = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        assert_eq!(Adapter::from(profile), Adapter::Acp);
+        assert_eq!(AgentId::from(Adapter::from(profile)), AgentId::Acp);
+        assert_eq!(Adapter::from(profile).name(), "acp");
+    }
+
+    #[test]
+    fn capabilities_declare_only_real_features() {
+        let claude = serde_json::to_value(Adapter::Claude.capabilities()).unwrap();
+        assert_eq!(claude["models"], true);
+        assert_eq!(claude["limits"], true);
+        assert_eq!(claude["sandbox"], true);
+        assert_eq!(claude["permissions"], serde_json::json!(["read", "edits", "auto", "full"]));
+
+        let acp = serde_json::to_value(Adapter::Acp.capabilities()).unwrap();
+        assert_eq!(acp["models"], false);
+        assert_eq!(acp["limits"], false);
+        assert_eq!(acp["sandbox"], false);
+        assert_eq!(acp["permissions"], serde_json::json!(["read", "edits"]));
+        assert!(!Adapter::Acp.capabilities().supports_permission(Permission::Auto));
+    }
 
     #[tokio::test]
     async fn retries_transient_launch_error_then_stops_after_spawn() {

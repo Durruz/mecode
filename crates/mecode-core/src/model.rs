@@ -5,23 +5,25 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Агент, который участвует в чате.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub enum AgentId {
     Claude,
     Codex,
     /// Внешний агент по Agent Client Protocol; программа задаётся в настройках.
     Acp,
+    AcpProfile(uuid::Uuid),
 }
 
 impl AgentId {
     pub const ALL: [AgentId; 3] = [AgentId::Claude, AgentId::Codex, AgentId::Acp];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            AgentId::Claude => "claude",
-            AgentId::Codex => "codex",
-            AgentId::Acp => "acp",
+            AgentId::Claude => "claude".into(),
+            AgentId::Codex => "codex".into(),
+            AgentId::Acp => "acp".into(),
+            AgentId::AcpProfile(id) => format!("acp-{id}"),
         }
     }
 
@@ -29,7 +31,7 @@ impl AgentId {
         match self {
             AgentId::Claude => "Claude",
             AgentId::Codex => "Codex",
-            AgentId::Acp => "ACP",
+            AgentId::Acp | AgentId::AcpProfile(_) => "ACP",
         }
     }
 
@@ -38,31 +40,74 @@ impl AgentId {
         match self {
             AgentId::Claude => AgentId::Codex,
             AgentId::Codex => AgentId::Claude,
-            AgentId::Acp => AgentId::Claude,
+            AgentId::Acp | AgentId::AcpProfile(_) => AgentId::Claude,
         }
+    }
+}
+
+impl TryFrom<String> for AgentId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            "acp" => Ok(Self::Acp),
+            _ => value.strip_prefix("acp-")
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(Self::AcpProfile)
+                .filter(|id| id.name() == value)
+                .ok_or("неизвестный ID агента"),
+        }
+    }
+}
+
+impl From<AgentId> for String {
+    fn from(agent: AgentId) -> Self {
+        agent.name()
     }
 }
 
 /// Автор сообщения.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String", into = "String")]
 pub enum Author {
     User,
     Claude,
     Codex,
     Acp,
+    AcpProfile(uuid::Uuid),
     System,
 }
 
 impl Author {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Author::User => "user",
-            Author::Claude => "claude",
-            Author::Codex => "codex",
-            Author::Acp => "acp",
-            Author::System => "system",
+            Author::User => "user".into(),
+            Author::System => "system".into(),
+            Author::Claude => AgentId::Claude.name(),
+            Author::Codex => AgentId::Codex.name(),
+            Author::Acp => AgentId::Acp.name(),
+            Author::AcpProfile(id) => AgentId::AcpProfile(id).name(),
         }
+    }
+}
+
+impl TryFrom<String> for Author {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "user" => Ok(Self::User),
+            "system" => Ok(Self::System),
+            _ => AgentId::try_from(value).map(Self::from),
+        }
+    }
+}
+
+impl From<Author> for String {
+    fn from(author: Author) -> Self {
+        author.name()
     }
 }
 
@@ -72,6 +117,7 @@ impl From<AgentId> for Author {
             AgentId::Claude => Author::Claude,
             AgentId::Codex => Author::Codex,
             AgentId::Acp => Author::Acp,
+            AgentId::AcpProfile(id) => Author::AcpProfile(id),
         }
     }
 }
@@ -126,13 +172,54 @@ pub struct SavedPrompt {
 
 /// Кому по умолчанию уходит сообщение пользователя без @упоминаний.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(try_from = "String", into = "String")]
 pub enum Target {
     #[default]
     All,
     Claude,
     Codex,
     Acp,
+    AcpProfile(uuid::Uuid),
+}
+
+impl Target {
+    pub fn agent(self) -> Option<AgentId> {
+        match self {
+            Self::All => None,
+            Self::Claude => Some(AgentId::Claude),
+            Self::Codex => Some(AgentId::Codex),
+            Self::Acp => Some(AgentId::Acp),
+            Self::AcpProfile(id) => Some(AgentId::AcpProfile(id)),
+        }
+    }
+}
+
+impl From<AgentId> for Target {
+    fn from(agent: AgentId) -> Self {
+        match agent {
+            AgentId::Claude => Self::Claude,
+            AgentId::Codex => Self::Codex,
+            AgentId::Acp => Self::Acp,
+            AgentId::AcpProfile(id) => Self::AcpProfile(id),
+        }
+    }
+}
+
+impl TryFrom<String> for Target {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "all" {
+            return Ok(Self::All);
+        }
+        AgentId::try_from(value).map(Self::from)
+    }
+}
+
+impl From<Target> for String {
+    fn from(target: Target) -> Self {
+        target.agent().map(AgentId::name).unwrap_or_else(|| "all".into())
+    }
 }
 
 /// Что агенту разрешено делать.
@@ -148,6 +235,19 @@ pub enum Permission {
     Auto,
     /// Без песочницы и подтверждений.
     Full,
+}
+
+impl Permission {
+    /// Строгость режима: Read < Edits < Auto < Full. Меньше = строже (жёстче).
+    /// Используется, чтобы выбрать самый строгий максимум из совпадающих папок.
+    pub fn strictness(self) -> u8 {
+        match self {
+            Permission::Read => 0,
+            Permission::Edits => 1,
+            Permission::Auto => 2,
+            Permission::Full => 3,
+        }
+    }
 }
 
 /// Настройки агента в конкретном чате.
@@ -434,6 +534,7 @@ pub struct Room {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
+    AcpProfilesChanged,
     Message { room_id: String, message: Message },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
     AgentQueued { room_id: String, agent: AgentId, queued: bool },

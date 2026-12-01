@@ -67,7 +67,7 @@ impl Config {
         match agent {
             AgentId::Claude => &self.claude,
             AgentId::Codex => &self.codex,
-            AgentId::Acp => &self.acp,
+            AgentId::Acp | AgentId::AcpProfile(_) => &self.acp,
         }
     }
 

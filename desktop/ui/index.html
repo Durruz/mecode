@@ -13,9 +13,9 @@
   <script src="composer.js" defer></script>
   <script src="terminal.js" defer></script>
   <script src="settings-bb.js" defer></script>
+  <script src="automations.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="review.js" defer></script>
-  <script src="automations.js" defer></script>
   <script src="viewer.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="panels.js" defer></script>
@@ -105,9 +105,10 @@
             <span class="routing-label" aria-hidden="true">Кому</span>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend>
-              <label><input type="radio" name="target" value="all" checked><span>Обоим</span></label>
+              <label><input type="radio" name="target" value="all" checked><span>Всем</span></label>
               <label><input type="radio" name="target" value="claude"><span><i class="agent-dot claude"></i>Claude</span></label>
               <label><input type="radio" name="target" value="codex"><span><i class="agent-dot codex"></i>Codex</span></label>
+              <select id="acp-target" name="target" aria-label="Адресат ACP" hidden></select>
             </fieldset>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
@@ -176,6 +177,7 @@
           </section>
         </form>
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
+        <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
       </div>
     </main>

@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::agents::info::{self, ModelInfo};
-use crate::agents::{self, AgentEvent, TurnSpec};
+use crate::agents::info::ModelInfo;
+use crate::agents::{self, Adapter, AgentEvent, Capabilities, TurnSpec};
 use crate::config::Config;
 use crate::model::{
     AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Room, SavedPrompt, Target,
@@ -86,6 +86,16 @@ impl RoomState {
 pub struct Models {
     pub claude: Vec<ModelInfo>,
     pub codex: Vec<ModelInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProviderInfo {
+    pub id: AgentId,
+    pub name: String,
+    pub alias: String,
+    pub enabled: bool,
+    pub adapter: Adapter,
+    pub capabilities: Capabilities,
 }
 
 /// Последние известные лимиты подписок.
@@ -237,8 +247,9 @@ impl Hub {
             if st.room.in_flight.is_empty() || !st.running.is_empty() {
                 continue;
             }
-            let disabled = self.disabled_agents(&self.preferences());
-            let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter().filter(|agent| !disabled.contains(agent)).collect();
+            let preferences = self.preferences();
+            let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter()
+                .filter(|&agent| self.agent_enabled(&preferences, agent)).collect();
             let _ = self.store.save_room(&st.room);
             if st.room.workflow || agents.is_empty() {
                 continue;
@@ -346,6 +357,7 @@ impl Hub {
         {
             let mut current = self.preferences.lock().unwrap();
             preferences.environment = current.environment.clone();
+            preferences.acp_profiles = current.acp_profiles.clone();
             preferences.save(&self.data_dir)?;
             *current = preferences.clone();
         }
@@ -358,18 +370,27 @@ impl Hub {
     /// Меняет только переданные поля настроек под одной блокировкой, чтобы параллельные
     /// сохранения соседних полей не затирали друг друга.
     pub fn patch_preferences(self: &Arc<Self>, patch: serde_json::Value) -> anyhow::Result<Preferences> {
-        let next = {
+        let (next, profiles_changed) = {
             let mut current = self.preferences.lock().unwrap();
             let mut value = serde_json::to_value(&*current)?;
             merge_json(&mut value, patch);
             let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
+            for (id, profile) in current.acp_profiles.iter() {
+                let updated = next.acp_profiles.get(id).context("архивируйте профиль ACP, чтобы сохранить его имя в истории")?;
+                anyhow::ensure!(updated.launch == profile.launch, "для другой программы или аргументов создайте новый профиль ACP");
+            }
             next.save(&self.data_dir)?;
+            let profiles_changed = next.acp_profiles != current.acp_profiles || next.disabled_agents != current.disabled_agents
+                || next.acp_agent != current.acp_agent;
             *current = next.clone();
-            next
+            (next, profiles_changed)
         };
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
         self.dispatch_turns(&mut rooms, &mut turns);
+        if profiles_changed {
+            self.emit(Event::AcpProfilesChanged);
+        }
         Ok(next)
     }
 
@@ -410,35 +431,72 @@ impl Hub {
                 return m.clone();
             }
         }
-        let codex = match info::codex_models(&self.cfg.codex.bin).await {
+        let codex = match Adapter::Codex.models(&self.cfg).await {
             Ok(list) => list,
             Err(e) => {
                 tracing::warn!("список моделей Codex: {e:#}");
                 Vec::new()
             }
         };
-        let m = Models { claude: info::claude_models(), codex };
+        let m = Models { claude: Adapter::Claude.models(&self.cfg).await.unwrap_or_default(), codex };
         if !m.codex.is_empty() {
             *cache = Some((Instant::now(), m.clone()));
         }
         m
     }
 
+    pub fn providers(&self) -> Vec<ProviderInfo> {
+        let preferences = self.preferences();
+        AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id)).map(|id| {
+            let profile = preferences.acp_profiles.get(id);
+            let adapter = Adapter::from(id);
+            ProviderInfo {
+                id,
+                name: profile.map_or_else(|| id.display().into(), |entry| entry.name.clone()),
+                alias: profile.map_or_else(|| id.name(), |entry| entry.alias.clone()),
+                enabled: self.agent_enabled(&preferences, id),
+                adapter,
+                capabilities: adapter.capabilities(),
+            }
+        }).collect()
+    }
+
     /// Отключённые в настройках агенты и ACP-агент, у которого не задана программа.
     pub fn disabled_agents(&self, preferences: &Preferences) -> Vec<AgentId> {
         let mut disabled = preferences.disabled_agents.clone();
-        if self.effective_config_for(preferences).acp.bin.trim().is_empty() && !disabled.contains(&AgentId::Acp) {
-            disabled.push(AgentId::Acp);
+        for agent in std::iter::once(AgentId::Acp).chain(preferences.acp_profiles.iter().map(|(id, _)| id)) {
+            if !self.agent_enabled(preferences, agent) && !disabled.contains(&agent) {
+                disabled.push(agent);
+            }
         }
         disabled
     }
 
-    /// Конфигурация с ACP-агентом из настроек: приоритет у настроек, затем config.json.
-    fn effective_config_for(&self, preferences: &Preferences) -> Config {
+    fn agent_enabled(&self, preferences: &Preferences, agent: AgentId) -> bool {
+        !preferences.disabled_agents.contains(&agent) && match agent {
+            AgentId::Acp => !preferences.acp_agent.bin.trim().is_empty() || !self.cfg.acp.bin.trim().is_empty(),
+            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent).is_some_and(|profile| !profile.archived),
+            _ => true,
+        }
+    }
+
+    fn check_profile(&self, agent: AgentId) -> anyhow::Result<()> {
+        if matches!(agent, AgentId::AcpProfile(_)) {
+            anyhow::ensure!(self.preferences.lock().unwrap().acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+        }
+        Ok(())
+    }
+
+    fn effective_config_for(&self, preferences: &Preferences, agent: AgentId) -> Config {
         let mut cfg = self.cfg.clone();
-        if !preferences.acp_agent.bin.trim().is_empty() {
-            cfg.acp.bin = preferences.acp_agent.bin.trim().to_string();
-            cfg.acp.extra_args = preferences.acp_agent.args.clone();
+        let launch = match agent {
+            AgentId::Acp if !preferences.acp_agent.bin.trim().is_empty() => Some(&preferences.acp_agent),
+            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent).map(|profile| &profile.launch),
+            _ => None,
+        };
+        if let Some(launch) = launch {
+            cfg.acp.bin = launch.bin.trim().to_string();
+            cfg.acp.extra_args = launch.args.clone();
         }
         cfg
     }
@@ -453,7 +511,7 @@ impl Hub {
             AgentId::Claude => &mut all.claude,
             AgentId::Codex => &mut all.codex,
             // Протокол ACP не сообщает лимиты подписки.
-            AgentId::Acp => return,
+            AgentId::Acp | AgentId::AcpProfile(_) => return,
         };
         if slot.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
             return;
@@ -497,7 +555,7 @@ impl Hub {
         let state = match agent {
             AgentId::Claude => &self.claude_refresh,
             AgentId::Codex => &self.codex_refresh,
-            AgentId::Acp => return true,
+            AgentId::Acp | AgentId::AcpProfile(_) => return true,
         };
         let mut last = state.lock().await;
         // Запросы, начавшиеся до завершения текущей проверки, получают её результат.
@@ -506,26 +564,11 @@ impl Hub {
                 return ok;
             }
         }
-        let result = match agent {
-            AgentId::Codex => {
-                let (limits, account) = tokio::join!(
-                    info::codex_limits(&self.cfg.codex.bin),
-                    info::codex_account(&self.cfg.codex.bin)
-                );
-                limits.map(|limits| Limits { account, ..limits })
-            }
-            AgentId::Claude => {
-                let probe_dir = self.data_dir.join("probe");
-                let _ = std::fs::create_dir_all(&probe_dir);
-                let (limits, auth) = tokio::join!(
-                    info::claude_limits_probe(&self.cfg.claude.bin, &probe_dir),
-                    info::claude_auth(&self.cfg.claude.bin)
-                );
-                let (plan, account) = auth.unwrap_or_default();
-                limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
-            }
-            AgentId::Acp => return true,
-        };
+        let probe_dir = self.data_dir.join("probe");
+        if agent == AgentId::Claude {
+            let _ = std::fs::create_dir_all(&probe_dir);
+        }
+        let result = Adapter::from(agent).limits(&self.cfg, &probe_dir).await;
         let ok = result.is_ok();
         match result {
             Ok(limits) => self.set_limits(agent, limits),
@@ -537,6 +580,7 @@ impl Hub {
 
     /// Меняет модель, рассуждение и разрешения агента в чате. Действует со следующего хода.
     pub fn set_agent(&self, room_id: &str, agent: AgentId, settings: AgentSettings) -> anyhow::Result<Room> {
+        self.check_profile(agent)?;
         settings.validate()?;
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
@@ -732,8 +776,9 @@ impl Hub {
         }
         room.workspace = workspace;
         // Сессии Claude Code хранятся по папке: в новом проекте он получит историю чата заново.
-        room.sessions.remove(&AgentId::Claude);
-        room.cursors.remove(&AgentId::Claude);
+        let keep = |agent: &AgentId| *agent == AgentId::Codex;
+        room.sessions.retain(|agent, _| keep(agent));
+        room.cursors.retain(|agent, _| keep(agent));
         self.store.save_room(&room)?;
         state.room = room.clone();
         self.emit(Event::RoomUpdated { room: room.clone() });
@@ -741,16 +786,13 @@ impl Hub {
     }
 
     pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
+        self.check_profile(agent)?;
         let source = self.room(source_id)?.room;
         let mut room = self.new_room(title, source.workspace)?;
         room.parent_id = Some(source.id);
         room.workflow = true;
         room.agents = source.agents;
-        room.default_target = match agent {
-            AgentId::Claude => Target::Claude,
-            AgentId::Codex => Target::Codex,
-            AgentId::Acp => Target::Acp,
-        };
+        room.default_target = agent.into();
         self.insert_room(room)
     }
 
@@ -779,7 +821,8 @@ impl Hub {
             default_target: preferences.default_target,
             sessions: HashMap::new(),
             cursors: HashMap::new(),
-            agents: AgentId::ALL.into_iter().map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
+            agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
+                .map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
             context: HashMap::new(),
         })
     }
@@ -800,6 +843,9 @@ impl Hub {
     }
 
     pub fn set_target(&self, room_id: &str, target: Target) -> anyhow::Result<()> {
+        if let Some(agent) = target.agent() {
+            self.check_profile(agent)?;
+        }
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         st.room.default_target = target;
@@ -833,9 +879,8 @@ impl Hub {
         let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
         st.room.sessions.clear();
         st.room.context.clear();
-        for agent in AgentId::ALL {
-            st.room.cursors.insert(agent, marker.seq);
-        }
+        st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
+        st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
@@ -909,9 +954,9 @@ impl Hub {
         self.push_message(st, msg.clone());
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
-        let disabled = self.disabled_agents(&self.preferences());
-        let mut targets = router::user_targets(text, st.room.default_target);
-        targets.retain(|agent| !disabled.contains(agent));
+        let preferences = self.preferences();
+        let mut targets = router::user_targets(text, st.room.default_target, &preferences.acp_profiles);
+        targets.retain(|&agent| self.agent_enabled(&preferences, agent));
         if targets.is_empty() {
             // Сообщение уже в истории; ход никто не получит, пока агента не включат.
             self.push(st, Author::System, MessageKind::Chat, "Адресованный агент отключён в настройках. Включите его или выберите другого.".into());
@@ -944,7 +989,7 @@ impl Hub {
     ) -> anyhow::Result<WorkflowTurn> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "пустой шаг сценария");
-        anyhow::ensure!(!self.disabled_agents(&self.preferences()).contains(&agent), "агент отключён или не настроен");
+        anyhow::ensure!(self.agent_enabled(&self.preferences(), agent), "агент отключён или не настроен");
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("чат сценария не найден")?;
         anyhow::ensure!(st.room.workflow, "этот чат не принадлежит сценарию");
@@ -990,6 +1035,27 @@ impl Hub {
             }
         }
         self.push(st, Author::System, MessageKind::Chat, "Остановлено пользователем.".into());
+        Ok(())
+    }
+
+    pub fn stop_agent(&self, room_id: &str, agent: AgentId) -> anyhow::Result<()> {
+        self.check_profile(agent)?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        let mut turns = self.turns.lock().unwrap();
+        let before = turns.waiting.len();
+        turns.waiting.retain(|(id, queued)| !(id == room_id && *queued == agent));
+        if before != turns.waiting.len() {
+            self.emit(Event::AgentQueued { room_id: room_id.into(), agent, queued: false });
+            if st.running.is_empty() {
+                if let Some(signals) = st.workflow_turn.take() {
+                    let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+                }
+            }
+        }
+        if let Some(token) = st.running.get(&agent) {
+            token.cancel();
+        }
         Ok(())
     }
 
@@ -1051,16 +1117,13 @@ impl Hub {
         let mut room = self.new_room(&title, workspace)?;
         room.parent_id = Some(room_id.to_owned());
         if let Some(selection) = model {
-            let settings = agents.entry(selection.agent).or_insert_with(|| room.agents[&selection.agent].clone());
+            self.check_profile(selection.agent)?;
+            let settings = agents.entry(selection.agent).or_insert_with(|| self.preferences().agent_defaults.get(selection.agent).clone());
             settings.model = selection.model;
             settings.effort = selection.effort;
             settings.fast = selection.fast;
             settings.validate()?;
-            room.default_target = match selection.agent {
-                AgentId::Claude => Target::Claude,
-                AgentId::Codex => Target::Codex,
-                AgentId::Acp => Target::Acp,
-            };
+            room.default_target = selection.agent.into();
         }
         room.agents = agents;
         let room = self.insert_room(room)?;
@@ -1135,19 +1198,13 @@ impl Hub {
     fn dispatch_turns(self: &Arc<Self>, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue) {
         let preferences = self.preferences();
         let limit = preferences.max_concurrent_agents.map_or(usize::MAX, |limit| limit as usize);
-        let disabled = self.disabled_agents(&preferences);
-        if !disabled.is_empty() {
-            let removed: Vec<(String, AgentId)> = turns
-                .waiting
-                .iter()
-                .filter(|(_, agent)| disabled.contains(agent))
-                .cloned()
-                .collect();
-            turns.waiting.retain(|(_, agent)| !disabled.contains(agent));
-            for (room_id, agent) in removed {
-                self.emit(Event::AgentQueued { room_id, agent, queued: false });
+        turns.waiting.retain(|(room_id, agent)| {
+            let enabled = self.agent_enabled(&preferences, *agent);
+            if !enabled {
+                self.emit(Event::AgentQueued { room_id: room_id.clone(), agent: *agent, queued: false });
             }
-        }
+            enabled
+        });
         while turns.running < limit {
             let ready = turns.waiting.iter().position(|(id, agent)| {
                 rooms.get(id).is_some_and(|st| !st.running.contains_key(agent))
@@ -1165,7 +1222,9 @@ impl Hub {
     }
 
     fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> bool {
-        let cursor = st.room.cursors.get(&agent).copied().unwrap_or(0);
+        let cursor = st.room.cursors.get(&agent).copied().unwrap_or_else(|| {
+            st.messages.iter().rev().find(|m| m.kind == MessageKind::Clear).map_or(0, |m| m.seq)
+        });
         let fresh: Vec<&Message> = st
             .messages
             .iter()
@@ -1202,6 +1261,12 @@ impl Hub {
             settings.permission = crate::model::Permission::Read;
         }
         let mut system = system_prompt(agent);
+        if let Some(profile) = preferences.acp_profiles.get(agent) {
+            system.push_str(&format!("\nYour ACP profile is {} (@{}, author ID {}).", profile.name, profile.alias, agent.name()));
+        }
+        for (id, profile) in preferences.acp_profiles.iter().filter(|(id, _)| *id != agent && self.agent_enabled(preferences, *id)) {
+            system.push_str(&format!("\n{} can be addressed as @{} (author ID {}).", profile.name, profile.alias, id.name()));
+        }
         let project = crate::model::ProjectContext::merged_for(&preferences.project_context, &st.room.workspace);
         system.push_str(&project.prompt());
         let mut extra_dirs: Vec<PathBuf> = extra_dirs;
@@ -1237,22 +1302,19 @@ impl Hub {
         let hub = Arc::clone(self);
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
-        tokio::spawn(async move { hub.run(room_id, spec, token, cursors).await });
+        let cfg = self.effective_config_for(preferences, agent);
+        tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg).await });
         true
     }
 
-    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64)) {
+    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64), cfg: Config) {
         let agent = spec.agent;
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
         let secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         let (etx, mut erx) = mpsc::unbounded_channel();
-        let hub = Arc::clone(&self);
         let tok = token.clone();
-        let task = tokio::spawn(async move {
-            let cfg = hub.effective_config_for(&hub.preferences());
-            agents::run_turn(&cfg, spec, etx, tok).await
-        });
+        let task = tokio::spawn(async move { agents::run_turn(&cfg, spec, etx, tok).await });
 
         let mut said = String::new();
         let mut typing = String::new();
@@ -1380,9 +1442,9 @@ impl Hub {
             return;
         }
 
-        let max_agent_hops = self.preferences.lock().unwrap().max_agent_hops;
-        let disabled = self.disabled_agents(&self.preferences.lock().unwrap());
-        for other in router::agent_targets(agent, said).into_iter().filter(|other| !disabled.contains(other)) {
+        let preferences = self.preferences();
+        let max_agent_hops = preferences.max_agent_hops;
+        for other in router::agent_targets(agent, said, &preferences.acp_profiles).into_iter().filter(|&other| self.agent_enabled(&preferences, other)) {
             if st.hops >= max_agent_hops {
                 self.push(
                     st,
@@ -1949,6 +2011,114 @@ name" } })).is_err());
         }
         assert!(answered, "ACP-агент не ответил в чат: {:?}", hub.messages(&room.id)?.iter().map(|m| (m.author, m.kind, m.text.clone())).collect::<Vec<_>>());
         assert_eq!(hub.room(&room.id)?.room.sessions.get(&AgentId::Acp).map(String::as_str), Some("s-test"));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn named_acp_profiles_keep_independent_turns_and_sessions() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-profiles-{}", uuid::Uuid::new_v4()));
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("ACP", &dir.to_string_lossy())?;
+        let script = dir.join("profile.py");
+        std::fs::write(&script, r#"
+import json, sys, time
+from pathlib import Path
+name = sys.argv[1]
+session = "session-" + name
+resumed = False
+def send(**msg):
+    print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
+for raw in sys.stdin:
+    m = json.loads(raw)
+    method = m["method"]
+    if method == "session/cancel":
+        continue
+    i = m["id"]
+    if method == "initialize":
+        send(id=i, result={"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}})
+    elif method == "session/new":
+        send(id=i, result={"sessionId": session})
+    elif method == "session/resume":
+        assert m["params"]["sessionId"] == session
+        resumed = True
+        send(id=i, result={})
+    elif method == "session/prompt":
+        if not resumed:
+            Path(name + ".ready").touch()
+            if name == "left":
+                assert json.loads(sys.stdin.readline())["method"] == "session/cancel"
+                send(id=i, result={"stopReason": "cancelled"})
+                continue
+            while not Path("release").exists():
+                time.sleep(0.01)
+        text = name + (" resumed" if resumed else " answered")
+        send(method="session/update", params={"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}})
+        send(id=i, result={"stopReason": "end_turn"})
+"#)?;
+        // Сохраняем профиль приложения в виде, который понимала версия с одним ACP.
+        let mut legacy = serde_json::to_value(hub.preferences())?;
+        legacy.as_object_mut().unwrap().remove("acp_profiles");
+        drop(hub);
+        std::fs::write(dir.join("preferences.json"), serde_json::to_vec(&legacy)?)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(hub.preferences().acp_profiles.entries.is_empty());
+        assert!(hub.room(&room.id)?.room.agents.contains_key(&AgentId::Acp));
+        let left = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let right = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let launch = |name| serde_json::json!({
+            "name": name, "alias": name,
+            "launch": { "bin": python, "args": ["-X", "utf8", "-I", script.to_string_lossy(), name] }
+        });
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): launch("left"), right.name(): launch("right"),
+        } } }))?;
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): { "alias": "right" }
+        } } })).is_err());
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): { "launch": { "bin": "other" } }
+        } } })).is_err());
+        hub.send(&room.id, "@left @right work", SendOptions::default())?;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !dir.join("left.ready").is_file() || !dir.join("right.ready").is_file() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.context("оба агента должны получить промпт")?;
+        hub.stop_agent(&room.id, left)?;
+        let wait_for = |hub: Arc<Hub>, busy: Vec<AgentId>| {
+            let id = room.id.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(8), async {
+                    while hub.room(&id)?.busy != busy {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                }).await?
+            }
+        };
+        wait_for(hub.clone(), vec![right]).await?;
+        std::fs::write(dir.join("release"), "")?;
+        wait_for(hub.clone(), vec![]).await?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.author == right.into() && m.text == "right answered"));
+        drop(hub);
+
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.send(&room.id, "@left @right continue", SendOptions::default())?;
+        wait_for(hub.clone(), vec![]).await?;
+        let saved = hub.room(&room.id)?.room;
+        assert_eq!(saved.sessions[&left], "session-left");
+        assert_eq!(saved.sessions[&right], "session-right");
+        let messages = hub.messages(&room.id)?;
+        assert!(messages.iter().any(|m| m.author == left.into() && m.text == "left resumed"));
+        assert!(messages.iter().any(|m| m.author == right.into() && m.text == "right resumed"));
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": { left.name(): { "archived": true } } } }))?;
+        hub.send(&room.id, "@left ignored", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.is_empty());
+        assert!(!hub.messages(&room.id)?.iter().any(|m| m.kind == MessageKind::Error));
+        assert_eq!(hub.preferences().acp_profiles.get(left).unwrap().name, "left");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

@@ -72,18 +72,23 @@ impl Rpc {
 }
 
 /// Выбирает вариант ответа на `session/request_permission`.
-fn permission_outcome(params: &Value, allow: bool) -> (Value, String) {
+fn permission_outcome(params: &Value, allow: Option<bool>) -> (Value, String) {
     let title = params["toolCall"]["title"].as_str().unwrap_or("действие");
-    let options = params["options"].as_array().cloned().unwrap_or_default();
-    let wanted: &[&str] = if allow { &["allow_once", "allow_always"] } else { &["reject_once", "reject_always"] };
-    let chosen = wanted
-        .iter()
-        .find_map(|kind| options.iter().find(|o| o["kind"].as_str() == Some(kind)))
-        .and_then(|o| o["optionId"].as_str());
+    let wanted: &[(&str, &str)] = match allow {
+        Some(true) => &[("allow_once", "Разрешено"), ("allow_always", "Постоянное разрешение")],
+        Some(false) => &[("reject_once", "Отклонено"), ("reject_always", "Постоянный отказ")],
+        None => &[],
+    };
+    let chosen = params["options"].as_array().and_then(|options| {
+        wanted.iter().find_map(|(kind, action)| {
+            options.iter().filter(|option| option["kind"].as_str() == Some(kind))
+                .find_map(|option| option["optionId"].as_str().map(|id| (id, *action)))
+        })
+    });
     match chosen {
-        Some(id) => (
+        Some((id, action)) => (
             json!({"outcome": {"outcome": "selected", "optionId": id}}),
-            format!("{}: {}", if allow { "Разрешено" } else { "Отклонено" }, clip(title, 120)),
+            format!("{action}: {}", clip(title, 120)),
         ),
         None => (json!({"outcome": {"outcome": "cancelled"}}), format!("Отменено: {}", clip(title, 120))),
     }
@@ -131,10 +136,19 @@ struct Session<'a, R> {
 
 impl<R: AsyncBufRead + Unpin> Session<'_, R> {
     /// Читает строки, пока не придёт ответ на `wait_id`. Уведомления и запросы агента обрабатываются.
-    /// `collect = false` отбрасывает `session/update` (история при `session/load`).
-    async fn pump(&mut self, wait_id: u64, collect: bool) -> anyhow::Result<Value> {
+    /// `collect = false` отбрасывает `session/update` во время подготовки сессии.
+    /// Без токена читает остаток потока после отмены и закрывает запросы разрешения.
+    async fn pump(&mut self, wait_id: u64, collect: bool, cancel: Option<&CancellationToken>) -> anyhow::Result<Option<Value>> {
         loop {
-            let Some(line) = self.lines.next_line().await? else {
+            let line = match cancel {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Ok(None),
+                    line = self.lines.next_line() => line?,
+                },
+                None => self.lines.next_line().await?,
+            };
+            let Some(line) = line else {
                 bail!("агент закрыл соединение до ответа");
             };
             let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
@@ -151,9 +165,10 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                     }
                 }
                 (Some("session/request_permission"), Some(id)) => {
-                    let (outcome, note) = permission_outcome(&value["params"], self.allow_tools);
-                    let _ = self.tx.send(AgentEvent::Activity(note));
+                    let allow = cancel.filter(|token| !token.is_cancelled()).map(|_| self.allow_tools);
+                    let (outcome, note) = permission_outcome(&value["params"], allow);
                     self.rpc.respond(id, outcome).await?;
+                    let _ = self.tx.send(AgentEvent::Activity(note));
                 }
                 (Some(_), Some(id)) => self.rpc.fail(id, -32601, "Метод не поддерживается клиентом").await?,
                 (Some(_), None) => {}
@@ -162,7 +177,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                         let text = error["message"].as_str().unwrap_or("неизвестная ошибка");
                         bail!("агент вернул ошибку: {text}");
                     }
-                    return Ok(value["result"].clone());
+                    return Ok(Some(value["result"].clone()));
                 }
                 _ => {}
             }
@@ -178,12 +193,8 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
         cancel: &CancellationToken,
     ) -> anyhow::Result<Option<Value>> {
         let id = self.rpc.request(method, params).await?;
-        tokio::select! {
-            _ = cancel.cancelled() => Ok(None),
-            r = tokio::time::timeout(SETUP_TIMEOUT, self.pump(id, collect)) => {
-                Ok(Some(r.map_err(|_| anyhow::anyhow!("агент не ответил на {method}"))??))
-            }
-        }
+        tokio::time::timeout(SETUP_TIMEOUT, self.pump(id, collect, Some(cancel)))
+            .await.map_err(|_| anyhow::anyhow!("агент не ответил на {method}"))?
     }
 
     async fn drive(&mut self, spec: &AcpTurn, cancel: &CancellationToken) -> anyhow::Result<()> {
@@ -198,12 +209,19 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
         if version != PROTOCOL_VERSION {
             bail!("агент поддерживает ACP версии {version}, нужна {PROTOCOL_VERSION}");
         }
-        let can_load = init["agentCapabilities"]["loadSession"].as_bool().unwrap_or(false);
+        let capabilities = &init["agentCapabilities"];
+        let restore_method = if capabilities["loadSession"].as_bool() == Some(true) {
+            Some("session/load")
+        } else if capabilities["sessionCapabilities"]["resume"].is_object() {
+            Some("session/resume")
+        } else {
+            None
+        };
 
-        let session = match spec.session.as_deref().filter(|_| can_load) {
-            Some(existing) => {
+        let session = match spec.session.as_deref().zip(restore_method) {
+            Some((existing, method)) => {
                 let params = json!({"sessionId": existing, "cwd": cwd, "mcpServers": []});
-                if self.setup("session/load", params, false, cancel).await?.is_none() {
+                if self.setup(method, params, false, cancel).await?.is_none() {
                     return Ok(());
                 }
                 existing.to_string()
@@ -222,18 +240,12 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
             .rpc
             .request("session/prompt", json!({"sessionId": session, "prompt": [{"type": "text", "text": spec.prompt}]}))
             .await?;
-        let answer = {
-            let work = self.pump(id, true);
-            tokio::pin!(work);
-            tokio::select! {
-                r = &mut work => Some(r?),
-                _ = cancel.cancelled() => None,
-            }
-        };
-        let Some(answer) = answer else {
+        let Some(answer) = self.pump(id, true, Some(cancel)).await? else {
             // Просим агента остановиться и ждём недолго: часть ответа уже получена.
-            let _ = self.rpc.notify("session/cancel", json!({"sessionId": session})).await;
-            let _ = tokio::time::timeout(CANCEL_GRACE, self.pump(id, true)).await;
+            let _ = tokio::time::timeout(CANCEL_GRACE, async {
+                self.rpc.notify("session/cancel", json!({"sessionId": session})).await?;
+                self.pump(id, true, None).await
+            }).await;
             return Ok(());
         };
         let reason = match answer["stopReason"].as_str() {
@@ -324,30 +336,40 @@ mod tests {
                 {"optionId": "r", "name": "Нет", "kind": "reject_once"}
             ]
         });
-        assert_eq!(permission_outcome(&params, true).0["outcome"]["optionId"], "o");
-        assert_eq!(permission_outcome(&params, false).0["outcome"]["optionId"], "r");
+        assert_eq!(permission_outcome(&params, Some(true)).0["outcome"]["optionId"], "o");
+        assert_eq!(permission_outcome(&params, Some(false)).0["outcome"]["optionId"], "r");
         let none = json!({"options": [{"optionId": "a", "kind": "allow_always"}]});
-        assert_eq!(permission_outcome(&none, false).0["outcome"]["outcome"], "cancelled");
+        assert_eq!(permission_outcome(&none, Some(false)).0["outcome"]["outcome"], "cancelled");
+        assert_eq!(permission_outcome(&none, Some(true)).1, "Постоянное разрешение: действие");
+        assert_eq!(permission_outcome(&params, None).0["outcome"]["outcome"], "cancelled");
     }
 
     const MOCK: &str = r#"
 import json, sys
 def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+resume = sys.argv[1:] == ["resume"]
 for raw in sys.stdin:
     m = json.loads(raw)
     meth = m.get("method"); i = m.get("id")
     if meth == "initialize":
-        send({"jsonrpc":"2.0","id":i,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":False}}})
+        capabilities = {"sessionCapabilities":{"resume":{}}} if resume else {}
+        send({"jsonrpc":"2.0","id":i,"result":{"protocolVersion":1,"agentCapabilities":capabilities}})
     elif meth == "session/new":
+        assert not resume, "expected session/resume instead of session/new"
         send({"jsonrpc":"2.0","id":i,"result":{"sessionId":"s1"}})
+    elif meth == "session/resume":
+        assert resume and m["params"]["sessionId"] == "s1"
+        send({"jsonrpc":"2.0","id":i,"result":{}})
     elif meth == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if text == "hang":
-            for raw2 in sys.stdin:
-                if json.loads(raw2).get("method") == "session/cancel":
-                    open(sys.argv[0] + ".cancelled", "w").write("1")
-                    send({"jsonrpc":"2.0","id":i,"result":{"stopReason":"cancelled"}})
-                    break
+            send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","title":"Ждём отмены"}}})
+            assert json.loads(sys.stdin.readline()).get("method") == "session/cancel"
+            send({"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"Правка после отмены"},"options":[{"optionId":"y","kind":"allow_once"},{"optionId":"n","kind":"reject_once"}]}})
+            reply = json.loads(sys.stdin.readline())
+            assert reply["id"] == 901 and reply["result"]["outcome"]["outcome"] == "cancelled"
+            open(sys.argv[0] + ".cancelled", "w").write("1")
+            send({"jsonrpc":"2.0","id":i,"result":{"stopReason":"cancelled"}})
             continue
         send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","title":"Правка"}}})
         send({"jsonrpc":"2.0","id":900,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"Правка"},"options":[{"optionId":"y","name":"Да","kind":"allow_once"},{"optionId":"n","name":"Нет","kind":"reject_once"}]}})
@@ -369,19 +391,26 @@ for raw in sys.stdin:
             args: vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()],
             env: vec![],
         };
-        let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: false };
+        let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: true };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
         let trigger = cancel.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            trigger.cancel();
-        });
-        let started = std::time::Instant::now();
-        match run_turn(&cfg, spec, tx, cancel).await {
+        let observe = async {
+            let mut events = Vec::new();
+            while let Some(event) = rx.recv().await {
+                if event == AgentEvent::Activity("Ждём отмены".into()) {
+                    trigger.cancel();
+                }
+                events.push(event);
+            }
+            events
+        };
+        let (result, events) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(run_turn(&cfg, spec, tx, cancel), observe)
+        }).await.expect("ACP не завершился после отмены");
+        match result {
             Ok(()) => {
-                assert!(started.elapsed() < Duration::from_secs(4));
-                assert!(matches!(rx.try_recv(), Ok(AgentEvent::Session(_))));
+                assert!(events.contains(&AgentEvent::Activity("Отменено: Правка после отмены".into())));
                 assert!(std::path::Path::new(&format!("{}.cancelled", script.display())).exists());
             }
             Err(error) if error.to_string().contains("не удалось запустить") => {}
@@ -390,17 +419,20 @@ for raw in sys.stdin:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    async fn run_mock(allow: bool) -> Option<Vec<AgentEvent>> {
-        let dir = std::env::temp_dir().join(format!("mecode-acp-{}-{allow}", std::process::id()));
+    async fn run_mock(allow: bool, resume: bool) -> Option<Vec<AgentEvent>> {
+        let dir = std::env::temp_dir().join(format!("mecode-acp-{}-{allow}-{resume}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("mock.py");
         std::fs::write(&script, MOCK).unwrap();
-        let cfg = AcpConfig {
+        let mut cfg = AcpConfig {
             bin: if cfg!(windows) { "python".into() } else { "python3".into() },
             args: vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()],
             env: vec![],
         };
-        let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "привет".into(), allow_tools: allow };
+        if resume {
+            cfg.args.push("resume".into());
+        }
+        let spec = AcpTurn { workspace: dir.clone(), session: resume.then(|| "s1".into()), prompt: "привет".into(), allow_tools: allow };
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let result = run_turn(&cfg, spec, tx, CancellationToken::new()).await;
         let mut events = Vec::new();
@@ -418,7 +450,7 @@ for raw in sys.stdin:
 
     #[tokio::test]
     async fn runs_a_full_turn_against_a_mock_agent() {
-        let Some(events) = run_mock(true).await else { return };
+        let Some(events) = run_mock(true, false).await else { return };
         assert_eq!(events[0], AgentEvent::Session("s1".into()));
         assert!(events.contains(&AgentEvent::Activity("Правка".into())));
         assert!(events.contains(&AgentEvent::Activity("Разрешено: Правка".into())));
@@ -427,33 +459,62 @@ for raw in sys.stdin:
 
     #[tokio::test]
     async fn rejects_tool_requests_when_not_allowed() {
-        let Some(events) = run_mock(false).await else { return };
+        let Some(events) = run_mock(false, false).await else { return };
         assert!(events.contains(&AgentEvent::Activity("Отклонено: Правка".into())));
+        assert_eq!(events.last(), Some(&AgentEvent::Text("Ответ: привет / n".into())));
+    }
+
+    #[tokio::test]
+    async fn resumes_an_agent_without_history_replay() {
+        let Some(events) = run_mock(false, true).await else { return };
+        assert_eq!(events.first(), Some(&AgentEvent::Session("s1".into())));
         assert_eq!(events.last(), Some(&AgentEvent::Text("Ответ: привет / n".into())));
     }
 
     /// Ручная проверка на настоящем агенте: MECODE_ACP_BIN и MECODE_ACP_ARGS (через пробел).
     #[tokio::test]
     #[ignore]
-    async fn live_agent_turn() {
+    async fn live_agent_turn() -> anyhow::Result<()> {
         let bin = std::env::var("MECODE_ACP_BIN").expect("MECODE_ACP_BIN");
         let args = std::env::var("MECODE_ACP_ARGS").unwrap_or_default().split_whitespace().map(String::from).collect();
-        let dir = std::env::temp_dir().join(format!("mecode-acp-live-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::env::temp_dir().join(format!("mecode-acp-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
         let cfg = AcpConfig { bin, args, env: vec![] };
-        let spec = AcpTurn {
-            workspace: dir.clone(),
-            session: None,
-            prompt: "Ответь одним словом: ок. Ничего не редактируй и не запускай.".into(),
-            allow_tools: false,
-        };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let result = tokio::time::timeout(Duration::from_secs(120), run_turn(&cfg, spec, tx, CancellationToken::new())).await;
-        while let Ok(event) = rx.try_recv() {
-            println!("EVENT {event:?}");
-        }
+        let result = async {
+            let mut session = None;
+            for prompt in ["Ответь одним словом: ок.", "Ответь одним словом: продолжено."] {
+                let spec = AcpTurn {
+                    workspace: dir.clone(),
+                    session: session.clone(),
+                    prompt: format!("{prompt} Ничего не редактируй и не запускай."),
+                    allow_tools: false,
+                };
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                tokio::time::timeout(Duration::from_secs(120), run_turn(&cfg, spec, tx, CancellationToken::new())).await??;
+                let mut reported_session = None;
+                let mut streamed = String::new();
+                let mut answer = None;
+                while let Ok(event) = rx.try_recv() {
+                    println!("EVENT {event:?}");
+                    match event {
+                        AgentEvent::Session(id) => reported_session = Some(id),
+                        AgentEvent::Delta(text) => streamed.push_str(&text),
+                        AgentEvent::Text(text) => answer = Some(text),
+                        AgentEvent::Error(error) => bail!("{error}"),
+                        _ => {}
+                    }
+                }
+                let id = reported_session.filter(|id| !id.is_empty()).context("агент не сообщил ID сессии")?;
+                anyhow::ensure!(!streamed.trim().is_empty(), "агент не прислал потоковый ответ");
+                anyhow::ensure!(answer.as_deref() == Some(streamed.as_str()), "итоговый ответ отличается от потока");
+                if let Some(previous) = &session {
+                    anyhow::ensure!(&id == previous, "агент открыл новую сессию вместо продолжения {previous}");
+                }
+                session = Some(id);
+            }
+            Ok(())
+        }.await;
         let _ = std::fs::remove_dir_all(&dir);
-        println!("RESULT {result:?}");
-        result.unwrap().unwrap();
+        result
     }
 }

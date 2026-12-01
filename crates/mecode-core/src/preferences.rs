@@ -1,5 +1,6 @@
 //! Глобальные настройки приложения, которые можно изменить во время работы.
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -7,7 +8,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::model::{AgentId, AgentSettings, EnvironmentVars, ProviderOptions, Retention, Target};
+use crate::model::{AgentId, AgentSettings, EnvironmentVars, Permission, ProviderOptions, Retention, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -36,9 +37,14 @@ pub struct Preferences {
     /// Внешний ACP-агент; имеет приоритет над config.json.
     #[serde(default)]
     pub acp_agent: AcpLaunch,
+    #[serde(default)]
+    pub acp_profiles: AcpProfiles,
     /// Контекст проектов по пути папки: инструкции, память, дополнительные папки.
     #[serde(default)]
     pub project_context: std::collections::BTreeMap<String, crate::model::ProjectContext>,
+    /// Максимальный режим разрешений агента по папке проекта: путь папки → агент → предел.
+    #[serde(default)]
+    pub project_agent_permissions: BTreeMap<String, BTreeMap<AgentId, Permission>>,
 }
 
 /// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
@@ -47,6 +53,60 @@ pub struct Preferences {
 pub struct AcpLaunch {
     pub bin: String,
     pub args: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpProfiles {
+    pub version: u8,
+    pub entries: BTreeMap<AgentId, AcpProfile>,
+}
+
+impl Default for AcpProfiles {
+    fn default() -> Self {
+        Self { version: 1, entries: BTreeMap::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcpProfile {
+    pub name: String,
+    pub alias: String,
+    pub launch: AcpLaunch,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+impl AcpProfiles {
+    pub fn get(&self, agent: AgentId) -> Option<&AcpProfile> {
+        self.entries.get(&agent)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (AgentId, &AcpProfile)> {
+        self.entries.iter().map(|(&id, profile)| (id, profile))
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.version == 1, "неподдерживаемая версия профилей ACP");
+        let mut aliases = HashSet::new();
+        for (id, profile) in &self.entries {
+            anyhow::ensure!(matches!(id, AgentId::AcpProfile(_)), "недопустимый ID профиля ACP");
+            anyhow::ensure!(
+                !profile.name.trim().is_empty() && profile.name.len() <= 100 && !profile.name.chars().any(char::is_control),
+                "недопустимое имя профиля ACP"
+            );
+            let alias = profile.alias.as_str();
+            anyhow::ensure!(
+                alias.len() <= 32 && alias.starts_with(|c: char| c.is_ascii_lowercase())
+                    && alias.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                    && !matches!(alias, "claude" | "codex" | "acp" | "all" | "both" | "user" | "system"),
+                "недопустимый псевдоним профиля ACP"
+            );
+            anyhow::ensure!(profile.archived || aliases.insert(alias), "псевдоним @{alias} уже используется");
+            profile.launch.validate()?;
+            anyhow::ensure!(!profile.launch.bin.trim().is_empty(), "укажите программу профиля ACP");
+        }
+        Ok(())
+    }
 }
 
 impl AcpLaunch {
@@ -71,7 +131,7 @@ impl AgentDefaults {
         match agent {
             AgentId::Claude => &self.claude,
             AgentId::Codex => &self.codex,
-            AgentId::Acp => &self.acp,
+            AgentId::Acp | AgentId::AcpProfile(_) => &self.acp,
         }
     }
 }
@@ -95,7 +155,9 @@ impl Preferences {
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
                     acp_agent: AcpLaunch::default(),
+                    acp_profiles: AcpProfiles::default(),
                     project_context: Default::default(),
+                    project_agent_permissions: Default::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
                         codex: cfg.codex.defaults(),
@@ -140,10 +202,27 @@ impl Preferences {
         self.agent_defaults.codex.validate()?;
         self.agent_defaults.acp.validate()?;
         self.acp_agent.validate()?;
+        self.acp_profiles.validate()?;
+        if let Some(agent @ AgentId::AcpProfile(_)) = self.default_target.agent() {
+            anyhow::ensure!(self.acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+        }
         anyhow::ensure!(self.project_context.len() <= 128, "слишком много проектов");
         for (path, ctx) in &self.project_context {
             anyhow::ensure!(!path.trim().is_empty() && path.len() <= 1024, "недопустимый путь проекта");
             ctx.validate()?;
+        }
+        anyhow::ensure!(
+            self.project_agent_permissions.len() <= 128,
+            "слишком много проектов с правилами разрешений"
+        );
+        for (path, agents) in &self.project_agent_permissions {
+            anyhow::ensure!(
+                !path.trim().is_empty() && path.len() <= 1024 && !path.chars().any(char::is_control),
+                "недопустимый путь проекта"
+            );
+            anyhow::ensure!(is_absolute_path(path), "путь проекта должен быть абсолютным");
+            // Агенты известны по типу: AgentId разворачивается из строки только для валидных значений.
+            anyhow::ensure!(!agents.is_empty(), "у проекта нет правил разрешений");
         }
         Ok(())
     }
@@ -166,5 +245,188 @@ impl Preferences {
             return Err(error).context("не удалось сохранить настройки Mecode");
         }
         Ok(())
+    }
+
+    /// Максимальный режим разрешения агента для рабочей папки.
+    /// Учитывает все совпадающие папки (внешние и вложенные) и возвращает самый строгий предел.
+    pub fn project_permission(&self, workspace: &Path, agent: AgentId) -> Option<Permission> {
+        let target = normalize_path_key(&workspace.to_string_lossy());
+        if target.is_empty() {
+            return None;
+        }
+        let mut strictest: Option<Permission> = None;
+        for (path, agents) in &self.project_agent_permissions {
+            let base = normalize_path_key(path);
+            if base.is_empty() || !(target == base || target.starts_with(&format!("{base}/"))) {
+                continue;
+            }
+            if let Some(candidate) = agents.get(&agent) {
+                if strictest.map_or(true, |current| candidate.strictness() < current.strictness()) {
+                    strictest = Some(*candidate);
+                }
+            }
+        }
+        strictest
+    }
+
+    /// Установить (Some) или сбросить (None) правило максимума разрешений агента по папке проекта.
+    /// Эквивалентные пути нормализуются: `C:\App\`, `C:/App` и `\\?\C:\App` дают один ключ.
+    pub fn set_project_permission(&mut self, workspace: &Path, agent: AgentId, permission: Option<Permission>) {
+        let key = normalize_path_key(&workspace.to_string_lossy());
+        if key.is_empty() {
+            return;
+        }
+        match permission {
+            Some(permission) => {
+                self.project_agent_permissions
+                    .entry(key)
+                    .or_default()
+                    .insert(agent, permission);
+            }
+            None => {
+                if let Some(agents) = self.project_agent_permissions.get_mut(&key) {
+                    agents.remove(&agent);
+                    if agents.is_empty() {
+                        self.project_agent_permissions.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ключ папки для совпадения: прямые/обратные разделители, verbatim `\\?\`, регистр Windows.
+fn normalize_path_key(path: &str) -> String {
+    let s = path.replace('\\', "/");
+    let s = s.trim_start_matches("//?/");
+    let s = s.trim_end_matches('/');
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Абсолютный путь: диск, UNC или verbatim на Windows; корень `/` на POSIX.
+fn is_absolute_path(path: &str) -> bool {
+    if cfg!(windows) {
+        let bytes = path.as_bytes();
+        (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+            || path.starts_with("\\\\")
+            || path.starts_with("//")
+    } else {
+        path.starts_with('/')
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn test_prefs() -> Preferences {
+        Preferences {
+            custom_instructions: String::new(),
+            max_agent_hops: 1,
+            max_concurrent_agents: None,
+            default_target: Target::All,
+            agent_defaults: AgentDefaults {
+                claude: AgentSettings::default(),
+                codex: AgentSettings::default(),
+                acp: AgentSettings::default(),
+            },
+            auto_title_rooms: false,
+            provider_start_retries: 0,
+            provider_options: ProviderOptions::default(),
+            environment: EnvironmentVars::default(),
+            resume_interrupted: false,
+            retention: Retention::default(),
+            disabled_agents: Vec::new(),
+            acp_agent: AcpLaunch::default(),
+            acp_profiles: AcpProfiles::default(),
+            project_context: Default::default(),
+            project_agent_permissions: Default::default(),
+        }
+    }
+
+    fn with_rule(path: &str, agent: AgentId, permission: Permission) -> Preferences {
+        let mut prefs = test_prefs();
+        let mut agents: BTreeMap<AgentId, Permission> = BTreeMap::new();
+        agents.insert(agent, permission);
+        prefs.project_agent_permissions.insert(path.to_string(), agents);
+        prefs
+    }
+
+    #[test]
+    fn legacy_settings_without_field_deserialize() {
+        let prefs = test_prefs();
+        let json = serde_json::to_string(&prefs).unwrap();
+        // В старых настройках нового ключа нет — убираем его, как `project_context`.
+        let old = json.replace(",\"project_agent_permissions\":{}", "");
+        let restored: Preferences = serde_json::from_str(&old).unwrap();
+        assert!(restored.project_agent_permissions.is_empty());
+    }
+
+    #[test]
+    fn project_permission_picks_strictest_of_nested() {
+        let mut prefs = with_rule("/app", AgentId::Claude, Permission::Edits);
+        prefs.project_agent_permissions
+            .insert("/app/sub".to_string(), {
+                let mut m: BTreeMap<AgentId, Permission> = BTreeMap::new();
+                m.insert(AgentId::Claude, Permission::Read);
+                m
+            });
+        let workspace = Path::new("/app/sub/work");
+        // Внешний (Edits) и вложенный (Read) совпадают — берём самый строгий.
+        assert_eq!(
+            prefs.project_permission(workspace, AgentId::Claude),
+            Some(Permission::Read)
+        );
+        // Другой агент без правила не даёт ограничения.
+        assert_eq!(prefs.project_permission(workspace, AgentId::Codex), None);
+    }
+
+    #[test]
+    fn set_reset_normalizes_equivalent_paths() {
+        let mut prefs = test_prefs();
+        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, Some(Permission::Edits));
+        // Эквивалентный ключ (обратные разделители) — одна запись.
+        assert_eq!(prefs.project_agent_permissions.len(), 1);
+        assert_eq!(
+            prefs.project_permission(Path::new("C:\\App"), AgentId::Claude),
+            Some(Permission::Edits)
+        );
+        // Сброс.
+        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, None);
+        assert!(prefs.project_agent_permissions.is_empty());
+    }
+
+    #[test]
+    fn validation_rejects_relative_and_empty() {
+        // Относительный путь невалиден на любой ОС.
+        let mut prefs = test_prefs();
+        prefs.project_agent_permissions
+            .insert("app".to_string(), BTreeMap::from([(AgentId::Claude, Permission::Read)]));
+        assert!(prefs.validate().unwrap_err().to_string().contains("абсолютным"));
+
+        // Пустой набор агентов невалиден; путь — абсолютный для текущей ОС.
+        let abs = if cfg!(windows) { "C:/app" } else { "/app" };
+        prefs.project_agent_permissions.clear();
+        prefs.project_agent_permissions
+            .insert(abs.to_string(), BTreeMap::new());
+        assert!(prefs.validate().unwrap_err().to_string().contains("нет правил"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_verbatim_and_case() {
+        let mut prefs = test_prefs();
+        prefs.set_project_permission(Path::new(r"\\?\C:\APP"), AgentId::Codex, Some(Permission::Full));
+        assert_eq!(prefs.project_agent_permissions.len(), 1);
+        // Тот же путь без verbatim-префикса и с другим регистром.
+        assert_eq!(
+            prefs.project_permission(Path::new("C:/app"), AgentId::Codex),
+            Some(Permission::Full)
+        );
     }
 }

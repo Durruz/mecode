@@ -1,11 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+use std::path::PathBuf;
+
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
 mod automations;
 mod extensions;
 mod library;
+mod notifications;
 mod settings;
 mod terminal;
 mod workflows;
@@ -13,7 +16,28 @@ mod workspace;
 mod projects;
 
 fn main() {
-    tauri::Builder::default()
+    let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = if data_dir_override.is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let Some(window) = app.get_webview_window("main") else { return };
+            let room = args.iter().skip(1)
+                .find_map(|url| notifications::activation_room(&app.config().identifier, url));
+            if let Some(id) = room {
+                let encoded = serde_json::to_string(&id).expect("room ID");
+                let _ = window.eval(format!(
+                    "window.MECODE_OPEN_ROOM={encoded};window.dispatchEvent(new Event('mecode-open-room'));"
+                ));
+            }
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }))
+    } else {
+        builder
+    };
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
@@ -34,6 +58,8 @@ fn main() {
             terminal::terminal_resize,
             terminal::terminal_close,
             settings::settings_environment,
+            settings::settings_notification_permission,
+            notifications::show_windows_notification,
             settings::settings_open_url,
             settings::settings_version,
             workspace::workspace_projects,
@@ -65,8 +91,20 @@ fn main() {
             workflows::list_workflow_runs,
             workflows::cancel_workflow,
         ])
-        .setup(|app| {
-            let data_dir = mecode_server::default_data_dir();
+        .setup(move |app| {
+            #[cfg(windows)]
+            notifications::set_app_user_model_id(&app.config().identifier);
+            app.manage(notifications::DefaultProfile(data_dir_override.is_none()));
+            let data_dir = data_dir_override
+                .clone()
+                .unwrap_or_else(|| {
+                    let default = mecode_server::default_data_dir();
+                    if app.config().identifier == "dev.mecode.desktop" {
+                        default
+                    } else {
+                        default.with_file_name(&app.config().identifier)
+                    }
+                });
             let config = Config::load_or_create(&data_dir)?;
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
@@ -83,9 +121,17 @@ fn main() {
             let (address, _server) =
                 tauri::async_runtime::block_on(mecode_server::serve(hub.clone(), 0))?;
 
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                .initialization_script(format!("window.MECODE_API = 'http://{address}';"))
-                .build()?;
+            let initial_room = activation.as_deref()
+                .and_then(|url| notifications::activation_room(&app.config().identifier, url));
+            let initial_room = serde_json::to_string(&initial_room)?;
+            let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .initialization_script(format!(
+                    "window.MECODE_API = 'http://{address}';window.MECODE_OPEN_ROOM={initial_room};"
+                ));
+            if data_dir_override.is_some() {
+                window = window.data_directory(data_dir.join("webview"));
+            }
+            window.build()?;
             {
                 let background = hub.clone();
                 tauri::async_runtime::spawn(async move {
@@ -99,4 +145,21 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("failed to run Mecode");
+}
+
+fn desktop_arguments() -> std::io::Result<(Option<PathBuf>, Option<String>)> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => Ok((None, None)),
+        [url] if url.to_str().is_some_and(|url| url.contains("://")) => {
+            Ok((None, url.to_str().map(str::to_owned)))
+        }
+        [flag, path] | [flag, path, _] if flag == "--data-dir" && !path.is_empty() => {
+            Ok((Some(std::path::absolute(path)?), args.get(2).and_then(|url| url.to_str()).map(str::to_owned)))
+        }
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "usage: mecode [--data-dir PATH]",
+        )),
+    }
 }

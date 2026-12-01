@@ -1,9 +1,10 @@
 //! Кто должен ответить: разбор @упоминаний.
 
 use crate::model::{AgentId, Target};
+use crate::preferences::AcpProfiles;
 
 /// Агенты, упомянутые в тексте. `@all` / `@все` упоминают всех.
-pub fn mentions(text: &str) -> Vec<AgentId> {
+fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
     let lower = text.to_lowercase();
     let mut out = Vec::new();
     let has = |names: &[&str]| names.iter().any(|n| has_mention(&lower, n));
@@ -17,6 +18,11 @@ pub fn mentions(text: &str) -> Vec<AgentId> {
     if all || has(&["acp"]) {
         out.push(AgentId::Acp);
     }
+    out.extend(profiles.iter().filter_map(|(id, profile)| {
+        let alias_reused = profile.archived &&
+            profiles.iter().any(|(_, active)| !active.archived && active.alias == profile.alias);
+        (all || (!alias_reused && has_mention(&lower, &profile.alias))).then_some(id)
+    }));
     out
 }
 
@@ -44,22 +50,20 @@ fn has_mention(lower: &str, name: &str) -> bool {
 }
 
 /// Кому уходит сообщение пользователя.
-pub fn user_targets(text: &str, default: Target) -> Vec<AgentId> {
-    let m = mentions(text);
+pub fn user_targets(text: &str, default: Target, profiles: &AcpProfiles) -> Vec<AgentId> {
+    let m = mentions(text, profiles);
     if !m.is_empty() {
         return m;
     }
-    match default {
-        Target::All => AgentId::ALL.to_vec(),
-        Target::Claude => vec![AgentId::Claude],
-        Target::Codex => vec![AgentId::Codex],
-        Target::Acp => vec![AgentId::Acp],
-    }
+    default.agent().map_or_else(
+        || AgentId::ALL.into_iter().chain(profiles.iter().map(|(id, _)| id)).collect(),
+        |agent| vec![agent],
+    )
 }
 
 /// Кого будит ответ агента: только другого агента, если тот упомянут.
-pub fn agent_targets(from: AgentId, text: &str) -> Vec<AgentId> {
-    mentions(text).into_iter().filter(|a| *a != from).collect()
+pub fn agent_targets(from: AgentId, text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
+    mentions(text, profiles).into_iter().filter(|a| *a != from).collect()
 }
 
 #[cfg(test)]
@@ -68,27 +72,30 @@ mod tests {
 
     #[test]
     fn parses_mentions() {
-        assert_eq!(mentions("@claude глянь"), vec![AgentId::Claude]);
-        assert_eq!(mentions("эй @Codex, ты тут?"), vec![AgentId::Codex]);
-        assert_eq!(mentions("@all привет"), AgentId::ALL.to_vec());
-        assert_eq!(mentions("@все привет"), AgentId::ALL.to_vec());
-        assert!(mentions("claude без собаки").is_empty());
-        assert!(mentions("mail@codex.com").is_empty());
-        assert!(mentions("@claudeX").is_empty());
+        let profiles = &AcpProfiles::default();
+        assert_eq!(mentions("@claude глянь", profiles), vec![AgentId::Claude]);
+        assert_eq!(mentions("эй @Codex, ты тут?", profiles), vec![AgentId::Codex]);
+        assert_eq!(mentions("@all привет", profiles), AgentId::ALL.to_vec());
+        assert_eq!(mentions("@все привет", profiles), AgentId::ALL.to_vec());
+        assert!(mentions("claude без собаки", profiles).is_empty());
+        assert!(mentions("mail@codex.com", profiles).is_empty());
+        assert!(mentions("@claudeX", profiles).is_empty());
     }
 
     #[test]
     fn user_routing_uses_default_without_mentions() {
-        assert_eq!(user_targets("привет", Target::All), AgentId::ALL.to_vec());
-        assert_eq!(user_targets("привет", Target::Codex), vec![AgentId::Codex]);
-        assert_eq!(user_targets("@claude привет", Target::Codex), vec![AgentId::Claude]);
+        let profiles = &AcpProfiles::default();
+        assert_eq!(user_targets("привет", Target::All, profiles), AgentId::ALL.to_vec());
+        assert_eq!(user_targets("привет", Target::Codex, profiles), vec![AgentId::Codex]);
+        assert_eq!(user_targets("@claude привет", Target::Codex, profiles), vec![AgentId::Claude]);
     }
 
     #[test]
     fn agent_does_not_wake_itself() {
-        assert!(agent_targets(AgentId::Claude, "я @claude").is_empty());
-        assert_eq!(agent_targets(AgentId::Claude, "@codex проверь"), vec![AgentId::Codex]);
-        assert_eq!(agent_targets(AgentId::Codex, "@all готово"), vec![AgentId::Claude, AgentId::Acp]);
-        assert_eq!(mentions("@acp глянь"), vec![AgentId::Acp]);
+        let profiles = &AcpProfiles::default();
+        assert!(agent_targets(AgentId::Claude, "я @claude", profiles).is_empty());
+        assert_eq!(agent_targets(AgentId::Claude, "@codex проверь", profiles), vec![AgentId::Codex]);
+        assert_eq!(agent_targets(AgentId::Codex, "@all готово", profiles), vec![AgentId::Claude, AgentId::Acp]);
+        assert_eq!(mentions("@acp глянь", profiles), vec![AgentId::Acp]);
     }
 }

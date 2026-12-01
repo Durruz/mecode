@@ -36,11 +36,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let cfg = Config::load_or_create(&data_dir)?;
+    let push = match (&public_origin, std::env::var_os("MECODE_WEB_PUSH_KEY_FILE")) {
+        (Some(origin), Some(key_file)) => Some(mecode_server::WebPush::open(
+            origin.as_str(),
+            &data_dir,
+            std::path::Path::new(&key_file),
+        )?),
+        _ => None,
+    };
     let port = port.unwrap_or(cfg.port);
     let hub = Hub::new(cfg, &data_dir)?;
     hub.recover_interrupted();
     tokio::spawn(hub.clone().retention_loop());
-    let (addr, server) = mecode_server::serve_with_origin(hub, port, public_origin).await?;
+    let (addr, server) = mecode_server::serve_web(hub, port, public_origin, push).await?;
     let url = format!("http://{addr}");
     println!("Mecode: {url}");
     println!("Данные и настройки: {}", data_dir.display());
