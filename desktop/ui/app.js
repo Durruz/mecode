@@ -1501,6 +1501,81 @@ compactForm.addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
+
+const tokensDialog = $("tokens-dialog");
+
+function formatCount(value) {
+  return new Intl.NumberFormat("ru-RU").format(Math.round(Number(value) || 0));
+}
+
+function turnsWord(count) {
+  const rest = Math.abs(count) % 100;
+  if (rest >= 11 && rest <= 14) return "ходов";
+  if (rest % 10 === 1) return "ход";
+  if ([2, 3, 4].includes(rest % 10)) return "хода";
+  return "ходов";
+}
+
+function tokensTotalsBlock(title, totals) {
+  const block = node("div", "tokens-totals");
+  block.append(node("h3", "", title));
+  if (!totals || !totals.turns) {
+    block.append(node("p", "tokens-empty", "Ходов пока нет"));
+    return block;
+  }
+  block.append(node("p", "", `${formatCount(totals.turns)} ${turnsWord(totals.turns)} · запрос ${formatCount(totals.prompt_tokens)} · ответ ${formatCount(totals.response_tokens)}`));
+  block.append(node("p", "tokens-average", `В среднем на ход: ${formatCount(totals.average_prompt_tokens)} токенов запроса`));
+  return block;
+}
+
+function renderTokenReport({ entries, comparison }) {
+  $("tokens-summary").replaceChildren(
+    tokensTotalsBlock("До сжатия", comparison && comparison.before),
+    tokensTotalsBlock("После сжатия", comparison && comparison.after)
+  );
+  const list = $("tokens-list");
+  list.replaceChildren();
+  if (!entries || !entries.length) {
+    list.append(node("p", "tokens-empty", "Записей пока нет: журнал пополняется после ответов агентов."));
+    return;
+  }
+  for (const entry of entries) {
+    const row = node("div", "tokens-row");
+    const when = new Date(entry.ts);
+    row.append(
+      node("span", "tokens-when", Number.isNaN(when.getTime()) ? "" : when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
+      node("span", "tokens-agent", names[entry.agent] || entry.agent),
+      node("span", "tokens-numbers", `запрос ${formatCount(entry.prompt_tokens)} · ответ ${formatCount(entry.response_tokens)}`)
+    );
+    if (entry.context_used) {
+      const window = entry.window ? ` из ${formatCount(entry.window)}` : "";
+      row.append(node("span", "tokens-context", `контекст ${formatCount(entry.context_used)}${window}`));
+    }
+    if (entry.after_compaction) row.append(node("span", "tokens-badge", "после сжатия"));
+    list.append(row);
+  }
+}
+
+async function openTokenReport() {
+  const id = activeId;
+  if (!id || !rooms.get(id)) return;
+  showError("tokens-error", null);
+  $("tokens-summary").replaceChildren();
+  $("tokens-list").replaceChildren(node("p", "tokens-empty", "Загружаю…"));
+  tokensDialog.showModal();
+  try {
+    const report = await request(`/api/tokens?room_id=${encodeURIComponent(id)}&limit=50`);
+    if (tokensDialog.open) renderTokenReport(report);
+  } catch (error) {
+    if (tokensDialog.open) showError("tokens-error", error);
+  }
+}
+
+$("token-report").addEventListener("click", () => {
+  document.getElementById("room-action-list")?.setAttribute("hidden", "");
+  void openTokenReport();
+});
+$("close-tokens").addEventListener("click", () => tokensDialog.close());
 $("archive-toggle").addEventListener("click", () => {
   showArchive = !showArchive;
   $("archive-toggle").setAttribute("aria-pressed", String(showArchive));

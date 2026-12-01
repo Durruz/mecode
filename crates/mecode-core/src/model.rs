@@ -188,9 +188,15 @@ pub struct Compaction {
 }
 
 /// Автоматическое сжатие по бюджету контекста.
+///
+/// Сжатие активно только при `safety_gate == true`. Это явный выбор пользователя —
+/// автоматическая замена сообщений сводкой может потерять детали. Новые установки
+/// получают `auto_percent: None`, то есть авто-сжатие выключено.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CompactionPolicy {
+    /// Включить авто-сжатие. Ложь по умолчанию — явный opt-in.
+    pub safety_gate: bool,
     /// Сжимать, когда занято больше этого процента от окна. `None` отключает авто-сжатие.
     pub auto_percent: Option<u8>,
     /// Консервативная оценка окна, когда провайдер его не сообщает.
@@ -199,7 +205,7 @@ pub struct CompactionPolicy {
 
 impl Default for CompactionPolicy {
     fn default() -> Self {
-        Self { auto_percent: Some(80), assume_window: Some(60_000) }
+        Self { safety_gate: false, auto_percent: None, assume_window: Some(60_000) }
     }
 }
 
@@ -612,6 +618,9 @@ pub struct Room {
     /// Агенты, ход которых идёт сейчас. Остаётся непустым, если приложение закрыли посреди хода.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub in_flight: Vec<AgentId>,
+    /// Агенты, ожидающие хода в этой комнате. Сохраняется для восстановления очереди после перезапуска.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<AgentId>,
     pub workspace: PathBuf,
     pub created: DateTime<Utc>,
     #[serde(default)]

@@ -84,6 +84,7 @@ interface Limits { plan: string | null; account: string | null;
 | GET | `/api/acp-profiles` | — | `{profiles: {id, name, alias, enabled}[], disabled_agents: AgentId[]}`. Включает данные архивных профилей для подписей в истории |
 | GET | `/api/limits` | — | `{claude: Limits\|null, codex: Limits\|null}` — последние известные, хранятся между запусками |
 | POST | `/api/limits/refresh` | — | `{claude, codex, failed: AgentId[]}`. При сбое возвращает последние известные лимиты и указывает провайдера в `failed`. Параметр `?claude=false` запрашивает только Codex |
+| GET | `/api/tokens?room_id=…&limit=…` | — | `{entries: TokenUsage[], comparison: {before, after}}` — журнал расхода токенов, новые сверху, и сравнение ходов до и после сжатия. `limit` — 1…1000, по умолчанию 100. `comparison` считается по всему журналу чата: `turns, prompt_tokens, response_tokens, average_prompt_tokens`. Оценка — около трёх символов на токен, `context_used` и `window` приходят от провайдера |
 | GET | `/api/skills?room=…` | — | Массив объектов `{name, description, source}`, где источник — `claude`, `codex` или `project`. ID чата нужен для включения навыков его проекта |
 | GET | `/api/settings` | — | `Preferences`. В словарях переменных среды значения заменены пустыми строками |
 | PUT | `/api/settings` | `Preferences` | Заменяет общие настройки, сохраняя переменные среды. Возвращает `Preferences` |

@@ -63,9 +63,85 @@ pub fn read_usage(path: &Path, room_id: Option<&str>, limit: usize) -> Vec<Token
     out
 }
 
+/// Суммы по группе ходов.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TokenTotals {
+    pub turns: usize,
+    pub prompt_tokens: u64,
+    pub response_tokens: u64,
+}
+
+impl TokenTotals {
+    /// Средняя оценка запроса на ход. Округление вверх: консервативнее для бюджета.
+    pub fn average_prompt_tokens(&self) -> u64 {
+        if self.turns == 0 { 0 } else { self.prompt_tokens.div_ceil(self.turns as u64) }
+    }
+
+    fn add(&mut self, usage: &TokenUsage) {
+        self.turns += 1;
+        self.prompt_tokens += usage.prompt_tokens;
+        self.response_tokens += usage.response_tokens;
+    }
+}
+
+/// Сравнение одинаковых задач до и после сжатия контекста.
+///
+/// Используется интерфейсом, чтобы показать эффект сжатия: средняя оценка запроса
+/// на ход до и после границы сводки, а также точная заполненность контекста провайдером.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct TokenComparison {
+    pub before: TokenTotals,
+    pub after: TokenTotals,
+}
+
+/// Сводит журнал в две группы по пометке `after_compaction`.
+pub fn compare_compaction(entries: &[TokenUsage]) -> TokenComparison {
+    let mut comparison = TokenComparison::default();
+    for usage in entries {
+        if usage.after_compaction {
+            comparison.after.add(usage);
+        } else {
+            comparison.before.add(usage);
+        }
+    }
+    comparison
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn usage(prompt_tokens: u64, after_compaction: bool) -> TokenUsage {
+        TokenUsage {
+            ts: Utc::now(),
+            room_id: "one".into(),
+            agent: AgentId::Claude,
+            prompt_tokens,
+            response_tokens: 5,
+            context_used: None,
+            window: None,
+            after_compaction,
+        }
+    }
+
+    #[test]
+    fn comparison_splits_turns_by_compaction_and_averages() {
+        let entries = [usage(900, false), usage(300, false), usage(120, true)];
+        let comparison = compare_compaction(&entries);
+        assert_eq!(comparison.before.turns, 2);
+        assert_eq!(comparison.before.prompt_tokens, 1200);
+        assert_eq!(comparison.before.average_prompt_tokens(), 600);
+        assert_eq!(comparison.after.turns, 1);
+        assert_eq!(comparison.after.average_prompt_tokens(), 120);
+    }
+
+    #[test]
+    fn comparison_of_empty_log_is_zeroed() {
+        let comparison = compare_compaction(&[]);
+        assert_eq!(comparison.before.turns, 0);
+        assert_eq!(comparison.before.average_prompt_tokens(), 0);
+        assert_eq!(comparison.after.average_prompt_tokens(), 0);
+    }
 
     #[test]
     fn estimate_is_conservative_for_short_and_long_text() {

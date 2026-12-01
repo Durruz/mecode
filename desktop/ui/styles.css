@@ -600,3 +600,17 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .viewer-browse input { flex: 1; min-width: 0; }
 .message-image { max-width: 100%; max-height: 320px; border-radius: 8px; cursor: zoom-in; }
 .attachment-open { cursor: pointer; }
+
+#tokens-dialog { max-height: 82vh; overflow: auto; width: min(560px, calc(100% - 28px)); }
+.tokens-summary { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 10px 0; }
+.tokens-totals { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-size: 12px; }
+.tokens-totals h3 { margin: 0 0 4px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.tokens-totals p { margin: 2px 0; color: var(--body); }
+.tokens-average { color: var(--text) !important; }
+.tokens-list { display: grid; gap: 3px; max-height: 46vh; overflow: auto; }
+.tokens-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; border-bottom: 1px solid var(--line); padding: 5px 2px; font-size: 12px; }
+.tokens-when { color: var(--muted); font: 11px/1.4 var(--mono); min-width: 84px; }
+.tokens-agent { min-width: 56px; }
+.tokens-numbers, .tokens-context { color: var(--body); }
+.tokens-badge { margin-left: auto; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 5px; color: var(--muted); font-size: 10px; }
+.tokens-empty { color: var(--muted); font-size: 12px; }

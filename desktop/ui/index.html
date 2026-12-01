@@ -84,6 +84,7 @@
               <button type="button" id="worktree-room">Новый чат в отдельной ветке Git</button>
               <button type="button" id="clear-context">Очистить контекст</button>
               <button type="button" id="compact-context">Сжать контекст (сводка)</button>
+              <button type="button" id="token-report">Расход токенов</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
@@ -238,6 +239,16 @@
       <p class="inline-error" id="compact-error" role="alert" hidden></p>
       <button class="send" type="submit" id="save-compact">Сжать</button>
     </form>
+  </dialog>
+  <dialog id="tokens-dialog" aria-labelledby="tokens-title">
+    <div class="dialog-header">
+      <h2 id="tokens-title">Расход токенов</h2>
+      <button class="icon-button" id="close-tokens" type="button" aria-label="Закрыть расход токенов">×</button>
+    </div>
+    <p>Оценка по тексту — примерно три символа на токен. Сравнение «до» и «после» показывает среднюю оценку запроса на ход, по нему сравнивают одинаковые задачи.</p>
+    <div id="tokens-summary" class="tokens-summary"></div>
+    <div id="tokens-list" class="tokens-list"></div>
+    <p class="inline-error" id="tokens-error" role="alert" hidden></p>
   </dialog>
   <dialog id="skills-dialog" aria-labelledby="skills-title">
     <div class="dialog-header">

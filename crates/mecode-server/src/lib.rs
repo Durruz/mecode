@@ -85,6 +85,7 @@ fn router_with_origin(
         .route("/api/acp-profiles", get(acp_profiles))
         .route("/api/limits", get(limits))
         .route("/api/limits/refresh", post(refresh_limits))
+        .route("/api/tokens", get(tokens))
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(skills::routes())
@@ -494,6 +495,37 @@ async fn refresh_limits(
     axum::extract::Query(q): axum::extract::Query<RefreshQuery>,
 ) -> Json<mecode_core::hub::LimitsRefresh> {
     Json(hub.refresh_limits(q.claude).await)
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    room_id: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Журнал расхода токенов и сравнение до/после сжатия. Позволяет сравнивать
+/// одинаковые задачи: оценка запроса на ход, ответ и измерение провайдера.
+async fn tokens(State(hub): State<Arc<Hub>>, Query(query): Query<TokenQuery>) -> Json<serde_json::Value> {
+    let room_id = query.room_id.as_deref();
+    // Журнал читается из файла целиком, поэтому ограничение вывода защищает ответ.
+    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    let comparison = hub.token_comparison(room_id);
+    Json(json!({
+        "entries": hub.token_usage(room_id, limit),
+        "comparison": {
+            "before": totals(&comparison.before),
+            "after": totals(&comparison.after),
+        },
+    }))
+}
+
+fn totals(value: &mecode_core::tokens::TokenTotals) -> serde_json::Value {
+    json!({
+        "turns": value.turns,
+        "prompt_tokens": value.prompt_tokens,
+        "response_tokens": value.response_tokens,
+        "average_prompt_tokens": value.average_prompt_tokens(),
+    })
 }
 
 async fn events(State(hub): State<Arc<Hub>>, ws: WebSocketUpgrade) -> Response {

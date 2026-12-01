@@ -261,26 +261,40 @@ impl Hub {
         let resume = self.preferences().resume_interrupted;
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
+        let preferences = self.preferences();
         for st in rooms.values_mut() {
-            if st.room.in_flight.is_empty() || !st.running.is_empty() {
+            if !st.running.is_empty() {
                 continue;
             }
-            let preferences = self.preferences();
+            let has_pending = !st.room.in_flight.is_empty() || !st.room.queued.is_empty();
+            if !has_pending {
+                continue;
+            }
             let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter()
                 .filter(|&agent| self.agent_enabled(&preferences, agent)).collect();
-            let _ = self.store.save_room(&st.room);
-            if st.room.workflow || agents.is_empty() {
+            if st.room.workflow || (agents.is_empty() && st.room.queued.is_empty()) {
+                let _ = self.store.save_room(&st.room);
                 continue;
             }
-            let names = agents.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ");
-            if resume {
-                self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
-                st.hops = 0;
-                for agent in agents {
-                    self.queue_turn(&mut turns, &st.room.id, agent);
+            // Re-queue agents that were persisted as queued (not yet started).
+            // Do NOT clear room.queued here — dispatch_turns will remove agents
+            // as they start. Keeping them persisted lets a second restart recover
+            // anyone still waiting after the first dispatch.
+            for &agent in st.room.queued.iter().filter(|&&a| self.agent_enabled(&preferences, a)) {
+                self.queue_turn(&mut turns, &st.room.id, agent);
+            }
+            let _ = self.store.save_room(&st.room);
+            if !agents.is_empty() {
+                let names = agents.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ");
+                if resume {
+                    self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
+                    st.hops = 0;
+                    for agent in agents {
+                        self.queue_turn(&mut turns, &st.room.id, agent);
+                    }
+                } else {
+                    self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
                 }
-            } else {
-                self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
             }
         }
         self.dispatch_turns(&mut rooms, &mut turns);
@@ -303,6 +317,7 @@ impl Hub {
                 || !st.running.is_empty()
                 || st.workflow_turn.is_some()
                 || !st.room.in_flight.is_empty()
+                || !st.room.queued.is_empty()
                 || waiting.contains(id)
             {
                 continue;
@@ -855,6 +870,7 @@ impl Hub {
             archived: false,
             archived_at: None,
             in_flight: Vec::new(),
+            queued: Vec::new(),
             workflow: false,
             workspace,
             created: Utc::now(),
@@ -957,7 +973,7 @@ impl Hub {
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "в чате сценария контекст сжимать нельзя");
         anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед сжатием контекста");
-        self.apply_compaction(st, summary, false);
+        self.apply_compaction(st, summary, false, &[]);
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
@@ -966,8 +982,13 @@ impl Hub {
     /// Записывает границу сжатия и пересоздаёт сессии агентов.
     /// Замеры токенов до и после остаются в сводке: ими сравнивают одинаковые задачи до и после сжатия.
     /// Повторное сжатие не теряет прежнюю сводку: она остаётся в новой как более ранний контекст.
-    fn apply_compaction(&self, st: &mut RoomState, summary: &str, auto: bool) {
+    fn apply_compaction(&self, st: &mut RoomState, summary: &str, auto: bool, preserve: &[AgentId]) {
         let covered = covered_end(st);
+        // Ожидающие агенты должны получить полные непрочитанные сообщения даже
+        // после перезапуска, в том числе когда курсор ещё не был создан.
+        let preserved: Vec<_> = preserve.iter().map(|agent| {
+            (*agent, st.room.cursors.get(agent).copied().unwrap_or(covered))
+        }).collect();
         let before: String = st
             .messages
             .iter()
@@ -1007,14 +1028,16 @@ impl Hub {
         st.room.context.clear();
         st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
         st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
+        st.room.cursors.extend(preserved);
     }
 
     /// Автоматическое сжатие по бюджету: измерение провайдера или консервативная оценка окна.
     /// Отключается настройкой `context_compaction.auto_percent`; в чатах сценариев не работает.
-    #[allow(dead_code)]
-    fn maybe_auto_compact(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences) {
+    /// Для включения пользователь должен установить `context_compaction.safety_gate = true`.
+    fn maybe_auto_compact(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId]) {
         let policy = &preferences.context_compaction;
-        let Some(percent) = policy.auto_percent else { return };
+        if !policy.safety_gate { return; }
+        let Some(percent) = policy.auto_percent else { return; };
         if st.room.workflow || !st.running.is_empty() {
             return;
         }
@@ -1039,11 +1062,16 @@ impl Hub {
         if used < window.saturating_mul(percent as u64) / 100 {
             return;
         }
-        let summary = build_summary(&visible);
+        let mut preserve = pending.to_vec();
+        if !preserve.contains(&agent) { preserve.push(agent); }
+        let boundary = preserve.iter().map(|id| st.room.cursors.get(id).copied().unwrap_or(covered)).min().unwrap_or(covered);
+        let processed: Vec<_> = visible.into_iter().filter(|message| message.seq <= boundary).collect();
+        if processed.is_empty() { return; }
+        let summary = build_summary(&processed);
         if summary.trim().is_empty() {
             return;
         }
-        self.apply_compaction(st, &summary, true);
+        self.apply_compaction(st, &summary, true, &preserve);
     }
 
     /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
@@ -1135,7 +1163,11 @@ impl Hub {
         }
         for agent in targets {
             self.queue_turn(&mut turns, room_id, agent);
+            if !st.room.queued.contains(&agent) {
+                st.room.queued.push(agent);
+            }
         }
+        let _ = self.store.save_room(&st.room);
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(msg)
     }
@@ -1174,6 +1206,10 @@ impl Hub {
         });
         let mut turns = self.turns.lock().unwrap();
         self.queue_turn(&mut turns, room_id, agent);
+        if !st.room.queued.contains(&agent) {
+            st.room.queued.push(agent);
+        }
+        let _ = self.store.save_room(&st.room);
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(WorkflowTurn { started, outcome })
     }
@@ -1183,6 +1219,10 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let cancelled = self.cancel_waiting(room_id);
+        if cancelled > 0 {
+            st.room.queued.clear();
+            let _ = self.store.save_room(&st.room);
+        }
         if cancelled == 0 && st.running.is_empty() {
             return Ok(());
         }
@@ -1207,6 +1247,8 @@ impl Hub {
         turns.waiting.retain(|(id, queued)| !(id == room_id && *queued == agent));
         if before != turns.waiting.len() {
             self.emit(Event::AgentQueued { room_id: room_id.into(), agent, queued: false });
+            st.room.queued.retain(|a| *a != agent);
+            let _ = self.store.save_room(&st.room);
             if st.running.is_empty() {
                 if let Some(signals) = st.workflow_turn.take() {
                     let _ = signals.outcome.send(WorkflowOutcome::Canceled);
@@ -1373,7 +1415,9 @@ impl Hub {
             let (room_id, agent) = turns.waiting.remove(ready).expect("очередь ходов заблокирована");
             self.emit(Event::AgentQueued { room_id: room_id.clone(), agent, queued: false });
             let st = rooms.get_mut(&room_id).expect("комнаты заблокированы");
-            if self.start_turn(st, agent, &preferences) {
+            st.room.queued.retain(|a| *a != agent);
+            let pending: Vec<_> = turns.waiting.iter().filter_map(|(id, agent)| (id == &room_id).then_some(*agent)).collect();
+            if self.start_turn(st, agent, &preferences, &pending) {
                 turns.running += 1;
             } else if let Some(signals) = st.workflow_turn.take() {
                 let _ = signals.outcome.send(WorkflowOutcome::Failed("шаг не удалось запустить".into()));
@@ -1438,6 +1482,12 @@ impl Hub {
         crate::tokens::read_usage(&self.data_dir.join("tokens.jsonl"), room_id, limit)
     }
 
+    /// Сравнение одинаковых задач до и после сжатия по журналу комнаты.
+    /// Считается по всему журналу комнаты, а не по последним `limit` записям.
+    pub fn token_comparison(&self, room_id: Option<&str>) -> crate::tokens::TokenComparison {
+        crate::tokens::compare_compaction(&self.token_usage(room_id, usize::MAX))
+    }
+
     /// Завершённый ход попадает в журнал токенов: оценка запроса и ответа плюс
     /// измерение провайдера. Журнал сравнивает одинаковые задачи до и после сжатия.
     fn record_tokens(&self, room_id: &str, agent: AgentId, prompt_tokens: u64, said: &str) {
@@ -1461,7 +1511,7 @@ impl Hub {
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }
 
-    fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> bool {
+    fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId]) -> bool {
         let cursor = st.room.cursors.get(&agent).copied().unwrap_or_else(|| {
             st.messages
                 .iter()
@@ -1480,8 +1530,7 @@ impl Hub {
         if fresh.is_empty() {
             return false;
         }
-        // Автосжатие отключено до поддержки ожидающих ходов других агентов:
-        // сдвиг общих курсоров может скрыть от них необработанные сообщения.
+        self.maybe_auto_compact(st, agent, preferences, pending);
         let last = st.messages.last().map_or(0, |m| m.seq);
         let fresh: Vec<&Message> = fresh.iter().collect();
         let plan = fresh.iter().any(|m| m.plan);
@@ -1692,9 +1741,6 @@ impl Hub {
     ) {
         st.running.remove(&agent);
         st.room.in_flight.retain(|a| *a != agent);
-        if let Err(e) = self.store.save_room(&st.room) {
-            tracing::error!("не удалось сохранить комнату: {e}");
-        }
         if context_changed {
             self.emit(Event::RoomUpdated { room: st.room.clone() });
         }
@@ -1711,6 +1757,9 @@ impl Hub {
             let _ = signals.outcome.send(outcome);
         }
         if cancelled || st.room.workflow {
+            if let Err(e) = self.store.save_room(&st.room) {
+                tracing::error!("не удалось сохранить комнату: {e}");
+            }
             return;
         }
 
@@ -1731,6 +1780,12 @@ impl Hub {
             }
             st.hops += 1;
             self.queue_turn(turns, &st.room.id, other);
+            if !st.room.queued.contains(&other) {
+                st.room.queued.push(other);
+            }
+        }
+        if let Err(e) = self.store.save_room(&st.room) {
+            tracing::error!("не удалось сохранить комнату: {e}");
         }
     }
 }
@@ -2780,7 +2835,7 @@ for raw in sys.stdin:
         let room = hub.create_room("Авто-сжатие", &workspace)?;
         // Низкий бюджет: авто-сжатие срабатывает прямо перед первым ходом.
         hub.patch_preferences(serde_json::json!({
-            "context_compaction": { "auto_percent": 10, "assume_window": 1000 }
+            "context_compaction": { "safety_gate": true, "auto_percent": 10, "assume_window": 1000 }
         }))?;
         let message = |seq: u64, author: Author, text: &str| Message {
             seq,
@@ -2803,12 +2858,164 @@ for raw in sys.stdin:
         let preferences = hub.preferences();
         let mut rooms = hub.rooms.lock().unwrap();
         let st = rooms.get_mut(&room.id).unwrap();
-        let started = hub.start_turn(st, AgentId::Claude, &preferences);
+        let started = hub.start_turn(st, AgentId::Claude, &preferences, &[]);
         drop(rooms);
         // Авто-сжатие не должно съедать неотвеченное сообщение: ход обязан начаться.
         assert!(started, "ход не начался: авто-сжатие увело курсор за сообщение пользователя");
         let view = hub.room(&room.id)?;
-        assert!(view.room.compact.is_none(), "авто-сжатие отключено до исправления очереди агентов");
+        assert!(view.room.compact.is_some(), "авто-сжатие должно сработать по бюджету");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn automatic_compaction_preserves_queued_agent_unread_messages() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Очередь", &dir.to_string_lossy())?;
+        hub.patch_preferences(serde_json::json!({"context_compaction": {"safety_gate": true, "auto_percent": 10, "assume_window": 1000}}))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "Решение принято".into()));
+            hub.push_message(st, message(3, Author::User, "@all выполните новую задачу целиком".into()));
+            st.room.cursors.insert(AgentId::Claude, 2);
+            st.room.cursors.insert(AgentId::Codex, 2);
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[AgentId::Codex]);
+            assert!(st.room.compact.is_some(), "сжатие должно сработать");
+            assert_eq!(st.room.cursors[&AgentId::Claude], 2);
+            assert_eq!(st.room.cursors[&AgentId::Codex], 2);
+            let summary = &st.room.compact.as_ref().unwrap().summary;
+            assert!(!summary.contains("выполните новую задачу"), "непрочитанная задача не должна заменяться сводкой");
+            for agent in [AgentId::Claude, AgentId::Codex] {
+                assert!(st.messages.iter().any(|m| m.seq > st.room.cursors[&agent] && m.text.contains("выполните новую задачу целиком")));
+            }
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.cursors[&AgentId::Codex], 2, "ожидающий курсор сохраняется после перезапуска");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_disabled_without_safety_gate() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Безопасность", &dir.to_string_lossy())?;
+        // auto_percent задан, но safety_gate выключен — авто-сжатие не должно сработать.
+        hub.patch_preferences(serde_json::json!({"context_compaction": {"auto_percent": 10, "assume_window": 1000}}))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "решение".into()));
+            st.room.cursors.insert(AgentId::Claude, 1);
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[]);
+            assert!(st.room.compact.is_none(), "авто-сжатие должно быть отключено без safety_gate");
+        }
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn token_comparison_splits_journal_of_room_by_compaction() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Замеры", &dir.to_string_lossy())?;
+        let other = hub.create_room("Другой", &dir.to_string_lossy())?;
+        let entry = |room_id: &str, prompt: u64, after: bool| crate::tokens::TokenUsage {
+            ts: Utc::now(),
+            room_id: room_id.into(),
+            agent: AgentId::Claude,
+            prompt_tokens: prompt,
+            response_tokens: 10,
+            context_used: None,
+            window: None,
+            after_compaction: after,
+        };
+        let path = dir.join("tokens.jsonl");
+        for usage in [entry(&room.id, 900, false), entry(&room.id, 100, true), entry(&other.id, 5000, false)] {
+            crate::tokens::append_usage(&path, &usage);
+        }
+        let comparison = hub.token_comparison(Some(&room.id));
+        assert_eq!(comparison.before.turns, 1, "чужая комната не попадает в сравнение");
+        assert_eq!(comparison.before.average_prompt_tokens(), 900);
+        assert_eq!(comparison.after.average_prompt_tokens(), 100);
+        assert_eq!(hub.token_usage(Some(&room.id), 10).len(), 2);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn queued_agent_survives_restart_after_compaction_and_gets_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config.clone(), &dir)?;
+        let room = hub.create_room("Перезапуск", &dir.to_string_lossy())?;
+        hub.patch_preferences(serde_json::json!({
+            "context_compaction": {"safety_gate": true, "auto_percent": 10, "assume_window": 1000},
+            "resume_interrupted": true,
+            "max_concurrent_agents": 1
+        }))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // Создаём историю, при которой сработает авто-сжатие.
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "Решение принято".into()));
+            hub.push_message(st, message(3, Author::User, "@all продолжайте работу".into()));
+            st.room.cursors.insert(AgentId::Claude, 2);
+            st.room.cursors.insert(AgentId::Codex, 2);
+            // Сжимаем контекст для Claude, Codex в ожидании — его курсор должен сохраниться.
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[AgentId::Codex]);
+            assert!(st.room.compact.is_some(), "сжатие должно сработать");
+            // Эмулируем прерванную сессию: Claude был in_flight, Codex ждала очереди.
+            st.room.in_flight = vec![AgentId::Claude];
+            st.room.queued = vec![AgentId::Codex];
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        // Перезапуск: оба агента должны получить ход.
+        let hub = Hub::new(config, &dir)?;
+        hub.recover_interrupted();
+        // Даём время на запуск упавших процессов (бинарь отсутствует).
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let view = hub.room(&room.id).unwrap();
+                if view.busy.is_empty() && view.queued.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }).await?;
+        let msgs = hub.messages(&room.id)?;
+        assert!(msgs.iter().any(|m| m.author == Author::Claude && m.kind == MessageKind::Error), "Claude должен был попытаться выполнить ход");
+        assert!(msgs.iter().any(|m| m.author == Author::Codex && m.kind == MessageKind::Error), "Codex должна была получить ход после восстановления очереди");
+        // Курсоры обоих агентов должны остаться после сжатия.
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.cursors[&AgentId::Claude], 2, "курсор Claude сохраняется");
+        assert_eq!(view.room.cursors[&AgentId::Codex], 2, "курсор Codex сохраняется после сжатия и перезапуска");
+        assert!(view.room.compact.is_some(), "сжатие сохраняется");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
