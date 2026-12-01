@@ -51,9 +51,11 @@ npm exec --yes --package @tauri-apps/cli@2.13.0 -- tauri build --bundles nsis --
 | `crates/mecode-server` | HTTP + WebSocket API (только 127.0.0.1), бинарник `mecode` |
 | `desktop` | Tauri-приложение и интерфейс |
 | `docs/API.md` | Контракт API между ядром и интерфейсом |
+| `docs/ARCHITECTURE.md` | Как всё устроено: слои, хранение, ход агента, изоляция |
 
 Тесты ядра и сервера запускаются командой `cargo test --workspace --locked`. У десктопного приложения отдельный workspace. Его тесты запускаются командой `cargo test --manifest-path desktop/Cargo.toml --locked`.
 
+- [Как работает Mecode](docs/ARCHITECTURE.md)
 - [Что реализовано и проверено](docs/HANDOFF.md)
 - [Дорожная карта](docs/ROADMAP.md)
 - [Технический план реализации](docs/IMPLEMENTATION.md)
