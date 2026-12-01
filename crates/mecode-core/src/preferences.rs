@@ -48,6 +48,12 @@ pub struct Preferences {
     /// Реестр MCP-серверов.
     #[serde(default)]
     pub mcp_servers: crate::mcp::McpRegistry,
+    /// Автоматическое сжатие контекста по бюджету.
+    #[serde(default)]
+    pub context_compaction: crate::model::CompactionPolicy,
+    /// Бюджет заметок памяти проекта в одном ходе, символов. 0 — значение по умолчанию (2000).
+    #[serde(default)]
+    pub memory_budget_chars: usize,
 }
 
 /// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
@@ -161,6 +167,8 @@ impl Preferences {
                     acp_profiles: AcpProfiles::default(),
                     project_context: Default::default(),
                     project_agent_permissions: Default::default(),
+                    context_compaction: crate::model::CompactionPolicy::default(),
+                    memory_budget_chars: 0,
                     mcp_servers: Default::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
@@ -224,11 +232,18 @@ impl Preferences {
                 !path.trim().is_empty() && path.len() <= 1024 && !path.chars().any(char::is_control),
                 "недопустимый путь проекта"
             );
-            anyhow::ensure!(is_absolute_path(path), "путь проекта должен быть абсолютным");
-            // Агенты известны по типу: AgentId разворачивается из строки только для валидных значений.
+            anyhow::ensure!(Path::new(path).is_absolute(), "путь проекта должен быть абсолютным");
             anyhow::ensure!(!agents.is_empty(), "у проекта нет правил разрешений");
+            for &agent in agents.keys() {
+                self.check_permission_profile(agent)?;
+            }
         }
         self.mcp_servers.validate()?;
+        self.context_compaction.validate()?;
+        anyhow::ensure!(
+            self.memory_budget_chars <= 100_000,
+            "бюджет заметок памяти больше 100 000 символов"
+        );
         Ok(())
     }
 
@@ -255,72 +270,83 @@ impl Preferences {
     /// Максимальный режим разрешения агента для рабочей папки.
     /// Учитывает все совпадающие папки (внешние и вложенные) и возвращает самый строгий предел.
     pub fn project_permission(&self, workspace: &Path, agent: AgentId) -> Option<Permission> {
-        let target = normalize_path_key(&workspace.to_string_lossy());
-        if target.is_empty() {
-            return None;
-        }
-        let mut strictest: Option<Permission> = None;
-        for (path, agents) in &self.project_agent_permissions {
-            let base = normalize_path_key(path);
-            if base.is_empty() || !(target == base || target.starts_with(&format!("{base}/"))) {
-                continue;
-            }
-            if let Some(candidate) = agents.get(&agent) {
-                if strictest.map_or(true, |current| candidate.strictness() < current.strictness()) {
-                    strictest = Some(*candidate);
+        self.permission_rules(workspace)
+            .filter_map(|agents| agents.get(&agent).copied())
+            .min_by_key(|permission| permission.strictness())
+    }
+
+    pub fn project_permissions(&self, workspace: &Path) -> BTreeMap<AgentId, Permission> {
+        let mut limits = BTreeMap::new();
+        for rule in self.permission_rules(workspace) {
+            for (&agent, &permission) in rule {
+                let entry = limits.entry(agent).or_insert(permission);
+                if permission.strictness() < entry.strictness() {
+                    *entry = permission;
                 }
             }
         }
-        strictest
+        limits
+    }
+
+    fn permission_rules(&self, workspace: &Path) -> impl Iterator<Item = &BTreeMap<AgentId, Permission>> {
+        let target = normalize_path_key(&workspace.to_string_lossy());
+        let physical = std::fs::canonicalize(workspace).ok()
+            .map(|path| normalize_path_key(&path.to_string_lossy()));
+        self.project_agent_permissions.iter().filter_map(move |(path, agents)| {
+            let base = normalize_path_key(path);
+            let matches = |base: &str, target: &str| {
+                target == base || target.strip_prefix(base)
+                    .is_some_and(|tail| base.ends_with('/') || tail.starts_with('/'))
+            };
+            (matches(&base, &target) || physical.as_ref().is_some_and(|target| {
+                matches(&base, target) || std::fs::canonicalize(path).ok()
+                    .is_some_and(|path| matches(&normalize_path_key(&path.to_string_lossy()), target))
+            })).then_some(agents)
+        })
+    }
+
+    fn check_permission_profile(&self, agent: AgentId) -> anyhow::Result<()> {
+        if matches!(agent, AgentId::AcpProfile(_)) {
+            anyhow::ensure!(self.acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+        }
+        Ok(())
     }
 
     /// Установить (Some) или сбросить (None) правило максимума разрешений агента по папке проекта.
-    /// Эквивалентные пути нормализуются: `C:\App\`, `C:/App` и `\\?\C:\App` дают один ключ.
-    pub fn set_project_permission(&mut self, workspace: &Path, agent: AgentId, permission: Option<Permission>) {
+    pub fn set_project_permission(&mut self, workspace: &Path, agent: AgentId, permission: Option<Permission>) -> anyhow::Result<()> {
+        anyhow::ensure!(workspace.is_absolute(), "путь проекта должен быть абсолютным");
+        self.check_permission_profile(agent)?;
         let key = normalize_path_key(&workspace.to_string_lossy());
-        if key.is_empty() {
-            return;
-        }
-        match permission {
-            Some(permission) => {
-                self.project_agent_permissions
-                    .entry(key)
-                    .or_default()
-                    .insert(agent, permission);
+        self.project_agent_permissions.retain(|path, agents| {
+            if normalize_path_key(path) == key {
+                agents.remove(&agent);
             }
-            None => {
-                if let Some(agents) = self.project_agent_permissions.get_mut(&key) {
-                    agents.remove(&agent);
-                    if agents.is_empty() {
-                        self.project_agent_permissions.remove(&key);
-                    }
-                }
-            }
+            !agents.is_empty()
+        });
+        if let Some(permission) = permission {
+            self.project_agent_permissions.entry(key).or_default().insert(agent, permission);
         }
+        Ok(())
     }
 }
 
 /// Ключ папки для совпадения: прямые/обратные разделители, verbatim `\\?\`, регистр Windows.
 fn normalize_path_key(path: &str) -> String {
-    let s = path.replace('\\', "/");
-    let s = s.trim_start_matches("//?/");
-    let s = s.trim_end_matches('/');
-    if cfg!(windows) {
-        s.to_lowercase()
+    let path = if cfg!(windows) {
+        let path = path.replace('\\', "/").to_lowercase();
+        if let Some(unc) = path.strip_prefix("//?/unc/") {
+            format!("//{unc}")
+        } else {
+            path.strip_prefix("//?/").unwrap_or(&path).to_owned()
+        }
     } else {
-        s.to_string()
-    }
-}
-
-/// Абсолютный путь: диск, UNC или verbatim на Windows; корень `/` на POSIX.
-fn is_absolute_path(path: &str) -> bool {
-    if cfg!(windows) {
-        let bytes = path.as_bytes();
-        (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
-            || path.starts_with("\\\\")
-            || path.starts_with("//")
+        path.to_owned()
+    };
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() || cfg!(windows) && trimmed.ends_with(':') {
+        format!("{trimmed}/")
     } else {
-        path.starts_with('/')
+        trimmed.to_owned()
     }
 }
 
@@ -331,6 +357,8 @@ mod tests {
 
     fn test_prefs() -> Preferences {
         Preferences {
+            context_compaction: crate::model::CompactionPolicy::default(),
+            memory_budget_chars: 0,
             custom_instructions: String::new(),
             max_agent_hops: 1,
             max_concurrent_agents: None,

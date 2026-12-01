@@ -12,18 +12,29 @@ const mentions = [
   { token: "@all", label: "Все агенты" }
 ];
 let acpProfiles = [];
+let providerInfo = new Map();
 let acpTargetSignature = "";
 let agentStopsSignature = "";
 
 async function loadAcpProfiles() {
-  const result = await request("/api/acp-profiles");
-  acpProfiles = result.profiles;
+  const providers = await request("/api/providers");
+  providerInfo = new Map(providers.map((provider) => [provider.id, provider]));
+  acpProfiles = providers.filter((provider) => provider.adapter === "acp" && provider.id !== "acp");
   for (const profile of acpProfiles) {
     names[profile.id] = profile.name;
     initials[profile.id] = Array.from(profile.name).slice(0, 2).join("");
     if (!messageAgents.includes(profile.id)) messageAgents.push(profile.id);
   }
-  applyDisabledAgents(result.disabled_agents);
+  applyDisabledAgents(providers.filter((provider) => !provider.enabled).map((provider) => provider.id));
+}
+
+async function refreshProjectPermissions(id) {
+  const snapshot = id ? [await request(roomPath(id))] : await request("/api/rooms");
+  for (const updated of snapshot) {
+    const room = rooms.get(updated.id);
+    if (room?.workspace === updated.workspace) room.project_permissions = updated.project_permissions;
+  }
+  renderControls();
 }
 
 function renderAcpTarget(target, disabled) {
@@ -366,7 +377,7 @@ function messageNode(message) {
   article.append(avatar(message.author), content);
   content.append(meta);
 
-  if (message.kind === "clear") {
+  if (message.kind === "clear" || message.kind === "compact") {
     const divider = node("div", "context-clear", message.text);
     divider.dataset.day = date.format(new Date(message.ts));
     return divider;
@@ -1032,7 +1043,9 @@ function forgetRoom(id) {
 function applyEvent(event) {
   const id = event.room_id;
   const room = rooms.get(id);
-  if (event.type === "acp_profiles_changed") {
+  if (event.type === "project_permissions_changed") {
+    void refreshProjectPermissions().catch((error) => showError("inline-error", error));
+  } else if (event.type === "acp_profiles_changed") {
     void loadAcpProfiles().then(() => {
       renderFeed(false);
       renderStreams();
@@ -1041,7 +1054,16 @@ function applyEvent(event) {
     }).catch((error) => showError("inline-error", error));
   } else if (event.type === "room_updated") {
     const previous = rooms.get(event.room.id);
-    rooms.set(event.room.id, { ...event.room, busy: previous?.busy || [], queued: previous?.queued || [] });
+    const sameWorkspace = previous?.workspace === event.room.workspace;
+    rooms.set(event.room.id, {
+      ...event.room,
+      busy: previous?.busy || [],
+      queued: previous?.queued || [],
+      project_permissions: event.room.project_permissions || (sameWorkspace ? previous.project_permissions : {})
+    });
+    if (!sameWorkspace) {
+      void refreshProjectPermissions(event.room.id).catch(() => {});
+    }
     if (!activeId) selectRoom(event.room.id);
     else {
       renderRooms();
@@ -1435,6 +1457,50 @@ async function clearRoomContext() {
   }
 }
 $("clear-context").addEventListener("click", () => void clearRoomContext());
+
+const compactDialog = $("compact-dialog");
+const compactForm = $("compact-form");
+const compactSummary = $("compact-summary");
+
+async function compactRoomContext() {
+  const id = activeId;
+  if (!id || !rooms.get(id)) return;
+  try {
+    const { summary } = await request(roomPath(id, "/compact-preview"), "GET");
+    compactSummary.value = summary;
+  } catch (error) {
+    if (activeId === id) showError("inline-error", error);
+    return;
+  }
+  showError("compact-error", null);
+  compactSummary.dataset.roomId = id;
+  compactDialog.showModal();
+  compactSummary.focus();
+}
+
+$("compact-context").addEventListener("click", () => {
+  document.getElementById("room-action-list")?.setAttribute("hidden", "");
+  void compactRoomContext();
+});
+$("cancel-compact").addEventListener("click", () => compactDialog.close());
+compactForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = compactSummary.dataset.roomId;
+  const summary = compactSummary.value.trim();
+  if (!id || !summary) return;
+  const button = $("save-compact");
+  button.disabled = true;
+  try {
+    const room = await request(roomPath(id, "/compact"), "POST", { summary });
+    compactDialog.close();
+    applyEvent({ type: "room_updated", room });
+    if (activeId === id) await loadHistory(id, true);
+  } catch (error) {
+    showError("compact-error", error);
+  } finally {
+    button.disabled = false;
+  }
+});
 $("archive-toggle").addEventListener("click", () => {
   showArchive = !showArchive;
   $("archive-toggle").setAttribute("aria-pressed", String(showArchive));

@@ -66,6 +66,8 @@ fn router_with_origin(
         .route("/api/rooms/{id}/stop", post(stop))
         .route("/api/rooms/{id}/archive", put(set_archived))
         .route("/api/rooms/{id}/clear-context", post(clear_context))
+        .route("/api/rooms/{id}/compact-preview", get(compact_preview))
+        .route("/api/rooms/{id}/compact", post(compact))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -318,6 +320,24 @@ async fn set_archived(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(
 
 async fn clear_context(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::Room> {
     Ok(Json(hub.clear_context(&id)?))
+}
+
+#[derive(Deserialize)]
+struct CompactBody {
+    summary: String,
+}
+
+/// Черновик сводки для сжатия: интерфейс показывает его для проверки перед `compact`.
+async fn compact_preview(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
+    Ok(Json(json!({ "summary": hub.preview_summary(&id)? })))
+}
+
+async fn compact(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Json(body): Json<CompactBody>,
+) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.compact(&id, &body.summary)?))
 }
 
 async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {

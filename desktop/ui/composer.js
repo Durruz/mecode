@@ -33,6 +33,27 @@ function modelLabel(agent, id) {
 }
 
 let acpDefaults = { permission: "edits" };
+const permissionLevels = ["read", "edits", "auto", "full"];
+
+function providerPermissions(agent) {
+  return providerInfo.get(agent)?.capabilities.permissions || (agents.includes(agent) ? permissionLevels : ["read", "edits"]);
+}
+
+function permissionLabel(agent, mode) {
+  return !providerPermissions(agent).includes("full") && mode === "edits"
+    ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
+}
+
+function availablePermissions(agent, room) {
+  const maximum = room?.project_permissions?.[agent] || "full";
+  return providerPermissions(agent).filter((mode) => permissionLevels.indexOf(mode) <= permissionLevels.indexOf(maximum));
+}
+
+function effectivePermission(settings, room) {
+  if (!settings) return null;
+  const level = permissionLevels.indexOf(settings.permission);
+  return availablePermissions(composerAgent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
+}
 
 function composerAgentSettings(room) {
   if (!room) return null;
@@ -41,8 +62,8 @@ function composerAgentSettings(room) {
 
 function renderComposerControls(room) {
   const settings = composerAgentSettings(room);
-  const external = !agents.includes(composerAgent);
-  const model = modelEntry(composerAgent, settings?.model || "");
+  const hasModels = providerInfo.get(composerAgent)?.capabilities.models ?? agents.includes(composerAgent);
+  const effective = effectivePermission(settings, room);
   const effort = settings?.effort || "";
   $("model-dot").className = `agent-dot ${composerAgent}`;
   $("model-current").textContent = `${names[composerAgent]} · ${modelLabel(composerAgent, settings?.model || "")}`;
@@ -50,13 +71,12 @@ function renderComposerControls(room) {
   $("effort-current").textContent = effortLabel;
   const modelSummary = [$("model-current").textContent, effortLabel].filter(Boolean).join(" · ");
   $("model-toggle").title = `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
-  $("model-toggle").hidden = external;
-  $("model-toggle").disabled = external || !settings || room.workflow || !connected;
-  if (external && composerPanel === "model-toggle") closeComposerPopover();
+  $("model-toggle").hidden = !hasModels;
+  $("model-toggle").disabled = !hasModels || !settings || room.workflow || !connected;
+  if (!hasModels && composerPanel === "model-toggle") closeComposerPopover();
   $("permission-toggle").disabled = !settings || room.workflow || !connected;
-  $("permission-toggle").classList.toggle("full-access", settings?.permission === "full");
-  $("permission-current").textContent = external && settings && settings.permission !== "read"
-    ? "Разрешать запросы" : permissions[settings?.permission]?.[0] || "Доступ";
+  $("permission-toggle").classList.toggle("full-access", effective === "full");
+  $("permission-current").textContent = permissionLabel(composerAgent, effective);
   $("permission-toggle").title = `Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
   if (composerPanel === "permission-toggle") {
     if (permissionAgent === composerAgent) renderPermissionPicker(settings);
@@ -162,18 +182,25 @@ async function persistAgent(id, agent, settings) {
 
 function renderPermissionPicker(settings) {
   const agent = composerAgent;
-  const external = !agents.includes(agent);
+  const external = providerInfo.get(agent)?.adapter === "acp" || !agents.includes(agent);
+  const room = rooms.get(activeId);
+  const maximum = room?.project_permissions?.[agent];
+  const available = availablePermissions(agent, room);
+  const effective = effectivePermission(settings, room);
   $("permission-title").textContent = `Разрешения · ${names[agent]}`;
+  $("permission-project-limit").hidden = !maximum;
+  $("permission-project-limit").textContent = maximum ? `Предел проекта · ${permissionLabel(agent, maximum)}` : "";
+  if (!available.includes("full")) $("permission-confirm").hidden = true;
   const disabled = !settings || !connected || agentWritePending;
   for (const button of $("permission-options").children) {
     const mode = button.dataset.permission;
-    button.hidden = external && !["read", "edits"].includes(mode);
-    button.querySelector("strong").textContent = external && mode === "edits" ? "Разрешать запросы" : permissions[mode][0];
-    button.setAttribute("aria-pressed", String(settings?.permission === mode || external && mode === "edits" && settings?.permission !== "read"));
+    button.hidden = !providerPermissions(agent).includes(mode);
+    button.querySelector("strong").textContent = permissionLabel(agent, mode);
+    button.setAttribute("aria-pressed", String(effective === mode));
     button.querySelector(".permission-description").textContent = external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
       : (agent === "claude" && claudePermissionDescriptions[mode]) || permissions[mode][1];
-    button.disabled = disabled;
+    button.disabled = disabled || !available.includes(mode);
   }
   $("confirm-full-permission").disabled = disabled;
   $("cancel-full-permission").disabled = agentWritePending;
@@ -188,7 +215,8 @@ async function savePermission(mode) {
   const id = activeId;
   const agent = composerAgent;
   const current = composerAgentSettings(rooms.get(id));
-  if (!current || !connected || agentWritePending || composerPanel !== "permission-toggle" || permissionAgent !== agent) return;
+  if (!current || !availablePermissions(agent, rooms.get(id)).includes(mode)
+      || !connected || agentWritePending || composerPanel !== "permission-toggle" || permissionAgent !== agent) return;
   if (current.permission === mode) {
     closeComposerPopover(true);
     return;

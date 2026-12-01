@@ -600,6 +600,7 @@ const bbShortcutDefs = [
   { id: "sidebar", group: 1, label: "Список чатов", desc: "Показать или скрыть список чатов.", combo: "Ctrl+\\", run: () => bbTogglePanel("sidebar") },
   { id: "inspector", group: 1, label: "Панель контекста", desc: "Показать или скрыть панель контекста.", combo: "Ctrl+J", run: () => bbTogglePanel("inspector") },
   { id: "clearContext", group: 0, label: "Очистить контекст", desc: "Агенты забудут разговор до этого места, история остаётся в чате.", combo: "", run: () => void clearRoomContext() },
+  { id: "compactContext", group: 0, label: "Сжать контекст", desc: "Сводка заменит агентам прошлый разговор. Проверьте её перед подтверждением.", combo: "", run: () => { document.getElementById("room-action-list")?.setAttribute("hidden", ""); void compactRoomContext(); } },
   { id: "openTerminal", group: 1, label: "Открыть терминал", desc: "Открыть терминал в папке текущего чата.", combo: "Ctrl+Shift+Enter", run: () => openTerminalPanel() },
   { id: "stopAgents", group: 1, label: "Остановить агентов", desc: "Остановить работающих агентов в чате.", combo: "", run: () => { if (!$("stop").hidden) $("stop").click(); } },
   { id: "focusComposer", group: 2, label: "Поле ввода", desc: "Перейти в поле ввода и поставить курсор в конец.", combo: "Ctrl+Shift+C", run: () => {

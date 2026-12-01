@@ -8,7 +8,7 @@
 //!   ограничена `max_agent_hops`, чтобы агенты не переписывались бесконечно.
 //! - Если агент занят, новые сообщения для него копятся, и он отвечает сразу после текущего хода.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ use crate::agents::info::ModelInfo;
 use crate::agents::{self, Adapter, AgentEvent, Capabilities, TurnSpec};
 use crate::config::Config;
 use crate::model::{
-    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Room, SavedPrompt, Target,
+    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Permission, Room, SavedPrompt, Target,
 };
 use crate::preferences::Preferences;
 use crate::router;
@@ -36,6 +36,7 @@ pub struct RoomView {
     pub room: Room,
     pub busy: Vec<AgentId>,
     pub queued: Vec<AgentId>,
+    pub project_permissions: BTreeMap<AgentId, Permission>,
 }
 
 struct RoomState {
@@ -71,13 +72,14 @@ impl RoomState {
         self.messages.last().map_or(1, |m| m.seq + 1)
     }
 
-    fn view(&self, turns: &TurnQueue) -> RoomView {
+    fn view(&self, turns: &TurnQueue, preferences: &Preferences) -> RoomView {
         let mut busy: Vec<AgentId> = self.running.keys().copied().collect();
         busy.sort_by_key(|a| a.name());
         let queued = turns.waiting.iter()
             .filter_map(|(id, agent)| (id == &self.room.id).then_some(*agent))
             .collect();
-        RoomView { room: self.room.clone(), busy, queued }
+        let project_permissions = preferences.project_permissions(&self.room.workspace);
+        RoomView { room: self.room.clone(), busy, queued, project_permissions }
     }
 }
 
@@ -183,6 +185,12 @@ pub struct Hub {
     models: tokio::sync::Mutex<Option<(Instant, Models)>>,
     tx: broadcast::Sender<Event>,
     prompts_lock: Mutex<()>,
+    /// Действующие запуски Code Mode: ID → отмена дерева процессов.
+    code_runs: Mutex<HashMap<String, CancellationToken>>,
+    /// Журнал вызовов Code Mode: сохранённые записи и выполняющиеся сейчас.
+    code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
+    /// Порядок записи журнала `code-runs.jsonl`.
+    code_log_lock: Mutex<()>,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
     _data_lock: std::fs::File,
 }
@@ -221,6 +229,13 @@ impl Hub {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         let (tx, _) = broadcast::channel(1024);
+        let mut code_records: Vec<crate::code_mode::CodeRunRecord> = std::fs::read_to_string(data_dir.join("code-runs.jsonl"))
+            .ok()
+            .map(|text| text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+            .unwrap_or_default();
+        // В памяти держим только свежие записи журнала.
+        let extra = code_records.len().saturating_sub(200);
+        code_records.drain(..extra);
         Ok(Arc::new(Self {
             cfg,
             preferences: Mutex::new(preferences),
@@ -233,6 +248,9 @@ impl Hub {
             codex_refresh: tokio::sync::Mutex::new(None),
             models: tokio::sync::Mutex::new(None),
             prompts_lock: Mutex::new(()),
+            code_runs: Mutex::new(HashMap::new()),
+            code_records: Mutex::new(code_records),
+            code_log_lock: Mutex::new(()),
             tx,
             _data_lock: data_lock,
         }))
@@ -363,6 +381,7 @@ impl Hub {
             let mut current = self.preferences.lock().unwrap();
             preferences.environment = current.environment.clone();
             preferences.acp_profiles = current.acp_profiles.clone();
+            preferences.project_agent_permissions = current.project_agent_permissions.clone();
             preferences.save(&self.data_dir)?;
             *current = preferences.clone();
         }
@@ -426,6 +445,21 @@ impl Hub {
     pub fn concurrency(&self) -> ConcurrencyStatus {
         let turns = self.turns.lock().unwrap();
         ConcurrencyStatus { running: turns.running, queued: turns.waiting.len() }
+    }
+
+    pub fn set_project_permission(&self, workspace: &Path, agent: AgentId, maximum: Option<Permission>) -> anyhow::Result<()> {
+        if let Some(maximum) = maximum {
+            anyhow::ensure!(Adapter::from(agent).capabilities().supports_permission(maximum), "режим не поддерживается адаптером");
+        }
+        {
+            let mut current = self.preferences.lock().unwrap();
+            let mut next = current.clone();
+            next.set_project_permission(workspace, agent, maximum)?;
+            next.save(&self.data_dir)?;
+            *current = next;
+        }
+        self.emit(Event::ProjectPermissionsChanged);
+        Ok(())
     }
 
     /// Модели Claude (псевдонимы) и Codex (из `codex app-server`, кэш 10 минут).
@@ -608,7 +642,8 @@ impl Hub {
     pub fn list_rooms(&self) -> Vec<RoomView> {
         let rooms = self.rooms.lock().unwrap();
         let turns = self.turns.lock().unwrap();
-        let mut out: Vec<RoomView> = rooms.values().map(|st| st.view(&turns)).collect();
+        let preferences = self.preferences();
+        let mut out: Vec<RoomView> = rooms.values().map(|st| st.view(&turns, &preferences)).collect();
         out.sort_by_key(|r| std::cmp::Reverse(r.room.created));
         out
     }
@@ -616,7 +651,7 @@ impl Hub {
     pub fn room(&self, room_id: &str) -> anyhow::Result<RoomView> {
         let rooms = self.rooms.lock().unwrap();
         let turns = self.turns.lock().unwrap();
-        Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns))
+        Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns, &self.preferences()))
     }
 
     /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
@@ -829,6 +864,7 @@ impl Hub {
             agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
                 .map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
             context: HashMap::new(),
+            compact: None,
         })
     }
 
@@ -884,11 +920,130 @@ impl Hub {
         let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
         st.room.sessions.clear();
         st.room.context.clear();
+        // Действующая сводка тоже отменяется: иначе ход после очистки продолжался бы
+        // со сводки сжатия прежнего разговора.
+        st.room.compact = None;
         st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
         st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
+    }
+
+    /// Черновик сводки для сжатия: разбор пройденной части разговора без изменения сессии.
+    /// Интерфейс показывает его пользователку, она правит и подтверждает вызовом `compact`.
+    pub fn preview_summary(&self, room_id: &str) -> anyhow::Result<String> {
+        let rooms = self.rooms.lock().unwrap();
+        let st = rooms.get(room_id).context("комната не найдена")?;
+        let covered = covered_end(st);
+        let messages: Vec<&Message> = st
+            .messages
+            .iter()
+            .filter(|m| m.seq > covered && m.kind == MessageKind::Chat)
+            .collect();
+        anyhow::ensure!(!messages.is_empty(), "в чате ещё нет сообщений для сводки");
+        Ok(build_summary(&messages))
+    }
+
+    /// Сжимает контекст: сохраняет сводку до границы, пересоздаёт сессии CLI,
+    /// следующие ходы агенты начинают со сводки и сообщений после границы.
+    /// Отменённый вызов (занятые агенты, пустая сводка) сессию не меняет.
+    pub fn compact(&self, room_id: &str, summary: &str) -> anyhow::Result<Room> {
+        let summary = summary.trim();
+        anyhow::ensure!(!summary.is_empty(), "пустая сводка");
+        anyhow::ensure!(summary.len() <= 20_000, "сводка больше 20 000 символов");
+        let mut rooms = self.rooms.lock().unwrap();
+        let waiting = self.turns.lock().unwrap().waiting.iter().any(|(id, _)| id == room_id);
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "в чате сценария контекст сжимать нельзя");
+        anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед сжатием контекста");
+        self.apply_compaction(st, summary, false);
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: st.room.clone() });
+        Ok(st.room.clone())
+    }
+
+    /// Записывает границу сжатия и пересоздаёт сессии агентов.
+    /// Замеры токенов до и после остаются в сводке: ими сравнивают одинаковые задачи до и после сжатия.
+    /// Повторное сжатие не теряет прежнюю сводку: она остаётся в новой как более ранний контекст.
+    fn apply_compaction(&self, st: &mut RoomState, summary: &str, auto: bool) {
+        let covered = covered_end(st);
+        let before: String = st
+            .messages
+            .iter()
+            .filter(|m| m.seq > covered && m.kind == MessageKind::Chat)
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tokens_before = crate::tokens::estimate_tokens(&before);
+        let summary = merge_summaries(st.room.compact.as_ref().map_or("", |c| c.summary.as_str()), summary);
+        let tokens_after = crate::tokens::estimate_tokens(&summary);
+        // Консервативная оценка помечается явно, пока провайдер не сообщил окно контекста.
+        let conservative = st.room.context.values().all(|usage| usage.window.is_none());
+        let marker = self.push(
+            st,
+            Author::System,
+            MessageKind::Compact,
+            format!(
+                "Контекст сжат{}: сводка до сообщения {}. Замер токенов {} → {}{}",
+                if auto { " автоматически по бюджету" } else { "" },
+                st.messages.last().map_or(0, |m| m.seq),
+                tokens_before,
+                tokens_after,
+                if conservative { ", окно не измерено — оценка консервативная" } else { "" },
+            ),
+        );
+        st.room.compact = Some(crate::model::Compaction {
+            seq_end: marker.seq,
+            summary: summary.to_string(),
+            ts: Utc::now(),
+            auto,
+            tokens_before: Some(tokens_before),
+            tokens_after: Some(tokens_after),
+            conservative,
+        });
+        // Пересоздание сессий: следующий ход получит сводку вместо полной истории CLI.
+        st.room.sessions.clear();
+        st.room.context.clear();
+        st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
+        st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
+    }
+
+    /// Автоматическое сжатие по бюджету: измерение провайдера или консервативная оценка окна.
+    /// Отключается настройкой `context_compaction.auto_percent`; в чатах сценариев не работает.
+    #[allow(dead_code)]
+    fn maybe_auto_compact(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences) {
+        let policy = &preferences.context_compaction;
+        let Some(percent) = policy.auto_percent else { return };
+        if st.room.workflow || !st.running.is_empty() {
+            return;
+        }
+        let covered = covered_end(st);
+        let visible: Vec<&Message> = st
+            .messages
+            .iter()
+            .filter(|m| m.seq > covered && m.kind == MessageKind::Chat)
+            .collect();
+        if visible.is_empty() {
+            return;
+        }
+        let usage = st.room.context.get(&agent).copied().unwrap_or_default();
+        let Some(window) = usage.window.or(policy.assume_window) else { return };
+        // Заполненность контекста: точное измерение провайдера или оценка по тексту разговора.
+        let used = if usage.used > 0 {
+            usage.used
+        } else {
+            let text = visible.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
+            crate::tokens::estimate_tokens(&text)
+        };
+        if used < window.saturating_mul(percent as u64) / 100 {
+            return;
+        }
+        let summary = build_summary(&visible);
+        if summary.trim().is_empty() {
+            return;
+        }
+        self.apply_compaction(st, &summary, true);
     }
 
     /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
@@ -1226,22 +1381,115 @@ impl Hub {
         }
     }
 
+    /// Запуск Code Mode: короткая изолированная программа по папке комнаты.
+    /// Белый список операций и лимиты проверяются до запуска; запись и событие появляются по завершении.
+    pub async fn run_code(
+        self: &Arc<Self>,
+        room_id: &str,
+        run: crate::code_mode::CodeRun,
+        limits: crate::code_mode::CodeLimits,
+    ) -> anyhow::Result<crate::code_mode::CodeRunRecord> {
+        // Папка комнаты — единственный корень: выход за неё обёртка пресекает сама.
+        let workspace = {
+            let rooms = self.rooms.lock().unwrap();
+            let Some(st) = rooms.get(room_id) else { anyhow::bail!("комната не найдена") };
+            st.room.workspace.clone()
+        };
+        let program = run.program.clone();
+        let run = crate::code_mode::CodeRun { workspace, ..run };
+        let cancel = CancellationToken::new();
+        self.code_runs.lock().unwrap().insert(room_id.to_string(), cancel.clone());
+        let out = crate::code_mode::run_code(run, limits, cancel).await;
+        self.code_runs.lock().unwrap().remove(room_id);
+        let record = crate::code_mode::CodeRunRecord::new(room_id.to_string(), &program, out);
+        {
+            let mut records = self.code_records.lock().unwrap();
+            records.push(record.clone());
+            let extra = records.len().saturating_sub(200);
+            records.drain(..extra);
+        }
+        crate::code_mode::append_record(&self.data_dir.join("code-runs.jsonl"), &record);
+        self.emit(Event::CodeRun { room_id: room_id.to_string(), run: record.clone() });
+        Ok(record)
+    }
+
+    /// Отмена запущенного Code Mode комнаты: дерево процессов вызова завершается.
+    pub fn cancel_code_run(&self, room_id: &str) -> bool {
+        let Some(cancel) = self.code_runs.lock().unwrap().get(room_id).cloned() else { return false };
+        cancel.cancel();
+        true
+    }
+
+    /// Журнал вызовов Code Mode комнаты (или всех комнат), новые первыми.
+    pub fn code_runs(&self, room_id: Option<&str>, limit: usize) -> Vec<crate::code_mode::CodeRunRecord> {
+        let records = self.code_records.lock().unwrap();
+        records
+            .iter()
+            .rev()
+            .filter(|record| room_id.is_none_or(|id| record.room_id == id))
+            .take(limit.max(1))
+            .cloned()
+            .collect()
+    }
+
+    /// Журнал расхода токенов: записи ходов, новые первыми. По нему сравнивают
+    /// одинаковые задачи до и после сжатия контекста.
+    pub fn token_usage(&self, room_id: Option<&str>, limit: usize) -> Vec<crate::tokens::TokenUsage> {
+        crate::tokens::read_usage(&self.data_dir.join("tokens.jsonl"), room_id, limit)
+    }
+
+    /// Завершённый ход попадает в журнал токенов: оценка запроса и ответа плюс
+    /// измерение провайдера. Журнал сравнивает одинаковые задачи до и после сжатия.
+    fn record_tokens(&self, room_id: &str, agent: AgentId, prompt_tokens: u64, said: &str) {
+        let context = {
+            let rooms = self.rooms.lock().unwrap();
+            match rooms.get(room_id) {
+                Some(st) => st.room.context.get(&agent).copied().unwrap_or_default(),
+                None => return,
+            }
+        };
+        let entry = crate::tokens::TokenUsage {
+            ts: Utc::now(),
+            room_id: room_id.to_string(),
+            agent,
+            prompt_tokens,
+            response_tokens: crate::tokens::estimate_tokens(said),
+            context_used: context.used.ne(&0).then_some(context.used),
+            window: context.window,
+            after_compaction: self.rooms.lock().unwrap().get(room_id).is_some_and(|st| st.room.compact.is_some()),
+        };
+        crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
+    }
+
     fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> bool {
         let cursor = st.room.cursors.get(&agent).copied().unwrap_or_else(|| {
-            st.messages.iter().rev().find(|m| m.kind == MessageKind::Clear).map_or(0, |m| m.seq)
+            st.messages
+                .iter()
+                .rev()
+                .find(|m| m.kind == MessageKind::Clear || m.kind == MessageKind::Compact)
+                .map_or(0, |m| m.seq)
         });
-        let fresh: Vec<&Message> = st
+        // Свежие сообщения снимаются до авто-сжатия: сжатие двигает курсоры за границу
+        // сводки, и без снимка неотвеченное сообщение пользователя потеряло бы ход.
+        let fresh: Vec<Message> = st
             .messages
             .iter()
             .filter(|m| m.seq > cursor && m.kind == MessageKind::Chat && m.author != Author::from(agent))
+            .cloned()
             .collect();
-        let Some(last) = st.messages.last() else { return false };
         if fresh.is_empty() {
             return false;
         }
+        // Автосжатие отключено до поддержки ожидающих ходов других агентов:
+        // сдвиг общих курсоров может скрыть от них необработанные сообщения.
+        let last = st.messages.last().map_or(0, |m| m.seq);
+        let fresh: Vec<&Message> = fresh.iter().collect();
         let plan = fresh.iter().any(|m| m.plan);
         let session = st.room.sessions.get(&agent).cloned();
-        let mut prompt = format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some());
+        // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
+        let summary = session.is_none().then(|| st.room.compact.as_ref()).flatten();
+        let mut prompt =
+            format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.map(|c| c.summary.as_str()));
         if plan {
             prompt.push_str(
                 "\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.",
@@ -1255,15 +1503,22 @@ impl Hub {
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
-        st.room.cursors.insert(agent, last.seq);
+        // Курсор встаёт за последнее сообщение (включая границу сжатия): ход только что
+        // получил всё свежее, в том числе неотвеченное сообщение из снимка.
+        st.room.cursors.insert(agent, last);
         if !st.room.in_flight.contains(&agent) {
             st.room.in_flight.push(agent);
         }
         let _ = self.store.save_room(&st.room);
 
         let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.agent_defaults.get(agent).clone());
+        if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent) {
+            if maximum.strictness() < settings.permission.strictness() {
+                settings.permission = maximum;
+            }
+        }
         if plan {
-            settings.permission = crate::model::Permission::Read;
+            settings.permission = Permission::Read;
         }
         let mut system = system_prompt(agent);
         if let Some(profile) = preferences.acp_profiles.get(agent) {
@@ -1273,7 +1528,15 @@ impl Hub {
             system.push_str(&format!("\n{} can be addressed as @{} (author ID {}).", profile.name, profile.alias, id.name()));
         }
         let project = crate::model::ProjectContext::merged_for(&preferences.project_context, &st.room.workspace);
-        system.push_str(&project.prompt());
+        // Заметки памяти подбираются под запрос и бюджет; использованные видны в событии MemoryUsed.
+        let query = fresh.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
+        let budget = if preferences.memory_budget_chars == 0 { 2000 } else { preferences.memory_budget_chars };
+        let notes = crate::model::select_notes(&project.memory, &query, budget);
+        system.push_str(&project.prompt_with(&notes));
+        let note_ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+        if !note_ids.is_empty() {
+            self.emit(Event::MemoryUsed { room_id: st.room.id.clone(), agent, note_ids });
+        }
         let mut extra_dirs: Vec<PathBuf> = extra_dirs;
         for folder in &project.folders {
             let path = PathBuf::from(folder);
@@ -1315,6 +1578,8 @@ impl Hub {
 
     async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64), cfg: Config) {
         let agent = spec.agent;
+        // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
+        let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
         let secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
@@ -1400,6 +1665,7 @@ impl Hub {
                 }
             }
         }
+        self.record_tokens(&room_id, agent, prompt_tokens, &said);
         self.finish(&room_id, agent, &said, failure, token.is_cancelled(), context_changed);
     }
 
@@ -1518,6 +1784,128 @@ fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
     s
 }
 
+/// Граница «пройденного» контекста: сводка сжатия, если она действует, иначе последняя
+/// очистка. Старая история после `clear_context` не должна возвращаться в сводку и ходы.
+fn covered_end(st: &RoomState) -> u64 {
+    let compacted = st.room.compact.as_ref().map_or(0, |c| c.seq_end);
+    let cleared = st.messages.iter().rev().find(|m| m.kind == MessageKind::Clear).map_or(0, |m| m.seq);
+    compacted.max(cleared)
+}
+
+/// Новая сводка сжатия поверх прежней: повторное сжатие не должно терять решения и файлы
+/// из более ранней сводки. При переполнении обрезается начало прежней (самое давнее),
+/// новая часть сохраняется целиком: её правил пользователь.
+fn merge_summaries(previous: &str, new_part: &str) -> String {
+    const MAX_CHARS: usize = 20_000;
+    let previous = previous.trim();
+    let new_part = new_part.trim();
+    if previous.is_empty() {
+        return new_part.to_string();
+    }
+    let header = "Сводка предыдущего сжатия (более ранний контекст):\n";
+    let merged = format!("{header}{previous}\n\n{new_part}");
+    if merged.chars().count() <= MAX_CHARS {
+        return merged;
+    }
+    let new_chars = new_part.chars().count();
+    let header_chars = header.chars().count() + 2 + 1; // заголовок + "\n\n" + многоточие
+    let keep = MAX_CHARS.saturating_sub(header_chars + new_chars);
+    let old: Vec<char> = previous.chars().collect();
+    let cut = old.len().saturating_sub(keep);
+    format!("{header}\u{2026}{}\n\n{new_part}", old[cut..].iter().collect::<String>())
+}
+
+/// Сводка сжатия: детерминированная выжимка пройденной части разговора.
+/// Блоки: задачи пользователя, ход работы (ответы агентов), важные файлы, незавершённое.
+fn build_summary(messages: &[&Message]) -> String {
+    let clip = |text: &str, limit: usize| {
+        let flat: String = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut out: String = flat.chars().take(limit).collect();
+        if flat.chars().count() > limit {
+            out.push('…');
+        }
+        out.trim().to_string()
+    };
+
+    let mut tasks: Vec<String> = Vec::new();
+    let mut work: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
+    for m in messages {
+        let line = clip(&m.text, 240);
+        if line.is_empty() {
+            continue;
+        }
+        match m.author {
+            Author::User => tasks.push(line),
+            Author::System => {}
+            _ => work.push(format!("[{}]: {}", m.author.name(), line)),
+        }
+        for file in extract_files(&m.text) {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+    }
+
+    let mut out = String::new();
+    let push_block = |out: &mut String, title: &str, items: &[String], max: usize| {
+        if items.is_empty() {
+            return;
+        }
+        out.push_str(title);
+        out.push_str(":\n");
+        for item in items.iter().rev().take(max).collect::<Vec<_>>().into_iter().rev() {
+            out.push_str(&format!("- {item}\n"));
+        }
+        out.push('\n');
+    };
+    push_block(&mut out, "Задачи пользователя", &tasks, 3);
+    push_block(&mut out, "Ход работы: ответы агентов", &work, 3);
+    push_block(&mut out, "Важные файлы", &files, 8);
+    if let Some(last) = messages.iter().rev().find(|m| m.author == Author::User) {
+        out.push_str("Незавершённое:\n");
+        out.push_str(&format!(
+            "- Последний запрос пользователя ещё не закрыт: {}\n",
+            clip(&last.text, 240)
+        ));
+    }
+    out.trim().to_string()
+}
+
+/// Имена файлов и относительные пути с расширением, встречающиеся в тексте.
+fn extract_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.split(|c: char| c.is_whitespace() || c == '`' || c == '"' || c == '\'' || c == '«' || c == '»') {
+        let token = raw.trim_end_matches(['.', ',', ':', ';', ')', '(', ']', '[', '{', '}']);
+        if token.len() < 3 || token.len() > 200 {
+            continue;
+        }
+        let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+        // Файл: имя с точкой и непустым расширением, без вложенных сетевых адресов.
+        let Some((stem, ext)) = name.rsplit_once('.') else { continue };
+        if stem.is_empty()
+            || ext.is_empty()
+            || ext.len() > 10
+            || !ext.chars().all(|c| c.is_ascii_alphanumeric())
+            || !stem.chars().all(|c| c.is_alphanumeric() || "._- ()[]".contains(c))
+        {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == token) {
+            out.push(token.to_string());
+        }
+        if out.len() >= 16 {
+            break;
+        }
+    }
+    out
+}
+
 fn title_from_message(message: &Message) -> Option<String> {
     let title = message.text.lines().find_map(|line| {
         let words = line.split_whitespace().skip_while(|word| {
@@ -1532,8 +1920,21 @@ fn title_from_message(message: &Message) -> Option<String> {
     title.or_else(|| message.attachments.first().map(|file| agents::clip(&file.name, 72)))
 }
 
-fn format_turn_prompt(agent: AgentId, fresh: &[&Message], instructions: &str, resumed: bool) -> String {
-    let mut messages = format_prompt(agent, fresh);
+fn format_turn_prompt(
+    agent: AgentId,
+    fresh: &[&Message],
+    instructions: &str,
+    resumed: bool,
+    summary: Option<&str>,
+) -> String {
+    let mut messages = match summary {
+        // Контекст сжат: новая сессия начинается со сводки пройденной части разговора.
+        Some(summary) => format!(
+            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{}",
+            format_prompt(agent, fresh)
+        ),
+        None => format_prompt(agent, fresh),
+    };
     if resumed && agent == AgentId::Codex {
         // Codex resume uses the original session system prompt rather than spec.system.
         messages = format!("{QUESTION_PROTOCOL}\n\n{messages}");
@@ -1748,11 +2149,11 @@ mod tests {
         let message = msg(1, Author::User, "Run tests");
         for agent in AgentId::ALL {
             for resumed in [false, true] {
-                let prompt = format_turn_prompt(agent, &[&message], "Use concise answers.", resumed);
+                let prompt = format_turn_prompt(agent, &[&message], "Use concise answers.", resumed, None);
                 assert!(prompt.contains("Use concise answers."));
                 assert!(prompt.contains("[user]: Run tests"));
             }
-            let prompt = format_turn_prompt(agent, &[&message], "", true);
+            let prompt = format_turn_prompt(agent, &[&message], "", true, None);
             assert!(prompt.starts_with("Глобальные инструкции пользователя не заданы."));
             assert!(system_prompt(agent).contains("mecode-question"));
             if agent == AgentId::Codex {
@@ -2139,7 +2540,7 @@ for raw in sys.stdin:
             ProjectContext {
                 instructions: "Пиши тесты".into(),
                 folders: vec!["D:\\Shared".into()],
-                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into() }],
+                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into(), author: String::new(), source_seq: None, updated: None }],
             },
         );
         map.insert(
@@ -2299,6 +2700,270 @@ for raw in sys.stdin:
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn compact_saves_summary_and_survives_reload() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "Сделай звуковой движок в crates/mecode-core/src/hub.rs"));
+            hub.push_message(st, message(2, Author::Claude, "Готово, редактировал crates/mecode-core/src/hub.rs и crates/mecode-core/src/model.rs"));
+            hub.push_message(st, message(3, Author::User, "Проверь ещё desktop/ui/app.js"));
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.cursors.insert(AgentId::Claude, 3);
+        }
+        let preview = hub.preview_summary(&room.id)?;
+        assert!(preview.contains("Задачи пользователя"), "нет задач: {preview}");
+        assert!(preview.contains("hub.rs"), "файлы не найдены: {preview}");
+        assert!(preview.contains("Незавершённое"), "последний запрос не отмечен: {preview}");
+        let compacted = hub.compact(&room.id, &preview)?;
+        let marker = hub.messages(&room.id)?.into_iter().find(|m| m.kind == MessageKind::Compact).expect("есть граница сжатия");
+        assert_eq!(compacted.compact.as_ref().expect("сводка сохранена").seq_end, marker.seq);
+        assert!(compacted.sessions.is_empty(), "сессии должны пересоздаваться");
+        assert_eq!(compacted.cursors[&AgentId::Claude], marker.seq);
+        assert_eq!(compacted.cursors[&AgentId::Codex], marker.seq);
+        assert_eq!(hub.messages(&room.id)?.into_iter().filter(|m| m.kind == MessageKind::Chat).count(), 3, "история сохранена для чтения");
+        // Граница переживает перезапуск: следующий ход начнётся со сводки.
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let reloaded = hub.room(&room.id)?.room;
+        assert_eq!(reloaded.compact.map(|c| c.seq_end), Some(marker.seq), "граница сводки сохранена");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn compact_rejects_empty_summary_and_working_agents() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Отмена", &workspace)?;
+        assert!(hub.compact(&room.id, "  ").is_err(), "пустая сводка");
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "отклонённое сжатие не меняет сессию");
+        hub.send(&room.id, "@claude задача", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        assert!(hub.compact(&room.id, "сводка").is_err(), "во время хода сжимать контекст нельзя");
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "отклонённое сжатие не меняет сессию");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_keeps_the_triggering_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Авто-сжатие", &workspace)?;
+        // Низкий бюджет: авто-сжатие срабатывает прямо перед первым ходом.
+        hub.patch_preferences(serde_json::json!({
+            "context_compaction": { "auto_percent": 10, "assume_window": 1000 }
+        }))?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        let filler = "история разговора про сборку и деплой ".repeat(30);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "первый запрос"));
+            hub.push_message(st, message(2, Author::Claude, &filler));
+            hub.push_message(st, message(3, Author::User, "неотвеченное сообщение про задачу"));
+            st.room.cursors.insert(AgentId::Claude, 2);
+        }
+        let preferences = hub.preferences();
+        let mut rooms = hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).unwrap();
+        let started = hub.start_turn(st, AgentId::Claude, &preferences);
+        drop(rooms);
+        // Авто-сжатие не должно съедать неотвеченное сообщение: ход обязан начаться.
+        assert!(started, "ход не начался: авто-сжатие увело курсор за сообщение пользователя");
+        let view = hub.room(&room.id)?;
+        assert!(view.room.compact.is_none(), "авто-сжатие отключено до исправления очереди агентов");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_compaction_keeps_earlier_summary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Повторное сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "настрой деплой через scripts/deploy.sh"));
+        }
+        hub.compact(&room.id, "Решение: деплой настроен через scripts/deploy.sh")?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // seq 2 занят границей первого сжатия.
+            hub.push_message(st, message(3, Author::User, "добавь тесты в tests/smoke.rs"));
+        }
+        let compacted = hub.compact(&room.id, "Дальше: тесты в tests/smoke.rs")?;
+        let summary = &compacted.compact.as_ref().expect("сводка действует").summary;
+        assert!(summary.contains("deploy.sh"), "прежняя сводка потеряна: {summary}");
+        assert!(summary.contains("smoke.rs"), "новая часть потеряна: {summary}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn clear_context_drops_saved_summary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очистка", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "пароль лежит в secret.toml"));
+        }
+        hub.compact(&room.id, "Сводка: секреты в secret.toml")?;
+        hub.clear_context(&room.id)?;
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "очистка должна отменять действующую сводку");
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // seq 2 и 3 заняты границей сжатия и очистки.
+            hub.push_message(st, message(4, Author::User, "новая задача про README.md"));
+        }
+        let preview = hub.preview_summary(&room.id)?;
+        assert!(preview.contains("README.md"), "новое сообщение не попало в сводку: {preview}");
+        assert!(!preview.contains("secret.toml"), "история до очистки вернулась в сводку: {preview}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn summary_merge_keeps_both_parts_and_caps_the_length() {
+        let merged = merge_summaries("решение по config.toml", "новая работа по build.sh");
+        assert!(merged.contains("config.toml") && merged.contains("build.sh"), "{merged}");
+        assert!(merge_summaries("", "единственная сводка") == "единственная сводка");
+        // Переполнение обрезает начало прежней сводки, новая часть сохраняется целиком.
+        let long = "старое ".repeat(6_000);
+        let merged = merge_summaries(&long, "новое решение по build.sh");
+        assert!(merged.chars().count() <= 20_000, "слишком длинная сводка: {}", merged.chars().count());
+        assert!(merged.contains("build.sh"), "новая часть должна сохраняться: {merged}");
+        assert!(merged.starts_with("Сводка предыдущего сжатия"), "{merged}");
+    }
+
+    #[test]
+    fn turn_after_compact_starts_from_summary() -> anyhow::Result<()> {
+        let fresh = [Message {
+            seq: 2,
+            author: Author::User,
+            kind: MessageKind::Chat,
+            text: "новая задача".into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        }];
+        let prompt = format_turn_prompt(
+            AgentId::Claude,
+            &[&fresh[0]],
+            "",
+            false,
+            Some("Решение: использовать crates/mecode-core/src/store.rs"),
+        );
+        assert!(prompt.contains("Решение: использовать crates/mecode-core/src/store.rs"), "нет сводки: {prompt}");
+        assert!(prompt.contains("новая задача"), "нет свежих сообщений: {prompt}");
+        // Продолжающая сессия CLI не дублирует сводку.
+        let prompt = format_turn_prompt(AgentId::Claude, &[&fresh[0]], "", true, None);
+        assert!(!prompt.contains("Сводка предыдущего обсуждения"), "лишняя сводка: {prompt}");
+        Ok(())
+    }
+
+    #[test]
+    fn summary_keeps_tasks_files_and_open_work() {
+        let messages = vec![
+            Message {
+                seq: 1,
+                author: Author::User,
+                kind: MessageKind::Chat,
+                text: "Перенеси логику в src/lib.rs".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+            Message {
+                seq: 2,
+                author: Author::Claude,
+                kind: MessageKind::Chat,
+                text: "Готово: изменил src/lib.rs и tests/smoke.rs".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+            Message {
+                seq: 3,
+                author: Author::User,
+                kind: MessageKind::Chat,
+                text: "А что с README.md?".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+        ];
+        let refs: Vec<&Message> = messages.iter().collect();
+        let summary = build_summary(&refs);
+        assert!(summary.contains("Задачи пользователя"), "{summary}");
+        assert!(summary.contains("src/lib.rs"), "{summary}");
+        assert!(summary.contains("tests/smoke.rs"), "{summary}");
+        assert!(summary.contains("README.md"), "{summary}");
+        assert!(summary.contains("Незавершённое"), "{summary}");
     }
 
     #[tokio::test]

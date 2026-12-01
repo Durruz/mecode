@@ -83,6 +83,7 @@
               <button type="button" id="continue-room">Продолжить в новом чате</button>
               <button type="button" id="worktree-room">Новый чат в отдельной ветке Git</button>
               <button type="button" id="clear-context">Очистить контекст</button>
+              <button type="button" id="compact-context">Сжать контекст (сводка)</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
@@ -161,6 +162,7 @@
           </section>
           <section class="composer-popover permission-popover" id="composer-permission-panel" aria-labelledby="permission-title" hidden>
             <h2 class="section-label" id="permission-title">Разрешения</h2>
+            <p class="settings-status" id="permission-project-limit" hidden></p>
             <div id="permission-options" role="group" aria-labelledby="permission-title"></div>
             <div class="permission-confirm" id="permission-confirm" hidden>
               <p>Включить полный доступ для этого агента в текущем чате?</p>
@@ -223,6 +225,18 @@
       <p id="delete-warning" hidden>История чата будет удалена. Работа агентов в этом чате остановится.</p>
       <p class="inline-error" id="room-error" role="alert" hidden></p>
       <button class="send" type="submit" id="save-room">Сохранить</button>
+    </form>
+  </dialog>
+  <dialog id="compact-dialog" aria-labelledby="compact-dialog-title">
+    <form id="compact-form">
+      <div class="dialog-header">
+        <h2 id="compact-dialog-title">Сжать контекст</h2>
+        <button class="icon-button" id="cancel-compact" type="button" aria-label="Закрыть">×</button>
+      </div>
+      <p>Сводка заменит агентам прошлый разговор. История останется в чате, сессии агентов начнутся заново со сводки. Проверьте и поправьте текст.</p>
+      <label>Сводка <textarea id="compact-summary" rows="12" maxlength="20000" required></textarea></label>
+      <p class="inline-error" id="compact-error" role="alert" hidden></p>
+      <button class="send" type="submit" id="save-compact">Сжать</button>
     </form>
   </dialog>
   <dialog id="skills-dialog" aria-labelledby="skills-title">

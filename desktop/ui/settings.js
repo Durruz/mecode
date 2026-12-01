@@ -466,7 +466,10 @@ function projectSection(title, hint) {
 }
 
 async function renderProjects(page) {
-  const [config, projects] = await Promise.all([request("/api/settings"), settingInvoke("projects_list")]);
+  const [config, projects, providers] = await Promise.all([
+    request("/api/settings"), settingInvoke("projects_list"), request("/api/providers")
+  ]);
+  let projectRules = config.project_agent_permissions || {};
   const contexts = config.project_context || {};
   const reload = async () => {
     page.replaceChildren();
@@ -529,6 +532,36 @@ async function renderProjects(page) {
       if (room) chats.append(settingsButton(room.title, () => { $("settings-dialog").close(); selectRoom(id); }));
     }
     if (chats.childElementCount) card.append(projectSection("Чаты"), chats);
+
+    const policy = projectSection("Разрешения агентов", "Предел действует со следующего хода в этой папке и её подпапках. Из нескольких правил применяется самое строгое.");
+    const matchPath = (path) => /Windows/.test(navigator.userAgent) ? workspaceKey(path) : path.replace(/\/+$/, "");
+    const rulesAt = () => Object.entries(projectRules)
+      .find(([path]) => matchPath(path) === matchPath(project.workspace))?.[1] || {};
+    for (const provider of providers) {
+      if (!provider.enabled && !rulesAt()[provider.id]) continue;
+      const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
+        mode, provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
+      ])];
+      const select = settingsSelect(options, rulesAt()[provider.id] || "");
+      select.setAttribute("aria-label", `Предел разрешений · ${provider.name}`);
+      select.addEventListener("change", async () => {
+        select.disabled = true;
+        try {
+          const result = await request("/api/settings/project-permission", "PUT", {
+            workspace: project.workspace, agent: provider.id, maximum: select.value || null
+          });
+          projectRules = result.project_agent_permissions;
+          showError("settings-error", null);
+        } catch (error) {
+          fail(error);
+        } finally {
+          select.value = rulesAt()[provider.id] || "";
+          select.disabled = false;
+        }
+      });
+      policy.append(bbRow(provider.name, provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
+    }
+    card.append(policy);
 
     // Инструкции
     const instr = projectSection("Инструкции проекта", "Добавляются к каждому ходу агентов в этом проекте.");

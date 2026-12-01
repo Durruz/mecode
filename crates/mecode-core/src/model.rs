@@ -134,6 +134,8 @@ pub enum MessageKind {
     Error,
     /// Граница очистки контекста: агенты не видят всё, что было раньше.
     Clear,
+    /// Граница сжатия: сводка сохранена, следующие ходы агенты начинают с неё.
+    Compact,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -160,6 +162,57 @@ pub struct Attachment {
     pub path: PathBuf,
     pub size: u64,
     pub is_image: bool,
+}
+
+/// Сводка сжатия контекста: граница по номеру сообщения и выжимка разговора до неё.
+/// Каждый новый ход агента после сжатия начинается с этой сводки.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// Сообщения с `seq <= seq_end` покрыты сводкой и больше не пересылаются агентам.
+    pub seq_end: u64,
+    /// Решения, открытые задачи, важные файлы и условия продолжения разговора.
+    pub summary: String,
+    pub ts: DateTime<Utc>,
+    /// Сжатие запустилось автоматически по бюджету контекста, а не командой пользователя.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// Замер токенов до сжатия (оценка по тексту пройденной части).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_before: Option<u64>,
+    /// Замер токенов после сжатия (оценка по тексту сводки).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_after: Option<u64>,
+    /// Оценка консервативная: точного измерения контекста у провайдера не было.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conservative: bool,
+}
+
+/// Автоматическое сжатие по бюджету контекста.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompactionPolicy {
+    /// Сжимать, когда занято больше этого процента от окна. `None` отключает авто-сжатие.
+    pub auto_percent: Option<u8>,
+    /// Консервативная оценка окна, когда провайдер его не сообщает.
+    pub assume_window: Option<u64>,
+}
+
+impl Default for CompactionPolicy {
+    fn default() -> Self {
+        Self { auto_percent: Some(80), assume_window: Some(60_000) }
+    }
+}
+
+impl CompactionPolicy {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(percent) = self.auto_percent {
+            anyhow::ensure!((10..=95).contains(&percent), "порог авто-сжатия — от 10 до 95 процентов");
+        }
+        if let Some(window) = self.assume_window {
+            anyhow::ensure!((1_000..=2_000_000).contains(&window), "консервативная оценка окна вне диапазона");
+        }
+        Ok(())
+    }
 }
 
 /// Сохранённый промпт.
@@ -310,6 +363,12 @@ pub struct ProviderOptions {
 pub struct MemoryNote {
     pub id: String,
     pub text: String,
+    /// Кто сохранил заметку (`user`, `claude`…). Пусто у заметок старого формата.
+    pub author: String,
+    /// Сообщение чата, из которого сохранена заметка.
+    pub source_seq: Option<u64>,
+    /// Когда заметка обновлялась. Помогает выбирать свежие записи при подборе контекста.
+    pub updated: Option<DateTime<Utc>>,
 }
 
 /// Контекст проекта: инструкции, память и дополнительные папки. Попадает в каждый ход агента.
@@ -319,6 +378,42 @@ pub struct ProjectContext {
     pub instructions: String,
     pub folders: Vec<String>,
     pub memory: Vec<MemoryNote>,
+}
+
+/// Подбор заметок памяти под запрос хода: сперва релевантные по словам, затем свежие по времени.
+/// Включаются только заметки, влезающие в бюджет символов, — так каждый ход получает
+/// ограниченный набор записей, и пользователь видит, какие именно были подставлены.
+pub fn select_notes(notes: &[MemoryNote], query: &str, budget_chars: usize) -> Vec<MemoryNote> {
+    // Ключевые слова — длиной от 4 символов. Слова из трёх букв («про», «что», «где»)
+    // почти всегда служебные и давали ложную релевантность: запрос без подробностей
+    // выбивал вперёд случайную заметку вместо свежей записи.
+    fn words(text: &str) -> std::collections::HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.chars().count() >= 4)
+            .map(|word| word.to_lowercase())
+            .collect()
+    }
+    let query_words = words(query);
+    let mut scored: Vec<(usize, Option<DateTime<Utc>>, usize, &MemoryNote)> = notes
+        .iter()
+        .enumerate()
+        .map(|(idx, note)| {
+            let overlap = words(&note.text).intersection(&query_words).count();
+            (overlap, note.updated, idx, note)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for (_, _, _, note) in scored {
+        let cost = note.text.trim().len() + 2;
+        if used + cost > budget_chars {
+            continue;
+        }
+        used += cost;
+        out.push(note.clone());
+    }
+    out
 }
 
 fn path_key(path: &str) -> String {
@@ -377,17 +472,22 @@ impl ProjectContext {
         merged
     }
 
-    /// Текст для системного промпта агента.
+    /// Текст для системного промпта агента. Заметки памяти включаются целиком.
     pub fn prompt(&self) -> String {
+        self.prompt_with(&self.memory)
+    }
+
+    /// Текст для системного промпта: только отобранные заметки памяти показаны пользователю как использованные.
+    pub fn prompt_with(&self, notes: &[MemoryNote]) -> String {
         let mut out = String::new();
         if !self.instructions.trim().is_empty() {
             out.push_str("\nProject instructions (set by the user for this project):\n");
             out.push_str(self.instructions.trim());
             out.push('\n');
         }
-        if !self.memory.is_empty() {
+        if !notes.is_empty() {
             out.push_str("\nProject memory (notes the user saved for this project):\n");
-            for note in &self.memory {
+            for note in notes {
                 out.push_str("- ");
                 out.push_str(&note.text.trim().replace('\n', " "));
                 out.push('\n');
@@ -528,6 +628,9 @@ pub struct Room {
     /// Сколько контекста занято у каждого агента (по последнему ходу).
     #[serde(default)]
     pub context: HashMap<AgentId, ContextUsage>,
+    /// Действующая сводка сжатия (граница по номеру сообщения). Переживает перезапуск.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<Compaction>,
 }
 
 /// События для интерфейса (уходят по WebSocket).
@@ -535,6 +638,7 @@ pub struct Room {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     AcpProfilesChanged,
+    ProjectPermissionsChanged,
     Message { room_id: String, message: Message },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
     AgentQueued { room_id: String, agent: AgentId, queued: bool },
@@ -543,4 +647,64 @@ pub enum Event {
     /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.
     Delta { room_id: String, agent: AgentId, text: String },
     Limits { agent: AgentId, limits: Limits },
+    /// Какие заметки памяти проекта подставлены в ход агента.
+    MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String> },
+    /// Запуск Code Mode завершён, отменён или завершился ошибкой.
+    CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: &str, text: &str, updated: Option<DateTime<Utc>>) -> MemoryNote {
+        MemoryNote { id: id.into(), text: text.into(), author: "user".into(), source_seq: None, updated }
+    }
+
+    #[test]
+    fn select_notes_puts_relevant_notes_first_and_respects_budget() {
+        let notes = vec![
+            note("1", "залогин редиса обсуждали в понедельник, пароль из env", Some(Utc::now())),
+            note("2", "деплой идёт через скрипт scripts/deploy.sh", None),
+            note("3", "совсем про другое: люблю чай", None),
+        ];
+        // Запрос про деплой: релевантная заметка идёт первой.
+        let picked = select_notes(&notes, "как проходит деплой проекта?", 400);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("2"));
+        assert!(picked.iter().any(|note| note.id == "1"), "заметки вне бюджета не выбрасываются, пока есть место");
+        // Бюджет обрывает хвост: при нуле ничего не подставляется.
+        let none = select_notes(&notes, "деплой", 0);
+        assert!(none.is_empty());
+        // Свежие заметки побеждают при равной релевантности.
+        let picked = select_notes(&notes, "что ты знаешь про проект?", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("1"));
+    }
+
+    #[test]
+    fn select_notes_ignores_short_function_words() {
+        let notes = vec![
+            note("1", "залогин редиса обсуждали в понедельник, пароль из env", Some(Utc::now())),
+            note("3", "совсем про другое: люблю чай", None),
+        ];
+        // «про», «что», «ты» — служебные слова: релевантность равна нулю,
+        // и заметки не выбиваются вперёд по ложному совпадению.
+        let picked = select_notes(&notes, "что ты знаешь про проект?", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("1"), "служебные слова не дают релевантности: {:?}", picked.iter().map(|n| &n.id).collect::<Vec<_>>());
+        // Слова из 4+ символов («совсем другое») по-прежнему дают релевантность.
+        let picked = select_notes(&notes, "совсем другое", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("3"), "ключевые слова из 4+ символов должны находиться");
+    }
+
+    #[test]
+    fn prompt_with_lists_only_selected_notes() {
+        let ctx = ProjectContext {
+            instructions: "будь краток".into(),
+            folders: vec![],
+            memory: vec![note("1", "первая заметка", None), note("2", "вторая заметка", None)],
+        };
+        let out = ctx.prompt_with(&[note("1", "первая заметка", None)]);
+        assert!(out.contains("первая заметка"));
+        assert!(!out.contains("вторая заметка"), "неотобранные заметки не показываются агенту");
+        assert!(out.contains("будь краток"));
+    }
 }
