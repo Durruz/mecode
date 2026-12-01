@@ -74,6 +74,9 @@ fn router_with_origin(
         .route("/api/rooms/{id}/runs", get(room_runs))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
+        .route("/api/automations", get(list_automations).put(save_automation))
+        .route("/api/automations/{id}", axum::routing::delete(delete_automation))
+        .route("/api/automations/{id}/run", post(run_automation))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -608,6 +611,30 @@ fn totals(value: &mecode_core::tokens::TokenTotals) -> serde_json::Value {
         "response_tokens": value.response_tokens,
         "average_prompt_tokens": value.average_prompt_tokens(),
     })
+}
+
+/// Расписания: ядро хранит их и запускает, пока работает процесс Mecode.
+async fn list_automations(State(hub): State<Arc<Hub>>) -> ApiResult<Vec<mecode_core::automations::Automation>> {
+    Ok(Json(hub.automations()?))
+}
+
+async fn save_automation(
+    State(hub): State<Arc<Hub>>,
+    Json(draft): Json<mecode_core::automations::AutomationDraft>,
+) -> ApiResult<mecode_core::automations::Automation> {
+    Ok(Json(hub.save_automation(draft)?))
+}
+
+async fn delete_automation(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
+    hub.delete_automation(&id)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn run_automation(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+) -> ApiResult<mecode_core::automations::Automation> {
+    Ok(Json(hub.run_automation_now(&id)?))
 }
 
 async fn events(State(hub): State<Arc<Hub>>, ws: WebSocketUpgrade) -> Response {

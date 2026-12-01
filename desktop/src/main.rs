@@ -108,8 +108,6 @@ fn main() {
             let config = Config::load_or_create(&data_dir)?;
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
-            let automations = automations::Automations::new(data_dir.join("automations.json"));
-            app.manage(automations.clone());
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));
@@ -139,7 +137,11 @@ fn main() {
                     background.retention_loop().await
                 });
             }
-            automations::start(hub.clone(), automations);
+            {
+                // Планировщик расписаний живёт в ядре: работает и без открытого окна.
+                let scheduler = hub.clone();
+                tauri::async_runtime::spawn(async move { scheduler.automation_loop().await });
+            }
             tauri::async_runtime::spawn(async move { hub.poll_limits().await });
             Ok(())
         })

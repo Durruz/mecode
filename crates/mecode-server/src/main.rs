@@ -48,6 +48,8 @@ async fn main() -> anyhow::Result<()> {
     let hub = Hub::new(cfg, &data_dir)?;
     hub.recover_interrupted();
     tokio::spawn(hub.clone().retention_loop());
+    // Расписания работают в ядре даже без окна десктопа.
+    tokio::spawn(hub.clone().automation_loop());
     let (addr, server) = mecode_server::serve_web(hub, port, public_origin, push).await?;
     let url = format!("http://{addr}");
     println!("Mecode: {url}");

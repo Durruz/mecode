@@ -197,6 +197,8 @@ pub struct Hub {
     code_log_lock: Mutex<()>,
     /// Журнал запусков агентов: последние записи по всем чатам.
     runs: Mutex<Vec<crate::runs::RunRecord>>,
+    /// Расписания и планировщик: работают, пока запущен процесс Mecode.
+    automations: crate::automations::AutomationStore,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
     _data_lock: std::fs::File,
 }
@@ -265,6 +267,7 @@ impl Hub {
             code_records: Mutex::new(code_records),
             code_log_lock: Mutex::new(()),
             runs: Mutex::new(runs),
+            automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
             _data_lock: data_lock,
         }))
@@ -1503,6 +1506,81 @@ impl Hub {
     /// Считается по всему журналу комнаты, а не по последним `limit` записям.
     pub fn token_comparison(&self, room_id: Option<&str>) -> crate::tokens::TokenComparison {
         crate::tokens::compare_compaction(&self.token_usage(room_id, usize::MAX))
+    }
+
+    /// Расписания из общего хранилища ядра.
+    pub fn automations(&self) -> anyhow::Result<Vec<crate::automations::Automation>> {
+        self.automations.list()
+    }
+
+    /// Создаёт или обновляет расписание.
+    pub fn save_automation(&self, draft: crate::automations::AutomationDraft) -> anyhow::Result<crate::automations::Automation> {
+        self.automations.save(draft)
+    }
+
+    pub fn delete_automation(&self, id: &str) -> anyhow::Result<()> {
+        self.automations.delete(id)
+    }
+
+    /// Запускает расписание немедленно, не дожидаясь срока.
+    pub fn run_automation_now(self: &Arc<Self>, id: &str) -> anyhow::Result<crate::automations::Automation> {
+        let entry = self.automations.get(id)?.ok_or_else(|| anyhow::anyhow!("автоматизация не найдена"))?;
+        self.execute_automation(&entry);
+        self.automations.get(id)?.ok_or_else(|| anyhow::anyhow!("автоматизация не найдена"))
+    }
+
+    /// Отправляет промпт автоматизации в её чат и возвращает итог для журнала расписаний.
+    fn execute_automation(self: &Arc<Self>, entry: &crate::automations::Automation) -> String {
+        // Отметка до отправки: перезапуск приложения не повторит тот же ход.
+        let _ = self.automations.mark(&entry.id, "Запуск");
+        let status = match self.room(&entry.room_id) {
+            Err(_) => "Пропущено: чат не найден".to_string(),
+            Ok(view) if view.room.archived => "Пропущено: чат в архиве".to_string(),
+            Ok(view) if !view.busy.is_empty() => "Пропущено: агент занят".to_string(),
+            Ok(_) => match self.send(&entry.room_id, &entry.prompt, SendOptions::default()) {
+                Ok(_) => "Промпт отправлен".to_string(),
+                Err(error) => format!("Ошибка отправки: {error:#}"),
+            },
+        };
+        let _ = self.automations.mark(&entry.id, &status);
+        status
+    }
+
+    /// Проверяет расписания и запускает те, чей срок наступил.
+    pub fn run_due_automations(self: &Arc<Self>, started: chrono::DateTime<Utc>) -> anyhow::Result<()> {
+        let now = Utc::now();
+        for entry in self.automations.list()? {
+            if !entry.enabled {
+                continue;
+            }
+            match crate::automations::due_state(&entry, started, now) {
+                None => {}
+                Some(regular) => {
+                    // Пропуск из-за простоя: догоняем только при явном согласии пользователя.
+                    if !regular && !entry.catch_up {
+                        let _ = self.automations.mark(&entry.id, "Пропущено: время прошло, догон выключен");
+                        continue;
+                    }
+                    self.execute_automation(&entry);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Планировщик: раз в 20 секунд проверяет сроки. Живёт в ядре, поэтому расписания
+    /// работают и без открытого окна, пока запущен процесс Mecode.
+    pub async fn automation_loop(self: Arc<Self>) {
+        let started = Utc::now();
+        let period = std::time::Duration::from_secs(20);
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = self.run_due_automations(started) {
+                tracing::warn!("планировщик расписаний: {error:#}");
+            }
+        }
     }
 
     /// Журнал запусков: записи чата (или все), новые первыми.
@@ -3621,6 +3699,77 @@ for raw in sys.stdin:
         let runs = hub.runs(None, 10);
         assert_eq!(runs[0].status, crate::runs::RunStatus::Interrupted, "оборванный запуск помечен");
         assert!(runs[0].finished.is_some());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn due_automation_sends_prompt_and_skips_missed_without_catch_up() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(missing_agents(&dir), &dir)?;
+        let room = hub.create_room("Расписание", &dir.to_string_lossy())?;
+        let draft = |catch_up: bool| crate::automations::AutomationDraft {
+            id: None,
+            title: "Сводка".into(),
+            room_id: room.id.clone(),
+            prompt: "Сделай сводку".into(),
+            schedule: crate::automations::Schedule::Interval { minutes: 60 },
+            enabled: true,
+            weekdays: vec![],
+            utc_offset_minutes: Some(180),
+            catch_up,
+        };
+        let regular = hub.save_automation(draft(false))?;
+        let missed = hub.save_automation(draft(false))?;
+        // Первое: срок наступил только что. Второе: простой на три часа при интервале в час.
+        let started = Utc::now();
+        {
+            let mut store = hub.automations.list()?;
+            let now = Utc::now();
+            for entry in store.iter_mut() {
+                entry.schedule_since = Some(if entry.id == regular.id { now - chrono::TimeDelta::minutes(61) } else { now - chrono::TimeDelta::hours(3) });
+            }
+            // Хранилище пишется целиком: сохраняем отметки через публичный API.
+            std::fs::write(dir.join("automations.json"), serde_json::to_vec(&store)?)?;
+        }
+        hub.run_due_automations(started)?;
+        let after = hub.automations()?;
+        let regular = after.iter().find(|entry| entry.id == regular.id).unwrap();
+        assert_eq!(regular.last_status.as_deref(), Some("Промпт отправлен"));
+        let missed = after.iter().find(|entry| entry.id == missed.id).unwrap();
+        assert!(
+            missed.last_status.as_deref().is_some_and(|status| status.contains("Пропущено")),
+            "пропуск без догона отмечается: {:?}",
+            missed.last_status
+        );
+
+        settle(&hub, &room.id).await;
+        // С догоном тот же пропуск выполняется.
+        let catch_up = hub.save_automation(crate::automations::AutomationDraft {
+            id: Some(missed.id.clone()),
+            title: "Сводка".into(),
+            room_id: room.id.clone(),
+            prompt: "Сделай сводку".into(),
+            schedule: crate::automations::Schedule::Interval { minutes: 60 },
+            enabled: true,
+            weekdays: vec![],
+            utc_offset_minutes: Some(180),
+            catch_up: true,
+        })?;
+        {
+            let mut store = hub.automations.list()?;
+            for entry in store.iter_mut().filter(|entry| entry.id == catch_up.id) {
+                entry.schedule_since = Some(Utc::now() - chrono::TimeDelta::hours(3));
+                entry.last_run = None;
+            }
+            std::fs::write(dir.join("automations.json"), serde_json::to_vec(&store)?)?;
+        }
+        hub.run_due_automations(started)?;
+        let retried = hub.automations()?.into_iter().find(|entry| entry.id == catch_up.id).unwrap();
+        assert_eq!(retried.last_status.as_deref(), Some("Промпт отправлен"));
+
+        settle(&hub, &room.id).await;
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

@@ -237,3 +237,6 @@ dialog.settings-dialog[open] { display: flex; flex-direction: column; }
 .project-section h5 { margin: 0; font-size: 12px; }
 .project-section small { color: var(--muted); }
 .project-section .settings-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+.settings-days { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.settings-days .settings-check { font-size: 12px; }
