@@ -1446,3 +1446,35 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .run-review-error { color: var(--danger); }
 .run-review-checks li.check { color: var(--ok); }
 .run-review-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* P2: локальный предпросмотр и логи. */
+.preview-panel { display: grid; gap: 8px; }
+.preview-form { display: grid; gap: 6px; }
+.preview-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.preview-state { display: flex; gap: 8px; align-items: baseline; }
+.preview-state small { color: var(--muted); }
+.preview-error { color: var(--danger); }
+.preview-frame { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.preview-logs { max-height: 280px; overflow: auto; margin: 0; padding: 6px; border: 1px solid var(--line); border-radius: 6px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; }
+
+/* P3: обзор задач и подготовка worktree. */
+.tasks-panel { display: grid; gap: 10px; }
+.tasks-list { display: grid; gap: 8px; }
+.task-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: grid; gap: 5px; }
+.task-card-top { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; }
+.task-status { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.task-status.working { color: var(--accent); }
+.task-status.failed { color: var(--danger); }
+.task-status.done { color: var(--ok); }
+.task-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.task-setup { color: var(--muted); overflow-wrap: anywhere; }
+.task-error { color: var(--danger); margin: 0; }
+.task-prep-output { max-height: 220px; }
+
+/* P4: общие файлы проекта. */
+.project-files-panel { display: grid; gap: 10px; }
+.project-files-list { display: grid; gap: 6px; }
+.project-file { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding: 5px 0; }
+.project-file .bb-row-text { flex: 1; min-width: 0; }
+.project-file strong { overflow-wrap: anywhere; }
+.project-files-actions { display: flex; gap: 6px; flex-wrap: wrap; }

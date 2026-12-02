@@ -11,6 +11,7 @@ mod extensions;
 mod github;
 mod library;
 mod notifications;
+mod preview;
 mod projects;
 mod run_review;
 mod settings;
@@ -71,6 +72,10 @@ fn main() {
             run_review::run_review_get,
             run_review::run_review_save,
             run_review::run_review_clear,
+            preview::preview_status,
+            preview::preview_start,
+            preview::preview_stop,
+            preview::preview_open,
             library::list_library,
             library::save_library_entry,
             library::delete_library_entry,
@@ -144,6 +149,7 @@ fn main() {
             app.manage(run_review::ReviewStore::new(
                 data_dir.join("run-reviews.json"),
             ));
+            app.manage(preview::PreviewManager::default());
             app.manage(library::Library::new(data_dir.join("library.json")));
             app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
                 data_dir.join("workflow-runs"),
@@ -162,6 +168,13 @@ fn main() {
                 ));
             if data_dir_override.is_some() {
                 window = window.data_directory(data_dir.join("webview"));
+            }
+            // Диагностический запуск WebView2: аргументы задаются только
+            // переменной окружения и не влияют на обычный старт.
+            if let Ok(arguments) = std::env::var("MECODE_WEBVIEW2_ARGS") {
+                if !arguments.trim().is_empty() {
+                    window = window.additional_browser_args(&arguments);
+                }
             }
             window.build()?;
             {

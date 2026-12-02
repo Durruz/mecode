@@ -1183,7 +1183,7 @@ function renderContext() {
   list.replaceChildren();
   const isViewer = panel.startsWith("viewer:") || panel === "browse";
   renderViewerTabs();
-  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins", "review"].includes(panel);
+  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins", "review", "preview"].includes(panel);
   $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
@@ -1222,6 +1222,10 @@ function renderContext() {
   }
   if (panel === "review") {
     renderRunReview(content, room);
+    return;
+  }
+  if (panel === "preview") {
+    renderPreviewPanel(content, room);
     return;
   }
   if (panel.startsWith("viewer:")) {
@@ -2586,10 +2590,12 @@ for (const [id, { narrow, toggle }] of Object.entries(panelLayouts)) {
 requestAnimationFrame(() => document.querySelector(".shell").classList.add("panels-ready"));
 document.querySelector(".panel-close").addEventListener("click", () => setPanelVisibility($("inspector"), false));
 function selectPanel(next) {
+  if (panel === "preview" && next !== "preview") window.dispatchEvent(new Event("mecode-preview-panel-closed"));
   panel = next;
   const shown = $("inspector-toggle").getAttribute("aria-expanded") === "true";
   $("open-changes").setAttribute("aria-expanded", String(shown && panel === "changes"));
   $("open-run-review")?.setAttribute("aria-expanded", String(shown && panel === "review"));
+  $("open-preview")?.setAttribute("aria-expanded", String(shown && panel === "preview"));
   for (const tab of document.querySelectorAll("[data-panel]")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === next));
   }

@@ -1,0 +1,380 @@
+//! P2: локальный предпросмотр приложения из чата.
+//!
+//! Команда запуска задаётся явно, выполняется в рабочей папке чата и получает
+//! отдельный процесс. Панель показывает состояние, логи и адрес; остановка
+//! затрагивает только процесс этого чата. Сама панель ничего не запускает
+//! при открытии.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, Utc};
+use mecode_core::Hub;
+use serde::Serialize;
+use tauri::State;
+
+const MAX_LOG_LINES: usize = 400;
+const MAX_LOG_LINE: usize = 2_000;
+
+#[derive(Default)]
+pub struct PreviewManager {
+    processes: Mutex<HashMap<String, PreviewHandle>>,
+}
+
+impl Drop for PreviewManager {
+    fn drop(&mut self) {
+        if let Ok(mut processes) = self.processes.lock() {
+            for (_, mut handle) in processes.drain() {
+                let _ = handle.child.kill();
+                let _ = handle.child.wait();
+            }
+        }
+    }
+}
+
+struct PreviewHandle {
+    child: Child,
+    logs: Arc<Mutex<VecDeque<String>>>,
+    command: String,
+    url: String,
+    port: Option<u16>,
+    started: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct PreviewStatus {
+    room_id: String,
+    running: bool,
+    command: String,
+    url: String,
+    port: Option<u16>,
+    started_at: Option<DateTime<Utc>>,
+    exit_code: Option<i32>,
+    error: Option<String>,
+    logs: Vec<String>,
+}
+
+fn validate_url(raw: &str) -> Result<String, String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Ok(String::new());
+    }
+    if url.len() > 2_048 || url.chars().any(char::is_control) {
+        return Err("Некорректный адрес предпросмотра".into());
+    }
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .ok_or("Адрес предпросмотра должен начинаться с http:// или https://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or(host)
+        .trim_matches(['[', ']']);
+    if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+        return Err("Разрешены только локальные адреса: 127.0.0.1 или localhost".into());
+    }
+    Ok(url.to_owned())
+}
+
+fn port_is_free(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn command_line(command: &str) -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        (
+            "cmd".into(),
+            vec!["/D".into(), "/S".into(), "/C".into(), command.into()],
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        ("sh".into(), vec!["-c".into(), command.into()])
+    }
+}
+
+fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, stream: &str, line: String) {
+    let text = format!(
+        "[{stream}] {}",
+        line.trim_end()
+            .chars()
+            .take(MAX_LOG_LINE)
+            .collect::<String>()
+    );
+    if let Ok(mut logs) = logs.lock() {
+        while logs.len() >= MAX_LOG_LINES {
+            logs.pop_front();
+        }
+        logs.push_back(text);
+    }
+}
+
+fn read_stream(
+    reader: impl std::io::Read + Send + 'static,
+    logs: Arc<Mutex<VecDeque<String>>>,
+    stream: &'static str,
+) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            push_log(&logs, stream, line);
+        }
+    });
+}
+
+fn status_of(
+    room_id: &str,
+    handle: Option<&PreviewHandle>,
+    error: Option<String>,
+) -> PreviewStatus {
+    let logs = handle
+        .map(|handle| {
+            handle
+                .logs
+                .lock()
+                .map(|logs| logs.iter().cloned().collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    PreviewStatus {
+        room_id: room_id.to_owned(),
+        running: handle.is_some() && error.is_none(),
+        command: handle
+            .map(|handle| handle.command.clone())
+            .unwrap_or_default(),
+        url: handle.map(|handle| handle.url.clone()).unwrap_or_default(),
+        port: handle.and_then(|handle| handle.port),
+        started_at: handle.map(|handle| handle.started),
+        exit_code: None,
+        error,
+        logs,
+    }
+}
+
+#[tauri::command]
+pub fn preview_status(
+    hub: State<'_, Arc<Hub>>,
+    manager: State<'_, PreviewManager>,
+    room_id: String,
+) -> Result<PreviewStatus, String> {
+    hub.room(&room_id).map_err(|error| error.to_string())?;
+    let mut processes = manager
+        .processes
+        .lock()
+        .map_err(|_| "Менеджер предпросмотра занят".to_string())?;
+    let mut finished = None;
+    if let Some(handle) = processes.get_mut(&room_id) {
+        match handle.child.try_wait() {
+            Ok(Some(status)) => finished = Some(status.code()),
+            Ok(None) => {}
+            Err(_) => {}
+        }
+    }
+    if let Some(code) = finished {
+        let handle = processes.remove(&room_id);
+        let logs = handle
+            .as_ref()
+            .and_then(|handle| {
+                handle
+                    .logs
+                    .lock()
+                    .ok()
+                    .map(|logs| logs.iter().cloned().collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        return Ok(PreviewStatus {
+            room_id,
+            running: false,
+            command: handle
+                .as_ref()
+                .map(|handle| handle.command.clone())
+                .unwrap_or_default(),
+            url: handle
+                .as_ref()
+                .map(|handle| handle.url.clone())
+                .unwrap_or_default(),
+            port: handle.as_ref().and_then(|handle| handle.port),
+            started_at: handle.as_ref().map(|handle| handle.started),
+            exit_code: code,
+            error: Some(
+                if code.is_some() {
+                    "Процесс завершился"
+                } else {
+                    "Процесс завершился без кода"
+                }
+                .into(),
+            ),
+            logs,
+        });
+    }
+    Ok(status_of(&room_id, processes.get(&room_id), None))
+}
+
+#[tauri::command]
+pub fn preview_start(
+    hub: State<'_, Arc<Hub>>,
+    manager: State<'_, PreviewManager>,
+    room_id: String,
+    command: String,
+    url: Option<String>,
+    port: Option<u16>,
+) -> Result<PreviewStatus, String> {
+    if command.trim().is_empty() || command.len() > 4_000 || command.chars().any(char::is_control) {
+        return Err("Укажите команду запуска без управляющих символов".into());
+    }
+    let workspace = hub
+        .room(&room_id)
+        .map_err(|error| error.to_string())?
+        .room
+        .workspace;
+    if !workspace.is_absolute() || !workspace.is_dir() {
+        return Err("Рабочая папка чата недоступна".into());
+    }
+    if let Some(port) = port {
+        if port == 0 || !port_is_free(port) {
+            return Err(format!("Порт {port} уже занят"));
+        }
+    }
+    let url = validate_url(url.as_deref().unwrap_or_default())?;
+    let mut processes = manager
+        .processes
+        .lock()
+        .map_err(|_| "Менеджер предпросмотра занят".to_string())?;
+    if processes.contains_key(&room_id) {
+        return Err("В этом чате уже запущен предпросмотр. Сначала остановите его.".into());
+    }
+    let (program, args) = command_line(command.trim());
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(Path::new(&workspace))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("Не удалось запустить: {error}"))?;
+    let logs = Arc::new(Mutex::new(VecDeque::new()));
+    if let Some(stdout) = child.stdout.take() {
+        read_stream(stdout, logs.clone(), "stdout");
+    }
+    if let Some(stderr) = child.stderr.take() {
+        read_stream(stderr, logs.clone(), "stderr");
+    }
+    let url = if url.is_empty() {
+        port.map(|port| format!("http://127.0.0.1:{port}"))
+            .unwrap_or_default()
+    } else {
+        url
+    };
+    processes.insert(
+        room_id.clone(),
+        PreviewHandle {
+            child,
+            logs,
+            command: command.trim().to_owned(),
+            url,
+            port,
+            started: Utc::now(),
+        },
+    );
+    Ok(status_of(&room_id, processes.get(&room_id), None))
+}
+
+#[tauri::command]
+pub fn preview_stop(
+    manager: State<'_, PreviewManager>,
+    room_id: String,
+) -> Result<PreviewStatus, String> {
+    let mut processes = manager
+        .processes
+        .lock()
+        .map_err(|_| "Менеджер предпросмотра занят".to_string())?;
+    let Some(mut handle) = processes.remove(&room_id) else {
+        return Ok(PreviewStatus {
+            room_id,
+            running: false,
+            command: String::new(),
+            url: String::new(),
+            port: None,
+            started_at: None,
+            exit_code: None,
+            error: Some("Предпросмотр не запущен".into()),
+            logs: Vec::new(),
+        });
+    };
+    #[cfg(windows)]
+    {
+        use std::process::Command as StdCommand;
+        let _ = StdCommand::new("taskkill")
+            .args(["/PID", &handle.child.id().to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = handle.child.kill();
+    let _ = handle.child.wait();
+    let logs = handle
+        .logs
+        .lock()
+        .map(|logs| logs.iter().cloned().collect())
+        .unwrap_or_default();
+    Ok(PreviewStatus {
+        room_id,
+        running: false,
+        command: handle.command,
+        url: handle.url,
+        port: handle.port,
+        started_at: Some(handle.started),
+        exit_code: None,
+        error: Some("Остановлено".into()),
+        logs,
+    })
+}
+
+#[tauri::command]
+pub fn preview_open(url: String) -> Result<(), String> {
+    let url = validate_url(&url)?;
+    if url.is_empty() {
+        return Err("Адрес предпросмотра не задан".into());
+    }
+    crate::settings::settings_open_url(&url).map_err(|_| "Не удалось открыть адрес".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_local_urls_and_rejects_remote() {
+        assert_eq!(
+            validate_url("http://127.0.0.1:3000/a").unwrap(),
+            "http://127.0.0.1:3000/a"
+        );
+        assert_eq!(
+            validate_url("http://localhost:5173").unwrap(),
+            "http://localhost:5173"
+        );
+        assert!(validate_url("https://example.com").is_err());
+        assert!(validate_url("file:///C:/secret").is_err());
+    }
+
+    #[test]
+    fn detects_busy_port() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(!port_is_free(port));
+        drop(listener);
+    }
+}
