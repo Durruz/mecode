@@ -2139,7 +2139,18 @@ function renderRuns(runs) {
     if (details.length) row.append(node("p", "run-note", details.join(" · ")));
     if (run.activities?.length) {
       const activities = node("div", "run-activities");
-      for (const line of run.activities) activities.append(node("span", "run-activity", line));
+      const testPattern = /(?:^|\s)(cargo test|npm (?:run )?test|pnpm test|yarn test|pytest|vitest|go test|dotnet test|mvn test)\b/i;
+      const tests = run.activities.filter((line) => testPattern.test(line)).length;
+      if (tests) {
+        const badge = node("span", "run-tests", tests === 1 ? "тест" : `тестов: ${tests}`);
+        badge.title = "В ходе запускались тесты";
+        row.append(badge);
+      }
+      for (const line of run.activities) {
+        const item = node("span", "run-activity", line);
+        if (testPattern.test(line)) item.dataset.test = "1";
+        activities.append(item);
+      }
       row.append(activities);
     }
     if (run.error) row.append(node("p", "run-error", run.error));
