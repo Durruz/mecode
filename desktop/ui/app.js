@@ -1865,8 +1865,9 @@ async function compactRoomContext() {
   const id = activeId;
   if (!id || !rooms.get(id)) return;
   try {
-    const { summary } = await request(roomPath(id, "/compact-preview"), "GET");
+    const { summary, up_to } = await request(roomPath(id, "/compact-preview"), "GET");
     compactSummary.value = summary;
+    compactSummary.dataset.upTo = String(up_to || 0);
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
     return;
@@ -1890,7 +1891,9 @@ compactForm.addEventListener("submit", async (event) => {
   const button = $("save-compact");
   button.disabled = true;
   try {
-    const room = await request(roomPath(id, "/compact"), "POST", { summary });
+    const upTo = Number(compactSummary.dataset.upTo || 0);
+    const body = upTo > 0 ? { summary, up_to: upTo } : { summary };
+    const room = await request(roomPath(id, "/compact"), "POST", body);
     compactDialog.close();
     applyEvent({ type: "room_updated", room });
     if (activeId === id) await loadHistory(id, true);

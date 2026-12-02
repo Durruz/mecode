@@ -345,11 +345,14 @@ async fn clear_context(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> A
 #[derive(Deserialize)]
 struct CompactBody {
     summary: String,
+    #[serde(default)]
+    up_to: Option<u64>,
 }
 
 /// Черновик сводки для сжатия: интерфейс показывает его для проверки перед `compact`.
 async fn compact_preview(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
-    Ok(Json(json!({ "summary": hub.preview_summary(&id)? })))
+    let (summary, up_to) = hub.preview_summary_at(&id)?;
+    Ok(Json(json!({ "summary": summary, "up_to": up_to })))
 }
 
 async fn compact(
@@ -357,7 +360,11 @@ async fn compact(
     Path(id): Path<String>,
     Json(body): Json<CompactBody>,
 ) -> ApiResult<mecode_core::Room> {
-    Ok(Json(hub.compact(&id, &body.summary)?))
+    let room = match body.up_to {
+        Some(up_to) => hub.compact_at(&id, &body.summary, up_to)?,
+        None => hub.compact(&id, &body.summary)?,
+    };
+    Ok(Json(room))
 }
 
 #[derive(Deserialize)]

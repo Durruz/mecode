@@ -968,8 +968,13 @@ impl Hub {
     }
 
     /// Черновик сводки для сжатия: разбор пройденной части разговора без изменения сессии.
-    /// Интерфейс показывает его пользователку, она правит и подтверждает вызовом `compact`.
+    /// Возвращает и границу сообщений: её нужно передать при подтверждении.
     pub fn preview_summary(&self, room_id: &str) -> anyhow::Result<String> {
+        Ok(self.preview_summary_at(room_id)?.0)
+    }
+
+    /// Сводка и граница сообщений, по которым она построена.
+    pub fn preview_summary_at(&self, room_id: &str) -> anyhow::Result<(String, u64)> {
         let rooms = self.rooms.lock().unwrap();
         let st = rooms.get(room_id).context("комната не найдена")?;
         let covered = covered_end(st);
@@ -979,13 +984,25 @@ impl Hub {
             .filter(|m| m.seq > covered && m.kind == MessageKind::Chat)
             .collect();
         anyhow::ensure!(!messages.is_empty(), "в чате ещё нет сообщений для сводки");
-        Ok(build_summary(&messages))
+        let up_to = messages.iter().map(|message| message.seq).max().unwrap_or(covered);
+        Ok((build_summary(&messages), up_to))
     }
 
     /// Сжимает контекст: сохраняет сводку до границы, пересоздаёт сессии CLI,
     /// следующие ходы агенты начинают со сводки и сообщений после границы.
     /// Отменённый вызов (занятые агенты, пустая сводка) сессию не меняет.
     pub fn compact(&self, room_id: &str, summary: &str) -> anyhow::Result<Room> {
+        let up_to = {
+            let rooms = self.rooms.lock().unwrap();
+            let st = rooms.get(room_id).context("комната не найдена")?;
+            st.messages.last().map_or(0, |message| message.seq)
+        };
+        self.compact_at(room_id, summary, up_to)
+    }
+
+    /// Сжатие до границы из предпросмотра: сообщения, пришедшие после неё,
+    /// остаются в чате непрочитанными и попадут в следующий ход.
+    pub fn compact_at(&self, room_id: &str, summary: &str, up_to: u64) -> anyhow::Result<Room> {
         let summary = summary.trim();
         anyhow::ensure!(!summary.is_empty(), "пустая сводка");
         anyhow::ensure!(summary.len() <= 20_000, "сводка больше 20 000 символов");
@@ -994,7 +1011,10 @@ impl Hub {
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "в чате сценария контекст сжимать нельзя");
         anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед сжатием контекста");
-        self.apply_compaction(st, summary, false, &[]);
+        let last = st.messages.last().map_or(0, |message| message.seq);
+        anyhow::ensure!(up_to > 0 && up_to <= last, "граница сжатия устарела — обновите предпросмотр");
+        anyhow::ensure!(up_to > covered_end(st), "граница сжатия уже покрыта прошлой сводкой");
+        self.apply_compaction(st, summary, false, &[], up_to);
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: st.room.clone() });
         Ok(st.room.clone())
@@ -1003,8 +1023,9 @@ impl Hub {
     /// Записывает границу сжатия и пересоздаёт сессии агентов.
     /// Замеры токенов до и после остаются в сводке: ими сравнивают одинаковые задачи до и после сжатия.
     /// Повторное сжатие не теряет прежнюю сводку: она остаётся в новой как более ранний контекст.
-    fn apply_compaction(&self, st: &mut RoomState, summary: &str, auto: bool, preserve: &[AgentId]) {
+    fn apply_compaction(&self, st: &mut RoomState, summary: &str, auto: bool, preserve: &[AgentId], up_to: u64) {
         let covered = covered_end(st);
+        let end = up_to.clamp(covered, st.messages.last().map_or(covered, |message| message.seq));
         // Ожидающие агенты должны получить полные непрочитанные сообщения даже
         // после перезапуска, в том числе когда курсор ещё не был создан.
         let preserved: Vec<_> = preserve.iter().map(|agent| {
@@ -1022,21 +1043,21 @@ impl Hub {
         let tokens_after = crate::tokens::estimate_tokens(&summary);
         // Консервативная оценка помечается явно, пока провайдер не сообщил окно контекста.
         let conservative = st.room.context.values().all(|usage| usage.window.is_none());
-        let marker = self.push(
+        let _marker = self.push(
             st,
             Author::System,
             MessageKind::Compact,
             format!(
                 "Контекст сжат{}: сводка до сообщения {}. Замер токенов {} → {}{}",
                 if auto { " автоматически по бюджету" } else { "" },
-                st.messages.last().map_or(0, |m| m.seq),
+                end,
                 tokens_before,
                 tokens_after,
                 if conservative { ", окно не измерено — оценка консервативная" } else { "" },
             ),
         );
         st.room.compact = Some(crate::model::Compaction {
-            seq_end: marker.seq,
+            seq_end: end,
             summary: summary.to_string(),
             ts: Utc::now(),
             auto,
@@ -1047,8 +1068,8 @@ impl Hub {
         // Пересоздание сессий: следующий ход получит сводку вместо полной истории CLI.
         st.room.sessions.clear();
         st.room.context.clear();
-        st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
-        st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
+        st.room.cursors.values_mut().for_each(|cursor| *cursor = end);
+        st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, end)));
         st.room.cursors.extend(preserved);
     }
 
@@ -1092,7 +1113,7 @@ impl Hub {
         if summary.trim().is_empty() {
             return;
         }
-        self.apply_compaction(st, &summary, true, &preserve);
+        self.apply_compaction(st, &summary, true, &preserve, st.messages.last().map_or(0, |message| message.seq));
     }
 
     /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
@@ -3119,16 +3140,16 @@ for raw in sys.stdin:
         assert!(preview.contains("Незавершённое"), "последний запрос не отмечен: {preview}");
         let compacted = hub.compact(&room.id, &preview)?;
         let marker = hub.messages(&room.id)?.into_iter().find(|m| m.kind == MessageKind::Compact).expect("есть граница сжатия");
-        assert_eq!(compacted.compact.as_ref().expect("сводка сохранена").seq_end, marker.seq);
+        assert_eq!(compacted.compact.as_ref().expect("сводка сохранена").seq_end, 3);
         assert!(compacted.sessions.is_empty(), "сессии должны пересоздаваться");
-        assert_eq!(compacted.cursors[&AgentId::Claude], marker.seq);
-        assert_eq!(compacted.cursors[&AgentId::Codex], marker.seq);
+        assert_eq!(compacted.cursors[&AgentId::Claude], 3);
+        assert_eq!(compacted.cursors[&AgentId::Codex], 3);
         assert_eq!(hub.messages(&room.id)?.into_iter().filter(|m| m.kind == MessageKind::Chat).count(), 3, "история сохранена для чтения");
         // Граница переживает перезапуск: следующий ход начнётся со сводки.
         drop(hub);
         let hub = Hub::new(Config::default(), &dir)?;
         let reloaded = hub.room(&room.id)?.room;
-        assert_eq!(reloaded.compact.map(|c| c.seq_end), Some(marker.seq), "граница сводки сохранена");
+        assert_eq!(reloaded.compact.map(|c| c.seq_end), Some(3), "граница сводки сохранена");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -3170,12 +3191,51 @@ for raw in sys.stdin:
         let compacted = hub.compact(&room.id, &preview)?;
         assert!(compacted.compact.is_some());
         assert!(compacted.sessions.is_empty(), "сессии пересоздаются");
-        assert_eq!(compacted.cursors[&AgentId::Claude], hub.messages(&room.id)?.iter().find(|m| m.kind == MessageKind::Compact).unwrap().seq);
+        assert_eq!(compacted.cursors[&AgentId::Claude], 61, "курсор на последнем сообщении до служебного");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
+    #[tokio::test]
+    async fn compact_keeps_messages_after_preview_boundary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "Первый вопрос про hub.rs"));
+            hub.push_message(st, message(2, Author::Claude, "Ответ: правим hub.rs"));
+        }
+        let (preview, up_to) = hub.preview_summary_at(&room.id)?;
+        assert_eq!(up_to, 2);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(3, Author::User, "Сообщение пришло после предпросмотра"));
+        }
+        let compacted = hub.compact_at(&room.id, &preview, up_to)?;
+        assert_eq!(compacted.compact.as_ref().expect("сводка").seq_end, up_to, "граница остаётся на предпросмотре");
+        assert_eq!(compacted.cursors[&AgentId::Claude], 2, "позднее сообщение остаётся непрочитанным");
+        assert_eq!(hub.messages(&room.id)?.iter().filter(|m| m.kind == MessageKind::Chat).count(), 3);
+        let (next, next_up_to) = hub.preview_summary_at(&room.id)?;
+        assert_eq!(next_up_to, 3);
+        assert!(next.contains("после предпросмотра"), "второй предпросмотр видит позднее сообщение: {next}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[tokio::test]
     async fn compact_rejects_empty_summary_and_working_agents() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
