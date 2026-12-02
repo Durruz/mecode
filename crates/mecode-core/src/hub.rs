@@ -1652,6 +1652,7 @@ impl Hub {
             branch: st.room.branch.clone(),
             error: None,
             duration_ms: None,
+            first_text_ms: None,
             response_seq: None,
         };
         st.run_ids.insert(agent, record.id.clone());
@@ -1666,8 +1667,21 @@ impl Hub {
         record.id
     }
 
+    /// Статус хода для журнала: отмена важнее сбоя, сбой — важнее успеха.
+    /// Ошибка провайдера без ответа (`error_only`) тоже считается сбоем,
+    /// чтобы такой ход можно было повторить из журнала.
+    fn turn_status(cancelled: bool, failure: &Option<String>, error_only: &Option<String>) -> crate::runs::RunStatus {
+        if cancelled {
+            crate::runs::RunStatus::Canceled
+        } else if failure.is_some() || error_only.is_some() {
+            crate::runs::RunStatus::Failed
+        } else {
+            crate::runs::RunStatus::Ok
+        }
+    }
+
     /// Закрывает запись запуска: статус, длительность, причина сбоя и сообщение с ответом.
-    fn end_run(&self, st: &mut RoomState, agent: AgentId, status: crate::runs::RunStatus, error: Option<String>) {
+    fn end_run(&self, st: &mut RoomState, agent: AgentId, status: crate::runs::RunStatus, error: Option<String>, first_text_ms: Option<u64>) {
         let Some(id) = st.run_ids.remove(&agent) else { return };
         let finished = Utc::now();
         let snapshot = {
@@ -1676,6 +1690,7 @@ impl Hub {
             run.status = status;
             run.finished = Some(finished);
             run.duration_ms = Some((finished - run.created).num_milliseconds().max(0) as u64);
+            run.first_text_ms = first_text_ms;
             run.error = error;
             run.response_seq = st
                 .messages
@@ -1918,11 +1933,17 @@ impl Hub {
         let mut said = String::new();
         let mut typing = String::new();
         let mut context_changed = false;
+        // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
+        let mut provider_error: Option<String> = None;
         // Агент принял промпт: процесс стартовал и что-то ответил.
         let mut accepted = false;
+        // Время до первого видимого текста: метрика P0 для App Server и CLI.
+        let started = std::time::Instant::now();
+        let mut first_text_ms: Option<u64> = None;
         while let Some(ev) = erx.recv().await {
             match ev {
                 AgentEvent::Delta(chunk) => {
+                    first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     typing.push_str(&redact(chunk));
                     self.emit(Event::Delta { room_id: room_id.clone(), agent, text: typing.clone() });
                     continue;
@@ -1954,6 +1975,7 @@ impl Hub {
                 }
                 AgentEvent::Text(t) => {
                     let t = redact(t);
+                    first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     accepted = true;
                     typing.clear();
                     said.push_str(&t);
@@ -1972,6 +1994,7 @@ impl Hub {
                 }
                 AgentEvent::Error(e) => {
                     let e = redact(e);
+                    provider_error = Some(e.clone());
                     if let Some(signals) = st.workflow_turn.as_mut() {
                         signals.failure = Some(e.clone());
                     }
@@ -1994,15 +2017,15 @@ impl Hub {
             }
         }
         self.record_tokens(&room_id, agent, prompt_tokens, &said);
-        self.finish(&room_id, agent, &said, failure, token.is_cancelled(), context_changed);
+        self.finish(&room_id, agent, &said, failure, provider_error, first_text_ms, token.is_cancelled(), context_changed);
     }
 
-    fn finish(self: &Arc<Self>, room_id: &str, agent: AgentId, said: &str, failure: Option<String>, cancelled: bool, context_changed: bool) {
+    fn finish(self: &Arc<Self>, room_id: &str, agent: AgentId, said: &str, failure: Option<String>, provider_error: Option<String>, first_text_ms: Option<u64>, cancelled: bool, context_changed: bool) {
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
         turns.running -= 1;
         if let Some(st) = rooms.get_mut(room_id) {
-            self.finish_room_turn(st, &mut turns, agent, said, failure, cancelled, context_changed);
+            self.finish_room_turn(st, &mut turns, agent, said, failure, provider_error, first_text_ms, cancelled, context_changed);
         }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.dispatch_turns(&mut rooms, &mut turns);
@@ -2015,19 +2038,18 @@ impl Hub {
         agent: AgentId,
         said: &str,
         failure: Option<String>,
+        provider_error: Option<String>,
+        first_text_ms: Option<u64>,
         cancelled: bool,
         context_changed: bool,
     ) {
         st.running.remove(&agent);
         st.room.in_flight.retain(|a| *a != agent);
-        let status = if cancelled {
-            crate::runs::RunStatus::Canceled
-        } else if failure.is_some() {
-            crate::runs::RunStatus::Failed
-        } else {
-            crate::runs::RunStatus::Ok
-        };
-        self.end_run(st, agent, status, failure.clone());
+        // Ход без текста, закончившийся ошибкой провайдера (401, лимит), — сбойный:
+        // иначе журнал запусков показывает «ok», и повтор из журнала недоступен.
+        let error_only = provider_error.filter(|_| said.trim().is_empty());
+        let status = Self::turn_status(cancelled, &failure, &error_only);
+        self.end_run(st, agent, status, failure.clone().or(error_only), first_text_ms);
         if context_changed {
             self.emit(Event::RoomUpdated { room: st.room.clone() });
         }
@@ -3649,6 +3671,23 @@ for raw in sys.stdin:
         panic!("ходы комнаты не завершились");
     }
 
+    #[test]
+    fn provider_error_without_text_marks_run_failed() {
+        use crate::runs::RunStatus;
+        assert_eq!(Hub::turn_status(false, &None, &None), RunStatus::Ok, "обычный ход");
+        assert_eq!(
+            Hub::turn_status(false, &None, &Some("401 Unauthorized".into())),
+            RunStatus::Failed,
+            "ошибка провайдера без ответа — сбойный ход"
+        );
+        assert_eq!(Hub::turn_status(false, &Some("упал".into()), &None), RunStatus::Failed);
+        assert_eq!(
+            Hub::turn_status(true, &Some("упал".into()), &Some("401".into())),
+            RunStatus::Canceled,
+            "отмена важнее сбоя"
+        );
+    }
+
     #[tokio::test]
     async fn failed_run_is_journalled_and_retry_links_to_it() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
@@ -3742,6 +3781,7 @@ for raw in sys.stdin:
             branch: None,
             error: None,
             duration_ms: None,
+            first_text_ms: None,
             response_seq: None,
         };
         crate::runs::append(&dir.join("runs.jsonl"), &record);

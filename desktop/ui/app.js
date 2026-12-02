@@ -2086,8 +2086,10 @@ function renderRuns(runs) {
       status,
       node("span", "run-agent", names[run.agent] || run.agent),
       node("span", "run-time", Number.isNaN(when.getTime()) ? "" : when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
-      node("span", "run-duration", run.duration_ms === null || run.duration_ms === undefined ? "" : `${run.duration_ms} мс`)
+      node("span", "run-duration", run.duration_ms === null || run.duration_ms === undefined ? "" : `${run.duration_ms} мс`),
+      node("span", "run-first-text", run.first_text_ms === null || run.first_text_ms === undefined ? "" : `текст ${run.first_text_ms} мс`)
     );
+    head.querySelector(".run-first-text")?.setAttribute("title", "Время от отправки до первого текста или действия агента");
     row.append(head);
     const details = [];
     if (run.retry_of) details.push("повтор сбойного запуска");

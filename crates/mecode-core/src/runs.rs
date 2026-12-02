@@ -56,6 +56,10 @@ pub struct RunRecord {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
+    /// Время от отправки до первого видимого текста или действия агента.
+    /// Пусто, если агент не успел ничего прислать (сбой запуска, обрыв).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<u64>,
     /// Сообщение с ответом агента, если ход завершился успешно.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_seq: Option<u64>,
@@ -120,6 +124,7 @@ mod tests {
             branch: None,
             error: None,
             duration_ms: None,
+            first_text_ms: None,
             response_seq: None,
         }
     }
