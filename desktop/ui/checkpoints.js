@@ -30,7 +30,7 @@ function renderCheckpointsList() {
     const total = checkpoint.files.reduce((sum, file) => sum + file.bytes, 0);
     button.append(
       node("strong", "", checkpointTime(checkpoint.created)),
-      node("span", "checkpoint-meta", `${checkpoint.files.length} файл. · ${formatBytes(total)}${checkpoint.skipped ? ` · пропущено ${checkpoint.skipped}` : ""}`)
+      node("span", "checkpoint-meta", `${checkpoint.files.length} файл. · ${formatBytes(total)}${checkpoint.skipped ? ` · пропущено ${checkpoint.skipped}` : ""}${checkpoint.excluded_secrets ? ` · секретов скрыто ${checkpoint.excluded_secrets}` : ""}`)
     );
     button.addEventListener("click", () => {
       checkpointState.selected = checkpoint;
@@ -134,9 +134,12 @@ async function restoreCheckpoint() {
   try {
     const result = await request(roomPath(activeId, `/checkpoints/${encodeURIComponent(checkpoint.id)}/restore`), "POST", { paths });
     const lines = [`Возвращено файлов: ${result.restored.length}.`];
+    if (result.unchanged?.length) lines.push(`Уже совпадали со снимком: ${result.unchanged.length}.`);
     if (result.backup) lines.push(`Резервная копия: ${result.backup}.`);
     for (const item of result.skipped.slice(0, 10)) lines.push(`Пропущен ${item.path}: ${item.reason}.`);
     if (result.skipped.length > 10) lines.push(`И ещё пропущено: ${result.skipped.length - 10}.`);
+    for (const item of (result.failed || []).slice(0, 10)) lines.push(`Сбой ${item.path}: ${item.reason}.`);
+    if ((result.failed || []).length > 10) lines.push(`И ещё сбоев: ${result.failed.length - 10}.`);
     notice.textContent = lines.join(" ");
   } catch (error) {
     notice.textContent = "";
