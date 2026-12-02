@@ -23,8 +23,13 @@ let pickedForRoom = null;
 let promptRoom = null;
 let promptsBusy = false;
 
+function modelEntries(agent) {
+  const visible = providerInfo.get(agent)?.visible_models;
+  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0 })) : modelCatalog?.[agent] || [];
+}
+
 function modelEntry(agent, id) {
-  const entries = modelCatalog?.[agent] || [];
+  const entries = modelEntries(agent);
   return entries.find((entry) => entry.id === id) || (!id ? entries.find((entry) => entry.is_default) : null);
 }
 
@@ -55,22 +60,32 @@ function effectivePermission(settings, room) {
   return availablePermissions(composerAgent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
 }
 
-function composerAgentSettings(room) {
+function composerAgentSettings(room, agent = composerAgent) {
   if (!room) return null;
-  return room.agents?.[composerAgent] || (!agents.includes(composerAgent) ? acpDefaults : null);
+  const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
+  const visible = providerInfo.get(agent)?.visible_models;
+  return visible && settings ? {
+    ...settings, model: visible.includes(settings.model) ? settings.model : visible[0], effort: "", fast: false,
+  } : settings;
 }
 
 function renderComposerControls(room) {
   const settings = composerAgentSettings(room);
-  const hasModels = providerInfo.get(composerAgent)?.capabilities.models ?? agents.includes(composerAgent);
+  const provider = providerInfo.get(composerAgent);
+  const hasModels = provider?.capabilities.models ?? agents.includes(composerAgent);
+  const custom = Boolean(provider?.visible_models);
   const effective = effectivePermission(settings, room);
   const effort = settings?.effort || "";
-  $("model-dot").className = `agent-dot ${composerAgent}`;
-  $("model-current").textContent = `${names[composerAgent]} · ${modelLabel(composerAgent, settings?.model || "")}`;
+  $("model-dot").className = `agent-dot ${custom ? "profile-dot" : composerAgent}`;
+  const currentModel = modelLabel(composerAgent, settings?.model || "");
+  const agentName = names[composerAgent];
+  $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
   const effortLabel = effortLabels[effort] || effort || "Авто";
   $("effort-current").textContent = effortLabel;
+  $("effort-current").hidden = custom;
   const modelSummary = [$("model-current").textContent, effortLabel].filter(Boolean).join(" · ");
-  $("model-toggle").title = `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
+  $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
+  $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
   $("model-toggle").hidden = !hasModels;
   const canEdit = connected && !creatingRoom && !room?.workflow;
   $("model-toggle").disabled = !hasModels || !canEdit || Boolean(room && !settings);
@@ -247,11 +262,14 @@ async function savePermission(mode) {
 
 async function loadModelEditor(agent = composerAgent, handoff = false) {
   const room = rooms.get(activeId);
-  if (!room?.agents?.[agent]) return;
-  const edit = { id: activeId, agent, ...room.agents[agent], loading: true, handoff };
+  const settings = composerAgentSettings(room, agent);
+  if (!settings) return;
+  const localCatalog = Boolean(providerInfo.get(agent)?.visible_models);
+  const edit = { id: activeId, agent, ...settings, loading: !localCatalog, handoff };
   modelEdit = edit;
   showError("model-error", null);
   renderModelPicker();
+  if (localCatalog) return;
   try {
     await loadModels();
   } catch {
@@ -271,9 +289,13 @@ function renderModelPicker() {
   const scrollTop = list.scrollTop;
   const levels = $("reasoning-options");
   const activeModel = modelEntry(edit.agent, edit.model);
-  const entries = [...(modelCatalog?.[edit.agent] || [])];
-  if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
-  if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
+  const custom = Boolean(providerInfo.get(edit.agent)?.visible_models);
+  $("reasoning-slider").closest(".picker-reasoning").hidden = custom;
+  const entries = [...modelEntries(edit.agent)];
+  if (!custom) {
+    if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
+    if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
+  }
   const search = $("model-search").value.trim().toLowerCase();
   const busy = edit.loading || agentWritePending || handoffPending;
   $("handoff-mode").hidden = !edit.handoff;
@@ -282,6 +304,7 @@ function renderModelPicker() {
   $("confirm-handoff").hidden = !edit.handoff;
   $("confirm-handoff").disabled = busy || !connected;
   for (const tab of document.querySelectorAll("[data-picker-agent]")) {
+    tab.hidden = custom;
     tab.setAttribute("aria-pressed", String(tab.dataset.pickerAgent === edit.agent));
     tab.disabled = agentWritePending || handoffPending;
   }
@@ -339,7 +362,7 @@ async function changeModelSettings(change, trigger) {
   const edit = modelEdit;
   if (!edit || edit.loading || agentWritePending || handoffPending || !connected) return;
   const { id, agent } = edit;
-  const current = rooms.get(id)?.agents?.[agent];
+  const current = composerAgentSettings(rooms.get(id), agent);
   if (!current) return;
   const parent = trigger.parentElement;
   const dataKey = trigger.dataset.model !== undefined ? "model" : "effort";
@@ -363,7 +386,7 @@ async function changeModelSettings(change, trigger) {
       ...current, model: edit.model, effort: edit.effort, fast: edit.fast
     });
   } catch (error) {
-    Object.assign(edit, rooms.get(id)?.agents?.[agent] || current);
+    Object.assign(edit, composerAgentSettings(rooms.get(id), agent) || current);
     if (modelEdit === edit) showError("model-error", error);
   } finally {
     agentWritePending = false;

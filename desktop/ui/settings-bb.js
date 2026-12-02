@@ -318,7 +318,7 @@ async function renderAcpSettings(page) {
     await saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
     await openSettingsSection("acp-agent");
   };
-  const profiles = Object.entries(config.acp_profiles?.entries || {});
+  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api);
   for (const [id, profile] of profiles) {
     const name = profileField("Имя профиля", "OpenCode", profile.name);
     const alias = profileField("Упоминание профиля", "opencode", profile.alias);
@@ -364,6 +364,170 @@ async function renderAcpSettings(page) {
   page.append(create, node("p", "", "Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента."));
 
   await renderMcpSettings(page);
+}
+
+function claudeApiModelList() {
+  const list = node("fieldset", "claude-api-model-list");
+  list.append(node("legend", "", "Модели в чате"));
+  const entries = new Map();
+  const update = (catalog, hidden = []) => {
+    entries.clear();
+    list.replaceChildren(node("legend", "", "Модели в чате"));
+    for (const id of new Set(catalog.filter(Boolean))) {
+      const box = node("input");
+      box.type = "checkbox";
+      box.checked = !hidden.includes(id);
+      const label = node("label", "settings-check");
+      label.append(box, node("span", "", id));
+      entries.set(id, box);
+      list.append(label);
+    }
+    list.hidden = !entries.size;
+  };
+  update([]);
+  return {
+    list, update,
+    catalog: () => [...entries.keys()],
+    hidden: () => [...entries].filter(([, box]) => !box.checked).map(([id]) => id),
+  };
+}
+
+async function renderClaudeApiSettings(page) {
+  const config = await request("/api/settings");
+  for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
+    if (!profile.claude_api) continue;
+    const api = profile.claude_api;
+    const models = claudeApiModelList();
+    models.update([api.model, ...(api.catalog || [])], api.hidden || []);
+    const card = bbCard(profile.name,
+      bbRow("Упоминание", "", node("code", "", `@${profile.alias}`)),
+      bbRow("URL", "", node("code", "", api.base_url)));
+    const refresh = settingsButton("Обновить каталог", async () => {
+      refresh.disabled = true;
+      showError("settings-error", null);
+      try {
+        const catalog = await settingInvoke("claude_api_profile_models", { id });
+        models.update([api.model, ...catalog], models.hidden());
+      } catch (error) {
+        if (card.isConnected) showError("settings-error", error);
+      } finally {
+        refresh.disabled = false;
+      }
+    });
+    settingsForm(card, [models.list, refresh], "Сохранить видимость", () =>
+      saveCoreSettings({ acp_profiles: { entries: { [id]: {
+        claude_api: { catalog: models.catalog(), hidden: models.hidden() },
+      } } } }));
+    const newKey = node("input", "bb-input");
+    newKey.type = "password";
+    newKey.required = true;
+    newKey.setAttribute("aria-label", "Новый API-ключ");
+    newKey.autocomplete = "off";
+    settingsForm(card, [bbRow("Новый API-ключ", "", newKey)], "Обновить ключ", async () => {
+      await settingInvoke("claude_api_replace_key", { id, key: newKey.value.trim() });
+      newKey.value = "";
+    });
+    card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+      try {
+        await saveCoreSettings({ acp_profiles: { entries: { [id]: { archived: !profile.archived } } } });
+        await openSettingsSection("agents");
+      } catch (error) {
+        showError("settings-error", error);
+      }
+    }));
+    page.append(card);
+  }
+
+  const field = (label, placeholder, type = "text") => {
+    const input = node("input", "bb-input");
+    input.type = type;
+    input.placeholder = placeholder;
+    input.required = true;
+    input.setAttribute("aria-label", label);
+    return input;
+  };
+  const baseUrl = field("Базовый URL", "https://api.example.com", "url");
+  const key = field("API-ключ", "", "password");
+  key.autocomplete = "off";
+  const model = field("ID модели", "Введите ID или загрузите список");
+  const name = field("Имя агента", "Например, DeepSeek");
+  const alias = field("Упоминание агента", "Например, deepseek");
+  name.required = false;
+  alias.required = false;
+  model.required = false;
+  alias.pattern = "[a-z][a-z0-9_]{0,31}";
+  const models = claudeApiModelList();
+  let catalogLoaded = false;
+  const status = node("p", "muted");
+  status.setAttribute("role", "status");
+  const api = () => {
+    const catalog = models.catalog();
+    const hidden = models.hidden();
+    return {
+      base_url: baseUrl.value.trim().replace(/\/+$/, ""),
+      model: model.value.trim() || catalog.find((id) => !hidden.includes(id)) || "",
+      catalog, hidden,
+    };
+  };
+  const checkButton = (label, action) => {
+    const button = settingsButton(label, async () => {
+      button.disabled = true;
+      status.textContent = "";
+      try {
+        await action();
+      } catch (error) {
+        status.textContent = error.message || String(error);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return button;
+  };
+  const discover = async () => {
+    const url = api().base_url;
+    const credential = key.value.trim();
+    const ids = await settingInvoke("claude_api_models", { baseUrl: url, key: credential });
+    if (url !== api().base_url || credential !== key.value.trim()) return;
+    models.update(ids, models.hidden());
+    catalogLoaded = true;
+    status.textContent = ids.length ? "Снимите отметки с моделей, которые хотите скрыть." : "Каталог пуст. Введите ID модели вручную.";
+  };
+  const loadModels = checkButton("Загрузить модели", discover);
+  for (const input of [baseUrl, key]) input.addEventListener("input", () => {
+    catalogLoaded = false;
+    models.update([]);
+    status.textContent = "";
+  });
+  const check = checkButton("Проверить подключение", async () => {
+    await settingInvoke("claude_api_check", { api: api(), key: key.value.trim() });
+    status.textContent = "Модель ответила на тестовый запрос.";
+  });
+  const card = bbCard("Claude Code со своим API");
+  settingsForm(card, [
+    bbRow("Базовый URL", "Адрес шлюза с поддержкой Anthropic Messages.", baseUrl),
+    bbRow("API-ключ", "Ключ для заголовка Authorization: Bearer.", key),
+    bbRow("ID модели по умолчанию", "Можно указать вручную. Иначе используется первая видимая модель.", model),
+    bbRow("Имя агента", "Если оставить пустым, используем имя модели.", name),
+    bbRow("Упоминание", "Можно оставить пустым. Для своего упоминания используйте строчные латинские буквы, цифры и подчёркивания.", alias),
+    loadModels, models.list, check, status,
+  ], "Добавить агента", async () => {
+    if (!catalogLoaded) {
+      try {
+        await discover();
+      } catch (error) {
+        if (!model.value.trim()) throw error;
+      }
+      if (models.catalog().length > 1) return false;
+    }
+    if (!api().model) {
+      model.focus();
+      throw new Error("Отметьте хотя бы одну модель или укажите её ID.");
+    }
+    await settingInvoke("claude_api_save", { api: api(), key: key.value.trim(), name: name.value.trim(), alias: alias.value.trim() });
+    key.value = "";
+    await openSettingsSection("agents");
+  });
+  page.append(card);
 }
 
 // Реестр MCP-серверов: внешние инструменты для ACP-агентов.

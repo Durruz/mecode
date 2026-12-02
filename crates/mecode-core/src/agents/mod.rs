@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod claude;
+pub mod claude_api;
 pub mod codex;
 pub(crate) mod codex_server;
 pub mod info;
@@ -267,6 +268,26 @@ pub async fn run_turn(
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     Adapter::from(spec.agent).run_turn(cfg, spec, tx, cancel).await
+}
+
+pub(crate) async fn run_claude_api_turn(
+    cfg: &Config,
+    spec: TurnSpec,
+    api: &claude_api::ClaudeApi,
+    key: &str,
+    tx: UnboundedSender<AgentEvent>,
+    cancel: CancellationToken,
+) -> anyhow::Result<()> {
+    let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
+    for name in [
+        "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    ] {
+        cmd.env_remove(name);
+    }
+    cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
+        .env("ANTHROPIC_AUTH_TOKEN", key);
+    run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
 }
 
 /// Запускает процесс, пишет промпт в stdin (без лимита длины командной строки Windows),

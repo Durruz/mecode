@@ -137,7 +137,11 @@
               <label><input type="radio" name="target" value="all" checked><span>Всем</span></label>
               <label><input type="radio" name="target" value="claude"><span><i class="agent-dot claude"></i>Claude</span></label>
               <label><input type="radio" name="target" value="codex"><span><i class="agent-dot codex"></i>Codex</span></label>
-              <select id="acp-target" name="target" aria-label="Адресат ACP" hidden></select>
+              <span id="profile-targets" class="profile-targets" hidden></span>
+              <details id="profile-overflow" class="profile-overflow" hidden>
+                <summary class="target-chip"><i class="agent-dot profile-dot" aria-hidden="true"></i><span id="profile-overflow-label">Агенты</span><span class="menu-chevron" aria-hidden="true"></span></summary>
+                <div id="profile-overflow-options" class="profile-overflow-options"></div>
+              </details>
             </fieldset>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>

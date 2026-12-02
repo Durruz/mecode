@@ -102,6 +102,8 @@ pub struct ProviderInfo {
     pub enabled: bool,
     pub adapter: Adapter,
     pub capabilities: Capabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible_models: Option<Vec<String>>,
 }
 
 /// Последние известные лимиты подписок.
@@ -434,7 +436,9 @@ impl Hub {
             let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
             for (id, profile) in current.acp_profiles.iter() {
                 let updated = next.acp_profiles.get(id).context("архивируйте профиль ACP, чтобы сохранить его имя в истории")?;
-                anyhow::ensure!(updated.launch == profile.launch, "для другой программы или аргументов создайте новый профиль ACP");
+                anyhow::ensure!(updated.launch == profile.launch
+                    && updated.claude_api.as_ref().map(|api| &api.base_url) == profile.claude_api.as_ref().map(|api| &api.base_url),
+                    "для другой программы или URL создайте новый профиль");
             }
             next.save(&self.data_dir)?;
             let profiles_changed = next.acp_profiles != current.acp_profiles || next.disabled_agents != current.disabled_agents
@@ -522,13 +526,17 @@ impl Hub {
         AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id)).map(|id| {
             let profile = preferences.acp_profiles.get(id);
             let adapter = Adapter::from(id);
+            let visible_models = profile.and_then(|entry| entry.claude_api.as_ref()).map(|api| api.visible_models());
+            let mut capabilities = adapter.capabilities();
+            capabilities.models |= visible_models.is_some();
             ProviderInfo {
                 id,
                 name: profile.map_or_else(|| id.display().into(), |entry| entry.name.clone()),
                 alias: profile.map_or_else(|| id.name(), |entry| entry.alias.clone()),
                 enabled: self.agent_enabled(&preferences, id),
                 adapter,
-                capabilities: adapter.capabilities(),
+                capabilities,
+                visible_models,
             }
         }).collect()
     }
@@ -1940,7 +1948,7 @@ impl Hub {
         }
         let mut system = system_prompt(agent);
         if let Some(profile) = preferences.acp_profiles.get(agent) {
-            system.push_str(&format!("\nYour ACP profile is {} (@{}, author ID {}).", profile.name, profile.alias, agent.name()));
+            system.push_str(&format!("\nYour agent profile is {} (@{}, author ID {}).", profile.name, profile.alias, agent.name()));
         }
         for (id, profile) in preferences.acp_profiles.iter().filter(|(id, _)| *id != agent && self.agent_enabled(preferences, *id)) {
             system.push_str(&format!("\n{} can be addressed as @{} (author ID {}).", profile.name, profile.alias, id.name()));
@@ -1968,6 +1976,11 @@ impl Hub {
         if st.room.workflow {
             system.push_str("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.");
         }
+        let claude_api = preferences.acp_profiles.get(agent).and_then(|profile| profile.claude_api.clone());
+        if let Some(api) = &claude_api {
+            settings.model = api.selected_model(&settings.model);
+            settings.effort.clear();
+        }
         let spec = TurnSpec {
             agent,
             workspace: st.room.workspace.clone(),
@@ -1993,21 +2006,29 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.effective_config_for(preferences, agent);
-        tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg).await });
+        tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, claude_api).await });
         true
     }
 
-    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64), cfg: Config) {
+    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64), cfg: Config, claude_api: Option<agents::claude_api::ClaudeApi>) {
         let agent = spec.agent;
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
         let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
-        let secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
+        let credential = claude_api.as_ref().map(|api| api.load_key(agent)).transpose();
+        let mut secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
+        if let Ok(Some(key)) = &credential {
+            secrets.push(key.clone());
+        }
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         let (etx, mut erx) = mpsc::unbounded_channel();
         let tok = token.clone();
         let hub = Arc::clone(&self);
         let task = tokio::spawn(async move {
+            if let Some(api) = claude_api {
+                let key = credential?.context("API-ключ не найден")?;
+                return agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await;
+            }
             if cfg!(windows) && spec.agent == AgentId::Codex
                 && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, &etx, &tok).await
             {

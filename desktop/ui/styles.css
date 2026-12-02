@@ -723,11 +723,32 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .targets { margin: 0; padding: 0; min-width: 0; border: 0; display: flex; flex-wrap: wrap; gap: 4px; }
 .targets label { position: relative; }
 .targets input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.targets label > span { display: flex; align-items: center; gap: 5px; cursor: pointer; border: 1px solid transparent; border-radius: 6px; color: var(--muted); padding: 5px 7px; font-size: 11px; }
+.targets label > span, .targets summary { display: flex; align-items: center; gap: 6px; cursor: pointer; border: 1px solid transparent; border-radius: 7px; color: var(--muted); padding: 5px 8px; font-size: 11px; min-height: 25px; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .targets input:checked + span { background: var(--selected); border-color: var(--selected-border); color: var(--text); }
-.targets label:hover > span { color: var(--text); }
+.targets label:hover > span, .targets summary:hover { background: var(--hover); color: var(--text); }
+.targets input:focus-visible + span, .targets summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.targets input:disabled + span, .targets summary[aria-disabled="true"] { opacity: .58; cursor: default; }
 .targets .agent-dot { width: 5px; height: 5px; }
-.targets select { max-width: 13rem; min-width: 0; font-size: 11px; }
+.profile-dot { background: var(--accent); flex: none; }
+.profile-targets { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.profile-targets .target-name, #profile-overflow-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 11rem; }
+.profile-overflow { position: relative; }
+.profile-overflow > summary { list-style: none; }
+.profile-overflow > summary::-webkit-details-marker { display: none; }
+.profile-overflow[open] > summary, .profile-overflow.current > summary { background: var(--selected); border-color: var(--selected-border); color: var(--text); }
+.profile-overflow > summary .menu-chevron { transition: transform 140ms ease; }
+.profile-overflow[open] > summary .menu-chevron { transform: rotate(225deg); }
+.profile-overflow-options { position: absolute; z-index: 20; bottom: calc(100% + 7px); left: 0; display: grid; gap: 2px; min-width: 10rem; width: max-content; max-width: min(17rem, 55vw); max-height: 14rem; overflow: auto; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 24px #0004; transform-origin: left bottom; }
+.profile-overflow[open] .profile-overflow-options { animation: panel-pop 160ms ease-out; }
+.profile-overflow-options .target-name { overflow-wrap: anywhere; }
+.target-running .agent-dot { animation: target-working 1.6s ease-in-out infinite; }
+@keyframes target-working {
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 28%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .targets label > span, .targets summary, .profile-overflow > summary .menu-chevron { transition: none; }
+  .profile-overflow[open] .profile-overflow-options, .target-running .agent-dot { animation: none; }
+}
 #agent-stops { justify-content: flex-end; flex-wrap: wrap; }
 .send { display: flex; align-items: center; gap: 8px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; padding: 6px 9px; }
 .send b { font-size: 16px; line-height: 1; }
@@ -886,7 +907,7 @@ body:has(.start-screen):has(#room-actions[hidden]) .new-room:hover:enabled { bac
   padding-bottom: 2px;
   border-bottom-color: transparent;
 }
-.conversation:has(.start-screen) .targets label > span { padding-block: 3px; }
+.conversation:has(.start-screen) .targets label > span, .conversation:has(.start-screen) .targets summary { padding-block: 3px; }
 .conversation:has(.start-screen) .composer textarea {
   min-height: 63px;
   padding-block: 9px;

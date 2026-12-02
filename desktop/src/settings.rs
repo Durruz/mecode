@@ -3,6 +3,85 @@ use std::ffi::OsStr;
 use serde::Serialize;
 use tauri::Url;
 
+use mecode_core::{AgentId, Hub, agents::claude_api::ClaudeApi};
+use std::sync::Arc;
+
+#[tauri::command]
+pub async fn claude_api_models(base_url: String, key: String) -> Result<Vec<String>, String> {
+    let api = ClaudeApi { base_url, ..Default::default() };
+    api.models(&key).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn claude_api_profile_models(
+    hub: tauri::State<'_, Arc<Hub>>,
+    id: AgentId,
+) -> Result<Vec<String>, String> {
+    let api = hub.preferences().acp_profiles.get(id).and_then(|profile| profile.claude_api.clone())
+        .ok_or("Профиль Claude Code не найден")?;
+    let key = api.load_key(id).map_err(|error| error.to_string())?;
+    api.models(&key).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn claude_api_check(api: ClaudeApi, key: String) -> Result<(), String> {
+    api.check(&key).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn claude_api_save(
+    hub: tauri::State<'_, Arc<Hub>>,
+    api: ClaudeApi,
+    key: String,
+    name: String,
+    alias: String,
+) -> Result<(), String> {
+    let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+    api.check(&key).await.map_err(|error| error.to_string())?;
+    let name = if name.is_empty() { api.model.chars().take(25).collect() } else { name };
+    let alias = if alias.is_empty() {
+        let base: String = api.model.to_ascii_lowercase().chars()
+            .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '_' })
+            .skip_while(|c| !c.is_ascii_lowercase()).take(22).collect();
+        let base = base.trim_end_matches('_');
+        let base = if base.is_empty() { "agent" } else { base };
+        let preferences = hub.preferences();
+        if matches!(base, "claude" | "codex" | "acp" | "all" | "both" | "user" | "system")
+            || preferences.acp_profiles.iter().any(|(_, profile)| !profile.archived && profile.alias == base)
+        {
+            format!("{base}_{}", &id.name()[4..12])
+        } else {
+            base.to_owned()
+        }
+    } else {
+        alias
+    };
+    api.store_key(id, &key).map_err(|error| error.to_string())?;
+    let result = hub.patch_preferences(serde_json::json!({
+        "acp_profiles": { "entries": { id.name(): {
+            "name": name, "alias": alias, "launch": { "bin": "", "args": [] },
+            "claude_api": api,
+        }}}
+    }));
+    if let Err(error) = result {
+        api.discard_new_key(id);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn claude_api_replace_key(
+    hub: tauri::State<'_, Arc<Hub>>,
+    id: AgentId,
+    key: String,
+) -> Result<(), String> {
+    let api = hub.preferences().acp_profiles.get(id).and_then(|profile| profile.claude_api.clone())
+        .ok_or("Профиль Claude Code не найден")?;
+    api.check(&key).await.map_err(|error| error.to_string())?;
+    api.store_key(id, &key).map_err(|error| error.to_string())
+}
+
 #[derive(Serialize)]
 pub struct EnvironmentStatus {
     name: &'static str,

@@ -61,6 +61,7 @@ const settingsSections = [
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
+  ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
   ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
   ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],
@@ -76,7 +77,7 @@ const settingsSections = [
 
 const settingsGroups = [
   ["Приложение", ["general", "appearance", "keyboard", "notifications", "updates", "guide"]],
-  ["Модели и агенты", ["providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Модели и агенты", ["agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
   ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
@@ -242,8 +243,7 @@ function settingsForm(page, fields, action, submit) {
     status.textContent = "";
     showError("settings-error", null);
     try {
-      await submit();
-      status.textContent = "Сохранено";
+      if (await submit() !== false) status.textContent = "Сохранено";
     } catch (error) {
       if (form.isConnected) showError("settings-error", error);
     } finally {
