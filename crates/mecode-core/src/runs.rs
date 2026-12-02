@@ -60,6 +60,9 @@ pub struct RunRecord {
     /// Пусто, если агент не успел ничего прислать (сбой запуска, обрыв).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_text_ms: Option<u64>,
+    /// Команды и инструменты, которые агент выполнил за ход (последние 5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<String>,
     /// Сообщение с ответом агента, если ход завершился успешно.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_seq: Option<u64>,
@@ -125,6 +128,7 @@ mod tests {
             error: None,
             duration_ms: None,
             first_text_ms: None,
+            activities: Vec::new(),
             response_seq: None,
         }
     }

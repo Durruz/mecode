@@ -1652,6 +1652,7 @@ impl Hub {
             error: None,
             duration_ms: None,
             first_text_ms: None,
+            activities: Vec::new(),
             response_seq: None,
         };
         st.run_ids.insert(agent, record.id.clone());
@@ -1676,6 +1677,21 @@ impl Hub {
             crate::runs::RunStatus::Failed
         } else {
             crate::runs::RunStatus::Ok
+        }
+    }
+
+    /// Запоминает команду или инструмент в записи текущего хода.
+    fn note_activity(&self, st: &RoomState, agent: AgentId, text: &str) {
+        let Some(id) = st.run_ids.get(&agent) else { return };
+        let mut runs = self.runs.lock().unwrap();
+        let Some(run) = runs.iter_mut().find(|run| run.id == *id) else { return };
+        const MAX_ACTIVITIES: usize = 5;
+        if run.activities.len() >= MAX_ACTIVITIES {
+            run.activities.remove(0);
+        }
+        let line: String = text.lines().next().unwrap_or_default().chars().take(160).collect();
+        if !line.trim().is_empty() {
+            run.activities.push(line.trim().to_string());
         }
     }
 
@@ -1989,6 +2005,7 @@ impl Hub {
                 }
                 AgentEvent::Activity(a) => {
                     let a = redact(a);
+                    self.note_activity(st, agent, &a);
                     self.push(st, agent.into(), MessageKind::Activity, a);
                 }
                 AgentEvent::Error(e) => {
@@ -3781,6 +3798,7 @@ for raw in sys.stdin:
             error: None,
             duration_ms: None,
             first_text_ms: None,
+            activities: Vec::new(),
             response_seq: None,
         };
         crate::runs::append(&dir.join("runs.jsonl"), &record);

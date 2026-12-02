@@ -2137,6 +2137,11 @@ function renderRuns(runs) {
     if (run.retry_of) details.push("повтор сбойного запуска");
     if (run.branch) details.push("ветка");
     if (details.length) row.append(node("p", "run-note", details.join(" · ")));
+    if (run.activities?.length) {
+      const activities = node("div", "run-activities");
+      for (const line of run.activities) activities.append(node("span", "run-activity", line));
+      row.append(activities);
+    }
     if (run.error) row.append(node("p", "run-error", run.error));
     if (["failed", "canceled", "interrupted"].includes(run.status)) {
       const retry = node("button", "run-retry", "Повторить");

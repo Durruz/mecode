@@ -1265,6 +1265,8 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .run-time, .run-duration { color: var(--muted); font: 11px/1.4 var(--mono); }
 .run-first-text { color: var(--accent); font: 11px/1.4 var(--mono); }
 .run-note { margin: 0; color: var(--muted); font-size: 11px; }
+.run-activities { display: grid; gap: 2px; }
+.run-activity { color: var(--muted); font: 10.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-error { margin: 0; color: #ff8f8f; font-size: 11px; white-space: pre-wrap; }
 .run-retry { justify-self: start; margin-top: 2px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--body); font-size: 11px; padding: 2px 8px; cursor: pointer; }
 #artifacts-dialog { width: min(760px, calc(100% - 28px)); max-height: 86vh; overflow: auto; }
