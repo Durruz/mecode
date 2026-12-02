@@ -1962,8 +1962,9 @@ function renderResearchSources(sources) {
   const list = $("research-list");
   list.replaceChildren();
   const insert = $("research-insert");
+  const saveArtifact = $("research-save-artifact");
   const questionField = $("research-question-field");
-  insert.hidden = questionField.hidden = sources.length === 0;
+  insert.hidden = saveArtifact.hidden = questionField.hidden = sources.length === 0;
   if (!sources.length) {
     list.append(node("p", "tokens-empty", "Ничего не нашлось. Уточните запрос."));
     return;
@@ -1997,7 +1998,7 @@ async function runResearchSearch(event) {
   showError("research-error", null);
   $("research-list").replaceChildren(node("p", "tokens-empty", "Ищу…"));
   try {
-    const sources = await request("/api/research/search", "POST", { query, limit: 6 });
+    const sources = await request("/api/research/search", "POST", { query, limit: 5 });
     renderResearchSources(sources);
   } catch (error) {
     $("research-list").replaceChildren();
@@ -2007,16 +2008,26 @@ async function runResearchSearch(event) {
   }
 }
 
-async function insertResearchMessage() {
+function researchRequest() {
   const urls = [...document.querySelectorAll("#research-list input:checked")].map((box) => box.dataset.url);
   const question = $("research-question").value.trim() || $("research-query").value.trim();
-  if (!urls.length) return showError("research-error", new Error("Выберите хотя бы один источник"));
-  if (!question) return showError("research-error", new Error("Сформулируйте вопрос"));
+  if (!urls.length) throw new Error("Выберите хотя бы один источник");
+  if (!question) throw new Error("Сформулируйте вопрос");
+  return { question, urls };
+}
+
+async function insertResearchMessage() {
+  let query;
+  try {
+    query = researchRequest();
+  } catch (error) {
+    return showError("research-error", error);
+  }
   const button = $("research-insert");
   button.disabled = true;
   button.textContent = "Открываю источники…";
   try {
-    const { text } = await request("/api/research/message", "POST", { question, urls });
+    const { text } = await request("/api/research/message", "POST", query);
     const draft = $("draft");
     draft.value = text;
     draft.dispatchEvent(new Event("input"));
@@ -2030,8 +2041,39 @@ async function insertResearchMessage() {
   }
 }
 
+async function saveResearchArtifact() {
+  let query;
+  try {
+    query = researchRequest();
+  } catch (error) {
+    return showError("research-error", error);
+  }
+  const button = $("research-save-artifact");
+  button.disabled = true;
+  button.textContent = "Сохраняю…";
+  try {
+    const { text } = await request("/api/research/message", "POST", query);
+    // Список источников ссылками: из отчёта можно открыть каждую страницу.
+    const sources = query.urls
+      .map((url) => researchSources.find((source) => source.url === url))
+      .filter(Boolean)
+      .map((source, index) => `${index + 1}. [${source.title || source.url}](${source.url})`)
+      .join("\n");
+    const report = `${text.trim()}\n\n## Источники\n\n${sources}`;
+    await request(roomPath(activeId, "/artifacts"), "POST", { title: query.question, kind: "md", text: report });
+    researchDialog.close();
+    void openArtifacts();
+  } catch (error) {
+    showError("research-error", error);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Сохранить как результат";
+  }
+}
+
 $("research-form").addEventListener("submit", (event) => void runResearchSearch(event));
 $("research-insert").addEventListener("click", () => void insertResearchMessage());
+$("research-save-artifact").addEventListener("click", () => void saveResearchArtifact());
 $("close-research").addEventListener("click", () => researchDialog.close());
 $("web-research").addEventListener("click", () => {
   document.getElementById("room-action-list")?.setAttribute("hidden", "");
