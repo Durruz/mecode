@@ -728,4 +728,20 @@ mod tests {
         assert!(!out.contains("вторая заметка"), "неотобранные заметки не показываются агенту");
         assert!(out.contains("будь краток"));
     }
+
+    #[test]
+    fn select_notes_prefers_relevant_and_respects_budget() {
+        let notes = vec![
+            MemoryNote { id: "a".into(), text: "релиз собирается командой cargo build --release".into(), author: "user".into(), source_seq: None, updated: None },
+            MemoryNote { id: "b".into(), text: "тесты запускаются через cargo test".into(), author: "user".into(), source_seq: None, updated: None },
+            MemoryNote { id: "c".into(), text: "деплой выполняет бот вручную".into(), author: "user".into(), source_seq: None, updated: None },
+        ];
+        let query = "как запустить тесты cargo test в проекте";
+        let picked = select_notes(&notes, query, 200);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("b"), "самая релевантная первой");
+        let tight = select_notes(&notes, query, 60);
+        assert_eq!(tight.len(), 1, "в бюджет помещается одна заметка: {tight:?}");
+        assert!(tight[0].text.len() + 2 <= 60);
+        assert!(select_notes(&notes, query, 0).is_empty(), "нулевой бюджет ничего не подставляет");
+    }
 }
