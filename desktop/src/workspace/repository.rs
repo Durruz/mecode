@@ -810,6 +810,64 @@ mod tests {
     }
 
     #[test]
+    fn two_worktrees_from_one_base_commit_independently() {
+        let Some(executable) = super::super::locate_command("git") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("mecode-wt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let command = |dir: &Path, args: &[&str]| {
+            let result = std::process::Command::new(&executable)
+                .args(args)
+                .current_dir(dir)
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "git {args:?}");
+        };
+        command(&root, &["init", "-b", "main"]);
+        command(&root, &["config", "user.name", "Mecode test"]);
+        command(&root, &["config", "user.email", "mecode@example.invalid"]);
+        std::fs::write(root.join("a.txt"), "base\n").unwrap();
+        command(&root, &["add", "a.txt"]);
+        command(&root, &["commit", "-m", "base"]);
+        let base = git_text(&root, &["rev-parse", "HEAD"]).unwrap();
+
+        // Две задачи от одной базы в отдельных рабочих деревьях.
+        let task_a = root.join("task-a");
+        let task_b = root.join("task-b");
+        add_worktree(&root, &task_a, "task-a").unwrap();
+        add_worktree(&root, &task_b, "task-b").unwrap();
+        std::fs::write(task_a.join("a.txt"), "A\n").unwrap();
+        std::fs::write(task_a.join("b.txt"), "B\n").unwrap();
+        std::fs::write(task_b.join("a.txt"), "B-task\n").unwrap();
+
+        // В задаче A коммитим только выбранный файл, b.txt остаётся в работе.
+        let first = create_commit(&task_a, "A: только a.txt", &["a.txt".into()]).unwrap();
+        assert!(!first.is_empty());
+        assert_eq!(git_text(&task_a, &["log", "-1", "--format=%s"]).unwrap(), "A: только a.txt");
+        assert_eq!(git_text(&task_a, &["show", "--name-only", "--format=", "HEAD"]).unwrap(), "a.txt");
+        assert!(git_status(&task_a).changes.iter().any(|change| change.path == "b.txt"));
+
+        // Основной checkout и второе дерево не тронуты.
+        assert_eq!(git_text(&root, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "base\n");
+        assert_eq!(git_text(&task_b, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(std::fs::read_to_string(task_b.join("a.txt")).unwrap(), "B-task\n");
+
+        // Вторая задача коммитится своим чередом и не связана с первой.
+        let second = create_commit(&task_b, "B: a.txt", &["a.txt".into()]).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(git_text(&root, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "base\n");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn overview_separates_commits_from_working_changes_and_opens_patches() {
         let Some(executable) = super::super::locate_command("git") else {
             return;
