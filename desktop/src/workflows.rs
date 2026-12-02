@@ -30,6 +30,42 @@ impl WorkflowStatus {
     }
 }
 
+/// Состояние отдельного шага сценария.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+/// Шаг запуска: что уже сделано и где ошибка.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkflowStepState {
+    pub index: usize,
+    pub status: StepStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+fn initial_steps(total: usize) -> Vec<WorkflowStepState> {
+    (0..total)
+        .map(|index| WorkflowStepState { index, status: StepStatus::Queued, error: None })
+        .collect()
+}
+
+fn ensure_steps(run: &mut WorkflowRun, total: usize) {
+    if run.steps.len() < total {
+        run.steps.extend(
+            (run.steps.len()..total)
+                .map(|index| WorkflowStepState { index, status: StepStatus::Queued, error: None }),
+        );
+    }
+    run.steps.truncate(total);
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct WorkflowRun {
     id: String,
@@ -41,6 +77,8 @@ pub struct WorkflowRun {
     status: WorkflowStatus,
     completed_steps: usize,
     total_steps: usize,
+    #[serde(default)]
+    steps: Vec<WorkflowStepState>,
     created_at: u64,
     updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +250,10 @@ impl WorkflowRuns {
             if turn.started.await.is_ok() {
                 let mut run = active.lock().unwrap();
                 if run.status.active() {
+                    if let Some(state) = run.steps.get_mut(index) {
+                        state.status = StepStatus::Running;
+                        state.error = None;
+                    }
                     self.transition(&mut run, WorkflowStatus::Running, index, None)?;
                 }
             }
@@ -226,6 +268,10 @@ impl WorkflowRuns {
             match outcome {
                 WorkflowOutcome::Completed => {
                     let completed = index + 1;
+                    if let Some(state) = run.steps.get_mut(index) {
+                        state.status = StepStatus::Completed;
+                        state.error = None;
+                    }
                     let status = if completed == steps.len() {
                         WorkflowStatus::Completed
                     } else {
@@ -234,6 +280,10 @@ impl WorkflowRuns {
                     self.transition(&mut run, status, completed, None)?;
                 }
                 WorkflowOutcome::Failed(error) => {
+                    if let Some(state) = run.steps.get_mut(index) {
+                        state.status = StepStatus::Failed;
+                        state.error = Some(error.clone());
+                    }
                     self.transition(
                         &mut run,
                         WorkflowStatus::Failed,
@@ -243,6 +293,9 @@ impl WorkflowRuns {
                     break;
                 }
                 WorkflowOutcome::Canceled => {
+                    if let Some(state) = run.steps.get_mut(index) {
+                        state.status = StepStatus::Canceled;
+                    }
                     self.transition(&mut run, WorkflowStatus::Canceled, index, None)?;
                     break;
                 }
@@ -308,6 +361,7 @@ pub fn start_workflow(
         status: WorkflowStatus::Queued,
         completed_steps: 0,
         total_steps: steps.len(),
+        steps: initial_steps(steps.len()),
         created_at: timestamp,
         updated_at: timestamp,
         error: None,
@@ -393,7 +447,8 @@ pub fn resume_workflow(
         Ok(lock)
     });
     let lock = lock.map_err(|error| error.to_string())?;
-    let mut state = WorkflowRun { title, total_steps: steps.len(), ..run }.clone();
+    let mut state = WorkflowRun { title, total_steps: steps.len(), ..run };
+    ensure_steps(&mut state, steps.len());
     workflows.transition(&mut state, WorkflowStatus::Queued, start, None)?;
     let active = Arc::new(Mutex::new(state.clone()));
     workflows
@@ -465,6 +520,43 @@ mod tests {
     }
 
     #[test]
+    fn step_states_survive_save_and_load() {
+        let directory = std::env::temp_dir().join(format!(
+            "mecode-workflow-steps-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let workflows = WorkflowRuns::new(directory.clone()).unwrap();
+        let mut steps = initial_steps(2);
+        steps[0].status = StepStatus::Completed;
+        steps[1].status = StepStatus::Failed;
+        steps[1].error = Some("тест упал".into());
+        let run = WorkflowRun {
+            id: "run".into(),
+            workflow_id: "template".into(),
+            title: "Test run".into(),
+            room_id: "run".into(),
+            workspace: directory.clone(),
+            target: AgentId::Claude,
+            status: WorkflowStatus::Failed,
+            completed_steps: 1,
+            total_steps: 2,
+            steps,
+            created_at: unix_time(),
+            updated_at: unix_time(),
+            error: None,
+        };
+        workflows.save(&run).unwrap();
+        let loaded = workflows.list().unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].steps[0].status, StepStatus::Completed);
+        assert_eq!(loaded[0].steps[1].status, StepStatus::Failed);
+        assert_eq!(loaded[0].steps[1].error.as_deref(), Some("тест упал"));
+        fs::remove_file(directory.join("run.json")).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
     fn active_run_lock_prevents_recovery_until_process_exits() {
         let directory = std::env::temp_dir().join(format!(
             "mecode-workflow-test-{}-{}",
@@ -485,6 +577,7 @@ mod tests {
             status: WorkflowStatus::Queued,
             completed_steps: 1,
             total_steps: 3,
+            steps: initial_steps(3),
             created_at: unix_time(),
             updated_at: unix_time(),
             error: None,

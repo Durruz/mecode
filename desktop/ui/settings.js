@@ -32,6 +32,9 @@ const settingsPreferences = {
 let settingsPage = "general";
 let settingsRevision = 0;
 const workflowRunsByRoom = new Map();
+const workflowStepLabels = {
+  queued: "ожидает", running: "выполняется", completed: "готово", failed: "сбой", canceled: "отменён"
+};
 const workflowLabels = {
   queued: "В очереди", running: "Выполняется", completed: "Завершён", failed: "Ошибка", canceled: "Отменён"
 };
@@ -1121,6 +1124,15 @@ async function renderWorkflowRuns(list) {
     const item = node("li");
     item.append(node("strong", "", run.title),
       node("p", "", `${workflowLabels[run.status]} · ${run.completed_steps}/${run.total_steps} · ${names[run.target]}`));
+    if (run.steps?.length) {
+      const steps = node("ol", "workflow-steps");
+      for (const step of run.steps) {
+        const line = node("li", `workflow-step ${step.status}`, `Шаг ${step.index + 1}: ${workflowStepLabels[step.status] || step.status}`);
+        if (step.error) line.title = step.error;
+        steps.append(line);
+      }
+      item.append(steps);
+    }
     if (run.error) item.append(node("p", "inline-error", run.error));
     const actions = node("div", "settings-row");
     if (rooms.has(run.room_id)) actions.append(settingsButton("Открыть чат", () => {
