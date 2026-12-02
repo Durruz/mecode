@@ -1,9 +1,12 @@
 "use strict";
 // Раздел «Конфиги»: переносимый экспорт, предпросмотр, явный импорт и откат.
 // Секреты в файл не попадают: это обеспечивает mecode_core::portable.
+// Перед сохранением показывается проверка на известные форматы токенов.
 
 let configsImport = null;
 let configsBusy = false;
+let configsExportScan = null;
+let configsExportAcknowledged = false;
 
 function configsCheck(label, checked) {
   const input = node("input");
@@ -48,6 +51,36 @@ function configsMappings(kind) {
   return map;
 }
 
+function configsScanList(scan) {
+  const list = node("ul", "settings-list configs-warnings");
+  for (const finding of scan.blocked || []) {
+    list.append(node("li", "configs-blocked", `Заблокировано: ${finding.path} — ${finding.kind} (${finding.detail})`));
+  }
+  for (const finding of scan.warnings || []) {
+    list.append(node("li", "", `Риск: ${finding.path} — ${finding.kind}`));
+  }
+  if (!list.children.length) list.append(node("li", "", "Похожих на секреты значений не найдено."));
+  return list;
+}
+
+function configsSectionSummary(scan) {
+  const labels = {
+    settings: "Общие настройки",
+    profiles: "Профили",
+    projects: "Проекты",
+    project_permissions: "Правила проектов",
+    mcp_servers: "MCP-серверы",
+    instructions: "Инструкции",
+    shortcuts: "Горячие клавиши",
+    ui: "Интерфейс",
+    ui_config: "Оформление и панели"
+  };
+  return Object.entries(scan.sections || {})
+    .filter(([, value]) => value)
+    .map(([key, value]) => `${labels[key] || key}: ${value}`)
+    .join(" · ");
+}
+
 async function renderConfigsSettings(page) {
   if (!window.__TAURI__?.core?.invoke) {
     page.append(node("p", "settings-note", "Раздел доступен в приложении Mecode."));
@@ -56,12 +89,39 @@ async function renderConfigsSettings(page) {
   const status = configsStatus();
   const includeSettings = configsCheck("Общие настройки и профили провайдеров", true);
   const includeUi = configsCheck("Интерфейс и горячие клавиши", true);
-  const exportButton = settingsButton("Экспортировать в файл…", async () => {
+  const includeUiConfig = configsCheck("Оформление, панели и пользовательские кнопки (ui-config)", true);
+  const exportScanArea = node("div", "configs-scan");
+  const acknowledge = configsCheck("Понимаю риск: проверка не гарантирует 100% для свободного текста", false);
+  acknowledge.wrapper.hidden = true;
+
+  const exportButton = settingsButton("Проверить и экспортировать…", async () => {
     if (configsBusy) return;
     configsBusy = exportButton.disabled = true;
     status.textContent = "";
     showError("settings-error", null);
     try {
+      const payload = {
+        ui: includeUi.input.checked ? settingsUiSnapshot() : null,
+        includeSettings: includeSettings.input.checked,
+        includeUi: includeUi.input.checked,
+        includeUiConfig: includeUiConfig.input.checked
+      };
+      if (!configsExportScan || !configsExportAcknowledged) {
+        const scan = await settingInvoke("configs_check_export", payload);
+        configsExportScan = scan;
+        exportScanArea.replaceChildren(configsScanList(scan));
+        if (scan.blocked.length) {
+          throw new Error("Экспорт остановлен: в выбранных разделах найдены похожие на токены значения. Уберите их из аргументов, URL или текста и проверьте снова.");
+        }
+        if (scan.warnings.length) {
+          acknowledge.wrapper.hidden = false;
+          if (!acknowledge.input.checked) {
+            status.textContent = `Проверьте разделы перед сохранением: ${configsSectionSummary(scan)}.`;
+            return;
+          }
+          configsExportAcknowledged = true;
+        }
+      }
       const stamp = new Date().toISOString().slice(0, 10);
       const path = await window.__TAURI__.dialog.save({
         defaultPath: `mecode-config-${stamp}.json`,
@@ -69,15 +129,15 @@ async function renderConfigsSettings(page) {
       });
       if (!path) return;
       const result = await settingInvoke("configs_export", {
+        ...payload,
         path,
-        ui: includeUi.input.checked ? settingsUiSnapshot() : null,
-        includeSettings: includeSettings.input.checked,
-        includeUi: includeUi.input.checked
+        acknowledgeWarnings: configsExportAcknowledged
       });
       status.textContent = `Сохранено: ${result.path} · ${Math.ceil(result.bytes / 1024)} КиБ`;
       if (result.omitted_environment_keys.length) {
         status.append(node("small", "settings-note", `Не перенесены значения переменных: ${result.omitted_environment_keys.join(", ")}.`));
       }
+      if (result.has_ui_config) status.append(node("small", "settings-note", "Оформление и панели включены в файл."));
     } catch (error) {
       showError("settings-error", error);
     } finally {
@@ -87,18 +147,21 @@ async function renderConfigsSettings(page) {
 
   page.append(
     bbCard("Экспорт",
-      bbRow("Что переносится", "Файл содержит только выбранные разделы. API-ключи, токены и значения переменных среды не экспортируются.", null),
+      bbRow("Что переносится", "Перед сохранением показывается список разделов и проверка на известные форматы токенов. Значения переменных среды не экспортируются.", null),
       includeSettings.wrapper,
       includeUi.wrapper,
+      includeUiConfig.wrapper,
       exportButton,
+      exportScanArea,
+      acknowledge.wrapper,
       status),
-    node("p", "settings-note", "Профили провайдеров переносятся без ключей: на новой машине ключ нужно ввести заново.")
+    node("p", "settings-note", "Профили провайдеров переносятся без ключей: на новой машине ключ нужно ввести заново. Проверка не заменяет ручной просмотр свободного текста и аргументов.")
   );
 
   // Импорт.
   const importStatus = configsStatus();
   const previewArea = node("div", "configs-preview");
-  const applyButton = settingsButton("Применить", async () => {
+  const applyButton = settingsButton("Применить проверенный файл", async () => {
     if (!configsImport || configsBusy) return;
     configsBusy = applyButton.disabled = true;
     showError("settings-error", null);
@@ -106,6 +169,7 @@ async function renderConfigsSettings(page) {
       if (configsImport.sections?.ui) rememberUiRollback();
       const result = await settingInvoke("configs_apply", {
         path: configsImport.path,
+        expectedDigest: configsImport.digest,
         options: {
           path_map: configsMappings("path"),
           command_map: configsMappings("command"),
@@ -113,9 +177,13 @@ async function renderConfigsSettings(page) {
         }
       });
       if (result.ui) applyPortableUi(result.ui);
+      if (result.ui_config) {
+        if (typeof window.__mecodeAdoptUiConfig === "function") window.__mecodeAdoptUiConfig(result.ui_config);
+        else applyUiConfig(result.ui_config);
+      }
       importStatus.textContent = result.backup
         ? `Импорт применён. Резервная копия: ${result.backup}`
-        : "Импорт интерфейса применён.";
+        : "Импорт применён.";
       const rollback = settingsButton("Откатить импорт", async () => {
         rollback.disabled = true;
         try {
@@ -126,6 +194,9 @@ async function renderConfigsSettings(page) {
             if (!hasUiRollback()) throw error;
           }
           if (hasUiRollback()) restoreUiRollback();
+          if (restored?.restored_ui_config && typeof window.__mecodeReloadUiConfig === "function") {
+            await window.__mecodeReloadUiConfig();
+          }
           localStorage.removeItem("mecode.desktop.rollback");
           importStatus.textContent = restored
             ? `Настройки восстановлены из ${restored.backup}`
@@ -143,6 +214,7 @@ async function renderConfigsSettings(page) {
       applyButton.disabled = true;
     } catch (error) {
       showError("settings-error", error);
+      applyButton.disabled = false;
     } finally {
       configsBusy = false;
     }
@@ -180,10 +252,20 @@ async function renderConfigsSettings(page) {
     meta.append(
       node("strong", "", `${preview.format} · версия ${preview.version}`),
       node("small", "", `Создан ${new Date(preview.created_at).toLocaleString()} · Mecode ${preview.app_version}`),
-      node("small", "", `Источник: ${preview.source.host || "неизвестно"} (${preview.source.os || "?"})`)
+      node("small", "", `Источник: ${preview.source.host || "неизвестно"} (${preview.source.os || "?"})`),
+      node("small", "", `Отпечаток файла: ${String(preview.digest || "").slice(0, 16)}…`)
     );
     const counts = node("ul", "settings-list");
-    const labels = { profiles: "Профилей провайдеров", projects: "Проектов", mcp_servers: "MCP-серверов", shortcuts: "Горячих клавиш", ui: "Интерфейс" };
+    const labels = {
+      profiles: "Профилей провайдеров",
+      projects: "Проектов",
+      project_permissions: "Правил проектов",
+      mcp_servers: "MCP-серверов",
+      instructions: "Инструкции",
+      shortcuts: "Горячих клавиш",
+      ui: "Интерфейс",
+      ui_config: "Оформление и панели"
+    };
     for (const [key, value] of Object.entries(preview.sections)) {
       counts.append(node("li", "", `${labels[key] || key}: ${value}`));
     }
@@ -212,13 +294,14 @@ async function renderConfigsSettings(page) {
     if (preview.environment_keys.length || preview.mcp_environment_keys.length) {
       previewArea.append(node("p", "settings-note", "Значения переменных среды не переносятся. Имена перечислены только для справки."));
     }
-    applyButton.disabled = false;
-    importStatus.textContent = "Проверьте переназначение путей и команд, затем нажмите «Применить».";
+    previewArea.append(node("p", "settings-note", "Применение разрешено только для проверенного содержимого. Если файл изменится после предпросмотра, потребуется новая проверка."));
+    applyButton.disabled = !preview.digest;
+    importStatus.textContent = "Проверьте переназначение путей и команд, затем нажмите «Применить проверенный файл».";
   }
 
   page.append(
     bbCard("Импорт",
-      bbRow("Файл конфига", "Сначала показывается предпросмотр. Настройки применяются только после явного подтверждения.", null),
+      bbRow("Файл конфига", "Сначала показывается предпросмотр и отпечаток файла. Настройки применяются только после явного подтверждения.", null),
       chooseButton,
       previewArea,
       applyButton,
@@ -235,7 +318,10 @@ async function renderConfigsSettings(page) {
         } catch (error) {
           if (!hasUiRollback()) throw error;
         }
-        restoreUiRollback();
+        if (hasUiRollback()) restoreUiRollback();
+        if (restored?.restored_ui_config && typeof window.__mecodeReloadUiConfig === "function") {
+          await window.__mecodeReloadUiConfig();
+        }
         localStorage.removeItem("mecode.desktop.rollback");
         importStatus.textContent = restored
           ? `Настройки восстановлены из ${restored.backup}`

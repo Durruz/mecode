@@ -6,6 +6,8 @@ let uiConfigState = null;
 let uiConfigSaved = null;
 let uiConfigBusy = false;
 let uiConfigStartPanelDone = false;
+let uiConfigStamp = null;
+let uiConfigExternalError = "";
 
 function cloneUiConfig(config) {
   return JSON.parse(JSON.stringify(config));
@@ -157,6 +159,12 @@ function renderUiConfigEditor(page) {
   const fileCard = bbCard("Файл конфига");
   const editArea = node("div", "ui-config-editor");
   page.append(fileCard, editArea, status);
+  const onExternalChange = () => { if (!uiConfigBusy) void load(false); };
+  const onExternalError = (event) => {
+    status.textContent = event.detail || "Внешняя правка ui-config не применена";
+  };
+  window.addEventListener("mecode-ui-config-changed", onExternalChange);
+  window.addEventListener("mecode-ui-config-error", onExternalError);
 
   async function load(apply = true) {
     try {
@@ -165,6 +173,7 @@ function renderUiConfigEditor(page) {
       if (apply) applyUiConfig(cloneUiConfig(view.config));
       drawFile(view);
       drawEditor(cloneUiConfig(view.config));
+      if (uiConfigExternalError) status.textContent = uiConfigExternalError;
       showError("settings-error", null);
     } catch (error) {
       showError("settings-error", error);
@@ -419,14 +428,64 @@ function renderUiConfigEditor(page) {
   void load(true);
 }
 
+window.__mecodeAdoptUiConfig = (config) => {
+  if (!config) return;
+  uiConfigSaved = cloneUiConfig(config);
+  applyUiConfig(cloneUiConfig(config));
+  uiConfigExternalError = "";
+};
+
+window.__mecodeReloadUiConfig = async () => {
+  if (!window.__TAURI__?.core?.invoke) return;
+  const view = await settingInvoke("ui_config_get");
+  uiConfigSaved = cloneUiConfig(view.config);
+  applyUiConfig(cloneUiConfig(view.config));
+  uiConfigExternalError = "";
+  window.dispatchEvent(new CustomEvent("mecode-ui-config-changed"));
+};
+
+function uiConfigStampKey(stamp) {
+  if (!stamp) return "";
+  return `${Boolean(stamp.exists)}:${stamp.modified ?? "none"}:${stamp.nanos ?? 0}`;
+}
+
+async function pollUiConfig() {
+  if (!window.__TAURI__?.core?.invoke) return;
+  try {
+    const stamp = await settingInvoke("ui_config_mtime");
+    if (!stamp || typeof stamp.modified === "undefined") return;
+    const key = uiConfigStampKey(stamp);
+    if (key === uiConfigStamp) return;
+    uiConfigStamp = key;
+    if (!stamp.exists) return;
+    if (uiConfigBusy) return;
+    try {
+      const view = await settingInvoke("ui_config_get");
+      uiConfigSaved = cloneUiConfig(view.config);
+      applyUiConfig(cloneUiConfig(view.config));
+      uiConfigExternalError = "";
+      window.dispatchEvent(new CustomEvent("mecode-ui-config-changed"));
+    } catch (error) {
+      // Битый файл не должен ломать текущее оформление: оставляем последнее
+      // рабочее состояние и показываем ошибку в редакторе.
+      uiConfigExternalError = `Файл изменён извне, но не применён: ${error?.message || error}`;
+      window.dispatchEvent(new CustomEvent("mecode-ui-config-error", { detail: uiConfigExternalError }));
+    }
+  } catch {
+    // Команда недоступна в непривилегированном окружении.
+  }
+}
+
 async function initializeUiConfig() {
   if (!window.__TAURI__?.core?.invoke) return;
   try {
     const view = await settingInvoke("ui_config_get");
     applyUiConfig(cloneUiConfig(view.config));
+    uiConfigStamp = uiConfigStampKey(await settingInvoke("ui_config_mtime"));
   } catch {
     // Конфиг не обязателен: обычные настройки продолжают работать.
   }
 }
 
 void initializeUiConfig();
+window.setInterval(() => void pollUiConfig(), 2000);

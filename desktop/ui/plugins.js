@@ -7,6 +7,12 @@ let pluginSnapshot = null;
 let pluginLoading = null;
 const pluginErrors = new Map();
 const pluginFrameCleanup = [];
+const pluginFrameStates = new Map();
+const pluginConfirmLocks = new Set();
+const pluginConfirmTimes = new Map();
+const PLUGIN_MESSAGES_PER_WINDOW = 40;
+const PLUGIN_MESSAGE_WINDOW_MS = 5000;
+const PLUGIN_CONFIRM_COOLDOWN_MS = 1500;
 
 function pluginEntries() {
   return (pluginSnapshot?.installed || []).filter((entry) => entry.enabled);
@@ -89,7 +95,7 @@ function insertPluginPrompt(text) {
   draft.focus();
 }
 
-async function runPluginAction(entry, action, command = null) {
+async function runPluginAction(entry, action, command = null, frameId = "ui") {
   if (!action) return;
   if (action.kind === "prompt") {
     insertPluginPrompt(action.text);
@@ -130,6 +136,7 @@ function pluginButton(entry, block) {
 
 function cleanupPluginFrames() {
   for (const cleanup of pluginFrameCleanup.splice(0)) cleanup();
+  pluginFrameStates.clear();
 }
 
 function drawPluginError(card, entry, message, retry) {
@@ -195,12 +202,14 @@ function mountPluginFrame(card, entry) {
   host.append(frame);
   card.append(host);
 
+  const frameId = pluginFrameId(frame);
   const listener = (event) => {
     if (event.source !== frame.contentWindow) return;
     const data = event.data;
     if (!data || typeof data !== "object") return;
+    if (!pluginFrameAllows(frameId, entry, card)) return;
     if (data.type === "mecode:action") {
-      void runPluginAction(entry, data.action);
+      void runPluginAction(entry, data.action, null, frameId);
       return;
     }
     if (data.type === "mecode:error") {
