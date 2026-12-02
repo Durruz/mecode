@@ -20,6 +20,7 @@
   <script src="workspace.js" defer></script>
   <script src="panels.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="artifacts.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -102,6 +103,7 @@
               <button type="button" id="token-report">Расход токенов</button>
               <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
               <button type="button" id="run-journal">Журнал запусков</button>
+              <button type="button" id="artifacts-open">Результаты</button>
               <button type="button" id="web-research">Веб-поиск с источниками</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
@@ -303,6 +305,34 @@
     <p>Каждый ход агента: состояние, длительность и причина сбоя. Сбойный ход можно повторить — агент получит те же сообщения.</p>
     <div id="runs-list" class="runs-list"></div>
     <p class="inline-error" id="runs-error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="artifacts-dialog" aria-labelledby="artifacts-title">
+    <div class="dialog-header">
+      <h2 id="artifacts-title">Результаты</h2>
+      <button class="icon-button" id="close-artifacts" type="button" aria-label="Закрыть результаты">×</button>
+    </div>
+    <p>Markdown и CSV с версиями. Экспорт кладёт выбранную версию в папку <code>results/</code> проекта.</p>
+    <div class="artifacts-layout">
+      <div class="artifacts-list" id="artifacts-list" aria-label="Сохранённые результаты"></div>
+      <div class="artifacts-detail" id="artifacts-detail">
+        <p class="empty-panel" id="artifacts-empty">Выберите результат или сохраните новый.</p>
+      </div>
+    </div>
+    <form id="artifact-form" class="artifact-form">
+      <label>Название <input id="artifact-title" maxlength="120" placeholder="Например: Отчёт по рынку"></label>
+      <label>Формат
+        <select id="artifact-kind">
+          <option value="md">Markdown</option>
+          <option value="csv">CSV</option>
+        </select>
+      </label>
+      <label>Текст <textarea id="artifact-text" rows="6" placeholder="Вставьте результат или допишите версию"></textarea></label>
+      <div class="artifact-actions">
+        <button type="submit" class="send" id="artifact-create">Сохранить как новый</button>
+        <button type="button" class="stats-tab" id="artifact-version" disabled>Новая версия</button>
+      </div>
+    </form>
+    <p class="inline-error" id="artifacts-error" role="alert" hidden></p>
   </dialog>
   <dialog id="research-dialog" aria-labelledby="research-title">
     <div class="dialog-header">

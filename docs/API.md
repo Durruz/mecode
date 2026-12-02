@@ -90,6 +90,11 @@ interface Limits { plan: string | null; account: string | null;
 | DELETE | `/api/automations/{id}` | — | `{ok: true}` |
 | POST | `/api/automations/{id}/run` | — | `Automation` — запуск немедленно, не дожидаясь срока |
 | GET | `/api/rooms/{id}/runs?limit=…` | — | `RunRecord[]`, новые первыми. Поля: `id, room_id, agent, created, finished?, status, prompt_seq, last_seq, retry_of?, branch?, error?, duration_ms?, first_text_ms?, response_seq?`. Статусы — `running, ok, failed, canceled, interrupted`. `first_text_ms` — время от старта хода до первого текста или действия агента; у хода без ответа не заполнено |
+| GET | `/api/rooms/{id}/artifacts` | — | `Artifact[]`, новые сверху. Поля: `id, room_id, title, kind` (`md` или `csv`), `created, updated, versions[{version, created, file, bytes}], exported_to?` |
+| POST | `/api/rooms/{id}/artifacts` | `{title, kind, text}` | `Artifact` с версией `v1`. Название до 120 символов, текст до 2 МиБ, пустой текст отклоняется |
+| POST | `/api/rooms/{id}/artifacts/{artifact}/versions` | `{text}` | `Artifact` с добавленной версией |
+| GET | `/api/rooms/{id}/artifacts/{artifact}/versions/{n}` | — | `{version, text}` — сохранённый текст версии |
+| POST | `/api/rooms/{id}/artifacts/{artifact}/export` | `{version?}` | `{path}` — выбранная (по умолчанию последняя) версия записана в `results/` рабочей папки; `path` относительный |
 | POST | `/api/rooms/{id}/branch` | `{seq, title?}` | `Room` — новый чат с копией истории до сообщения `seq`, без сессий агентов и курсоров. Ссылка на исходный чат — `parent_id`, происхождение — `branch: {room, seq}` |
 | POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
 | POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |

@@ -1,6 +1,7 @@
 //! Ядро Mecode: общий чат, в котором пользователь, Claude и Codex видят сообщения друг друга.
 
 pub mod agents;
+pub mod artifacts;
 pub mod automations;
 pub mod code_mode;
 pub mod config;

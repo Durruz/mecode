@@ -72,6 +72,10 @@ fn router_with_origin(
         .route("/api/rooms/{id}/code/cancel", post(cancel_code))
         .route("/api/rooms/{id}/code-runs", get(code_runs))
         .route("/api/rooms/{id}/runs", get(room_runs))
+        .route("/api/rooms/{id}/artifacts", get(list_artifacts).post(create_artifact))
+        .route("/api/rooms/{id}/artifacts/{artifact}/versions", post(add_artifact_version))
+        .route("/api/rooms/{id}/artifacts/{artifact}/versions/{version}", get(artifact_version))
+        .route("/api/rooms/{id}/artifacts/{artifact}/export", post(export_artifact))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
         .route("/api/automations", get(list_automations).put(save_automation))
@@ -414,6 +418,64 @@ async fn room_runs(
 async fn cancel_code(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Json<serde_json::Value> {
     Json(json!({ "canceled": hub.cancel_code_run(&id) }))
 }
+
+#[derive(Deserialize)]
+struct NewArtifact {
+    title: String,
+    kind: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ArtifactText {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct ArtifactExport {
+    version: Option<u32>,
+}
+
+async fn list_artifacts(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+) -> ApiResult<Vec<mecode_core::artifacts::Artifact>> {
+    Ok(Json(hub.artifacts(&id)?))
+}
+
+async fn create_artifact(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Json(body): Json<NewArtifact>,
+) -> ApiResult<mecode_core::artifacts::Artifact> {
+    Ok(Json(hub.create_artifact(&id, &body.title, &body.kind, &body.text)?))
+}
+
+async fn add_artifact_version(
+    State(hub): State<Arc<Hub>>,
+    Path((id, artifact)): Path<(String, String)>,
+    Json(body): Json<ArtifactText>,
+) -> ApiResult<mecode_core::artifacts::Artifact> {
+    Ok(Json(hub.add_artifact_version(&id, &artifact, &body.text)?))
+}
+
+async fn artifact_version(
+    State(hub): State<Arc<Hub>>,
+    Path((id, artifact, version)): Path<(String, String, u32)>,
+) -> ApiResult<serde_json::Value> {
+    let text = hub.artifact_version_text(&id, &artifact, version)?;
+    Ok(Json(json!({ "version": version, "text": text })))
+}
+
+async fn export_artifact(
+    State(hub): State<Arc<Hub>>,
+    Path((id, artifact)): Path<(String, String)>,
+    Json(body): Json<ArtifactExport>,
+) -> ApiResult<serde_json::Value> {
+    let path = hub.export_artifact(&id, &artifact, body.version)?;
+    Ok(Json(json!({ "path": path })))
+}
+
 
 #[derive(Deserialize)]
 struct CodeRunsQuery {
