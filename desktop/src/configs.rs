@@ -36,7 +36,6 @@ pub struct ApplyResult {
 #[derive(Serialize)]
 pub struct RollbackResult {
     pub backup: String,
-    pub prefs: mecode_core::preferences::Preferences,
 }
 
 fn checked_path(raw: &str, must_exist: bool) -> Result<PathBuf, String> {
@@ -255,8 +254,8 @@ pub async fn configs_rollback(hub: State<'_, Arc<Hub>>) -> Result<RollbackResult
         let next = settings
             .apply_to(&hub.preferences(), &ApplyOptions::default())
             .map_err(|error| error.to_string())?;
-        hub.set_preferences(next.clone()).map_err(|error| error.to_string())?;
-        Ok(RollbackResult { backup: path.display().to_string(), prefs: next })
+        hub.set_preferences(next).map_err(|error| error.to_string())?;
+        Ok(RollbackResult { backup: path.display().to_string() })
     })
     .await
     .map_err(|_| "Не удалось откатить настройки".to_string())?
