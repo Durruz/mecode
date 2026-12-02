@@ -1270,12 +1270,12 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 #artifacts-dialog { width: min(760px, calc(100% - 28px)); max-height: 86vh; overflow: auto; }
 .artifacts-layout { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 10px; margin: 10px 0 12px; }
 .artifacts-list { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
-.artifact-item { display: grid; gap: 3px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; color: var(--body); font-size: 12px; }
+.artifact-item { display: grid; gap: 3px; min-width: 0; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; color: var(--body); font-size: 12px; }
 .artifact-item[aria-pressed="true"] { border-color: var(--selected-border); background: var(--selected); color: var(--text); }
-.artifact-item-head { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
-.artifact-item-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-item-head { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; min-width: 0; overflow: hidden; }
+.artifact-item-head strong { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifact-kind { flex: 0 0 auto; color: var(--muted); font: 10px/1.4 var(--mono); text-transform: uppercase; }
-.artifact-item-meta { display: flex; gap: 8px; color: var(--muted); font-size: 11px; }
+.artifact-item-meta { display: flex; gap: 8px; min-width: 0; overflow: hidden; color: var(--muted); font-size: 11px; }
 .artifact-exported { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artifacts-detail { display: grid; align-content: start; gap: 7px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; background: var(--panel); max-height: 300px; overflow: auto; }
 .artifact-detail-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
