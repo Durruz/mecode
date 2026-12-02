@@ -1412,3 +1412,37 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .plugin-error p { margin: 5px 0 8px; color: var(--body); }
 .plugin-status { min-height: 14px; margin: 0 0 6px; color: var(--muted); font-size: 11px; }
 .plugin-status.error { color: var(--warning); }
+
+/* P1: единый экран запуска «План → Изменения → Проверка». */
+.run-review { display: grid; gap: 10px; }
+.run-review-header { display: grid; gap: 2px; }
+.run-review-header small { color: var(--muted); }
+.run-review-status { margin: 0; color: var(--muted); font-size: 12px; }
+.run-review-plan { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.run-review-plan li.verification { border-left: 2px solid var(--accent); padding-left: 8px; }
+.run-review-step { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; }
+.run-review-step-text { flex: 1; }
+.run-review-step-status { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.run-review-hint { color: var(--muted); }
+.run-review-files { display: grid; gap: 4px; }
+.run-review-file { display: flex; gap: 6px; align-items: center; }
+.run-review-file-button { flex: 1; text-align: left; border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 6px; padding: 5px 7px; cursor: pointer; }
+.run-review-file-button:hover { background: var(--hover); }
+.run-review-diff { margin-top: 8px; max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.run-review-diff:empty { display: none; }
+.run-review-diff-header { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+.diff-line { display: grid; grid-template-columns: 34px 1fr 22px; gap: 4px; font-family: var(--mono); font-size: 11px; line-height: 1.5; }
+.diff-line.add { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.diff-line.remove { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.diff-line-number { color: var(--muted); text-align: right; user-select: none; }
+.diff-line code { white-space: pre-wrap; word-break: break-word; }
+.diff-note { border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.diff-note:hover { color: var(--accent); }
+.run-review-note-text { width: 100%; resize: vertical; }
+.run-review-notes { display: grid; gap: 6px; margin-top: 8px; }
+.run-review-note { border-left: 2px solid var(--line); padding-left: 8px; }
+.run-review-note p { margin: 2px 0; }
+.run-review-stale { color: var(--warning); }
+.run-review-error { color: var(--danger); }
+.run-review-checks li.check { color: var(--ok); }
+.run-review-actions { display: flex; gap: 6px; flex-wrap: wrap; }

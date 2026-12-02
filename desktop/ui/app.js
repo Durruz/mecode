@@ -1183,7 +1183,7 @@ function renderContext() {
   list.replaceChildren();
   const isViewer = panel.startsWith("viewer:") || panel === "browse";
   renderViewerTabs();
-  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins"].includes(panel);
+  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins", "review"].includes(panel);
   $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
@@ -1218,6 +1218,10 @@ function renderContext() {
   }
   if (panel === "plugins") {
     renderPluginsPanel(content);
+    return;
+  }
+  if (panel === "review") {
+    renderRunReview(content, room);
     return;
   }
   if (panel.startsWith("viewer:")) {
@@ -2585,6 +2589,7 @@ function selectPanel(next) {
   panel = next;
   const shown = $("inspector-toggle").getAttribute("aria-expanded") === "true";
   $("open-changes").setAttribute("aria-expanded", String(shown && panel === "changes"));
+  $("open-run-review")?.setAttribute("aria-expanded", String(shown && panel === "review"));
   for (const tab of document.querySelectorAll("[data-panel]")) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === next));
   }

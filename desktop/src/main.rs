@@ -12,6 +12,7 @@ mod github;
 mod library;
 mod notifications;
 mod projects;
+mod run_review;
 mod settings;
 mod terminal;
 mod ui_config;
@@ -67,6 +68,9 @@ fn main() {
             ui_config::ui_config_reset,
             ui_config::ui_config_open,
             ui_config::ui_config_run,
+            run_review::run_review_get,
+            run_review::run_review_save,
+            run_review::run_review_clear,
             library::list_library,
             library::save_library_entry,
             library::delete_library_entry,
@@ -136,6 +140,9 @@ fn main() {
             ));
             app.manage(ui_config::UiConfigStore::new(
                 data_dir.join("ui-config.json"),
+            ));
+            app.manage(run_review::ReviewStore::new(
+                data_dir.join("run-reviews.json"),
             ));
             app.manage(library::Library::new(data_dir.join("library.json")));
             app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
