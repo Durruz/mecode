@@ -1164,6 +1164,18 @@ function renderContext() {
     const top = node("div", "agent-card-top");
     top.append(avatar(agent), node("strong", "", names[agent]), node("span", working ? "agent-state working" : "agent-state", status));
     card.append(top, contextLine(agent, room.context?.[agent], "Контекст"));
+    const notes = room.memory?.[agent] || [];
+    const folders = room.memory?.[`${agent}:folders`] || 0;
+    const instructions = room.memory?.[`${agent}:instructions`];
+    if (notes.length || folders || instructions) {
+      const parts = [];
+      if (notes.length) parts.push(`заметок: ${notes.length}`);
+      if (folders) parts.push(`папок: ${folders}`);
+      if (instructions) parts.push("инструкции проекта");
+      const memory = node("p", "agent-memory", `Контекст проекта: ${parts.join(" · ")}`);
+      memory.title = notes.length ? notes.join("\n") : "Заметок памяти нет";
+      card.append(memory);
+    }
     if (health?.[agent]) card.title = health[agent];
     list.append(card);
   }
@@ -1412,6 +1424,7 @@ function applyEvent(event) {
       ...event.room,
       busy: previous?.busy || [],
       queued: previous?.queued || [],
+      memory: previous?.memory || {},
       project_permissions: event.room.project_permissions || (sameWorkspace ? previous.project_permissions : {})
     });
     if (!sameWorkspace) {
@@ -1457,6 +1470,14 @@ function applyEvent(event) {
       renderStreams();
       renderContext();
     }
+  } else if (event.type === "memory_used" && room) {
+    room.memory = {
+      ...(room.memory || {}),
+      [event.agent]: event.notes || [],
+      [`${event.agent}:folders`]: event.folders || 0,
+      [`${event.agent}:instructions`]: Boolean(event.instructions)
+    };
+    if (activeId === id) renderContext();
   } else if (event.type === "delta" && room) {
     if (!streams.has(id)) streams.set(id, new Map());
     streams.get(id).set(event.agent, event.text);

@@ -1887,7 +1887,10 @@ impl Hub {
         system.push_str(&project.prompt_with(&notes));
         let note_ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
         if !note_ids.is_empty() {
-            self.emit(Event::MemoryUsed { room_id: st.room.id.clone(), agent, note_ids });
+            let notes_text: Vec<String> = notes.iter().map(|note| note.text.chars().take(160).collect()).collect();
+            let folders = project.folders.len();
+            let instructions = !project.instructions.trim().is_empty();
+            self.emit(Event::MemoryUsed { room_id: st.room.id.clone(), agent, note_ids, notes: notes_text, folders, instructions });
         }
         let mut extra_dirs: Vec<PathBuf> = extra_dirs;
         for folder in &project.folders {

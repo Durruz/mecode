@@ -169,6 +169,7 @@ interface Limits { plan: string | null; account: string | null;
 { type: "room_deleted", room_id: string }
 { type: "delta",        room_id: string, agent: AgentId, text: string }
 { type: "limits",       agent: AgentId, limits: Limits }
+{ type: "memory_used",  room_id: string, agent: AgentId, note_ids: string[], notes: string[], folders: number, instructions: boolean }
 { type: "resync" }   // клиент отстал — перечитать комнаты/сообщения через REST
 ```
 

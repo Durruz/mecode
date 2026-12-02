@@ -1268,6 +1268,7 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .run-activities { display: grid; gap: 2px; }
 .run-activity { color: var(--muted); font: 10.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-activity[data-test="1"] { color: #84bd9c; }
+.agent-memory { margin: 2px 0 0; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-tests { justify-self: start; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; color: #84bd9c; font-size: 10px; }
 .review-pr { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: transparent; color: var(--accent); font-size: 11px; }
 .run-error { margin: 0; color: #ff8f8f; font-size: 11px; white-space: pre-wrap; }

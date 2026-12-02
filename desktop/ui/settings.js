@@ -644,6 +644,25 @@ async function renderProjects(page) {
     };
     noteInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); void addNote(); } });
     memory.append(notes, noteInput, settingsButton("Добавить заметку", () => void addNote()));
+    const budgetRow = node("div", "settings-row");
+    const budget = node("input", "bb-input");
+    budget.type = "number";
+    budget.min = "0";
+    budget.max = "100000";
+    budget.step = "200";
+    budget.value = String(config.memory_budget_chars || 0);
+    budget.setAttribute("aria-label", "Бюджет заметок памяти на ход");
+    budget.title = "Сколько символов заметок подставлять в один ход. 0 — значение по умолчанию (2000).";
+    budget.addEventListener("change", async () => {
+      const value = Math.max(0, Math.min(100000, Number(budget.value) || 0));
+      budget.value = String(value);
+      try {
+        await saveCoreSettings({ memory_budget_chars: value });
+        config.memory_budget_chars = value;
+      } catch (error) { fail(error); }
+    });
+    budgetRow.append(node("span", "", "Бюджет заметок на ход, символов (0 — 2000)"), budget);
+    memory.append(budgetRow);
     card.append(memory);
 
     // Дополнительные папки

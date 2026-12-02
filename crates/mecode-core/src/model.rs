@@ -667,7 +667,7 @@ pub enum Event {
     Delta { room_id: String, agent: AgentId, text: String },
     Limits { agent: AgentId, limits: Limits },
     /// Какие заметки памяти проекта подставлены в ход агента.
-    MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String> },
+    MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String>, notes: Vec<String>, folders: usize, instructions: bool },
     /// Запуск Code Mode завершён, отменён или завершился ошибкой.
     CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
     /// Запуск агента начался, завершился, отменён или оборван.
