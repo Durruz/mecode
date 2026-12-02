@@ -767,6 +767,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn worktree_can_start_from_selected_base_commit() {
+        let Some(executable) = super::super::locate_command("git") else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("mecode-wt-base-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let command = |dir: &Path, args: &[&str]| {
+            let result = std::process::Command::new(&executable)
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "git {args:?}");
+        };
+        command(&root, &["init", "-b", "main"]);
+        command(&root, &["config", "user.name", "Mecode test"]);
+        command(&root, &["config", "user.email", "mecode@example.invalid"]);
+        std::fs::write(root.join("a.txt"), "base
+").unwrap();
+        command(&root, &["add", "a.txt"]);
+        command(&root, &["commit", "-m", "base"]);
+        let base = git_text(&root, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(root.join("a.txt"), "newer
+").unwrap();
+        command(&root, &["add", "a.txt"]);
+        command(&root, &["commit", "-m", "newer"]);
+
+        let task = root.join("task-base");
+        add_worktree(&root, &task, "task-base", Some(&base)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(task.join("a.txt")).unwrap().trim(),
+            "base"
+        );
+        assert_eq!(git_text(&task, &["rev-parse", "HEAD"]).unwrap(), base);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn creates_commit_and_refuses_secrets_and_empty_changes() {
         let Some(executable) = super::super::locate_command("git") else {
             return;
