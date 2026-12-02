@@ -189,8 +189,19 @@ pub fn run_review_get(
         .lock()
         .map_err(|_| "Хранилище решений занято".to_string())?;
     let file = store.read()?;
+    let latest = || {
+        file.rooms
+            .values()
+            .filter(|record| record.room_id == room_id)
+            .max_by_key(|record| record.updated_at)
+            .cloned()
+    };
     let record = match run_id.clone().filter(|id| !id.is_empty()) {
-        Some(run_id) => file.rooms.get(&review_key(&room_id, &run_id)).cloned(),
+        Some(run_id) => file
+            .rooms
+            .get(&review_key(&room_id, &run_id))
+            .cloned()
+            .or_else(latest),
         None => file
             .rooms
             .values()
