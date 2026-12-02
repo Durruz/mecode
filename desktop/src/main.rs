@@ -12,6 +12,7 @@ mod github;
 mod library;
 mod notifications;
 mod preview;
+mod project_files;
 mod projects;
 mod run_review;
 mod settings;
@@ -80,6 +81,10 @@ fn main() {
             tasks::tasks_overview,
             tasks::tasks_set_setup,
             tasks::tasks_prepare,
+            project_files::project_files_list,
+            project_files::project_file_add,
+            project_files::project_file_remove,
+            project_files::project_file_attach,
             library::list_library,
             library::save_library_entry,
             library::delete_library_entry,
@@ -154,6 +159,7 @@ fn main() {
                 data_dir.join("run-reviews.json"),
             ));
             app.manage(preview::PreviewManager::default());
+            app.manage(project_files::ProjectFiles::new(&data_dir));
             app.manage(library::Library::new(data_dir.join("library.json")));
             app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
                 data_dir.join("workflow-runs"),
