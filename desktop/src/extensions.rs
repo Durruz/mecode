@@ -801,6 +801,16 @@ mod tests {
     }
 
     #[test]
+    fn bundled_example_catalog_is_valid() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples/plugins/hello-panel/catalog.json");
+        let catalog = load_catalog(&path).unwrap();
+        assert_eq!(catalog.plugins[0].id, "hello-panel");
+        assert!(catalog.plugins[0].code_source.as_deref().is_some_and(|code| code.contains("mecode.heading")));
+        assert_eq!(catalog.plugins[0].panels.len(), 1);
+    }
+
+    #[test]
     fn plugin_panels_and_commands_load_but_code_needs_explicit_enable() {
         let directory = std::env::temp_dir().join(format!("mecode-plugin-panel-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
