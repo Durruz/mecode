@@ -168,6 +168,37 @@ function renderUiConfigEditor(page) {
       showError("settings-error", null);
     } catch (error) {
       showError("settings-error", error);
+      editArea.replaceChildren();
+      const recovery = node("div", "ui-config-recovery");
+      recovery.append(node("p", "settings-note", "Файл не применён. Его можно сбросить к значениям по умолчанию или вернуть предыдущую версию."));
+      const reset = settingsButton("Сбросить файл", async () => {
+        try {
+          const view = await settingInvoke("ui_config_reset");
+          uiConfigSaved = cloneUiConfig(view.config);
+          applyUiConfig(cloneUiConfig(view.config));
+          drawFile(view);
+          drawEditor(cloneUiConfig(view.config));
+          status.textContent = "Файл сброшен к значениям по умолчанию";
+          showError("settings-error", null);
+        } catch (failure) {
+          showError("settings-error", failure);
+        }
+      }, "bb-button");
+      const rollback = settingsButton("Вернуть предыдущую версию", async () => {
+        try {
+          const view = await settingInvoke("ui_config_rollback");
+          uiConfigSaved = cloneUiConfig(view.config);
+          applyUiConfig(cloneUiConfig(view.config));
+          drawFile(view);
+          drawEditor(cloneUiConfig(view.config));
+          status.textContent = "Файл восстановлен";
+          showError("settings-error", null);
+        } catch (failure) {
+          showError("settings-error", failure);
+        }
+      }, "bb-button");
+      recovery.append(reset, rollback);
+      editArea.append(recovery);
     }
   }
 

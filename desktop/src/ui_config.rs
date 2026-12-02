@@ -66,9 +66,9 @@ fn backup_current(store: &UiConfigStore) -> Result<(), String> {
     if !store.path.exists() {
         return Ok(());
     }
-    let current = read_file(&store.path)?;
-    let mut bytes = serde_json::to_vec_pretty(&current).map_err(|_| "Не удалось подготовить откат".to_string())?;
-    bytes.push(b'\n');
+    // Копируем файл как есть: даже если его сломал ручной редактор,
+    // сброс к значениям по умолчанию должен оставаться доступным.
+    let bytes = std::fs::read(&store.path).map_err(|_| "Не удалось прочитать текущий конфиг".to_string())?;
     std::fs::write(previous_path(&store.path), bytes).map_err(|_| "Не удалось сохранить предыдущий конфиг".to_string())
 }
 
@@ -121,9 +121,9 @@ pub async fn ui_config_rollback(store: State<'_, UiConfigStore>) -> Result<UiCon
         }
         let config = read_file(&previous)?;
         if store.path.exists() {
-            let current = read_file(&store.path)?;
-            let mut bytes = serde_json::to_vec_pretty(&current).map_err(|_| "Не удалось сохранить откат".to_string())?;
-            bytes.push(b'\n');
+            // Текущий файл может быть сломан ручной правкой: меняем версии
+            // местами как есть, чтобы откат всё равно сработал.
+            let bytes = std::fs::read(&store.path).map_err(|_| "Не удалось сохранить откат".to_string())?;
             std::fs::write(&previous, bytes).map_err(|_| "Не удалось сохранить откат".to_string())?;
         }
         write_file(&store.path, &config)?;

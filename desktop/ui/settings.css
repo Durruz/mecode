@@ -338,6 +338,8 @@ dialog.settings-dialog[open] { animation: dialog-in 180ms ease-out; }
 
 /* Редактор графического конфига. */
 .ui-config-editor .bb-card { margin-top: 10px; }
+.ui-config-recovery { border: 1px solid var(--warning); border-radius: 8px; padding: 8px; margin-top: 10px; }
+.ui-config-recovery .settings-note { margin-top: 0; }
 .ui-config-path { display: block; color: var(--muted); font: 11px/1.4 var(--mono); word-break: break-all; margin: 3px 0; }
 .ui-config-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .ui-buttons-list { display: grid; gap: 8px; margin: 8px 0; }
