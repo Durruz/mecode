@@ -194,8 +194,6 @@ pub struct Hub {
     code_runs: Mutex<HashMap<String, CancellationToken>>,
     /// Журнал вызовов Code Mode: сохранённые записи и выполняющиеся сейчас.
     code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
-    /// Порядок записи журнала `code-runs.jsonl`.
-    code_log_lock: Mutex<()>,
     /// Журнал запусков агентов: последние записи по всем чатам.
     runs: Mutex<Vec<crate::runs::RunRecord>>,
     /// Расписания и планировщик: работают, пока запущен процесс Mecode.
@@ -267,7 +265,6 @@ impl Hub {
             prompts_lock: Mutex::new(()),
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
-            code_log_lock: Mutex::new(()),
             runs: Mutex::new(runs),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
