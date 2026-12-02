@@ -168,6 +168,42 @@ async function disablePluginCodeAfterErrors(entry) {
   } catch { /* состояние уже могло измениться */ }
 }
 
+function pluginFrameAllows(frameId, entry, card) {
+  if (!frameId || frameId === "ui") return true;
+  const now = Date.now();
+  let state = pluginFrameStates.get(frameId);
+  if (!state) {
+    state = { start: now, count: 0, strikes: 0 };
+    pluginFrameStates.set(frameId, state);
+  }
+  if (now - state.start >= PLUGIN_MESSAGE_WINDOW_MS) {
+    state.start = now;
+    state.count = 0;
+  }
+  state.count += 1;
+  if (state.count <= PLUGIN_MESSAGES_PER_WINDOW) return true;
+  state.strikes += 1;
+  pluginDisplayStatus(`Плагин «${entry.plugin.name}» превысил лимит сообщений: ${PLUGIN_MESSAGES_PER_WINDOW} за ${PLUGIN_MESSAGE_WINDOW_MS / 1000} с. Лишние сообщения проигнорированы.`, true);
+  if (state.strikes >= 3) {
+    const record = pluginErrors.get(entry.plugin.id) || { count: 0, message: "" };
+    record.count = Math.max(record.count, 3);
+    record.message = "Код отключён: плагин повторно превысил лимит сообщений.";
+    pluginErrors.set(entry.plugin.id, record);
+    void disablePluginCodeAfterErrors(entry);
+    if (!card.querySelector(".plugin-error")) {
+      drawPluginError(card, entry, record.message, () => renderPluginsPanel($("panel-content")));
+    }
+  }
+  return false;
+}
+
+function pluginFrameId(frame) {
+  if (!frame.dataset.pluginFrameId) {
+    frame.dataset.pluginFrameId = `pf-${crypto.randomUUID()}`;
+  }
+  return frame.dataset.pluginFrameId;
+}
+
 function mountPluginFrame(card, entry) {
   const source = pluginCodeSource(entry);
   if (!source) return;
