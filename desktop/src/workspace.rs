@@ -572,6 +572,12 @@ pub struct GitStatus {
     message: Option<&'static str>,
 }
 
+impl GitStatus {
+    pub(crate) fn branch_name(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+}
+
 fn parse_git_status(raw: &[u8]) -> GitStatus {
     let mut result = GitStatus {
         available: true,
@@ -621,7 +627,7 @@ fn parse_git_status(raw: &[u8]) -> GitStatus {
     result
 }
 
-fn git_status(root: &Path) -> GitStatus {
+pub(crate) fn git_status(root: &Path) -> GitStatus {
     let repository = run_command("git", root, &["rev-parse", "--is-inside-work-tree"]);
     match repository {
         Err(CommandError::Missing) => {

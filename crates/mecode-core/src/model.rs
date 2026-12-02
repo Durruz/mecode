@@ -386,6 +386,9 @@ pub struct ProjectContext {
     pub memory: Vec<MemoryNote>,
     /// Разрешено ли читать открытые задачи GitHub этого проекта. По умолчанию нет.
     pub github_read: bool,
+    /// Явная команда подготовки окружения нового worktree. Пусто — подготовки нет.
+    #[serde(default)]
+    pub setup: String,
 }
 
 /// Подбор заметок памяти под запрос хода: сперва релевантные по словам, затем свежие по времени.
@@ -430,6 +433,10 @@ fn path_key(path: &str) -> String {
 
 impl ProjectContext {
     pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.setup.len() <= 4_000 && !self.setup.chars().any(char::is_control),
+            "недопустимая команда подготовки проекта"
+        );
         anyhow::ensure!(self.instructions.len() <= 8 * 1024, "инструкции проекта больше 8 КиБ");
         anyhow::ensure!(self.folders.len() <= 16, "не больше 16 дополнительных папок");
         for folder in &self.folders {
@@ -477,6 +484,9 @@ impl ProjectContext {
             }
             merged.memory.extend(ctx.memory.iter().cloned());
             merged.github_read |= ctx.github_read;
+            if !ctx.setup.trim().is_empty() {
+                merged.setup = ctx.setup.trim().to_owned();
+            }
         }
         merged
     }

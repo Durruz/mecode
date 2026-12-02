@@ -15,6 +15,7 @@ mod preview;
 mod projects;
 mod run_review;
 mod settings;
+mod tasks;
 mod terminal;
 mod ui_config;
 mod workflows;
@@ -76,6 +77,9 @@ fn main() {
             preview::preview_start,
             preview::preview_stop,
             preview::preview_open,
+            tasks::tasks_overview,
+            tasks::tasks_set_setup,
+            tasks::tasks_prepare,
             library::list_library,
             library::save_library_entry,
             library::delete_library_entry,

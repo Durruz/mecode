@@ -413,7 +413,18 @@ fn include_working_files(
     list.truncated |= status.truncated;
 }
 
-fn add_worktree(repo: &Path, target: &Path, branch: &str) -> Result<(), String> {
+fn add_worktree(repo: &Path, target: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
+    let base = match base.map(str::trim).filter(|base| !base.is_empty()) {
+        Some(base) => {
+            if base.len() > 300 || base.chars().any(char::is_control) {
+                return Err("Недопустимая базовая ветка".into());
+            }
+            git_text(repo, &["rev-parse", "--verify", &format!("{base}^{{commit}}")])
+                .filter(|value| valid_commit(value))
+                .ok_or_else(|| format!("Базовая ветка «{base}» не найдена"))?
+        }
+        None => "HEAD".into(),
+    };
     let target = target
         .to_str()
         .ok_or("Путь рабочего дерева должен быть в UTF-8")?;
@@ -427,7 +438,7 @@ fn add_worktree(repo: &Path, target: &Path, branch: &str) -> Result<(), String> 
             "-b",
             branch,
             target,
-            "HEAD",
+            &base,
         ],
     )
     .map(|_| ())
@@ -466,6 +477,7 @@ pub async fn workspace_create_worktree(
     hub: State<'_, Arc<Hub>>,
     room_id: String,
     branch_prefix: Option<String>,
+    base: Option<String>,
 ) -> Result<mecode_core::Room, String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -473,6 +485,7 @@ pub async fn workspace_create_worktree(
             &hub,
             &room_id,
             branch_prefix.as_deref().unwrap_or("mecode/"),
+            base.as_deref(),
         )
     })
     .await
@@ -483,6 +496,7 @@ fn create_worktree_chat(
     hub: &Hub,
     room_id: &str,
     prefix: &str,
+    base: Option<&str>,
 ) -> Result<mecode_core::Room, String> {
     let source = room_workspace(hub, room_id)?;
     let repo = repository_root(&source)?;
@@ -504,7 +518,7 @@ fn create_worktree_chat(
     if git_text(&repo, &["rev-parse", "--verify", "HEAD"]).is_none() {
         return Err("Для отдельной ветки нужен хотя бы один коммит в репозитории".into());
     }
-    add_worktree(&repo, &target, &branch)?;
+    add_worktree(&repo, &target, &branch, base)?;
     let nested = target.join(
         source
             .strip_prefix(&repo)
@@ -839,8 +853,8 @@ mod tests {
         // Две задачи от одной базы в отдельных рабочих деревьях.
         let task_a = root.join("task-a");
         let task_b = root.join("task-b");
-        add_worktree(&root, &task_a, "task-a").unwrap();
-        add_worktree(&root, &task_b, "task-b").unwrap();
+        add_worktree(&root, &task_a, "task-a", None).unwrap();
+        add_worktree(&root, &task_b, "task-b", None).unwrap();
         std::fs::write(task_a.join("a.txt"), "A\n").unwrap();
         std::fs::write(task_a.join("b.txt"), "B\n").unwrap();
         std::fs::write(task_b.join("a.txt"), "B-task\n").unwrap();
@@ -948,14 +962,14 @@ mod tests {
             Some("@@ -0,0 +1,2 @@\n+one\n+two\n")
         );
         let worktree = root.join("worktree checkout");
-        add_worktree(&root, &worktree, "mecode/test").unwrap();
+        add_worktree(&root, &worktree, "mecode/test", None).unwrap();
         assert!(overview(&worktree, None).unwrap().worktree);
         let data_dir = root.join("app-data");
         let hub = Hub::new(mecode_core::Config::default(), &data_dir).unwrap();
         let parent = hub.create_room("Source", root.to_str().unwrap()).unwrap();
-        assert!(create_worktree_chat(&hub, &parent.id, "../bad/").is_err());
+        assert!(create_worktree_chat(&hub, &parent.id, "../bad/", None).is_err());
         for prefix in ["topic/", "", "fix-"] {
-            let child = create_worktree_chat(&hub, &parent.id, prefix).unwrap();
+            let child = create_worktree_chat(&hub, &parent.id, prefix, None).unwrap();
             assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
             let branch = git_text(&child.workspace, &["branch", "--show-current"]).unwrap();
             assert!(branch.starts_with(&format!("{prefix}{}-", parent.id)));
