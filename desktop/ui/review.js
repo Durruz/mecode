@@ -267,6 +267,25 @@ function renderChangeReview(roomId, overview) {
   applyDisplay();
   view.append(scope, toolbar, searchBox, filterBox, preferences, status, cards, more);
 
+  // Состояние PR текущей ветки: ссылка открывается в браузере.
+  const prChip = node("button", "review-pr");
+  prChip.type = "button";
+  prChip.hidden = true;
+  toolbar.append(prChip);
+  void (async () => {
+    try {
+      const state = await settingInvoke("workspace_pr_status", { roomId });
+      const pr = state.pull_request;
+      if (!pr) return;
+      prChip.hidden = false;
+      prChip.textContent = `PR #${pr.number} · ${pr.is_draft ? "черновик" : pr.state}`;
+      prChip.title = pr.title;
+      prChip.addEventListener("click", () => void openMecodeUrl(pr.url));
+    } catch {
+      // Без gh или вне GitHub состояние PR недоступно — панель работает как раньше.
+    }
+  })();
+
   const fileKey = (file) => JSON.stringify([roomId, scope.value, file.path]);
   const fileVersion = (file) => JSON.stringify([selected.revision, selected.includesWorking ? overview.head : null,
     file.status, file.lines, file.version, overview.head]);

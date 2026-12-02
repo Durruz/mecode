@@ -249,6 +249,59 @@ impl Hub {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct CheckpointPreview {
+    pub path: String,
+    /// `same`, `changed` или `missing`.
+    pub status: String,
+    pub snapshot_bytes: u64,
+    pub current_bytes: u64,
+    pub snapshot_text: String,
+    pub current_text: String,
+}
+
+const PREVIEW_CHARS: usize = 4000;
+
+fn preview_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.chars().take(PREVIEW_CHARS).collect()
+}
+
+impl Hub {
+    /// Сравнение файла из снимка с текущей версией — просмотр перед откатом.
+    pub fn preview_checkpoint(&self, room_id: &str, checkpoint_id: &str, path: &str) -> anyhow::Result<CheckpointPreview> {
+        if !valid_id(checkpoint_id) {
+            bail!("неверный идентификатор снимка");
+        }
+        let room = self.room(room_id)?;
+        let dir = checkpoint_dir(self, room_id, checkpoint_id);
+        let checkpoint = read_meta(&dir)?;
+        let relative = safe_relative(path).context("путь вне проекта")?;
+        let normalized = relative.to_string_lossy().replace('\\', "/");
+        let entry = checkpoint
+            .files
+            .iter()
+            .find(|file| file.path == normalized)
+            .context("файла нет в снимке")?;
+        let snapshot = std::fs::read(dir.join("files").join(&relative)).unwrap_or_default();
+        let current_path = PathBuf::from(&room.room.workspace).join(&relative);
+        let current = std::fs::read(&current_path).ok();
+        let status = match &current {
+            None => "missing",
+            Some(bytes) if *bytes == snapshot => "same",
+            Some(_) => "changed",
+        };
+        Ok(CheckpointPreview {
+            path: normalized,
+            status: status.into(),
+            snapshot_bytes: entry.bytes,
+            current_bytes: current.as_ref().map_or(0, |bytes| bytes.len() as u64),
+            snapshot_text: preview_text(&snapshot),
+            current_text: current.as_ref().map_or_else(String::new, |bytes| preview_text(bytes)),
+        })
+    }
+}
+
 /// Время завершения последнего хода агента в чате, миллисекунды UNIX.
 fn last_agent_finish(hub: &Hub, room_id: &str) -> Option<u64> {
     let runs = crate::runs::read(&hub.data_dir().join("runs.jsonl"), Some(room_id), usize::MAX);
@@ -325,6 +378,28 @@ mod tests {
         let again = hub.restore_checkpoint(&room.id, &checkpoint.id, &["a.txt".into()])?;
         assert_eq!(again.restored, ["a.txt"], "восстановленный файл можно вернуть снова");
 
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn preview_shows_snapshot_and_current() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-cp-{}", uuid::Uuid::new_v4()));
+        let workspace = dir.join("project");
+        std::fs::create_dir_all(&workspace)?;
+        let hub = hub(&dir)?;
+        let room = hub.create_room("Снимки", &workspace.to_string_lossy())?;
+        std::fs::write(workspace.join("a.txt"), "старое")?;
+        let checkpoint = hub.create_checkpoint(&room.id)?;
+        std::fs::write(workspace.join("a.txt"), "новое")?;
+        let changed = hub.preview_checkpoint(&room.id, &checkpoint.id, "a.txt")?;
+        assert_eq!(changed.status, "changed");
+        assert_eq!(changed.snapshot_text, "старое");
+        assert_eq!(changed.current_text, "новое");
+        std::fs::remove_file(workspace.join("a.txt"))?;
+        assert_eq!(hub.preview_checkpoint(&room.id, &checkpoint.id, "a.txt")?.status, "missing");
+        assert!(hub.preview_checkpoint(&room.id, &checkpoint.id, "../evil").is_err());
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

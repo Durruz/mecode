@@ -78,6 +78,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/artifacts/{artifact}/export", post(export_artifact))
         .route("/api/rooms/{id}/checkpoints", get(list_checkpoints).post(create_checkpoint))
         .route("/api/rooms/{id}/checkpoints/{checkpoint}/restore", post(restore_checkpoint))
+        .route("/api/rooms/{id}/checkpoints/{checkpoint}/preview", get(preview_checkpoint))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
         .route("/api/automations", get(list_automations).put(save_automation))
@@ -455,6 +456,19 @@ async fn create_checkpoint(
     Path(id): Path<String>,
 ) -> ApiResult<mecode_core::checkpoints::Checkpoint> {
     Ok(Json(hub.create_checkpoint(&id)?))
+}
+
+#[derive(Deserialize)]
+struct PreviewQuery {
+    path: String,
+}
+
+async fn preview_checkpoint(
+    State(hub): State<Arc<Hub>>,
+    Path((id, checkpoint)): Path<(String, String)>,
+    Query(query): Query<PreviewQuery>,
+) -> ApiResult<mecode_core::checkpoints::CheckpointPreview> {
+    Ok(Json(hub.preview_checkpoint(&id, &checkpoint, &query.path)?))
 }
 
 async fn restore_checkpoint(

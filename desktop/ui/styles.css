@@ -1269,6 +1269,7 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .run-activity { color: var(--muted); font: 10.5px/1.4 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-activity[data-test="1"] { color: #84bd9c; }
 .run-tests { justify-self: start; border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; color: #84bd9c; font-size: 10px; }
+.review-pr { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; background: transparent; color: var(--accent); font-size: 11px; }
 .run-error { margin: 0; color: #ff8f8f; font-size: 11px; white-space: pre-wrap; }
 .run-retry { justify-self: start; margin-top: 2px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--body); font-size: 11px; padding: 2px 8px; cursor: pointer; }
 #artifacts-dialog { width: min(760px, calc(100% - 28px)); max-height: 86vh; overflow: auto; }
@@ -1311,9 +1312,16 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .checkpoint-files { display: grid; gap: 2px; }
 .checkpoint-file { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; }
 .checkpoint-file input { flex: 0 0 auto; }
-.checkpoint-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; }
 .checkpoint-size { flex: 0 0 auto; color: var(--muted); font-size: 10.5px; }
 .checkpoint-notice { margin: 0; color: var(--body); font-size: 11.5px; line-height: 1.45; }
+.checkpoint-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; text-align: left; background: transparent; border: 0; padding: 0; color: var(--body); }
+.checkpoint-path:hover { color: var(--accent); }
+.checkpoint-preview { display: grid; gap: 5px; border-top: 1px solid var(--line); padding-top: 7px; }
+.checkpoint-status { margin: 0; color: var(--body); font-size: 11.5px; }
+.checkpoint-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.checkpoint-version { display: grid; gap: 3px; min-width: 0; }
+.checkpoint-text { margin: 0; max-height: 140px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 6px; font: 10.5px/1.4 var(--mono); color: var(--body); }
+@media (max-width: 720px) { .checkpoint-compare { grid-template-columns: minmax(0, 1fr); } }
 
 .run-retry:hover { color: var(--text); border-color: var(--line-strong); }
 
