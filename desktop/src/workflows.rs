@@ -224,7 +224,7 @@ impl WorkflowRuns {
         &self,
         hub: &Arc<Hub>,
         active: &ActiveRun,
-        steps: &[String],
+        steps: &[Step],
     ) -> Result<(), String> {
         self.execute_from(hub, active, steps, 0).await
     }
@@ -235,7 +235,7 @@ impl WorkflowRuns {
         &self,
         hub: &Arc<Hub>,
         active: &ActiveRun,
-        steps: &[String],
+        steps: &[Step],
         start: usize,
     ) -> Result<(), String> {
         for (index, step) in steps.iter().enumerate().skip(start) {
@@ -244,7 +244,8 @@ impl WorkflowRuns {
                 if !run.status.active() {
                     break;
                 }
-                hub.send_workflow_step(&run.room_id, step, run.target)
+                let target = step.target.unwrap_or(run.target);
+                hub.send_workflow_step(&run.room_id, &step.text, target)
                     .map_err(|error| error.to_string())?
             };
             if turn.started.await.is_ok() {
@@ -312,15 +313,42 @@ fn unix_time() -> u64 {
         .as_secs()
 }
 
-fn parse_steps(text: &str) -> Result<Vec<String>, String> {
-    let mut steps = Vec::new();
+/// Шаг сценария: текст и необязательный агент, если шаг начинается с `@claude`, `@codex` или `@acp`.
+#[derive(Clone, Debug)]
+struct Step {
+    text: String,
+    target: Option<AgentId>,
+}
+
+fn parse_step(raw: &str) -> Result<Step, String> {
+    let trimmed = raw.trim();
+    if matches!(trimmed.to_ascii_lowercase().as_str(), "@claude" | "@codex" | "@acp") {
+        return Err("Шаг с упоминанием агента должен содержать текст".into());
+    }
+    let (target, text) = match trimmed.split_once(char::is_whitespace) {
+        Some((head, rest)) => match head.to_ascii_lowercase().as_str() {
+            "@claude" => (Some(AgentId::Claude), rest.trim()),
+            "@codex" => (Some(AgentId::Codex), rest.trim()),
+            "@acp" => (Some(AgentId::Acp), rest.trim()),
+            _ => (None, trimmed),
+        },
+        None => (None, trimmed),
+    };
+    if text.is_empty() {
+        return Err("Шаг с упоминанием агента должен содержать текст".into());
+    }
+    Ok(Step { text: text.to_owned(), target })
+}
+
+fn parse_steps(text: &str) -> Result<Vec<Step>, String> {
+    let mut raw = Vec::new();
     let mut step = String::new();
     for line in text.split_inclusive('\n') {
         if line.trim() == "---" {
             if step.trim().is_empty() {
                 return Err("Между разделителями --- должен быть текст шага".into());
             }
-            steps.push(step.trim().to_owned());
+            raw.push(step.trim().to_owned());
             step.clear();
         } else {
             step.push_str(line);
@@ -329,11 +357,11 @@ fn parse_steps(text: &str) -> Result<Vec<String>, String> {
     if step.trim().is_empty() {
         return Err("Добавьте текст последнего шага".into());
     }
-    steps.push(step.trim().to_owned());
-    if steps.len() > MAX_STEPS {
+    raw.push(step.trim().to_owned());
+    if raw.len() > MAX_STEPS {
         return Err(format!("В сценарии может быть до {MAX_STEPS} шагов"));
     }
-    Ok(steps)
+    raw.iter().map(|entry| parse_step(entry)).collect()
 }
 
 #[tauri::command]
@@ -500,14 +528,23 @@ mod tests {
 
     #[test]
     fn parses_multiline_steps_and_rejects_empty_or_excess_steps() {
-        assert_eq!(
-            parse_steps("first\r\nline\r\n---\r\nsecond").unwrap(),
-            ["first\r\nline", "second"]
-        );
+        let parsed = parse_steps("first\r\nline\r\n---\r\nsecond").unwrap();
+        assert_eq!(parsed.iter().map(|step| step.text.as_str()).collect::<Vec<_>>(), ["first\r\nline", "second"]);
+        assert!(parsed.iter().all(|step| step.target.is_none()));
         assert!(parse_steps("---\nfirst").is_err());
         assert!(parse_steps("first\n---").is_err());
         let too_many = format!("{}last", "text\n---\n".repeat(MAX_STEPS));
         assert!(parse_steps(&too_many).is_err());
+    }
+
+    #[test]
+    fn step_can_choose_another_agent_for_verification() {
+        let steps = parse_steps("@codex проверь изменения\n---\n@claude исправь замечания\n---\nобычный шаг").unwrap();
+        assert_eq!(steps[0].text, "проверь изменения");
+        assert_eq!(steps[0].target, Some(AgentId::Codex));
+        assert_eq!(steps[1].target, Some(AgentId::Claude));
+        assert!(steps[2].target.is_none());
+        assert!(parse_steps("@codex").is_err(), "нужен текст шага");
     }
 
     #[test]

@@ -1100,7 +1100,7 @@ async function renderLibrarySettings(page, kind) {
   search.addEventListener("input", () => void refresh().catch((error) => {
     if (page.isConnected) showError("settings-error", error);
   }));
-  if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате."));
+  if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому."));
   page.append(settingsField("Поиск по названию и тексту", search), list, clear);
   settingsForm(page, [settingsField("Название", title), settingsField("Текст", editor)], "Сохранить", async () => {
     record = await settingInvoke("save_library_entry", { entry: { id: record?.id, kind, title: title.value, text: editor.value } });
