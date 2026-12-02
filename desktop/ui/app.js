@@ -365,6 +365,31 @@ function addActivityToGroup(group, message, previousTs) {
   refreshActivityGroup(group);
 }
 
+// Разбор текста ошибки провайдера: истёкший вход, лимит или прерванный ход.
+// Нужен, чтобы под ошибкой показать действие, а не только исходный текст CLI.
+function providerIssue(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк/.test(t)) {
+    return { id: "auth", label: "Вход истёк", hint: "войдите в провайдера заново и повторите ход." };
+  }
+  if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|insufficient_quota|лимит/.test(t)) {
+    return { id: "limit", label: "Лимит исчерпан", hint: "дождитесь сброса окна или переключите провайдера." };
+  }
+  if (/interrupted|aborted|cancell?ed|прерван|оборван/.test(t)) {
+    return { id: "interrupted", label: "Ход прерван", hint: "повторите запуск из журнала чата." };
+  }
+  return null;
+}
+
+function issueHint(message) {
+  if (message.kind !== "error") return null;
+  const issue = providerIssue(message.text);
+  if (!issue) return null;
+  const hint = node("p", "issue-hint", `${issue.label} — ${issue.hint}`);
+  hint.dataset.issue = issue.id;
+  return hint;
+}
+
 function messageNode(message) {
   const article = node("article", `message ${message.author} ${message.kind}`);
   const content = node("div", "message-content");
@@ -406,6 +431,8 @@ function messageNode(message) {
     if (answer.question) content.append(showAgentQuestion(answer, message.author));
   } else if (message.text) {
     content.append(node("p", "message-body", message.text));
+    const hint = issueHint(message);
+    if (hint) content.append(hint);
   }
   if (message.attachments?.length) {
     const files = node("div", "attachment-list");
@@ -439,6 +466,7 @@ function renderFeed(scrollToEnd = false) {
 }
 
 let startPeriod = 7;
+let startTokenPeriod = 7;
 
 function renderStartScreen() {
   const loading = activeId && historySync === activeId;
@@ -608,7 +636,25 @@ function renderOverviewContent(area, period) {
 
 let startTokenRequest;
 
-async function renderModelsContent(area) {
+async function renderModelsContent(area, period = startTokenPeriod) {
+  area.replaceChildren();
+  const filters = node("div", "stats-tabs");
+  filters.setAttribute("aria-label", "Период расхода токенов");
+  for (const days of [7, 30, 90]) {
+    const filter = node("button", "stats-tab", `${days} д.`);
+    filter.type = "button";
+    filter.dataset.days = String(days);
+    filter.setAttribute("aria-pressed", String(days === period));
+    filter.addEventListener("click", () => {
+      if (period === days) return;
+      startTokenPeriod = days;
+      void renderModelsContent(area, days).then(() => {
+        area.querySelector(`.stats-tabs [data-days="${days}"]`)?.focus({ preventScroll: true });
+      });
+    });
+    filters.append(filter);
+  }
+  area.append(filters);
   const status = node("p", "metric-sub", connected ? "Загружаем расход токенов…" : "Локальный сервер недоступен.");
   area.append(status);
   if (!connected) return;
@@ -623,9 +669,9 @@ async function renderModelsContent(area) {
   if (!area.isConnected) return;
   const today = new Date();
   const formatter = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short" });
-  const days = new Map(Array.from({ length: 7 }, (_, index) => {
+  const days = new Map(Array.from({ length: period }, (_, index) => {
     const date = new Date(today);
-    date.setDate(today.getDate() - 6 + index);
+    date.setDate(today.getDate() - (period - 1) + index);
     return [date.toDateString(), { label: formatter.format(date), providers: new Map(), total: 0 }];
   }));
   const providers = new Map();
@@ -639,28 +685,32 @@ async function renderModelsContent(area) {
     providers.set(entry.agent, (providers.get(entry.agent) ?? 0) + tokens);
   }
   if (!providers.size) {
-    status.textContent = "За последние 7 дней нет записей о расходе токенов.";
+    status.textContent = `За последние ${period} дней нет записей о расходе токенов.`;
     return;
   }
   const colors = ["#8898ff", "#59b6d2", "#ac86df", "#e7a37f", "#84bd9c"];
   const ids = [...providers.keys()];
-  const peak = Math.max(...[...days.values()].map((day) => day.total));
+  const peak = Math.max(1, ...[...days.values()].map((day) => day.total));
   const chart = node("div", "chart-area");
-  chart.append(node("span", "chart-title", "Оценка токенов по провайдерам · 7 дней"));
+  chart.append(node("span", "chart-title", `Оценка токенов по провайдерам · ${period} дней`));
   const plot = node("div", "model-usage-plot");
-  for (const day of days.values()) {
+  plot.style.gap = period > 7 ? "2px" : "5px";
+  const dayList = [...days.values()];
+  const labelEvery = period > 7 ? Math.ceil(period / 7) : 1;
+  for (const [index, day] of dayList.entries()) {
     const column = node("div", "model-usage-column");
     const stack = node("div", "model-usage-stack");
     stack.title = `${day.label}: ${day.total.toLocaleString("ru")}`;
-    for (const [index, agent] of ids.entries()) {
+    for (const [providerIndex, agent] of ids.entries()) {
       const count = day.providers.get(agent);
       if (!count) continue;
       const slice = node("span", "model-usage-slice");
       slice.style.height = `${100 * count / peak}%`;
-      slice.style.background = colors[index % colors.length];
+      slice.style.background = colors[providerIndex % colors.length];
       stack.append(slice);
     }
-    column.append(stack, node("span", "metric-sub", day.label));
+    column.append(stack);
+    if (labelEvery === 1) column.append(node("span", "metric-sub", day.label));
     plot.append(column);
   }
   const trend = node("canvas", "model-usage-trend");
@@ -671,8 +721,8 @@ async function renderModelsContent(area) {
   if (context) {
     context.strokeStyle = "#b0c9ff";
     context.lineWidth = 2;
-    for (const [index, day] of [...days.values()].entries()) {
-      const x = 50 + index * 100;
+    for (const [index, day] of dayList.entries()) {
+      const x = (index + 0.5) * 700 / period;
       const y = 149 - 146 * day.total / peak;
       if (index === 0) context.moveTo(x, y);
       else context.lineTo(x, y);
@@ -681,6 +731,12 @@ async function renderModelsContent(area) {
     plot.append(trend);
   }
   chart.append(plot);
+  if (labelEvery > 1) {
+    const axis = node("div", "model-usage-axis");
+    const marks = [...new Set([0, Math.round((period - 1) / 3), Math.round(2 * (period - 1) / 3), period - 1])];
+    for (const mark of marks) axis.append(node("span", "", dayList[mark].label));
+    chart.append(axis);
+  }
   for (const [index, [agent, total]] of [...providers].entries()) {
     const row = node("div", "model-usage-legend");
     const key = node("span", "model-usage-key");
@@ -689,7 +745,8 @@ async function renderModelsContent(area) {
     chart.append(row);
   }
   if (entries.length >= 1000) chart.append(node("small", "metric-sub", "Учтены последние 1000 записей журнала."));
-  area.replaceChildren(chart);
+  status.remove();
+  area.replaceChildren(filters, chart);
 }
 
 function renderQuotasContent(area) {
