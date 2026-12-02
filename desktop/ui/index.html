@@ -21,6 +21,7 @@
   <script src="panels.js" defer></script>
   <script src="app.js" defer></script>
   <script src="artifacts.js" defer></script>
+  <script src="checkpoints.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -104,6 +105,7 @@
               <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
               <button type="button" id="run-journal">Журнал запусков</button>
               <button type="button" id="artifacts-open">Результаты</button>
+              <button type="button" id="checkpoints-open">Снимки файлов</button>
               <button type="button" id="web-research">Веб-поиск с источниками</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
@@ -305,6 +307,23 @@
     <p>Каждый ход агента: состояние, длительность и причина сбоя. Сбойный ход можно повторить — агент получит те же сообщения.</p>
     <div id="runs-list" class="runs-list"></div>
     <p class="inline-error" id="runs-error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="checkpoints-dialog" aria-labelledby="checkpoints-title">
+    <div class="dialog-header">
+      <h2 id="checkpoints-title">Снимки файлов</h2>
+      <button class="icon-button" id="close-checkpoints" type="button" aria-label="Закрыть снимки">×</button>
+    </div>
+    <p>Снимок копирует файлы проекта. Откат вернёт выбранные файлы, не трогая те, что изменены после последнего хода агента; текущие версии сохраняются в резервной копии.</p>
+    <div class="checkpoint-actions">
+      <button type="button" class="send" id="checkpoint-create">Сделать снимок</button>
+    </div>
+    <div class="checkpoints-layout">
+      <div class="checkpoints-list" id="checkpoints-list" aria-label="Снимки чата"></div>
+      <div class="checkpoints-detail" id="checkpoints-detail">
+        <p class="empty-panel">Выберите снимок.</p>
+      </div>
+    </div>
+    <p class="inline-error" id="checkpoints-error" role="alert" hidden></p>
   </dialog>
   <dialog id="artifacts-dialog" aria-labelledby="artifacts-title">
     <div class="dialog-header">

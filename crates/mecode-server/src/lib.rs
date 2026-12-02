@@ -76,6 +76,8 @@ fn router_with_origin(
         .route("/api/rooms/{id}/artifacts/{artifact}/versions", post(add_artifact_version))
         .route("/api/rooms/{id}/artifacts/{artifact}/versions/{version}", get(artifact_version))
         .route("/api/rooms/{id}/artifacts/{artifact}/export", post(export_artifact))
+        .route("/api/rooms/{id}/checkpoints", get(list_checkpoints).post(create_checkpoint))
+        .route("/api/rooms/{id}/checkpoints/{checkpoint}/restore", post(restore_checkpoint))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
         .route("/api/automations", get(list_automations).put(save_automation))
@@ -434,6 +436,33 @@ struct ArtifactText {
 #[derive(Deserialize)]
 struct ArtifactExport {
     version: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct RestorePaths {
+    paths: Vec<String>,
+}
+
+async fn list_checkpoints(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+) -> ApiResult<Vec<mecode_core::checkpoints::Checkpoint>> {
+    Ok(Json(hub.checkpoints(&id)?))
+}
+
+async fn create_checkpoint(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+) -> ApiResult<mecode_core::checkpoints::Checkpoint> {
+    Ok(Json(hub.create_checkpoint(&id)?))
+}
+
+async fn restore_checkpoint(
+    State(hub): State<Arc<Hub>>,
+    Path((id, checkpoint)): Path<(String, String)>,
+    Json(body): Json<RestorePaths>,
+) -> ApiResult<mecode_core::checkpoints::RestoreResult> {
+    Ok(Json(hub.restore_checkpoint(&id, &checkpoint, &body.paths)?))
 }
 
 async fn list_artifacts(

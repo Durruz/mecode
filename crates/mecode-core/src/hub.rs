@@ -364,6 +364,7 @@ impl Hub {
                 self.cancel_waiting(&id);
                 if self.store.delete_room(&st.room.id).is_ok() {
                     crate::artifacts::remove(self, &st.room.id);
+                    crate::checkpoints::remove(self, &st.room.id);
                     self.emit(Event::RoomDeleted { room_id: st.room.id });
                 } else {
                     rooms.insert(id, st);
@@ -1119,6 +1120,7 @@ impl Hub {
         drop(rooms);
         self.store.delete_room(&st.room.id)?;
         crate::artifacts::remove(self, &st.room.id);
+        crate::checkpoints::remove(self, &st.room.id);
         self.emit(Event::RoomDeleted { room_id: st.room.id });
         Ok(())
     }
