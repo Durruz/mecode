@@ -683,9 +683,12 @@ async fn limits(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::AllLimits
 
 #[derive(Deserialize)]
 struct RefreshQuery {
-    /// `?claude=false` — обновить только Codex (бесплатно, можно по таймеру).
+    /// `?claude=false` — не трогать Claude (его проверка тратит квоту).
     #[serde(default = "yes")]
     claude: bool,
+    /// `?codex=false` — не трогать Codex.
+    #[serde(default = "yes")]
+    codex: bool,
 }
 
 fn yes() -> bool {
@@ -696,7 +699,7 @@ async fn refresh_limits(
     State(hub): State<Arc<Hub>>,
     axum::extract::Query(q): axum::extract::Query<RefreshQuery>,
 ) -> Json<mecode_core::hub::LimitsRefresh> {
-    Json(hub.refresh_limits(q.claude).await)
+    Json(hub.refresh_limits_for(q.claude, q.codex).await)
 }
 
 #[derive(Deserialize)]
@@ -710,7 +713,7 @@ struct TokenQuery {
 async fn tokens(State(hub): State<Arc<Hub>>, Query(query): Query<TokenQuery>) -> Json<serde_json::Value> {
     let room_id = query.room_id.as_deref();
     // Журнал читается из файла целиком, поэтому ограничение вывода защищает ответ.
-    let limit = query.limit.unwrap_or(100).clamp(1, 1000);
+    let limit = query.limit.unwrap_or(100).clamp(1, 100_000);
     let comparison = hub.token_comparison(room_id);
     Json(json!({
         "entries": hub.token_usage(room_id, limit),

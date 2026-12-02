@@ -22,6 +22,8 @@ const IDLE_CAPACITY: usize = 4;
 const MAX_IDLE_AGE: Duration = Duration::from_secs(300);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(4);
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Молчание app-server после запуска хода: ход считается оборванным.
+const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct Pool {
@@ -183,6 +185,8 @@ struct Protocol<R, W> {
     lines: Lines<R>,
     writer: W,
     next_id: u64,
+    /// Сколько интерактивных запросов отклонено: они видны в журнале хода.
+    rejected: usize,
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
@@ -191,6 +195,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             lines: reader.lines(),
             writer,
             next_id: 0,
+            rejected: 0,
         }
     }
 
@@ -230,10 +235,26 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                     "code":-32601, "message":"Interactive requests are unavailable"
                 }}))
                 .await?;
+                self.rejected += 1;
                 continue;
             }
             return Ok(message);
         }
+    }
+
+    /// Чтение с ограничением молчания: зависший app-server не держит ход вечно.
+    async fn read_within(&mut self, limit: Duration) -> anyhow::Result<Value> {
+        match tokio::time::timeout(limit, self.read()).await {
+            Ok(result) => result,
+            Err(_) => bail!(
+                "Codex не подаёт признаков жизни {} с — ход остановлен",
+                limit.as_secs().max(1)
+            ),
+        }
+    }
+
+    fn take_rejected(&mut self) -> usize {
+        std::mem::take(&mut self.rejected)
     }
 
     async fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
@@ -371,8 +392,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         loop {
             let v = match pending.pop_front() {
                 Some(message) => message,
-                None => self.read().await?,
+                None => self.read_within(TURN_IDLE_TIMEOUT).await?,
             };
+            if let Some(count) = Some(self.take_rejected()).filter(|count| *count > 0) {
+                let _ = tx.send(AgentEvent::Activity(format!(
+                    "Отклонён интерактивный запрос Codex: {count}; для подтверждений нужен запуск через CLI"
+                )));
+            }
             let p = &v["params"];
             if v["method"] == "account/rateLimits/updated" {
                 if let Some(limits) = codex::parse_rate_limits(
@@ -475,6 +501,30 @@ mod tests {
     }
 
     type TestProtocol = Protocol<BufReader<ReadHalf<DuplexStream>>, WriteHalf<DuplexStream>>;
+
+    #[tokio::test]
+    async fn silent_app_server_times_out() {
+        let (mut client, _server) = pair();
+        let error = client
+            .read_within(Duration::from_millis(60))
+            .await
+            .expect_err("молчание должно завершаться ошибкой")
+            .to_string();
+        assert!(error.contains("признаков жизни"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn interactive_request_is_rejected_and_counted() -> anyhow::Result<()> {
+        let (mut client, mut server) = pair();
+        server
+            .write(json!({"jsonrpc":"2.0","id":7,"method":"item/requestApproval","params":{}}))
+            .await?;
+        server.write(json!({"jsonrpc":"2.0","method":"turn/started","params":{}})).await?;
+        let message = client.read().await?;
+        assert_eq!(message["method"], "turn/started");
+        assert_eq!(client.take_rejected(), 1, "отклонение посчитано для журнала");
+        Ok(())
+    }
 
     async fn receive(peer: &mut TestProtocol, method: &str) -> Value {
         let line = peer.lines.next_line().await.unwrap().unwrap();

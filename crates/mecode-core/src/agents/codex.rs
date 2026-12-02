@@ -205,6 +205,7 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
     (!windows.is_empty()).then(|| Limits {
         plan: r[plan].as_str().map(|s| s.to_string()),
         account: None,
+        error: None,
         windows,
         updated_at: Utc::now(),
     })

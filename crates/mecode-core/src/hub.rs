@@ -184,8 +184,8 @@ pub struct Hub {
     // Когда нужны оба замка, сперва берём rooms, затем turns.
     turns: Mutex<TurnQueue>,
     limits: Mutex<AllLimits>,
-    claude_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
-    codex_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
+    claude_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
+    codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_servers: agents::codex_server::Pool,
     models: tokio::sync::Mutex<Option<(Instant, Models)>>,
     tx: broadcast::Sender<Event>,
@@ -591,7 +591,24 @@ impl Hub {
         // У Claude план приходит не в каждом событии — сохраняем известный.
         let plan = l.plan.or_else(|| slot.as_ref().and_then(|old| old.plan.clone()));
         let account = l.account.or_else(|| slot.as_ref().and_then(|old| old.account.clone()));
-        let limits = Limits { plan, account, ..l };
+        let limits = Limits { plan, account, error: None, ..l };
+        *slot = Some(limits.clone());
+        if let Ok(s) = serde_json::to_string_pretty(&*all) {
+            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
+        }
+        self.emit(Event::Limits { agent, limits });
+    }
+
+    /// Сохраняет причину неудачного обновления, не трогая прежние данные и время.
+    fn mark_limit_error(&self, agent: AgentId, reason: &str) {
+        let mut all = self.limits.lock().unwrap();
+        let slot = match agent {
+            AgentId::Claude => &mut all.claude,
+            AgentId::Codex => &mut all.codex,
+            AgentId::Acp | AgentId::AcpProfile(_) => return,
+        };
+        let Some(old) = slot.as_ref() else { return };
+        let limits = Limits { error: Some(reason.to_owned()), ..old.clone() };
         *slot = Some(limits.clone());
         if let Ok(s) = serde_json::to_string_pretty(&*all) {
             let _ = std::fs::write(self.data_dir.join("limits.json"), s);
@@ -602,14 +619,35 @@ impl Hub {
     /// Обновляет лимиты. Codex — бесплатно; Claude — только если `claude == true`
     /// (это крошечный запрос к модели).
     pub async fn refresh_limits(&self, claude: bool) -> LimitsRefresh {
+        self.refresh_limits_for(claude, true).await
+    }
+
+    /// Обновляет выбранных провайдеров: лишние запросы не тратят квоту.
+    pub async fn refresh_limits_for(&self, claude: bool, codex: bool) -> LimitsRefresh {
         let requested = Instant::now();
-        let (codex_ok, claude_ok) = tokio::join!(self.refresh_provider(AgentId::Codex, requested), async {
-            !claude || self.refresh_provider(AgentId::Claude, requested).await
-        });
-        let failed = [(AgentId::Claude, claude_ok), (AgentId::Codex, codex_ok)]
-            .into_iter()
-            .filter_map(|(agent, ok)| (!ok).then_some(agent))
-            .collect();
+        let (codex_error, claude_error) = tokio::join!(
+            async {
+                if codex {
+                    self.refresh_provider(AgentId::Codex, requested).await
+                } else {
+                    None
+                }
+            },
+            async {
+                if claude {
+                    self.refresh_provider(AgentId::Claude, requested).await
+                } else {
+                    None
+                }
+            }
+        );
+        let failed = [
+            (AgentId::Claude, claude && claude_error.is_some()),
+            (AgentId::Codex, codex && codex_error.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(agent, failed)| failed.then_some(agent))
+        .collect();
         LimitsRefresh { limits: self.limits(), failed }
     }
 
@@ -623,17 +661,17 @@ impl Hub {
         }
     }
 
-    async fn refresh_provider(&self, agent: AgentId, requested: Instant) -> bool {
+    async fn refresh_provider(&self, agent: AgentId, requested: Instant) -> Option<String> {
         let state = match agent {
             AgentId::Claude => &self.claude_refresh,
             AgentId::Codex => &self.codex_refresh,
-            AgentId::Acp | AgentId::AcpProfile(_) => return true,
+            AgentId::Acp | AgentId::AcpProfile(_) => return None,
         };
         let mut last = state.lock().await;
         // Запросы, начавшиеся до завершения текущей проверки, получают её результат.
-        if let Some((completed, ok)) = *last {
-            if completed >= requested {
-                return ok;
+        if let Some((completed, cached)) = last.as_ref() {
+            if *completed >= requested {
+                return cached.clone();
             }
         }
         let probe_dir = self.data_dir.join("probe");
@@ -641,13 +679,20 @@ impl Hub {
             let _ = std::fs::create_dir_all(&probe_dir);
         }
         let result = Adapter::from(agent).limits(&self.cfg, &probe_dir).await;
-        let ok = result.is_ok();
-        match result {
-            Ok(limits) => self.set_limits(agent, limits),
-            Err(error) => tracing::warn!("лимиты {}: {error:#}", agent.name()),
-        }
-        *last = Some((Instant::now(), ok));
-        ok
+        let error = match result {
+            Ok(limits) => {
+                self.set_limits(agent, limits);
+                None
+            }
+            Err(failure) => {
+                let message = format!("{failure:#}");
+                tracing::warn!("лимиты {}: {message}", agent.name());
+                self.mark_limit_error(agent, &message);
+                Some(message)
+            }
+        };
+        *last = Some((Instant::now(), error.clone()));
+        error
     }
 
     /// Меняет модель, рассуждение и разрешения агента в чате. Действует со следующего хода.
@@ -2510,7 +2555,7 @@ mod tests {
         config.codex.bin = missing;
         let hub = Hub::new(config, &dir)?;
         let cached_at = Utc::now();
-        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, windows: vec![], updated_at: cached_at });
+        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, windows: vec![], updated_at: cached_at });
 
         let polling = hub.clone();
         let task = tokio::spawn(async move { polling.poll_limits().await });
@@ -2521,14 +2566,19 @@ mod tests {
         assert!(hub.codex_refresh.lock().await.is_none());
 
         tokio::time::sleep(second * 2).await;
-        let (first, ok) = hub.claude_refresh.lock().await.unwrap();
-        assert!(!ok);
+        let (first, has_error) = {
+            let cache = hub.claude_refresh.lock().await;
+            let (first, error) = cache.as_ref().unwrap();
+            (*first, error.is_some())
+        };
+        assert!(has_error, "причина сбоя сохранена");
         assert!(hub.codex_refresh.lock().await.is_some());
-        assert!(!hub.refresh_provider(AgentId::Claude, first).await);
-        assert_eq!(hub.claude_refresh.lock().await.unwrap().0, first);
+        assert!(hub.refresh_provider(AgentId::Claude, first).await.is_some(), "повторный запрос получает ту же ошибку");
+        assert!(hub.limits().claude.and_then(|limits| limits.error).is_some(), "ошибка видна в данных лимитов");
+        assert_eq!(hub.claude_refresh.lock().await.as_ref().unwrap().0, first);
 
         tokio::time::sleep(LIMITS_REFRESH_INTERVAL).await;
-        assert!(hub.claude_refresh.lock().await.unwrap().0 > first);
+        assert!(hub.claude_refresh.lock().await.as_ref().unwrap().0 > first);
         assert_eq!(hub.limits().claude.unwrap().updated_at, cached_at);
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());

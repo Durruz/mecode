@@ -658,7 +658,7 @@ async function renderModelsContent(area, period = startTokenPeriod) {
   const status = node("p", "metric-sub", connected ? "Загружаем расход токенов…" : "Локальный сервер недоступен.");
   area.append(status);
   if (!connected) return;
-  startTokenRequest ??= request("/api/tokens?limit=1000").finally(() => { startTokenRequest = null; });
+  startTokenRequest ??= request("/api/tokens?limit=100000").finally(() => { startTokenRequest = null; });
   let entries;
   try {
     ({ entries } = await startTokenRequest);
@@ -1308,8 +1308,14 @@ function renderQuotaCards(content, providers) {
       if (!Number.isNaN(updated.getTime())) {
         const today = updated.toDateString() === new Date().toDateString();
         const label = today ? clock.format(updated) : `${date.format(updated)} · ${clock.format(updated)}`;
-        group.append(node("small", "quota-updated", `Обновлено ${label}`));
+        const stale = Date.now() - updated.getTime() > 30 * 60 * 1000;
+        const line = node("small", "quota-updated", stale ? `Устарело: обновлено ${label}` : `Обновлено ${label}`);
+        if (stale) line.classList.add("quota-stale");
+        group.append(line);
       }
+    }
+    if (limits?.error) {
+      group.append(node("small", "quota-stale", `Ошибка обновления: ${String(limits.error).slice(0, 300)}`));
     }
     content.append(group);
   }
@@ -1325,18 +1331,27 @@ async function loadLimits(refresh = false) {
     renderLimits();
   }
   try {
-    if (refresh) {
-      // Codex отвечает за доли секунды, Claude ~5 с (настоящий запрос к модели): показываем быстрое сразу.
-      const partial = await request("/api/limits/refresh?claude=false", "POST");
-      if (partial.failed?.includes("codex")) failedLimitProviders.add("codex");
-      else failedLimitProviders.delete("codex");
-      mergeQuotas(partial);
+    if (refresh && limitsFilter !== "all") {
+      // Обновляется только выбранный провайдер: проверка Claude тратит квоту.
+      const query = limitsFilter === "claude" ? "?codex=false" : "?claude=false";
+      const result = await request(`/api/limits/refresh${query}`, "POST");
+      failedLimitProviders = new Set(result.failed ?? []);
+      limitsRequestError = null;
+      mergeQuotas(result);
+    } else {
+      if (refresh) {
+        // Codex отвечает за доли секунды, Claude ~5 с (настоящий запрос к модели): показываем быстрое сразу.
+        const partial = await request("/api/limits/refresh?claude=false", "POST");
+        if (partial.failed?.includes("codex")) failedLimitProviders.add("codex");
+        else failedLimitProviders.delete("codex");
+        mergeQuotas(partial);
+      }
+      const path = refresh ? "/api/limits/refresh?claude=true" : "/api/limits";
+      const result = await request(path, refresh ? "POST" : "GET");
+      if (refresh) failedLimitProviders = new Set(result.failed ?? []);
+      limitsRequestError = null;
+      mergeQuotas(result);
     }
-    const path = refresh ? "/api/limits/refresh?claude=true" : "/api/limits";
-    const result = await request(path, refresh ? "POST" : "GET");
-    if (refresh) failedLimitProviders = new Set(result.failed ?? []);
-    limitsRequestError = null;
-    mergeQuotas(result);
   } catch (error) {
     if (refresh || (!quotaRequest && !quotas)) {
       limitsRequestError = error;

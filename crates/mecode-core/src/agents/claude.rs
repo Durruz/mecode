@@ -144,7 +144,7 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
             })
         })
         .collect();
-    (!windows.is_empty()).then(|| Limits { plan: None, account: None, windows, updated_at: Utc::now() })
+    (!windows.is_empty()).then(|| Limits { plan: None, account: None, error: None, windows, updated_at: Utc::now() })
 }
 
 /// Текст действия-размышления; интерфейс узнаёт его по этому значению.

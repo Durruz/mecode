@@ -590,6 +590,9 @@ pub struct LimitWindow {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
     pub plan: Option<String>,
+    /// Причина последнего неудачного обновления; данные остаются прежними.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// Почта аккаунта (для подписи в панели лимитов).
     #[serde(default)]
     pub account: Option<String>,
