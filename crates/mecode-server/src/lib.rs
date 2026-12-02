@@ -437,6 +437,8 @@ struct ArtifactText {
 #[derive(Deserialize)]
 struct ArtifactExport {
     version: Option<u32>,
+    #[serde(default)]
+    replace: bool,
 }
 
 #[derive(Deserialize)]
@@ -515,7 +517,7 @@ async fn export_artifact(
     Path((id, artifact)): Path<(String, String)>,
     Json(body): Json<ArtifactExport>,
 ) -> ApiResult<serde_json::Value> {
-    let path = hub.export_artifact(&id, &artifact, body.version)?;
+    let path = hub.export_artifact_with(&id, &artifact, body.version, body.replace)?;
     Ok(Json(json!({ "path": path })))
 }
 

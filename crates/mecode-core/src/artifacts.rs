@@ -4,6 +4,8 @@
 //! версию в `<рабочая папка>/results/`. Так результат можно открыть из проекта
 //! даже после закрытия чата, а история версий не зависит от рабочего дерева.
 
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
@@ -99,15 +101,85 @@ fn read_meta(dir: &Path) -> anyhow::Result<Artifact> {
     let text = std::fs::read_to_string(dir.join("meta.json"))
         .with_context(|| format!("результат не найден: {}", dir.display()))?;
     let mut artifact: Artifact = serde_json::from_str(&text)?;
+    repair_versions(dir, &mut artifact);
     artifact.versions.sort_by_key(|version| version.version);
     Ok(artifact)
 }
 
-fn write_meta(dir: &Path, artifact: &Artifact) -> anyhow::Result<()> {
+/// Прерванная запись оставляет файл версии без записи в meta.json: такой файл
+/// добавляется в историю по времени изменения, чтобы она оставалась читаемой.
+fn repair_versions(dir: &Path, artifact: &mut Artifact) {
+    let extension = artifact.kind.extension();
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(number) = name
+            .strip_prefix('v')
+            .and_then(|rest| rest.strip_suffix(&format!(".{extension}")))
+            .and_then(|digits| digits.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if artifact.versions.iter().any(|version| version.version == number) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let created = meta
+            .modified()
+            .map(DateTime::<Utc>::from)
+            .unwrap_or_else(|_| Utc::now());
+        artifact.versions.push(ArtifactVersion {
+            version: number,
+            created,
+            file: name,
+            bytes: meta.len(),
+        });
+        tracing::warn!("версия {} восстановлена из файла без записи в meta.json", number);
+    }
+}
+
+/// Замена файла через временный: при сбое прежняя версия остаётся на месте.
+fn replace_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    if !target.exists() {
+        return std::fs::rename(temp, target);
+    }
+    let old = target.with_file_name(format!(".{}.old", uuid::Uuid::new_v4()));
+    std::fs::rename(target, &old)?;
+    match std::fs::rename(temp, target) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&old);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = std::fs::rename(&old, target);
+            Err(error)
+        }
+    }
+}
+
+fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string_pretty(artifact)?;
-    std::fs::write(dir.join("meta.json"), text)?;
+    let temp = dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&temp, bytes)?;
+    replace_file(&temp, &dir.join(name))?;
     Ok(())
+}
+
+fn write_meta(dir: &Path, artifact: &Artifact) -> anyhow::Result<()> {
+    let text = serde_json::to_string_pretty(artifact)?;
+    write_atomic(dir, "meta.json", text.as_bytes())
+}
+
+/// Один результат изменяется подряд: файл блокировки сериализует версии и экспорт.
+fn lock_artifact(dir: &Path) -> anyhow::Result<File> {
+    std::fs::create_dir_all(dir)?;
+    let lock = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(dir.join(".lock"))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// Имя файла для экспорта: заголовок без опасных символов.
@@ -184,6 +256,7 @@ impl Hub {
             bail!("неверный идентификатор результата");
         }
         let dir = artifact_dir(self, room_id, artifact_id);
+        let _lock = lock_artifact(&dir)?;
         let mut artifact = read_meta(&dir)?;
         validate_text(text)?;
         let next = artifact.latest_version() + 1;
@@ -214,11 +287,24 @@ impl Hub {
     /// Экспортирует выбранную версию (по умолчанию последнюю) в `results/` проекта.
     /// Возвращает относительный путь от рабочей папки.
     pub fn export_artifact(&self, room_id: &str, artifact_id: &str, version: Option<u32>) -> anyhow::Result<String> {
+        self.export_artifact_with(room_id, artifact_id, version, false)
+    }
+
+    /// Экспорт с выбором: `replace = false` подбирает свободное имя, `true`
+    /// заменяет существующий файл только по явному запросу.
+    pub fn export_artifact_with(
+        &self,
+        room_id: &str,
+        artifact_id: &str,
+        version: Option<u32>,
+        replace: bool,
+    ) -> anyhow::Result<String> {
         let room = self.room(room_id)?;
         if !valid_id(artifact_id) {
             bail!("неверный идентификатор результата");
         }
         let dir = artifact_dir(self, room_id, artifact_id);
+        let _lock = lock_artifact(&dir)?;
         let mut artifact = read_meta(&dir)?;
         let version = version.unwrap_or_else(|| artifact.latest_version());
         let text = self.artifact_version_text(room_id, artifact_id, version)?;
@@ -228,9 +314,13 @@ impl Hub {
         }
         let results = workspace.join("results");
         std::fs::create_dir_all(&results)?;
-        let name = export_name(&artifact.title, artifact.kind);
-        let target = results.join(&name);
-        std::fs::write(&target, text)?;
+        let base = export_name(&artifact.title, artifact.kind);
+        let name = if replace {
+            write_atomic(&results, &base, text.as_bytes())?;
+            base
+        } else {
+            free_name(&results, &base, text.as_bytes())?
+        };
         artifact.exported_to = Some(format!("results/{name}"));
         write_meta(&dir, &artifact)?;
         Ok(format!("results/{name}"))
@@ -247,10 +337,31 @@ fn validate_text(text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn free_name(dir: &Path, base: &str, bytes: &[u8]) -> anyhow::Result<String> {
+    let stem = Path::new(base).file_stem().map(|value| value.to_string_lossy().into_owned()).unwrap_or_else(|| "результат".into());
+    let extension = Path::new(base).extension().map(|value| value.to_string_lossy().into_owned()).unwrap_or_default();
+    for attempt in 0..1000 {
+        let name = if attempt == 0 {
+            base.to_owned()
+        } else {
+            format!("{stem} ({attempt}).{extension}")
+        };
+        let target = dir.join(&name);
+        match OpenOptions::new().write(true).create_new(true).open(&target) {
+            Ok(mut file) => {
+                file.write_all(bytes)?;
+                return Ok(name);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    bail!("не удалось подобрать свободное имя для экспорта")
+}
+
 fn write_version(dir: &Path, version: u32, kind: ArtifactKind, text: &str) -> anyhow::Result<ArtifactVersion> {
-    std::fs::create_dir_all(dir)?;
     let file = format!("v{version}.{}", kind.extension());
-    std::fs::write(dir.join(&file), text)?;
+    write_atomic(dir, &file, text.as_bytes())?;
     Ok(ArtifactVersion {
         version,
         created: Utc::now(),
@@ -294,6 +405,79 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].exported_to.as_deref(), Some(path.as_str()));
 
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn export_does_not_overwrite_existing_file() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-artifacts-{}", uuid::Uuid::new_v4()));
+        let workspace = dir.join("project");
+        std::fs::create_dir_all(&workspace)?;
+        let hub = hub(&dir)?;
+        let room = hub.create_room("Результаты", &workspace.to_string_lossy())?;
+        let artifact = hub.create_artifact(&room.id, "Отчёт", "md", "первый вариант")?;
+        let first = hub.export_artifact(&room.id, &artifact.id, None)?;
+        std::fs::write(workspace.join("results/Отчёт.md"), "мой файл")?;
+        let second = hub.export_artifact(&room.id, &artifact.id, None)?;
+        assert_ne!(first, second, "второй экспорт получает свободное имя");
+        assert_eq!(std::fs::read_to_string(workspace.join("results/Отчёт.md"))?, "мой файл", "одноимённый файл не затёрт");
+        assert!(workspace.join(&second).exists());
+        // Замена выполняется только по явному запросу.
+        let replaced = hub.export_artifact_with(&room.id, &artifact.id, None, true)?;
+        assert_eq!(replaced, "results/Отчёт.md");
+        assert_eq!(std::fs::read_to_string(workspace.join(replaced))?, "первый вариант");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_saves_create_distinct_versions() -> anyhow::Result<()> {
+        use std::sync::Arc as Shared;
+        let dir = std::env::temp_dir().join(format!("mecode-artifacts-{}", uuid::Uuid::new_v4()));
+        let workspace = dir.join("project");
+        std::fs::create_dir_all(&workspace)?;
+        let hub = hub(&dir)?;
+        let room = hub.create_room("Результаты", &workspace.to_string_lossy())?;
+        let artifact = hub.create_artifact(&room.id, "Таблица", "csv", "a,b\n1,2")?;
+        let shared = Shared::new(hub);
+        let mut workers = Vec::new();
+        for index in 0..4 {
+            let hub = shared.clone();
+            let room_id = room.id.clone();
+            let artifact_id = artifact.id.clone();
+            workers.push(std::thread::spawn(move || {
+                hub.add_artifact_version(&room_id, &artifact_id, &format!("a,b\n{index},{index}"))
+            }));
+        }
+        for worker in workers {
+            worker.join().unwrap()?;
+        }
+        let listed = shared.artifacts(&room.id)?;
+        assert_eq!(listed[0].versions.len(), 5, "первая версия и четыре сохранения: {listed:?}");
+        assert_eq!(listed[0].latest_version(), 5);
+        let numbers: Vec<u32> = listed[0].versions.iter().map(|version| version.version).collect();
+        assert_eq!(numbers, [1, 2, 3, 4, 5], "номера версий не повторяются");
+        drop(shared);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_meta_write_keeps_versions_readable() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-artifacts-{}", uuid::Uuid::new_v4()));
+        let workspace = dir.join("project");
+        std::fs::create_dir_all(&workspace)?;
+        let hub = hub(&dir)?;
+        let room = hub.create_room("Результаты", &workspace.to_string_lossy())?;
+        let artifact = hub.create_artifact(&room.id, "Отчёт", "md", "первый")?;
+        let artifact_dir = dir.join("artifacts").join(&room.id).join(&artifact.id);
+        std::fs::write(artifact_dir.join("v2.md"), "второй без meta")?;
+        let listed = hub.artifacts(&room.id)?;
+        assert_eq!(listed[0].versions.len(), 2, "файл версии восстановлен в истории: {listed:?}");
+        assert_eq!(hub.artifact_version_text(&room.id, &artifact.id, 2)?, "второй без meta");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
