@@ -476,6 +476,7 @@ impl ProjectContext {
                 }
             }
             merged.memory.extend(ctx.memory.iter().cloned());
+            merged.github_read |= ctx.github_read;
         }
         merged
     }

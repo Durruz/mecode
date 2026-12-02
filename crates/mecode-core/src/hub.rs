@@ -2931,11 +2931,12 @@ for raw in sys.stdin:
         );
         map.insert(
             "d:/work/app".to_string(),
-            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![], github_read: false },
+            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![], github_read: true },
         );
         let inside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Work\\app\\src"));
         assert_eq!(inside.instructions, "Пиши тесты\n\nТолько Rust");
         assert_eq!(inside.folders, ["D:\\Shared"], "папки не дублируются");
+        assert!(inside.github_read, "разрешение GitHub наследуется вложенной папкой");
         assert_eq!(inside.memory.len(), 1);
         let outside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Workshop"));
         assert_eq!(outside, ProjectContext::default(), "соседняя папка с похожим именем не подходит");
