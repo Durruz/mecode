@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use mecode_core::ui_config::Action;
+
 const MAX_CATALOG_BYTES: u64 = 512 * 1024;
 const MAX_STATE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CATALOGS: usize = 12;
@@ -14,6 +16,10 @@ const MAX_PLUGINS_PER_CATALOG: usize = 32;
 const MAX_INSTALLED: usize = 64;
 const MAX_PROMPTS_PER_PLUGIN: usize = 32;
 const MAX_PROMPT_BYTES: usize = 24 * 1024;
+const MAX_PANELS_PER_PLUGIN: usize = 8;
+const MAX_BLOCKS_PER_PANEL: usize = 32;
+const MAX_COMMANDS_PER_PLUGIN: usize = 32;
+const MAX_CODE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub struct Extensions {
@@ -43,7 +49,18 @@ struct Package {
     version: String,
     #[serde(default)]
     description: String,
+    #[serde(default)]
     prompts: Vec<PromptTemplate>,
+    #[serde(default)]
+    panels: Vec<PluginPanel>,
+    #[serde(default)]
+    commands: Vec<PluginCommand>,
+    /// Относительное имя JS-файла рядом с каталогом. Загружается, но не исполняется.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    /// Содержимое файла `code`, прочитанное при импорте каталога.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code_source: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -54,12 +71,43 @@ struct PromptTemplate {
     text: String,
 }
 
+/// Декларативная панель плагина. Код для её отрисовки не нужен.
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PluginPanel {
+    id: String,
+    title: String,
+    #[serde(default)]
+    blocks: Vec<PluginBlock>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum PluginBlock {
+    Heading { text: String },
+    Text { text: String },
+    Button { label: String, action: Action },
+}
+
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PluginCommand {
+    id: String,
+    title: String,
+    action: Action,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Installed {
     catalog_id: String,
     plugin: Package,
     enabled: bool,
+    /// Исходник дополнительного вида. Хранится, но не исполняется до явного включения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code_source: Option<String>,
+    #[serde(default)]
+    code_enabled: bool,
 }
 
 fn validate_id(id: &str) -> Result<(), String> {
@@ -117,10 +165,13 @@ impl Package {
         parse_version(&self.version)?;
         validate_label(&mut self.name, 96, true)?;
         validate_label(&mut self.description, 512, false)?;
-        if !(1..=MAX_PROMPTS_PER_PLUGIN).contains(&self.prompts.len()) {
+        if self.prompts.len() > MAX_PROMPTS_PER_PLUGIN {
             return Err(format!(
-                "Пакет должен содержать от 1 до {MAX_PROMPTS_PER_PLUGIN} шаблонов"
+                "Пакет поддерживает до {MAX_PROMPTS_PER_PLUGIN} шаблонов"
             ));
+        }
+        if self.prompts.is_empty() && self.panels.is_empty() && self.commands.is_empty() {
+            return Err("Пакет должен содержать шаблон, панель или команду".into());
         }
         let mut ids = HashSet::new();
         for prompt in &mut self.prompts {
@@ -129,7 +180,7 @@ impl Package {
                 return Err("Идентификаторы шаблонов внутри пакета должны быть уникальны".into());
             }
             validate_label(&mut prompt.title, 96, true)?;
-            prompt.text = prompt.text.replace("\r\n", "\n");
+            prompt.text = prompt.text.lines().collect::<Vec<_>>().join("\n");
             if prompt.text.trim().is_empty()
                 || prompt.text.len() > MAX_PROMPT_BYTES
                 || prompt
@@ -145,8 +196,67 @@ impl Package {
                 );
             }
         }
+        if self.panels.len() > MAX_PANELS_PER_PLUGIN {
+            return Err(format!("Плагин поддерживает до {MAX_PANELS_PER_PLUGIN} панелей"));
+        }
+        let mut panel_ids = HashSet::new();
+        for panel in &mut self.panels {
+            validate_id(&panel.id)?;
+            if !panel_ids.insert(panel.id.as_str()) {
+                return Err("Идентификаторы панелей плагина должны быть уникальны".into());
+            }
+            validate_label(&mut panel.title, 96, true)?;
+            if panel.blocks.len() > MAX_BLOCKS_PER_PANEL {
+                return Err(format!("В панели не больше {MAX_BLOCKS_PER_PANEL} блоков"));
+            }
+            for block in &mut panel.blocks {
+                match block {
+                    PluginBlock::Heading { text } | PluginBlock::Text { text } => {
+                        validate_label(text, 4096, true)?;
+                    }
+                    PluginBlock::Button { label, action } => {
+                        validate_label(label, 96, true)?;
+                        action.validate().map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+        }
+        if self.commands.len() > MAX_COMMANDS_PER_PLUGIN {
+            return Err(format!("Плагин поддерживает до {MAX_COMMANDS_PER_PLUGIN} команд"));
+        }
+        let mut command_ids = HashSet::new();
+        for command in &mut self.commands {
+            validate_id(&command.id)?;
+            if !command_ids.insert(command.id.as_str()) {
+                return Err("Идентификаторы команд плагина должны быть уникальны".into());
+            }
+            validate_label(&mut command.title, 96, true)?;
+            command.action.validate().map_err(|error| error.to_string())?;
+        }
+        if let Some(code) = &self.code {
+            validate_code_path(code)?;
+        }
+        if let Some(source) = &self.code_source {
+            if source.len() > MAX_CODE_BYTES {
+                return Err("Код плагина больше 64 КиБ".into());
+            }
+        }
         Ok(())
     }
+}
+
+fn validate_code_path(code: &str) -> Result<(), String> {
+    let path = Path::new(code);
+    if code.is_empty()
+        || code.len() > 200
+        || code.chars().any(char::is_control)
+        || path.is_absolute()
+        || path.components().any(|component| matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
+        || !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("js"))
+    {
+        return Err("Код плагина — относительный JS-файл без выхода из папки каталога".into());
+    }
+    Ok(())
 }
 
 impl Catalog {
@@ -240,6 +350,9 @@ impl ExtensionsSnapshot {
                 return Ok(false);
             }
             installed.plugin = package.clone();
+            installed.code_source = package.code_source.clone();
+            // Обновление кода не включает его автоматически: нужно явное действие.
+            installed.code_enabled = false;
             return Ok(true);
         }
         if self.installed.len() >= MAX_INSTALLED {
@@ -249,6 +362,8 @@ impl ExtensionsSnapshot {
             catalog_id: catalog_id.into(),
             plugin: package.clone(),
             enabled: true,
+            code_source: package.code_source.clone(),
+            code_enabled: false,
         });
         Ok(true)
     }
@@ -261,7 +376,33 @@ impl ExtensionsSnapshot {
             .ok_or_else(|| "Расширение не установлено".to_string())?;
         let changed = installed.enabled != enabled;
         installed.enabled = enabled;
+        if !enabled {
+            installed.code_enabled = false;
+        }
         Ok(changed)
+    }
+
+    fn set_code_enabled(&mut self, plugin_id: &str, enabled: bool) -> Result<bool, String> {
+        let installed = self
+            .installed
+            .iter_mut()
+            .find(|installed| installed.plugin.id == plugin_id)
+            .ok_or_else(|| "Расширение не установлено".to_string())?;
+        if enabled && installed.code_source.is_none() {
+            return Err("У этого плагина нет кода для включения".into());
+        }
+        if enabled && !installed.enabled {
+            return Err("Сначала включите сам плагин".into());
+        }
+        let changed = installed.code_enabled != enabled;
+        installed.code_enabled = enabled;
+        Ok(changed)
+    }
+
+    fn uninstall(&mut self, plugin_id: &str) -> Result<bool, String> {
+        let before = self.installed.len();
+        self.installed.retain(|installed| installed.plugin.id != plugin_id);
+        Ok(self.installed.len() != before)
     }
 }
 
@@ -309,8 +450,36 @@ fn load_catalog(path: &Path) -> Result<Catalog, String> {
             error.column()
         )
     })?;
+    if let Some(root) = path.parent() {
+        for package in &mut catalog.plugins {
+            if let Some(code) = package.code.clone() {
+                package.code_source = Some(load_code(root, &code)?);
+            }
+        }
+    }
     catalog.validate()?;
     Ok(catalog)
+}
+
+/// Читает код плагина рядом с каталогом. Код только сохраняется: его исполнение
+/// включается отдельным действием в настройках расширений.
+fn load_code(root: &Path, code: &str) -> Result<String, String> {
+    validate_code_path(code)?;
+    let relative = Path::new(code);
+    let base = fs::canonicalize(root).map_err(|_| "Папка каталога недоступна".to_string())?;
+    let path = base.join(relative);
+    let target = fs::canonicalize(&path).map_err(|_| format!("Файл кода «{code}» не найден"))?;
+    if !target.starts_with(&base) {
+        return Err("Код плагина выходит за пределы папки каталога".into());
+    }
+    let metadata = fs::symlink_metadata(&target).map_err(|_| format!("Файл кода «{code}» недоступен"))?;
+    if !metadata.is_file() || metadata.len() > MAX_CODE_BYTES as u64 {
+        return Err(format!("Файл кода «{code}» должен быть обычным файлом до 64 КиБ"));
+    }
+    let file = File::open(&target).map_err(|_| format!("Файл кода «{code}» недоступен"))?;
+    let bytes = read_limited(file, MAX_CODE_BYTES as u64)
+        .map_err(|_| format!("Не удалось прочитать код «{code}»"))?;
+    String::from_utf8(bytes).map_err(|_| format!("Код «{code}» должен быть в UTF-8"))
 }
 
 impl Extensions {
@@ -391,6 +560,27 @@ impl Extensions {
         }
         Ok(state)
     }
+
+    /// Действие объявленной команды установленного и включённого плагина.
+    fn command_action(&self, plugin_id: &str, command_id: &str) -> Result<Action, String> {
+        let _lock = self.lock()?;
+        let state = self.read()?;
+        let installed = state
+            .installed
+            .iter()
+            .find(|installed| installed.plugin.id == plugin_id)
+            .ok_or_else(|| "Плагин не установлен".to_string())?;
+        if !installed.enabled {
+            return Err("Плагин отключён".into());
+        }
+        installed
+            .plugin
+            .commands
+            .iter()
+            .find(|command| command.id == command_id)
+            .map(|command| command.action.clone())
+            .ok_or_else(|| "Команда плагина не найдена".into())
+    }
 }
 
 const BUILTIN_CATALOG: &str = include_str!("builtin_catalog.json");
@@ -465,6 +655,52 @@ pub async fn extensions_set_enabled(
     })
     .await
     .map_err(|_| "Не удалось обновить состояние расширения".to_string())?
+}
+
+/// Явное включение кода плагина. Вызывается только после подтверждения в интерфейсе.
+#[tauri::command]
+pub async fn extensions_set_code_enabled(
+    extensions: State<'_, Extensions>,
+    plugin_id: String,
+    enabled: bool,
+) -> Result<ExtensionsSnapshot, String> {
+    let extensions = extensions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        extensions.change(|state| state.set_code_enabled(&plugin_id, enabled))
+    })
+    .await
+    .map_err(|_| "Не удалось обновить состояние кода плагина".to_string())?
+}
+
+#[tauri::command]
+pub async fn extensions_uninstall(
+    extensions: State<'_, Extensions>,
+    plugin_id: String,
+) -> Result<ExtensionsSnapshot, String> {
+    let extensions = extensions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        extensions.change(|state| state.uninstall(&plugin_id))
+    })
+    .await
+    .map_err(|_| "Не удалось удалить расширение".to_string())?
+}
+
+/// Выполняет команду плагина, объявленную в манифесте. Произвольный код
+/// интерфейса плагина сюда не попадает: принимается только ID команды.
+#[tauri::command]
+pub async fn extensions_run_action(
+    extensions: State<'_, Extensions>,
+    plugin_id: String,
+    command_id: String,
+    workspace: String,
+) -> Result<u32, String> {
+    let extensions = extensions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let action = extensions.command_action(&plugin_id, &command_id)?;
+        crate::ui_config::run_action(&action, &workspace)
+    })
+    .await
+    .map_err(|_| "Не удалось выполнить команду плагина".to_string())?
 }
 
 #[cfg(test)]
@@ -562,5 +798,79 @@ mod tests {
         fs::remove_file(&state_path).unwrap();
         fs::remove_file(state_path.with_extension("lock")).unwrap();
         fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn plugin_panels_and_commands_load_but_code_needs_explicit_enable() {
+        let directory = std::env::temp_dir().join(format!("mecode-plugin-panel-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let catalog_path = directory.join("catalog.json");
+        fs::write(directory.join("view.js"), "mecode.text('Привет из плагина')").unwrap();
+        let catalog = serde_json::json!({
+            "id": "local-plugins",
+            "name": "Локальные плагины",
+            "plugins": [{
+                "id": "hello-panel",
+                "name": "Приветственная панель",
+                "version": "1.0.0",
+                "panels": [{
+                    "id": "hello",
+                    "title": "Привет",
+                    "blocks": [
+                        {"type": "heading", "text": "Плагин работает"},
+                        {"type": "button", "label": "Вставить приветствие", "action": {"kind": "prompt", "text": "Привет"}}
+                    ]
+                }],
+                "commands": [{
+                    "id": "greet",
+                    "title": "Поздороваться",
+                    "action": {"kind": "prompt", "text": "Здравствуйте"}
+                }],
+                "code": "view.js"
+            }]
+        });
+        fs::write(&catalog_path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+
+        let loaded = load_catalog(&catalog_path).unwrap();
+        assert_eq!(loaded.plugins[0].panels.len(), 1);
+        assert_eq!(loaded.plugins[0].commands[0].id, "greet");
+        assert_eq!(loaded.plugins[0].code_source.as_deref(), Some("mecode.text('Привет из плагина')"));
+
+        let mut state = ExtensionsSnapshot::default();
+        state.import(loaded).unwrap();
+        state.install("local-plugins", "hello-panel").unwrap();
+        assert!(!state.installed[0].code_enabled, "импорт не включает код");
+        assert!(state.set_code_enabled("hello-panel", true).unwrap());
+        assert!(state.installed[0].code_enabled);
+        state.set_enabled("hello-panel", false).unwrap();
+        assert!(!state.installed[0].code_enabled, "отключение плагина выключает код");
+        assert!(state.set_code_enabled("hello-panel", true).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn plugin_code_path_cannot_escape_catalog_folder() {
+        assert!(validate_code_path("../evil.js").is_err());
+        assert!(validate_code_path("C:/Windows/evil.js").is_err());
+        assert!(validate_code_path("view.txt").is_err());
+        assert!(validate_code_path("view.js").is_ok());
+
+        let directory = std::env::temp_dir().join(format!("mecode-plugin-escape-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let catalog_path = directory.join("catalog.json");
+        let catalog = serde_json::json!({
+            "id": "local-plugins",
+            "name": "Локальные плагины",
+            "plugins": [{
+                "id": "escape",
+                "name": "Побег",
+                "version": "1.0.0",
+                "panels": [{"id": "p", "title": "P", "blocks": [{"type": "text", "text": "ok"}]}],
+                "code": "../evil.js"
+            }]
+        });
+        fs::write(&catalog_path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+        assert!(load_catalog(&catalog_path).is_err());
+        fs::remove_dir_all(directory).unwrap();
     }
 }

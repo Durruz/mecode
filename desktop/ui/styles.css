@@ -1366,3 +1366,49 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .research-snippet { color: var(--body); font-size: 11px; }
 .research-hint { color: var(--muted); font-size: 11px; margin: 8px 0 0; }
 #research-question-field { margin-top: 10px; }
+
+/* Графический конфиг: шрифт, интервал и анимации. */
+:root[data-ui-font="sans"] { font-family: "Segoe UI", system-ui, sans-serif; }
+:root[data-ui-font="serif"] { font-family: Georgia, "Times New Roman", serif; }
+:root[data-ui-font="mono"] { font-family: var(--mono); }
+.message-body, .markdown { line-height: var(--ui-line-height, 1.5); }
+:root[data-animations="off"] *,
+:root[data-animations="off"] *::before,
+:root[data-animations="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* Пользовательские кнопки над полем ввода. */
+.custom-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 7px; }
+.custom-action {
+  border: 1px solid var(--line-strong); border-radius: var(--ui-radius, 8px);
+  background: var(--raised); color: var(--body); font-size: 11px; padding: 4px 9px;
+}
+.custom-action:hover { border-color: var(--accent); color: var(--text); }
+.custom-action-status { color: var(--muted); font-size: 11px; }
+.custom-action-status.error { color: var(--warning); }
+
+/* Команды локальных плагинов в меню инструментов. */
+.plugin-commands { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.plugin-commands .section-label { padding: 2px 8px 4px; }
+.plugin-command { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--body); padding: 5px 8px; border-radius: 5px; font-size: 12px; }
+.plugin-command:hover { background: var(--hover); color: var(--text); }
+
+/* Панель плагинов в правом инспекторе. */
+.plugin-panel-card { border: 1px solid var(--line); border-radius: calc(var(--ui-radius, 8px) + 2px); background: var(--panel); margin: 0 0 10px; padding: 10px; }
+.plugin-panel-header { margin-bottom: 8px; }
+.plugin-panel-section { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.plugin-panel-section h4, .plugin-panel-commands h4 { margin: 0 0 5px; font-size: 12px; }
+.plugin-panel-section h5 { margin: 6px 0 3px; font-size: 12px; }
+.plugin-panel-section p { margin: 0 0 6px; color: var(--body); font-size: 12px; }
+.plugin-action { border: 1px solid var(--line-strong); background: var(--raised); color: var(--body); border-radius: 6px; padding: 4px 8px; margin: 2px 4px 2px 0; font-size: 11px; }
+.plugin-action:hover { border-color: var(--accent); color: var(--text); }
+.plugin-frame-host { margin-top: 8px; }
+.plugin-frame { width: 100%; height: 240px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); }
+.plugin-code-off { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.plugin-code-off p { color: var(--muted); font-size: 11px; }
+.plugin-error { border: 1px solid var(--warning); border-radius: 8px; padding: 6px 8px; margin-top: 8px; color: var(--warning); font-size: 11px; }
+.plugin-error p { margin: 5px 0 8px; color: var(--body); }
+.plugin-status { min-height: 14px; margin: 0 0 6px; color: var(--muted); font-size: 11px; }
+.plugin-status.error { color: var(--warning); }

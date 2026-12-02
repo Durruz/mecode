@@ -1,0 +1,253 @@
+"use strict";
+// Раздел «Конфиги»: переносимый экспорт, предпросмотр, явный импорт и откат.
+// Секреты в файл не попадают: это обеспечивает mecode_core::portable.
+
+let configsImport = null;
+let configsBusy = false;
+
+function configsCheck(label, checked) {
+  const input = node("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.className = "bb-check";
+  const wrapper = node("label", "bb-check-row");
+  wrapper.append(input, node("span", "", label));
+  return { input, wrapper };
+}
+
+function configsStatus(text = "") {
+  const status = node("p", "settings-status", text);
+  status.setAttribute("role", "status");
+  return status;
+}
+
+function configsPreviewList(values, makeInput, emptyText) {
+  const list = node("div", "configs-map-list");
+  if (!values.length) {
+    list.append(node("p", "settings-empty", emptyText));
+    return list;
+  }
+  for (const value of values) {
+    const row = node("label", "configs-map-row");
+    row.append(node("code", "", value));
+    const input = makeInput(value);
+    input.setAttribute("aria-label", `Локальная замена для ${value}`);
+    row.append(input);
+    list.append(row);
+  }
+  return list;
+}
+
+function configsMappings(kind) {
+  const map = {};
+  for (const input of document.querySelectorAll(`[data-configs-${kind}]`)) {
+    const source = input.dataset[`configs${kind === "path" ? "Path" : "Command"}`] || input.dataset.source;
+    const value = input.value.trim();
+    if (value && value !== source) map[source] = value;
+  }
+  return map;
+}
+
+async function renderConfigsSettings(page) {
+  if (!window.__TAURI__?.core?.invoke) {
+    page.append(node("p", "settings-note", "Раздел доступен в приложении Mecode."));
+    return;
+  }
+  const status = configsStatus();
+  const includeSettings = configsCheck("Общие настройки и профили провайдеров", true);
+  const includeUi = configsCheck("Интерфейс и горячие клавиши", true);
+  const exportButton = settingsButton("Экспортировать в файл…", async () => {
+    if (configsBusy) return;
+    configsBusy = exportButton.disabled = true;
+    status.textContent = "";
+    showError("settings-error", null);
+    try {
+      const stamp = new Date().toISOString().slice(0, 10);
+      const path = await window.__TAURI__.dialog.save({
+        defaultPath: `mecode-config-${stamp}.json`,
+        filters: [{ name: "Конфиг Mecode", extensions: ["json"] }]
+      });
+      if (!path) return;
+      const result = await settingInvoke("configs_export", {
+        path,
+        ui: includeUi.input.checked ? settingsUiSnapshot() : null,
+        includeSettings: includeSettings.input.checked,
+        includeUi: includeUi.input.checked
+      });
+      status.textContent = `Сохранено: ${result.path} · ${Math.ceil(result.bytes / 1024)} КиБ`;
+      if (result.omitted_environment_keys.length) {
+        status.append(node("small", "settings-note", `Не перенесены значения переменных: ${result.omitted_environment_keys.join(", ")}.`));
+      }
+    } catch (error) {
+      showError("settings-error", error);
+    } finally {
+      configsBusy = exportButton.disabled = false;
+    }
+  }, "bb-button");
+
+  page.append(
+    bbCard("Экспорт",
+      bbRow("Что переносится", "Файл содержит только выбранные разделы. API-ключи, токены и значения переменных среды не экспортируются.", null),
+      includeSettings.wrapper,
+      includeUi.wrapper,
+      exportButton,
+      status),
+    node("p", "settings-note", "Профили провайдеров переносятся без ключей: на новой машине ключ нужно ввести заново.")
+  );
+
+  // Импорт.
+  const importStatus = configsStatus();
+  const previewArea = node("div", "configs-preview");
+  const applyButton = settingsButton("Применить", async () => {
+    if (!configsImport || configsBusy) return;
+    configsBusy = applyButton.disabled = true;
+    showError("settings-error", null);
+    try {
+      if (configsImport.sections?.ui) rememberUiRollback();
+      const result = await settingInvoke("configs_apply", {
+        path: configsImport.path,
+        options: {
+          path_map: configsMappings("path"),
+          command_map: configsMappings("command"),
+          replace_profiles: false
+        }
+      });
+      if (result.ui) applyPortableUi(result.ui);
+      importStatus.textContent = result.backup
+        ? `Импорт применён. Резервная копия: ${result.backup}`
+        : "Импорт интерфейса применён.";
+      const rollback = settingsButton("Откатить импорт", async () => {
+        rollback.disabled = true;
+        try {
+          let restored = null;
+          try {
+            restored = await settingInvoke("configs_rollback", {});
+          } catch (error) {
+            if (!hasUiRollback()) throw error;
+          }
+          if (hasUiRollback()) restoreUiRollback();
+          localStorage.removeItem("mecode.desktop.rollback");
+          importStatus.textContent = restored
+            ? `Настройки восстановлены из ${restored.backup}`
+            : "Интерфейс восстановлен из резервного снимка";
+          showError("settings-error", null);
+        } catch (error) {
+          showError("settings-error", error);
+        } finally {
+          rollback.disabled = false;
+        }
+      }, "bb-button");
+      importStatus.append(rollback);
+      configsImport = null;
+      previewArea.replaceChildren();
+      applyButton.disabled = true;
+    } catch (error) {
+      showError("settings-error", error);
+    } finally {
+      configsBusy = false;
+    }
+  }, "bb-button");
+  applyButton.disabled = true;
+
+  const chooseButton = settingsButton("Выбрать файл…", async () => {
+    if (configsBusy) return;
+    configsBusy = chooseButton.disabled = true;
+    showError("settings-error", null);
+    previewArea.replaceChildren();
+    importStatus.textContent = "";
+    try {
+      const path = await window.__TAURI__.dialog.open({
+        multiple: false,
+        filters: [{ name: "Конфиг Mecode", extensions: ["json"] }]
+      });
+      if (!path) return;
+      const preview = await settingInvoke("configs_preview", { path });
+      configsImport = { ...preview, path };
+      drawPreview();
+    } catch (error) {
+      configsImport = null;
+      applyButton.disabled = true;
+      showError("settings-error", error);
+    } finally {
+      configsBusy = chooseButton.disabled = false;
+    }
+  }, "bb-button");
+
+  function drawPreview() {
+    previewArea.replaceChildren();
+    const preview = configsImport;
+    const meta = node("div", "configs-meta");
+    meta.append(
+      node("strong", "", `${preview.format} · версия ${preview.version}`),
+      node("small", "", `Создан ${new Date(preview.created_at).toLocaleString()} · Mecode ${preview.app_version}`),
+      node("small", "", `Источник: ${preview.source.host || "неизвестно"} (${preview.source.os || "?"})`)
+    );
+    const counts = node("ul", "settings-list");
+    const labels = { profiles: "Профилей провайдеров", projects: "Проектов", mcp_servers: "MCP-серверов", shortcuts: "Горячих клавиш", ui: "Интерфейс" };
+    for (const [key, value] of Object.entries(preview.sections)) {
+      counts.append(node("li", "", `${labels[key] || key}: ${value}`));
+    }
+    previewArea.append(meta, counts);
+    if (preview.warnings.length) {
+      const warnings = node("ul", "settings-list configs-warnings");
+      for (const warning of preview.warnings) warnings.append(node("li", "", warning));
+      previewArea.append(warnings);
+    }
+    if (preview.projects.length) {
+      previewArea.append(node("h4", "", "Пути проектов"), configsPreviewList(preview.projects, (value) => {
+        const input = node("input", "bb-input");
+        input.value = value;
+        input.dataset.configsPath = value;
+        return input;
+      }, "Проектов нет."));
+    }
+    if (preview.commands.length) {
+      previewArea.append(node("h4", "", "Команды запуска"), configsPreviewList(preview.commands, (value) => {
+        const input = node("input", "bb-input");
+        input.value = value;
+        input.dataset.configsCommand = value;
+        return input;
+      }, "Команд нет."));
+    }
+    if (preview.environment_keys.length || preview.mcp_environment_keys.length) {
+      previewArea.append(node("p", "settings-note", "Значения переменных среды не переносятся. Имена перечислены только для справки."));
+    }
+    applyButton.disabled = false;
+    importStatus.textContent = "Проверьте переназначение путей и команд, затем нажмите «Применить».";
+  }
+
+  page.append(
+    bbCard("Импорт",
+      bbRow("Файл конфига", "Сначала показывается предпросмотр. Настройки применяются только после явного подтверждения.", null),
+      chooseButton,
+      previewArea,
+      applyButton,
+      importStatus)
+  );
+
+  if (hasUiRollback()) {
+    const persistentRollback = settingsButton("Откатить последний импорт", async () => {
+      persistentRollback.disabled = true;
+      try {
+        let restored = null;
+        try {
+          restored = await settingInvoke("configs_rollback", {});
+        } catch (error) {
+          if (!hasUiRollback()) throw error;
+        }
+        restoreUiRollback();
+        localStorage.removeItem("mecode.desktop.rollback");
+        importStatus.textContent = restored
+          ? `Настройки восстановлены из ${restored.backup}`
+          : "Интерфейс восстановлен из резервного снимка";
+        persistentRollback.remove();
+        showError("settings-error", null);
+      } catch (error) {
+        showError("settings-error", error);
+      } finally {
+        persistentRollback.disabled = false;
+      }
+    }, "bb-button");
+    importStatus.append(persistentRollback);
+  }
+}

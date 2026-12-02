@@ -1,5 +1,5 @@
 {
   "identifier": "main",
   "windows": ["main"],
-  "permissions": ["dialog:allow-open"]
+  "permissions": ["dialog:allow-open", "dialog:allow-save"]
 }

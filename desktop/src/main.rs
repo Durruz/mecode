@@ -6,12 +6,14 @@ use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
 mod automations;
+mod configs;
 mod extensions;
 mod github;
 mod library;
 mod notifications;
 mod settings;
 mod terminal;
+mod ui_config;
 mod workflows;
 mod workspace;
 mod projects;
@@ -50,6 +52,19 @@ fn main() {
             extensions::extensions_import_catalog,
             extensions::extensions_install,
             extensions::extensions_set_enabled,
+            extensions::extensions_set_code_enabled,
+            extensions::extensions_uninstall,
+            extensions::extensions_run_action,
+            configs::configs_export,
+            configs::configs_preview,
+            configs::configs_apply,
+            configs::configs_rollback,
+            ui_config::ui_config_get,
+            ui_config::ui_config_save,
+            ui_config::ui_config_rollback,
+            ui_config::ui_config_reset,
+            ui_config::ui_config_open,
+            ui_config::ui_config_run,
             library::list_library,
             library::save_library_entry,
             library::delete_library_entry,
@@ -119,6 +134,7 @@ fn main() {
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));
+            app.manage(ui_config::UiConfigStore::new(data_dir.join("ui-config.json")));
             app.manage(library::Library::new(data_dir.join("library.json")));
             app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
                 data_dir.join("workflow-runs"),

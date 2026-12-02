@@ -41,9 +41,11 @@ const workflowLabels = {
 
 const settingsSections = [
   ["general", "Основные", "General", renderGeneralSettings],
+  ["configs", "Конфиги", "Configs экспорт импорт перенос профили пути команды", (page) => renderConfigsSettings(page), true],
   ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
   ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
   ["appearance", "Внешний вид", "Appearance палитра тема шрифт", renderAppearanceSettings],
+  ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации панели кнопки", (page) => renderUiConfigEditor(page), true],
   ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
   ["browser", "Браузер", "Browser ссылки", renderBrowserSettings],
   ["files", "Файлы", "Files папки", renderWorkspaceFiles],
@@ -76,7 +78,7 @@ const settingsSections = [
 ];
 
 const settingsGroups = [
-  ["Приложение", ["general", "appearance", "keyboard", "notifications", "updates", "guide"]],
+  ["Приложение", ["general", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
   ["Модели и агенты", ["agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
@@ -100,28 +102,85 @@ function setDesktopPreference(key, value) {
   applySettingsPreferences();
 }
 
+function applyUiPreferencesRecord(saved) {
+  if (!saved || typeof saved !== "object") return;
+  if (typeof saved.branchPrefix === "string") settingsPreferences.branchPrefix = saved.branchPrefix;
+  for (const key of ["shortcuts", "showActivity", "navigateOnCreate", "rewriteLocalhost", "streamerMode", "fadeInactive", "keyHints", "allowFast", "archiveConfirm", "copyOnSelect", "showBeforeClear", "summarizeShell", "commandDescriptions", "collapseClaude", "collapseCodex"]) {
+    if (typeof saved[key] === "boolean") settingsPreferences[key] = saved[key];
+  }
+  if (["graphite", "slate", "warm"].includes(saved.theme)) settingsPreferences.theme = saved.theme;
+  if (saved.shortcutMap && typeof saved.shortcutMap === "object" && !Array.isArray(saved.shortcutMap)) {
+    settingsPreferences.shortcutMap = {};
+    for (const [id, combo] of Object.entries(saved.shortcutMap)) {
+      if (bbShortcutDefs.some((def) => def.id === id) && typeof combo === "string" && combo.length <= 40) settingsPreferences.shortcutMap[id] = combo;
+    }
+  }
+  if (["off", "input", "all"].includes(saved.notifyLevel)) settingsPreferences.notifyLevel = saved.notifyLevel;
+  if (Number.isInteger(saved.terminalFontSize) && saved.terminalFontSize >= 10 && saved.terminalFontSize <= 24) settingsPreferences.terminalFontSize = saved.terminalFontSize;
+  if (["queue", "steer"].includes(saved.followup)) settingsPreferences.followup = saved.followup;
+  if (["system", "light", "dark"].includes(saved.colorMode)) settingsPreferences.colorMode = saved.colorMode;
+  if (bbPalettes.some(([key]) => key === saved.palette)) settingsPreferences.palette = saved.palette;
+  if (saved.faviconColor in bbFaviconColors) settingsPreferences.faviconColor = saved.faviconColor;
+  if (["normal", "large"].includes(saved.textSize)) settingsPreferences.textSize = saved.textSize;
+  if (["enter", "ctrl-enter"].includes(saved.sendKey)) settingsPreferences.sendKey = saved.sendKey;
+  if (typeof saved.selfHostUrl === "string") settingsPreferences.selfHostUrl = selfHostOrigin(saved.selfHostUrl);
+}
+
+function applyPanelWidths(widths) {
+  if (!widths || typeof widths !== "object") return;
+  const current = (() => {
+    try { return JSON.parse(localStorage.getItem("mecode.panelWidths") || "{}"); } catch { return {}; }
+  })();
+  const sidebar = Number(widths.sidebar);
+  const inspector = Number(widths.inspector);
+  if (Number.isInteger(sidebar) && sidebar >= 180 && sidebar <= 480) current.sidebar = sidebar;
+  if (Number.isInteger(inspector) && inspector >= 260 && inspector <= 900) current.inspector = inspector;
+  localStorage.setItem("mecode.panelWidths", JSON.stringify(current));
+  const shell = document.querySelector(".shell");
+  if (shell && current.sidebar) shell.style.setProperty("--sidebar-user", `${current.sidebar}px`);
+  if (shell && current.inspector) shell.style.setProperty("--inspector-user", `${current.inspector}px`);
+}
+
+function settingsUiSnapshot() {
+  let widths = {};
+  try { widths = JSON.parse(localStorage.getItem("mecode.panelWidths") || "{}"); } catch { /* нет данных */ }
+  return {
+    preferences: JSON.parse(JSON.stringify(settingsPreferences)),
+    panel_widths: {
+      sidebar: Number.isInteger(widths.sidebar) ? widths.sidebar : null,
+      inspector: Number.isInteger(widths.inspector) ? widths.inspector : null
+    }
+  };
+}
+
+function rememberUiRollback() {
+  localStorage.setItem("mecode.desktop.rollback", JSON.stringify(settingsUiSnapshot()));
+}
+
+function applyPortableUi(ui) {
+  if (!ui || typeof ui !== "object") return false;
+  if (ui.preferences && typeof ui.preferences === "object") applyUiPreferencesRecord(ui.preferences);
+  if (ui.panel_widths) applyPanelWidths(ui.panel_widths);
+  localStorage.setItem("mecode.desktop.preferences", JSON.stringify(settingsPreferences));
+  applySettingsPreferences();
+  return true;
+}
+
+function restoreUiRollback() {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem("mecode.desktop.rollback") || "null"); } catch { saved = null; }
+  if (!saved) return false;
+  applyPortableUi(saved);
+  return true;
+}
+
+function hasUiRollback() {
+  return Boolean(localStorage.getItem("mecode.desktop.rollback"));
+}
+
 function initializeSettings() {
   try {
-    const saved = JSON.parse(localStorage.getItem("mecode.desktop.preferences") || "{}");
-    if (typeof saved.branchPrefix === "string") settingsPreferences.branchPrefix = saved.branchPrefix;
-    for (const key of ["shortcuts", "showActivity", "navigateOnCreate", "rewriteLocalhost", "streamerMode", "fadeInactive", "keyHints", "allowFast", "archiveConfirm", "copyOnSelect", "showBeforeClear", "summarizeShell", "commandDescriptions", "collapseClaude", "collapseCodex"]) {
-      if (typeof saved[key] === "boolean") settingsPreferences[key] = saved[key];
-    }
-    if (["graphite", "slate", "warm"].includes(saved.theme)) settingsPreferences.theme = saved.theme;
-    if (saved.shortcutMap && typeof saved.shortcutMap === "object" && !Array.isArray(saved.shortcutMap)) {
-      for (const [id, combo] of Object.entries(saved.shortcutMap)) {
-        if (bbShortcutDefs.some((def) => def.id === id) && typeof combo === "string" && combo.length <= 40) settingsPreferences.shortcutMap[id] = combo;
-      }
-    }
-    if (["off", "input", "all"].includes(saved.notifyLevel)) settingsPreferences.notifyLevel = saved.notifyLevel;
-    if (Number.isInteger(saved.terminalFontSize) && saved.terminalFontSize >= 10 && saved.terminalFontSize <= 24) settingsPreferences.terminalFontSize = saved.terminalFontSize;
-    if (["queue", "steer"].includes(saved.followup)) settingsPreferences.followup = saved.followup;
-    if (["system", "light", "dark"].includes(saved.colorMode)) settingsPreferences.colorMode = saved.colorMode;
-    if (bbPalettes.some(([key]) => key === saved.palette)) settingsPreferences.palette = saved.palette;
-    if (saved.faviconColor in bbFaviconColors) settingsPreferences.faviconColor = saved.faviconColor;
-    if (["normal", "large"].includes(saved.textSize)) settingsPreferences.textSize = saved.textSize;
-    if (["enter", "ctrl-enter"].includes(saved.sendKey)) settingsPreferences.sendKey = saved.sendKey;
-    if (typeof saved.selfHostUrl === "string") settingsPreferences.selfHostUrl = selfHostOrigin(saved.selfHostUrl);
+    applyUiPreferencesRecord(JSON.parse(localStorage.getItem("mecode.desktop.preferences") || "{}"));
   } catch {
     // The default values also cover an unreadable preference record.
   }
@@ -845,6 +904,7 @@ async function renderExtensionsSettings(page, catalogPage) {
       snapshot = await settingInvoke(command, args);
       if (page.isConnected) showError("settings-error", null);
       draw();
+      window.dispatchEvent(new Event("mecode-extensions-changed"));
     } catch (error) {
       if (page.isConnected) showError("settings-error", error);
     } finally {
@@ -887,21 +947,44 @@ async function renderExtensionsSettings(page, catalogPage) {
         void run(toggle, "extensions_set_enabled", { pluginId: plugin.id, enabled: !enabled });
       });
       item.append(toggle);
+      const remove = settingsButton("Удалить", () => {
+        if (!window.confirm(`Удалить расширение «${plugin.name}»?`)) return;
+        void run(remove, "extensions_uninstall", { pluginId: plugin.id });
+      });
+      item.append(remove);
       if (enabled) {
-        const prompts = node("ul", "settings-list");
-        for (const prompt of plugin.prompts) {
-          const row = node("li");
-          const use = settingsButton(prompt.title + " → В поле чата", () => {
-            $("settings-dialog").close();
-            draft.value = [draft.value, prompt.text].filter(Boolean).join("\n\n");
-            draft.dispatchEvent(new Event("input", { bubbles: true }));
-            draft.focus();
-          });
-          use.disabled = !activeId || rooms.get(activeId)?.workflow;
-          row.append(use);
-          prompts.append(row);
+        if (plugin.prompts.length) {
+          const prompts = node("ul", "settings-list");
+          for (const prompt of plugin.prompts) {
+            const row = node("li");
+            const use = settingsButton(prompt.title + " → В поле чата", () => {
+              $("settings-dialog").close();
+              draft.value = [draft.value, prompt.text].filter(Boolean).join("\n\n");
+              draft.dispatchEvent(new Event("input", { bubbles: true }));
+              draft.focus();
+            });
+            use.disabled = !activeId || rooms.get(activeId)?.workflow;
+            row.append(use);
+            prompts.append(row);
+          }
+          item.append(prompts);
         }
-        item.append(prompts);
+        if (plugin.panels?.length) {
+          item.append(node("p", "settings-note", `Панели: ${plugin.panels.map((panel) => panel.title).join(", ")}`));
+        }
+        if (plugin.commands?.length) {
+          item.append(node("p", "settings-note", `Команды: ${plugin.commands.map((command) => command.title).join(", ")}`));
+        }
+        const codeSource = entry.code_source || plugin.code_source;
+        if (codeSource) {
+          const codeRow = node("div", "settings-row");
+          const codeToggle = settingsButton(entry.code_enabled ? "Отключить код" : "Включить код…", async () => {
+            if (!entry.code_enabled && !window.confirm(`Включить код плагина «${plugin.name}»?\n\nКод выполняется в изолированном iframe без доступа к IPC Mecode.`)) return;
+            await run(codeToggle, "extensions_set_code_enabled", { pluginId: plugin.id, enabled: !entry.code_enabled });
+          }, "bb-button");
+          codeRow.append(node("span", "", entry.code_enabled ? "Код включён" : "Код выключен"), codeToggle);
+          item.append(codeRow);
+        }
       }
       list.append(item);
     }

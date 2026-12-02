@@ -22,6 +22,9 @@
   <script src="app.js" defer></script>
   <script src="artifacts.js" defer></script>
   <script src="checkpoints.js" defer></script>
+  <script src="configs.js" defer></script>
+  <script src="appearance.js" defer></script>
+  <script src="plugins.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -123,6 +126,7 @@
       </div>
 
       <div class="composer-area">
+        <div class="custom-actions" id="custom-actions" aria-label="Пользовательские действия" hidden></div>
         <form class="composer" id="composer">
           <div class="composer-companions" aria-hidden="true">
             <span class="composer-companion crab"><span class="companion-face"></span></span>
@@ -167,6 +171,7 @@
             <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
             <button type="button" id="open-prompts"><i aria-hidden="true">›_</i> Промпты…</button>
             <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины…</button>
+            <div class="plugin-commands" id="plugin-commands" hidden></div>
           </section>
           <section class="composer-popover model-popover" id="composer-model-panel" aria-label="Модель и рассуждение" hidden>
             <div class="picker-mode" id="handoff-mode" hidden>
@@ -234,6 +239,7 @@
           <button type="button" class="icon-button" data-panel="files" aria-pressed="false" aria-label="Открыть файлы" title="Открыть файлы">＋</button>
           <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал">&gt;_</button>
           <button type="button" class="icon-button" data-panel="browse" aria-pressed="false" aria-label="Открыть сайт или файл" title="Открыть сайт или файл">◎</button>
+          <button type="button" class="icon-button" data-panel="plugins" id="plugins-panel-toggle" aria-pressed="false" aria-label="Плагины" title="Плагины" hidden>⊞</button>
           <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель">⤢</button>
         </div>
         <h3 id="agent-list-title" class="section-label" hidden>Агенты</h3>

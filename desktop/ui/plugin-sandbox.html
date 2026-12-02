@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none';">
+  <title>Плагин Mecode</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 8px; background: transparent; color: var(--text, #eeeef2); font: 12px/1.5 "Segoe UI", system-ui, sans-serif; }
+    h4, h5 { margin: 8px 0 4px; font-size: 13px; }
+    p { margin: 0 0 6px; color: var(--body, #d0d0dc); }
+    button { font: inherit; color: var(--text, #eeeef2); background: var(--hover, #1a1a22); border: 1px solid var(--line-strong, #2e2e3a); border-radius: 6px; padding: 4px 8px; margin: 2px 4px 2px 0; cursor: pointer; }
+    button:hover { border-color: var(--accent, #6688ee); }
+    pre { white-space: pre-wrap; font: 11px/1.4 "Cascadia Mono", Consolas, monospace; color: var(--muted, #8888a0); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+  (() => {
+    "use strict";
+    // Даже если оболочка попытается внедрить привилегированные объекты,
+    // плагин их не увидит: доступ к IPC Mecode закрыт до запуска кода.
+    for (const name of ["__TAURI__", "__TAURI_INTERNALS__", "__TAURI_IPC__", "ipc", "__MECODE__"]) {
+      try { delete window[name]; } catch { /* неконфигурируемое свойство */ }
+      try { Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false }); } catch { /* уже закрыто */ }
+    }
+    const root = document.getElementById("root");
+    const send = (type, payload = {}) => parent.postMessage({ type, ...payload }, "*");
+    const note = (value) => String(value ?? "").slice(0, 20000);
+
+    const api = Object.freeze({
+      text(value) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = note(value);
+        root.append(paragraph);
+      },
+      heading(value) {
+        const heading = document.createElement("h4");
+        heading.textContent = note(value);
+        root.append(heading);
+      },
+      html(value) {
+        root.innerHTML = note(value);
+      },
+      clear() {
+        root.replaceChildren();
+      },
+      button(label, handler) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = note(label);
+        if (typeof handler === "function") button.addEventListener("click", () => {
+          try { handler(); } catch (error) { send("mecode:error", { message: String(error) }); }
+        });
+        root.append(button);
+        return button;
+      },
+      action(action) {
+        if (!action || typeof action !== "object") return;
+        send("mecode:action", { action });
+      },
+      log(...values) {
+        const line = document.createElement("pre");
+        line.textContent = values.map((value) => typeof value === "string" ? value : JSON.stringify(value)).join(" ");
+        root.append(line);
+      }
+    });
+
+    window.addEventListener("message", (event) => {
+      if (event.source !== parent) return;
+      const data = event.data;
+      if (!data || data.type !== "mecode:init" || typeof data.code !== "string") return;
+      root.replaceChildren();
+      try {
+        new Function("mecode", '"use strict";\n' + data.code)(api);
+        send("mecode:ready", { plugin: data.plugin || "" });
+      } catch (error) {
+        send("mecode:error", { message: String(error && error.message ? error.message : error) });
+      }
+    });
+    window.addEventListener("error", (event) => send("mecode:error", { message: event.message || "Ошибка плагина" }));
+    window.addEventListener("unhandledrejection", (event) => send("mecode:error", { message: String(event.reason) }));
+  })();
+  </script>
+</body>
+</html>

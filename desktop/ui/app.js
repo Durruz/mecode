@@ -1183,7 +1183,7 @@ function renderContext() {
   list.replaceChildren();
   const isViewer = panel.startsWith("viewer:") || panel === "browse";
   renderViewerTabs();
-  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal"].includes(panel);
+  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins"].includes(panel);
   $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
@@ -1214,6 +1214,10 @@ function renderContext() {
   }
   if (panel === "browse") {
     renderBrowsePanel(content);
+    return;
+  }
+  if (panel === "plugins") {
+    renderPluginsPanel(content);
     return;
   }
   if (panel.startsWith("viewer:")) {
