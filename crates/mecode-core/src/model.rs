@@ -739,6 +739,7 @@ mod tests {
             folders: vec![],
             memory: vec![note("1", "первая заметка", None), note("2", "вторая заметка", None)],
             github_read: false,
+            setup: String::new(),
         };
         let out = ctx.prompt_with(&[note("1", "первая заметка", None)]);
         assert!(out.contains("первая заметка"));

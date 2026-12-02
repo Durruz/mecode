@@ -3018,12 +3018,13 @@ for raw in sys.stdin:
                 instructions: "Пиши тесты".into(),
                 folders: vec!["D:\\Shared".into()],
                 memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into(), author: String::new(), source_seq: None, updated: None }],
-            github_read: false,
+                github_read: false,
+                setup: String::new(),
             },
         );
         map.insert(
             "d:/work/app".to_string(),
-            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![], github_read: true },
+            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![], github_read: true, setup: String::new() },
         );
         let inside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Work\\app\\src"));
         assert_eq!(inside.instructions, "Пиши тесты\n\nТолько Rust");
