@@ -164,14 +164,19 @@ fn write_backup(hub: &Hub, store: &UiConfigStore, prefs: &Preferences) -> Result
     let directory = backup_dir(hub);
     std::fs::create_dir_all(&directory)
         .map_err(|_| "Не удалось создать папку резервных копий".to_string())?;
-    let ui_config_raw = store.read_raw().unwrap_or(None);
+    let (ui_config_raw, has_ui_snapshot) = match store.read_raw() {
+        Ok(raw) => (raw, true),
+        // Нечитаемый/слишком большой файл не должен блокировать настройки;
+        // откат в этом случае не трогает оформление.
+        Err(_) => (None, false),
+    };
     let backup = Backup {
         format: BACKUP_FORMAT.to_owned(),
         version: 1,
         created_at: chrono::Utc::now(),
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         preferences: prefs.clone(),
-        has_ui_snapshot: true,
+        has_ui_snapshot,
         ui_config_raw,
     };
     let bytes = serde_json::to_vec_pretty(&backup)
