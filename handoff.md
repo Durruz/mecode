@@ -1,5 +1,7 @@
 handoff by CEO
 
+Этот файл сохраняет исторические заметки. Актуальное состояние Windows-релиза и результаты проверок находятся в [docs/HANDOFF.md](docs/HANDOFF.md).
+
 1. Search by history:
    - Implemented GET /api/search/messages endpoint
    - Implemented search_messages method in Hub

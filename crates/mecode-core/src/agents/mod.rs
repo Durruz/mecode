@@ -4,6 +4,7 @@
 pub mod acp;
 pub mod claude;
 pub mod codex;
+pub(crate) mod codex_server;
 pub mod info;
 
 use std::io;
@@ -17,6 +18,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
@@ -297,56 +299,72 @@ async fn run_jsonl(
     .with_context(|| format!("не удалось запустить `{program}`: установлен ли он и есть ли в PATH?"))?;
     let Some(mut child) = child else { return Ok(()) };
 
+    let mut pipe_tasks = JoinSet::new();
     let mut stdin = child.stdin.take().context("нет stdin")?;
-    let writer = tokio::spawn(async move {
+    pipe_tasks.spawn(async move {
         let _ = stdin.write_all(stdin_text.as_bytes()).await;
         let _ = stdin.shutdown().await;
+        None
     });
 
     let mut stderr = child.stderr.take().context("нет stderr")?;
-    let stderr_task = tokio::spawn(async move {
+    pipe_tasks.spawn(async move {
         let mut buf = String::new();
         let _ = stderr.read_to_string(&mut buf).await;
-        buf
+        Some(buf)
     });
 
     let mut lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
-    loop {
+    let deliver = |line: String| {
+        let line = line.trim();
+        if line.is_empty() { return; }
+        match serde_json::from_str::<Value>(line) {
+            Ok(value) => for event in parse(value) { let _ = tx.send(event); },
+            Err(_) => tracing::debug!("не JSON: {line}"),
+        }
+    };
+    let mut stdout_open = true;
+    let status = loop {
         tokio::select! {
             _ = cancel.cancelled() => {
                 let _ = child.kill().await;
                 return Ok(());
             }
-            line = lines.next_line() => {
-                let Some(line) = line? else { break };
-                let line = line.trim();
-                if line.is_empty() { continue; }
-                match serde_json::from_str::<Value>(line) {
-                    Ok(v) => for ev in parse(v) { let _ = tx.send(ev); },
-                    Err(_) => tracing::debug!("не JSON: {line}"),
+            status = child.wait() => break status?,
+            line = lines.next_line(), if stdout_open => {
+                if let Some(line) = line? {
+                    deliver(line);
+                } else {
+                    stdout_open = false;
                 }
             }
         }
+    };
+    // Забираем строки, оставшиеся в канале после выхода CLI. Дочерний процесс
+    // может удерживать дескриптор, поэтому конец stdout не определяет конец хода.
+    if stdout_open {
+        let drain = tokio::time::timeout(Duration::from_millis(50), async {
+            while let Some(line) = lines.next_line().await? {
+                deliver(line);
+            }
+            Ok::<(), io::Error>(())
+        }).await;
+        if let Ok(result) = drain { result?; }
     }
-
-    let status = tokio::select! {
-        _ = cancel.cancelled() => {
-            let _ = child.kill().await;
-            return Ok(());
+    if status.success() {
+        return Ok(());
+    }
+    // stderr нужен только для ошибки. Унаследованный дескриптор может остаться открытым.
+    let stderr = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(result) = pipe_tasks.join_next().await {
+            if let Ok(Some(text)) = result {
+                return text;
+            }
         }
-        result = child.wait() => result?,
-    };
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), writer).await;
-    // Внук процесса может держать stderr открытым: не ждём дольше нескольких секунд.
-    let stderr = match tokio::time::timeout(std::time::Duration::from_secs(3), stderr_task).await {
-        Ok(Ok(text)) => text,
-        _ => String::new(),
-    };
-    if !status.success() {
-        let tail: String = stderr.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-        bail!("`{program}` завершился с кодом {:?}\n{tail}", status.code());
-    }
-    Ok(())
+        String::new()
+    }).await.unwrap_or_default();
+    let tail: String = stderr.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    bail!("`{program}` завершился с кодом {:?}\n{tail}", status.code());
 }
 
 fn transient_spawn_error(error: &io::Error) -> bool {
@@ -407,6 +425,59 @@ pub(crate) fn clip(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cli_stderr_fixture() {
+        match std::env::var("MECODE_TEST_CLI_STDERR").as_deref() {
+            Ok("parent") => {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
+                    .env("MECODE_TEST_CLI_STDERR", "holder")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit())
+                    .spawn()
+                    .unwrap();
+                println!("\n{}", serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": "pong"}}));
+            }
+            Ok("holder") => std::thread::sleep(Duration::from_secs(4)),
+            Ok("failure") => {
+                eprintln!("fixture diagnostic");
+                std::process::exit(9);
+            }
+            _ => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn successful_cli_does_not_wait_for_inherited_stderr() {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
+            .env("MECODE_TEST_CLI_STDERR", "parent");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let started = std::time::Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_jsonl(cmd, String::new(), |v| codex::parse_line(&v), &tx, CancellationToken::new(), 0),
+        )
+        .await
+        .expect("CLI already exited successfully, inherited stderr must not delay completion")
+        .unwrap();
+        assert_eq!(rx.try_recv().unwrap(), AgentEvent::Text("pong".into()));
+        println!("CLI completion: {} ms", started.elapsed().as_millis());
+    }
+
+    #[tokio::test]
+    async fn failed_cli_keeps_stderr_diagnostic() {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
+            .env("MECODE_TEST_CLI_STDERR", "failure");
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let error = run_jsonl(cmd, String::new(), |v| codex::parse_line(&v), &tx, CancellationToken::new(), 0)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("fixture diagnostic"));
+    }
 
     #[test]
     fn maps_agent_ids_and_profiles_to_one_adapter() {

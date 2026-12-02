@@ -186,6 +186,7 @@ pub struct Hub {
     limits: Mutex<AllLimits>,
     claude_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
     codex_refresh: tokio::sync::Mutex<Option<(Instant, bool)>>,
+    codex_servers: agents::codex_server::Pool,
     models: tokio::sync::Mutex<Option<(Instant, Models)>>,
     tx: broadcast::Sender<Event>,
     prompts_lock: Mutex<()>,
@@ -261,6 +262,7 @@ impl Hub {
             limits: Mutex::new(limits),
             claude_refresh: tokio::sync::Mutex::new(None),
             codex_refresh: tokio::sync::Mutex::new(None),
+            codex_servers: agents::codex_server::Pool::default(),
             models: tokio::sync::Mutex::new(None),
             prompts_lock: Mutex::new(()),
             code_runs: Mutex::new(HashMap::new()),
@@ -1508,6 +1510,46 @@ impl Hub {
         crate::tokens::compare_compaction(&self.token_usage(room_id, usize::MAX))
     }
 
+    /// Поиск в интернете для чата: до `limit` источников с заголовком и выдержкой.
+    pub async fn web_search(&self, query: &str, limit: usize) -> anyhow::Result<Vec<crate::research::Source>> {
+        let sources = crate::research::search(query, limit).await?;
+        let path = self.data_dir.join("research.jsonl");
+        for source in &sources {
+            crate::research::append_source(&path, source);
+        }
+        Ok(sources)
+    }
+
+    /// Страница источника с текстом. Ошибки одного адреса не отменяют остальные.
+    pub async fn web_fetch(&self, url: &str) -> anyhow::Result<crate::research::SourcePage> {
+        let page = crate::research::fetch(url).await?;
+        crate::research::append_source(&self.data_dir.join("research.jsonl"), &page.source);
+        Ok(page)
+    }
+
+    /// Готовое сообщение с источниками: вопрос, выдержки и правила ссылок.
+    pub async fn research_message(&self, question: &str, urls: &[String]) -> anyhow::Result<String> {
+        anyhow::ensure!(!question.trim().is_empty(), "сформулируйте вопрос");
+        anyhow::ensure!(!urls.is_empty(), "выберите хотя бы один источник");
+        anyhow::ensure!(urls.len() <= 5, "для одного сообщения — не больше пяти источников");
+        let mut pages = Vec::new();
+        let mut failed = Vec::new();
+        for url in urls {
+            match self.web_fetch(url).await {
+                Ok(page) => pages.push(page),
+                Err(error) => failed.push(format!("{url}: {error:#}")),
+            }
+        }
+        anyhow::ensure!(!pages.is_empty(), "не удалось открыть ни один источник: {}", failed.join("; "));
+        let mut text = crate::research::compose_message(question, &pages);
+        if !failed.is_empty() {
+            text.push_str(&format!("
+Не удалось открыть: {}.
+", failed.join("; ")));
+        }
+        Ok(text)
+    }
+
     /// Расписания из общего хранилища ядра.
     pub fn automations(&self) -> anyhow::Result<Vec<crate::automations::Automation>> {
         self.automations.list()
@@ -1863,7 +1905,15 @@ impl Hub {
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         let (etx, mut erx) = mpsc::unbounded_channel();
         let tok = token.clone();
-        let task = tokio::spawn(async move { agents::run_turn(&cfg, spec, etx, tok).await });
+        let hub = Arc::clone(&self);
+        let task = tokio::spawn(async move {
+            if cfg!(windows) && spec.agent == AgentId::Codex
+                && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, &etx, &tok).await
+            {
+                return result;
+            }
+            agents::run_turn(&cfg, spec, etx, tok).await
+        });
 
         let mut said = String::new();
         let mut typing = String::new();

@@ -40,13 +40,23 @@
 
   <div class="shell hide-inspector">
     <aside class="sidebar" id="sidebar" aria-label="Чаты проекта">
-      <button type="button" class="new-room" id="new-room"><span aria-hidden="true">＋</span> Новый чат</button>
-      <h2 class="section-label">Чаты проекта</h2>
-      <input type="search" class="room-search" id="room-search" aria-label="Поиск чатов" placeholder="Поиск чатов…" autocomplete="off" maxlength="200">
-      <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false">Искать в сообщениях</button>
-      <button type="button" class="search-mode" id="archive-toggle" aria-pressed="false">Показать архив</button>
-      <nav id="room-list" class="room-list" aria-label="Список чатов"></nav>
-      <section id="sidebar-limits" class="sidebar-limits" aria-label="Лимиты">
+      <div class="sidebar-inner">
+        <div class="sidebar-top">
+          <button type="button" class="new-room" id="new-room"><span aria-hidden="true">＋</span> Новый чат</button>
+        </div>
+        <nav class="sidebar-nav" aria-label="Навигация">
+          <button type="button" class="sidebar-nav-item" id="nav-projects"><span class="sidebar-nav-icon" aria-hidden="true"><i class="folder-icon"></i></span> Проекты</button>
+          <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false"><span class="sidebar-nav-icon history-icon" aria-hidden="true"></span> Архив</button>
+        </nav>
+        <div class="sidebar-section">
+          <div class="sidebar-section-title">Чаты проекта</div>
+          <div class="sidebar-search">
+            <input type="search" class="room-search" id="room-search" aria-label="Поиск чатов" placeholder="Поиск чатов…" autocomplete="off" maxlength="200">
+            <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false" aria-label="Искать в сообщениях" title="Искать в сообщениях"><span class="chat-icon" aria-hidden="true"></span></button>
+          </div>
+          <nav id="room-list" class="room-list sidebar-section-items" aria-label="Список чатов"></nav>
+        </div>
+        <section id="sidebar-limits" class="sidebar-limits" aria-label="Лимиты">
         <div class="limits-bar">
           <div class="limits-tabs" id="limits-tabs" role="tablist" aria-label="Фильтр лимитов">
             <button type="button" role="tab" data-filter="all" aria-selected="true">All</button>
@@ -62,11 +72,16 @@
           <div id="limits-content"></div>
         </div>
       </section>
+      <div class="sidebar-bottom">
+        <button type="button" class="sidebar-bottom-item" id="sidebar-settings-toggle" aria-label="Настройки" title="Настройки"><span class="sidebar-bottom-icon" aria-hidden="true">⚙</span> Настройки</button>
+      </div>
+      </div>
     </aside>
     <div class="panel-resizer panel-resizer-sidebar" data-panel="sidebar" role="separator" aria-orientation="vertical" aria-label="Ширина списка чатов" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
     <div class="panel-resizer panel-resizer-inspector" data-panel="inspector" role="separator" aria-orientation="vertical" aria-label="Ширина панели контекста" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
 
     <main class="conversation" aria-labelledby="room-title">
+      <canvas class="home-ripple" aria-hidden="true"></canvas>
       <header class="conversation-header">
         <div class="heading-group">
           <h1 id="room-title"></h1>
@@ -87,6 +102,7 @@
               <button type="button" id="token-report">Расход токенов</button>
               <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
               <button type="button" id="run-journal">Журнал запусков</button>
+              <button type="button" id="web-research">Веб-поиск с источниками</button>
               <button type="button" id="archive-room">Архивировать</button>
               <button type="button" id="delete-room">Удалить чат</button>
             </div>
@@ -104,8 +120,13 @@
 
       <div class="composer-area">
         <form class="composer" id="composer">
+          <div class="composer-companions" aria-hidden="true">
+            <span class="composer-companion crab"><span class="companion-face"></span></span>
+            <span class="composer-companion cat"><span class="companion-face"></span></span>
+          </div>
           <div class="mention-list" id="mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
+            <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
             <span class="routing-label" aria-hidden="true">Кому</span>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend>
@@ -117,13 +138,12 @@
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
           <div class="attachment-list" id="draft-files" hidden></div>
-          <textarea id="draft" rows="3" aria-label="Сообщение" placeholder="Что сделать дальше? Напишите @, чтобы выбрать агента" aria-autocomplete="list" aria-controls="mention-list"></textarea>
+          <textarea id="draft" rows="2" aria-label="Сообщение" placeholder="Что сделать дальше? Напишите @, чтобы выбрать агента" aria-autocomplete="list" aria-controls="mention-list"></textarea>
           <div class="composer-footer">
             <div class="composer-tools">
               <button class="icon-button composer-icon" type="button" id="tools-toggle" aria-controls="composer-tools-panel" aria-expanded="false" aria-label="Инструменты сообщения" title="Инструменты сообщения">+</button>
               <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель и уровень рассуждения"><span class="agent-dot claude" id="model-dot"></span><strong id="model-current"></strong><span id="effort-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
             </div>
-            <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
               <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span></button>
@@ -155,8 +175,15 @@
               <div id="model-options" class="model-options" role="group" aria-label="Модели"></div>
             </div>
             <div class="picker-reasoning">
-              <div class="section-label">Рассуждение</div>
-              <div id="reasoning-options" class="reasoning-options" role="group" aria-label="Уровень рассуждения"></div>
+              <div class="reasoning-heading">
+                <label for="reasoning-slider" class="section-label">Уровень рассуждения</label>
+                <output id="reasoning-current" for="reasoning-slider">Авто</output>
+              </div>
+              <div id="reasoning-options" class="reasoning-options">
+                <span class="reasoning-fill" aria-hidden="true"></span>
+                <span class="reasoning-knob" aria-hidden="true"></span>
+                <input id="reasoning-slider" type="range" min="0" max="0" step="1">
+              </div>
             </div>
             <label class="fast-option" id="fast-option" hidden><span>Быстрый режим</span><input id="fast-mode" type="checkbox" role="switch"></label>
             <p id="model-error" class="inline-error" role="alert" hidden></p>
@@ -276,6 +303,21 @@
     <p>Каждый ход агента: состояние, длительность и причина сбоя. Сбойный ход можно повторить — агент получит те же сообщения.</p>
     <div id="runs-list" class="runs-list"></div>
     <p class="inline-error" id="runs-error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="research-dialog" aria-labelledby="research-title">
+    <div class="dialog-header">
+      <h2 id="research-title">Веб-поиск</h2>
+      <button class="icon-button" id="close-research" type="button" aria-label="Закрыть веб-поиск">×</button>
+    </div>
+    <form id="research-form">
+      <label>Запрос <input id="research-query" type="search" maxlength="300" required placeholder="Что найти в интернете"></label>
+      <button class="send" type="submit" id="research-run">Найти</button>
+    </form>
+    <p class="inline-error" id="research-error" role="alert" hidden></p>
+    <div id="research-list" class="research-list"></div>
+    <label id="research-question-field" hidden>Вопрос агентам <textarea id="research-question" rows="3" maxlength="2000" placeholder="Например: сравни эти источники и скажи, где они расходятся"></textarea></label>
+    <button type="button" id="research-insert" class="send" hidden>Вставить в сообщение</button>
+    <p class="research-hint">Выбранные страницы попадут в сообщение как выдержки с номерами: агент сошлётся на источник по номеру, а ссылки останутся в тексте.</p>
   </dialog>
   <dialog id="skills-dialog" aria-labelledby="skills-title">
     <div class="dialog-header">

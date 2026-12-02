@@ -77,6 +77,9 @@ fn router_with_origin(
         .route("/api/automations", get(list_automations).put(save_automation))
         .route("/api/automations/{id}", axum::routing::delete(delete_automation))
         .route("/api/automations/{id}/run", post(run_automation))
+        .route("/api/research/search", post(research_search))
+        .route("/api/research/fetch", post(research_fetch))
+        .route("/api/research/message", post(research_message))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -611,6 +614,47 @@ fn totals(value: &mecode_core::tokens::TokenTotals) -> serde_json::Value {
         "response_tokens": value.response_tokens,
         "average_prompt_tokens": value.average_prompt_tokens(),
     })
+}
+
+#[derive(Deserialize)]
+struct ResearchSearch {
+    query: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn research_search(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<ResearchSearch>,
+) -> ApiResult<Vec<mecode_core::research::Source>> {
+    Ok(Json(hub.web_search(&body.query, body.limit.unwrap_or(5)).await?))
+}
+
+#[derive(Deserialize)]
+struct ResearchFetch {
+    url: String,
+}
+
+async fn research_fetch(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<ResearchFetch>,
+) -> ApiResult<mecode_core::research::SourcePage> {
+    Ok(Json(hub.web_fetch(&body.url).await?))
+}
+
+#[derive(Deserialize)]
+struct ResearchMessage {
+    question: String,
+    urls: Vec<String>,
+}
+
+/// Готовое сообщение с выдержками источников: его отправляют в чат как обычный текст.
+async fn research_message(
+    State(hub): State<Arc<Hub>>,
+    Json(body): Json<ResearchMessage>,
+) -> ApiResult<serde_json::Value> {
+    let text = hub.research_message(&body.question, &body.urls).await?;
+    Ok(Json(json!({ "text": text })))
 }
 
 /// Расписания: ядро хранит их и запускает, пока работает процесс Mecode.

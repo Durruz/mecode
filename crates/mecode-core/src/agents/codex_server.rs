@@ -1,0 +1,569 @@
+//! Reuse an initialized Codex app-server for subsequent turns in the same session.
+
+use std::collections::VecDeque;
+use std::io;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail, ensure};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
+
+use super::{AgentEvent, TurnSpec, codex};
+use crate::config::AgentConfig;
+use crate::model::{AgentSettings, Permission};
+
+const IDLE_CAPACITY: usize = 4;
+const MAX_IDLE_AGE: Duration = Duration::from_secs(300);
+const SETUP_TIMEOUT: Duration = Duration::from_secs(4);
+const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+pub(crate) struct Pool {
+    idle: Mutex<Vec<IdleServer>>,
+}
+
+struct IdleServer {
+    server: Server,
+    session: String,
+    launch: Launch,
+    since: Instant,
+}
+
+#[derive(PartialEq, Eq)]
+struct Launch {
+    bin: String,
+    workspace: PathBuf,
+    settings: AgentSettings,
+    memories: bool,
+    disable_subagents: bool,
+    priority: bool,
+}
+
+impl Launch {
+    fn for_turn(cfg: &AgentConfig, spec: &TurnSpec) -> Option<Self> {
+        if !cfg.extra_args.is_empty()
+            || !spec.env.is_empty()
+            || !spec.images.is_empty()
+            || !matches!(
+                spec.settings.permission,
+                Permission::Read | Permission::Edits
+            )
+        {
+            return None;
+        }
+        Some(Self {
+            bin: cfg.bin.clone(),
+            workspace: spec.workspace.clone(),
+            settings: spec.settings.clone(),
+            memories: spec.options.codex_memories,
+            disable_subagents: spec.options.codex_disable_subagents,
+            priority: spec.settings.fast && !spec.options.codex_disable_fast,
+        })
+    }
+
+    fn thread_params(&self, session: Option<&str>) -> anyhow::Result<Value> {
+        let cwd = self.workspace.to_str().context("путь проекта не в UTF-8")?;
+        let sandbox = if self.settings.permission == Permission::Read {
+            "read-only"
+        } else {
+            "workspace-write"
+        };
+        let mut config = json!({ "features.memories": self.memories });
+        if self.disable_subagents {
+            config["features.multi_agent"] = json!(false);
+            config["features.multi_agent_v2"] = json!(false);
+        }
+        if !self.settings.effort.is_empty() {
+            config["model_reasoning_effort"] = json!(self.settings.effort);
+        }
+        if self.priority {
+            config["service_tier"] = json!("priority");
+        }
+        let mut params =
+            json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": "never", "config": config });
+        if !self.settings.model.is_empty() {
+            params["model"] = json!(self.settings.model);
+        }
+        if let Some(session) = session {
+            params["threadId"] = json!(session);
+            params["excludeTurns"] = json!(true);
+        }
+        Ok(params)
+    }
+}
+
+impl Pool {
+    /// None selects one-shot exec. Only preparation, before turn/start, can fall back.
+    pub(crate) async fn run(
+        &self,
+        cfg: &AgentConfig,
+        spec: &TurnSpec,
+        tx: &UnboundedSender<AgentEvent>,
+        cancel: &CancellationToken,
+    ) -> Option<anyhow::Result<()>> {
+        let existing = {
+            let mut idle = self.idle.lock().unwrap();
+            idle.retain(|entry| entry.since.elapsed() < MAX_IDLE_AGE);
+            // Invalidate a cached session even if this turn uses exec (e.g. an image).
+            idle.iter()
+                .position(|entry| Some(&entry.session) == spec.session.as_ref())
+                .map(|index| idle.remove(index))
+        };
+        let launch = Launch::for_turn(cfg, spec)?;
+        let prepare = async {
+            if let Some(mut entry) = existing.filter(|entry| entry.launch == launch)
+                && matches!(entry.server.child.try_wait(), Ok(None))
+            {
+                return Ok((entry.server, entry.session));
+            }
+            Server::open(&launch, spec.session.as_deref()).await
+        };
+        let prepared = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Some(Ok(())),
+            result = tokio::time::timeout(SETUP_TIMEOUT, prepare) => result,
+        };
+        let (mut server, session) = match prepared {
+            Ok(Ok(ready)) => ready,
+            _ => {
+                tracing::debug!("Codex app-server setup unavailable; using exec");
+                return None;
+            }
+        };
+        let prompt = codex::prompt(spec);
+        let result = server.protocol.run(&session, &prompt, tx, cancel).await;
+        if result.is_ok() && !cancel.is_cancelled() {
+            let mut idle = self.idle.lock().unwrap();
+            idle.push(IdleServer {
+                server,
+                session,
+                launch,
+                since: Instant::now(),
+            });
+            if idle.len() > IDLE_CAPACITY {
+                idle.remove(0);
+            }
+        }
+        Some(result)
+    }
+}
+
+struct Server {
+    child: Child,
+    protocol: Protocol<BufReader<ChildStdout>, ChildStdin>,
+}
+
+impl Server {
+    async fn open(launch: &Launch, session: Option<&str>) -> anyhow::Result<(Self, String)> {
+        let mut cmd = Command::new(&launch.bin);
+        cmd.current_dir(&launch.workspace)
+            .args(["app-server", "--stdio"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        let mut child = cmd.spawn()?;
+        let reader = BufReader::new(child.stdout.take().context("нет stdout Codex")?);
+        let writer = child.stdin.take().context("нет stdin Codex")?;
+        let mut protocol = Protocol::new(reader, writer);
+        let session = protocol.prepare(launch, session).await?;
+        Ok((Self { child, protocol }, session))
+    }
+}
+
+struct Protocol<R, W> {
+    lines: Lines<R>,
+    writer: W,
+    next_id: u64,
+}
+
+impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
+    fn new(reader: R, writer: W) -> Self {
+        Self {
+            lines: reader.lines(),
+            writer,
+            next_id: 0,
+        }
+    }
+
+    async fn write(&mut self, message: Value) -> anyhow::Result<()> {
+        let mut bytes = serde_json::to_vec(&message)?;
+        bytes.push(b'\n');
+        self.writer
+            .write_all(&bytes)
+            .await
+            .context("не удалось отправить запрос Codex app-server")?;
+        self.writer.flush().await?;
+        Ok(())
+    }
+
+    async fn request(&mut self, method: &str, params: Value) -> anyhow::Result<u64> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.write(json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))
+            .await?;
+        Ok(id)
+    }
+
+    async fn read(&mut self) -> anyhow::Result<Value> {
+        loop {
+            let line = self.lines.next_line().await?.ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Codex app-server закрыл соединение",
+                )
+            })?;
+            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
+                // This headless client cannot grant extra permissions or supply tool input.
+                self.write(json!({"jsonrpc":"2.0", "id":id, "error":{
+                    "code":-32601, "message":"Interactive requests are unavailable"
+                }}))
+                .await?;
+                continue;
+            }
+            return Ok(message);
+        }
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+        let id = self.request(method, params).await?;
+        loop {
+            if let Some(result) = response(self.read().await?, id)? {
+                return Ok(result);
+            }
+        }
+    }
+
+    async fn prepare(&mut self, launch: &Launch, session: Option<&str>) -> anyhow::Result<String> {
+        self.call(
+            "initialize",
+            json!({
+                "clientInfo":{"name":"mecode", "version":env!("CARGO_PKG_VERSION")}
+            }),
+        )
+        .await?;
+        self.write(json!({"jsonrpc":"2.0", "method":"initialized"}))
+            .await?;
+        let config = self
+            .call("config/read", json!({"cwd":launch.workspace}))
+            .await?;
+        ensure!(
+            matches!(
+                config["config"]["approvals_reviewer"].as_str(),
+                None | Some("user")
+            ),
+            "Codex использует автоматическое согласование"
+        );
+
+        let method = if session.is_some() {
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        let result = self.call(method, launch.thread_params(session)?).await?;
+        let sandbox = if launch.settings.permission == Permission::Read {
+            "readOnly"
+        } else {
+            "workspaceWrite"
+        };
+        ensure!(
+            result["sandbox"]["type"] == sandbox
+                && result["approvalPolicy"] == "never"
+                && matches!(result["approvalsReviewer"].as_str(), None | Some("user")),
+            "Codex не подтвердил режим доступа"
+        );
+        let id = result["thread"]["id"]
+            .as_str()
+            .context("Codex не вернул ID сессии")?;
+        ensure!(
+            session.is_none_or(|session| session == id),
+            "Codex вернул другую сессию"
+        );
+        Ok(id.to_owned())
+    }
+
+    async fn run(
+        &mut self,
+        session: &str,
+        prompt: &str,
+        tx: &UnboundedSender<AgentEvent>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<()> {
+        let mut turn = None;
+        let result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => None,
+            result = self.run_active(session, prompt, tx, &mut turn) => Some(result),
+        };
+        if let Some(result) = result {
+            return result;
+        }
+        if let Some(turn) = turn {
+            let _ =
+                tokio::time::timeout(Duration::from_secs(1), self.interrupt(session, &turn)).await;
+        }
+        Ok(())
+    }
+
+    async fn interrupt(&mut self, session: &str, turn: &str) -> anyhow::Result<()> {
+        self.request("turn/interrupt", json!({"threadId":session, "turnId":turn}))
+            .await?;
+        loop {
+            let v = self.read().await?;
+            if v["method"] == "turn/completed"
+                && v["params"]["threadId"] == session
+                && v["params"]["turn"]["id"] == turn
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn run_active(
+        &mut self,
+        session: &str,
+        prompt: &str,
+        tx: &UnboundedSender<AgentEvent>,
+        turn: &mut Option<String>,
+    ) -> anyhow::Result<()> {
+        let mut pending = VecDeque::new();
+        let start = tokio::time::timeout(ACK_TIMEOUT, async {
+            let request = self
+                .request(
+                    "turn/start",
+                    json!({
+                        "threadId":session, "turnTrigger":"exec",
+                        "input":[{"type":"text", "text":prompt, "text_elements":[]}]
+                    }),
+                )
+                .await?;
+            loop {
+                let message = self.read().await?;
+                if message["id"].as_u64() == Some(request) {
+                    return response(message, request)?.context("нет ответа на turn/start");
+                }
+                if message["params"]["threadId"] == session
+                    || message["method"] == "account/rateLimits/updated"
+                {
+                    pending.push_back(message);
+                }
+            }
+        })
+        .await
+        .context("Codex не подтвердил запуск хода")??;
+        let id = start["turn"]["id"]
+            .as_str()
+            .context("Codex не вернул ID хода")?;
+        *turn = Some(id.to_owned());
+        let _ = tx.send(AgentEvent::Session(session.to_owned()));
+
+        loop {
+            let v = match pending.pop_front() {
+                Some(message) => message,
+                None => self.read().await?,
+            };
+            let p = &v["params"];
+            if v["method"] == "account/rateLimits/updated" {
+                if let Some(limits) = codex::parse_rate_limits(
+                    &p["rateLimits"],
+                    "usedPercent",
+                    "resetsAt",
+                    "planType",
+                ) {
+                    let _ = tx.send(AgentEvent::Limits(limits));
+                }
+                continue;
+            }
+            if p["threadId"] != session {
+                continue;
+            }
+            if v["method"] == "turn/completed" && p["turn"]["id"] == id {
+                let t = &p["turn"];
+                return match t["status"].as_str() {
+                    Some("completed") => Ok(()),
+                    Some("interrupted") => bail!("Codex прервал ход"),
+                    _ => bail!(
+                        "{}",
+                        t["error"]["message"]
+                            .as_str()
+                            .unwrap_or("ход Codex не удался")
+                    ),
+                };
+            }
+            if p["turnId"] == id {
+                for event in turn_events(v["method"].as_str().unwrap_or(""), p) {
+                    let _ = tx.send(event);
+                }
+            }
+        }
+    }
+}
+
+fn response(mut message: Value, id: u64) -> anyhow::Result<Option<Value>> {
+    if message["id"].as_u64() != Some(id) {
+        return Ok(None);
+    }
+    if let Some(error) = message.get("error") {
+        bail!(
+            "Codex app-server: {}",
+            error["message"].as_str().unwrap_or("ошибка протокола")
+        );
+    }
+    Ok(Some(message["result"].take()))
+}
+
+fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
+    match method {
+        "item/agentMessage/delta" => params["delta"]
+            .as_str()
+            .map(|delta| AgentEvent::Delta(delta.to_owned()))
+            .into_iter()
+            .collect(),
+        "thread/tokenUsage/updated" => {
+            let usage = &params["tokenUsage"];
+            vec![AgentEvent::Context {
+                used: usage["last"]["totalTokens"].as_u64(),
+                window: usage["modelContextWindow"].as_u64(),
+            }]
+        }
+        "item/completed" => {
+            let mut item = params["item"].clone();
+            let kind = match item["type"].as_str() {
+                Some("agentMessage") => "agent_message",
+                Some("commandExecution") => "command_execution",
+                Some("fileChange") => "file_change",
+                Some("mcpToolCall") => "mcp_tool_call",
+                Some("webSearch") => "web_search",
+                Some("reasoning") => "reasoning",
+                _ => return Vec::new(),
+            };
+            item["type"] = json!(kind);
+            if kind == "command_execution" {
+                item["exit_code"] = item["exitCode"].take();
+            }
+            codex::parse_line(&json!({"type":"item.completed", "item":item}))
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
+    use tokio::sync::mpsc;
+
+    fn pair() -> (TestProtocol, TestProtocol) {
+        let (client, server) = tokio::io::duplex(8192);
+        let (client_read, client_write) = tokio::io::split(client);
+        let (server_read, server_write) = tokio::io::split(server);
+        (
+            Protocol::new(BufReader::new(client_read), client_write),
+            Protocol::new(BufReader::new(server_read), server_write),
+        )
+    }
+
+    type TestProtocol = Protocol<BufReader<ReadHalf<DuplexStream>>, WriteHalf<DuplexStream>>;
+
+    async fn receive(peer: &mut TestProtocol, method: &str) -> Value {
+        let line = peer.lines.next_line().await.unwrap().unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(request["method"], method);
+        request
+    }
+
+    #[tokio::test]
+    async fn streams_before_final_reply_and_reuses_the_session() {
+        let (mut client, mut peer) = pair();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let mock = async {
+            for prompt in ["first", "second"] {
+                let request = receive(&mut peer, "turn/start").await;
+                let params = &request["params"];
+                assert_eq!(params["threadId"], "session");
+                assert_eq!(params["input"][0]["text"], prompt);
+                // A notification arriving before the RPC acknowledgement must also reach the UI.
+                for (method, params) in [
+                    (
+                        "item/agentMessage/delta",
+                        json!({"threadId":"unrelated", "turnId":prompt, "delta":"ignore"}),
+                    ),
+                    (
+                        "item/agentMessage/delta",
+                        json!({"threadId":"session", "turnId":prompt, "delta":"po"}),
+                    ),
+                ] {
+                    peer.write(json!({"method":method, "params":params}))
+                        .await
+                        .unwrap();
+                }
+                peer.write(json!({"id":request["id"], "result":{"turn":{"id":prompt}}}))
+                    .await
+                    .unwrap();
+                assert_eq!(rx.recv().await, Some(AgentEvent::Session("session".into())));
+                assert_eq!(rx.recv().await, Some(AgentEvent::Delta("po".into())));
+                peer.write(json!({"method":"item/completed", "params":{
+                    "threadId":"session","turnId":prompt,"item":{"type":"agentMessage","text":"pong"}
+                }})).await.unwrap();
+                peer.write(json!({"method":"turn/completed","params":{
+                    "threadId":"session","turn":{"id":prompt,"status":"completed"}
+                }}))
+                .await
+                .unwrap();
+                assert_eq!(rx.recv().await, Some(AgentEvent::Text("pong".into())));
+            }
+        };
+        let turns = async {
+            client.run("session", "first", &tx, &cancel).await.unwrap();
+            client.run("session", "second", &tx, &cancel).await.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(mock, turns);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_the_accepted_turn() {
+        let (mut client, mut peer) = pair();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let mock = async {
+            let request = receive(&mut peer, "turn/start").await;
+            peer.write(json!({"id":request["id"],"result":{"turn":{"id":"active"}}}))
+                .await
+                .unwrap();
+            assert_eq!(rx.recv().await, Some(AgentEvent::Session("session".into())));
+            cancel.cancel();
+            let interrupt = receive(&mut peer, "turn/interrupt").await;
+            assert_eq!(
+                interrupt["params"],
+                json!({"threadId":"session","turnId":"active"})
+            );
+            peer.write(json!({"method":"turn/completed","params":{
+                "threadId":"session","turn":{"id":"active","status":"interrupted"}
+            }}))
+            .await
+            .unwrap();
+        };
+        let run = client.run("session", "stop", &tx, &cancel);
+        let ((), result) =
+            tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(mock, run) })
+                .await
+                .unwrap();
+        result.unwrap();
+    }
+}

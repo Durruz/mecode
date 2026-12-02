@@ -67,11 +67,14 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
 
     // У `codex exec` нет флага для системного промпта: в новой сессии ставим правила перед сообщениями,
     // дальше они остаются в истории сессии.
-    let stdin = match spec.session {
+    (cmd, prompt(spec))
+}
+
+pub(super) fn prompt(spec: &TurnSpec) -> String {
+    match spec.session {
         None => format!("{}\n\n---\n\n{}", spec.system, spec.prompt),
         Some(_) => spec.prompt.clone(),
-    };
-    (cmd, stdin)
+    }
 }
 
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {

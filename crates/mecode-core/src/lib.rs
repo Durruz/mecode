@@ -8,6 +8,7 @@ pub mod hub;
 pub mod mcp;
 pub mod model;
 pub mod preferences;
+pub mod research;
 pub mod router;
 pub mod runs;
 pub mod sandbox;

@@ -71,6 +71,14 @@ const settingsSections = [
   ["workflows", "Рабочие процессы", "Workflows шаблоны", (page) => renderLibrarySettings(page, "workflow"), true]
 ];
 
+const settingsGroups = [
+  ["Приложение", ["general", "appearance", "keyboard", "notifications", "updates", "guide"]],
+  ["Модели и агенты", ["providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
+  ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
+  ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
+];
+
 function applySettingsPreferences() {
   document.documentElement.dataset.theme = settingsPreferences.theme;
   document.documentElement.dataset.textSize = settingsPreferences.textSize;
@@ -115,6 +123,8 @@ function initializeSettings() {
   }
   applySettingsPreferences();
   $("settings-toggle").addEventListener("click", () => openSettings());
+  $("sidebar-settings-toggle")?.addEventListener("click", () => openSettings());
+  $("nav-projects")?.addEventListener("click", () => openSettings("projects"));
   $("settings-close").addEventListener("click", () => $("settings-dialog").close());
   $("settings-dialog").addEventListener("close", () => bbCapture?.());
   $("settings-search").addEventListener("input", renderSettingsNavigation);
@@ -139,17 +149,30 @@ function renderSettingsNavigation() {
   const nav = $("settings-nav");
   const query = $("settings-search").value.trim().toLocaleLowerCase();
   nav.replaceChildren();
-  let moduleHeadingAdded = false;
-  for (const [id, label, keywords, , module] of settingsSections) {
-    if (query && !`${label} ${keywords}`.toLocaleLowerCase().includes(query)) continue;
-    if (module && !moduleHeadingAdded) {
-      nav.append(node("p", "section-label settings-nav-label", "Инструменты"));
-      moduleHeadingAdded = true;
-    }
+  const sections = settingsSections.filter(([, label, keywords]) =>
+    !query || `${label} ${keywords}`.toLocaleLowerCase().includes(query));
+  const appendSection = (parent, [id, label]) => {
     const button = settingsButton(label, () => void openSettingsSection(id), "settings-nav-item");
     button.dataset.section = id;
     if (id === settingsPage) button.setAttribute("aria-current", "page");
-    nav.append(button);
+    parent.append(button);
+  };
+  if (query) {
+    for (const section of sections) appendSection(nav, section);
+  } else {
+    const remaining = new Map(sections.map((section) => [section[0], section]));
+    for (const [label, ids] of settingsGroups) {
+      const group = node("div", "settings-nav-group");
+      group.append(node("p", "settings-nav-label", label));
+      for (const id of ids) {
+        const section = remaining.get(id);
+        if (!section) continue;
+        appendSection(group, section);
+        remaining.delete(id);
+      }
+      if (group.childElementCount > 1) nav.append(group);
+    }
+    for (const section of remaining.values()) appendSection(nav, section);
   }
   if (!nav.childElementCount) nav.append(node("p", "settings-empty", "Разделы не найдены"));
 }
