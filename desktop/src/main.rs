@@ -11,12 +11,12 @@ mod extensions;
 mod github;
 mod library;
 mod notifications;
+mod projects;
 mod settings;
 mod terminal;
 mod ui_config;
 mod workflows;
 mod workspace;
-mod projects;
 
 fn main() {
     let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
@@ -55,11 +55,13 @@ fn main() {
             extensions::extensions_set_code_enabled,
             extensions::extensions_uninstall,
             extensions::extensions_run_action,
+            configs::configs_check_export,
             configs::configs_export,
             configs::configs_preview,
             configs::configs_apply,
             configs::configs_rollback,
             ui_config::ui_config_get,
+            ui_config::ui_config_mtime,
             ui_config::ui_config_save,
             ui_config::ui_config_rollback,
             ui_config::ui_config_reset,
@@ -118,23 +120,23 @@ fn main() {
             #[cfg(windows)]
             notifications::set_app_user_model_id(&app.config().identifier);
             app.manage(notifications::DefaultProfile(data_dir_override.is_none()));
-            let data_dir = data_dir_override
-                .clone()
-                .unwrap_or_else(|| {
-                    let default = mecode_server::default_data_dir();
-                    if app.config().identifier == "dev.mecode.desktop" {
-                        default
-                    } else {
-                        default.with_file_name(&app.config().identifier)
-                    }
-                });
+            let data_dir = data_dir_override.clone().unwrap_or_else(|| {
+                let default = mecode_server::default_data_dir();
+                if app.config().identifier == "dev.mecode.desktop" {
+                    default
+                } else {
+                    default.with_file_name(&app.config().identifier)
+                }
+            });
             let config = Config::load_or_create(&data_dir)?;
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));
-            app.manage(ui_config::UiConfigStore::new(data_dir.join("ui-config.json")));
+            app.manage(ui_config::UiConfigStore::new(
+                data_dir.join("ui-config.json"),
+            ));
             app.manage(library::Library::new(data_dir.join("library.json")));
             app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
                 data_dir.join("workflow-runs"),
@@ -143,7 +145,8 @@ fn main() {
             let (address, _server) =
                 tauri::async_runtime::block_on(mecode_server::serve(hub.clone(), 0))?;
 
-            let initial_room = activation.as_deref()
+            let initial_room = activation
+                .as_deref()
                 .and_then(|url| notifications::activation_room(&app.config().identifier, url));
             let initial_room = serde_json::to_string(&initial_room)?;
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
@@ -180,9 +183,10 @@ fn desktop_arguments() -> std::io::Result<(Option<PathBuf>, Option<String>)> {
         [url] if url.to_str().is_some_and(|url| url.contains("://")) => {
             Ok((None, url.to_str().map(str::to_owned)))
         }
-        [flag, path] | [flag, path, _] if flag == "--data-dir" && !path.is_empty() => {
-            Ok((Some(std::path::absolute(path)?), args.get(2).and_then(|url| url.to_str()).map(str::to_owned)))
-        }
+        [flag, path] | [flag, path, _] if flag == "--data-dir" && !path.is_empty() => Ok((
+            Some(std::path::absolute(path)?),
+            args.get(2).and_then(|url| url.to_str()).map(str::to_owned),
+        )),
         _ => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "usage: mecode [--data-dir PATH]",

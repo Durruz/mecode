@@ -26,20 +26,25 @@ fn previous_path(path: &Path) -> PathBuf {
 }
 
 fn read_file(path: &Path) -> Result<UiConfig, String> {
-    let bytes = std::fs::read(path).map_err(|_| "Не удалось прочитать графический конфиг".to_string())?;
+    let bytes =
+        std::fs::read(path).map_err(|_| "Не удалось прочитать графический конфиг".to_string())?;
     UiConfig::parse(&bytes).map_err(|error| error.to_string())
 }
 
 fn write_file(path: &Path, config: &UiConfig) -> Result<(), String> {
     config.validate().map_err(|error| error.to_string())?;
-    let mut bytes = serde_json::to_vec_pretty(config).map_err(|_| "Не удалось подготовить графический конфиг".to_string())?;
+    let mut bytes = serde_json::to_vec_pretty(config)
+        .map_err(|_| "Не удалось подготовить графический конфиг".to_string())?;
     bytes.push(b'\n');
     let parent = path.parent().ok_or("У графического конфига нет папки")?;
     std::fs::create_dir_all(parent).map_err(|_| "Не удалось создать папку конфига".to_string())?;
     let temp = parent.join(format!(".ui-config-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> std::io::Result<()> {
         {
-            let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+            let mut file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&temp)?;
             std::io::Write::write_all(&mut file, &bytes)?;
             file.sync_all()?;
         }
@@ -68,8 +73,10 @@ fn backup_current(store: &UiConfigStore) -> Result<(), String> {
     }
     // Копируем файл как есть: даже если его сломал ручной редактор,
     // сброс к значениям по умолчанию должен оставаться доступным.
-    let bytes = std::fs::read(&store.path).map_err(|_| "Не удалось прочитать текущий конфиг".to_string())?;
-    std::fs::write(previous_path(&store.path), bytes).map_err(|_| "Не удалось сохранить предыдущий конфиг".to_string())
+    let bytes = std::fs::read(&store.path)
+        .map_err(|_| "Не удалось прочитать текущий конфиг".to_string())?;
+    std::fs::write(previous_path(&store.path), bytes)
+        .map_err(|_| "Не удалось сохранить предыдущий конфиг".to_string())
 }
 
 impl UiConfigStore {
@@ -78,7 +85,80 @@ impl UiConfigStore {
     }
 
     fn view(&self, config: UiConfig, exists: bool) -> UiConfigView {
-        UiConfigView { path: self.path.display().to_string(), exists, config }
+        UiConfigView {
+            path: self.path.display().to_string(),
+            exists,
+            config,
+        }
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Сырое содержимое для точного отката: даже сломанный файл возвращается
+    /// байт в байт.
+    pub(crate) fn read_raw(&self) -> Result<Option<Vec<u8>>, String> {
+        if !self.path.exists() {
+            return Ok(None);
+        }
+        let meta = std::fs::symlink_metadata(&self.path)
+            .map_err(|_| "Графический конфиг недоступен".to_string())?;
+        if !meta.is_file() || meta.len() > mecode_core::ui_config::MAX_BYTES as u64 {
+            return Err("Графический конфиг больше 256 КиБ или не является файлом".into());
+        }
+        std::fs::read(&self.path)
+            .map(Some)
+            .map_err(|_| "Не удалось прочитать графический конфиг".to_string())
+    }
+
+    pub(crate) fn read_current(&self) -> Result<UiConfig, String> {
+        read_file(&self.path)
+    }
+
+    pub(crate) fn write_imported(&self, config: &UiConfig) -> Result<(), String> {
+        backup_current(self)?;
+        write_file(&self.path, config)
+    }
+
+    pub(crate) fn write_raw(&self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > mecode_core::ui_config::MAX_BYTES {
+            return Err("Графический конфиг больше 256 КиБ".into());
+        }
+        let parent = self
+            .path
+            .parent()
+            .ok_or("У графического конфига нет папки")?;
+        std::fs::create_dir_all(parent)
+            .map_err(|_| "Не удалось создать папку конфига".to_string())?;
+        let temp = parent.join(format!(".ui-config-{}.tmp", uuid::Uuid::new_v4()));
+        std::fs::write(&temp, bytes)
+            .map_err(|_| "Не удалось записать графический конфиг".to_string())?;
+        match std::fs::rename(&temp, &self.path) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                let _ = std::fs::remove_file(&self.path);
+                let result = std::fs::rename(&temp, &self.path)
+                    .map_err(|_| "Не удалось заменить графический конфиг".to_string());
+                let _ = std::fs::remove_file(&temp);
+                result
+            }
+        }
+    }
+
+    pub(crate) fn remove_current(&self) -> Result<(), String> {
+        if self.path.exists() {
+            std::fs::remove_file(&self.path)
+                .map_err(|_| "Не удалось удалить графический конфиг".to_string())?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn modified(&self) -> Option<(u64, u32)> {
+        let meta = std::fs::metadata(&self.path).ok()?;
+        let modified = meta.modified().ok()?;
+        let duration = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some((duration.as_secs(), duration.subsec_nanos()))
     }
 }
 
@@ -123,8 +203,10 @@ pub async fn ui_config_rollback(store: State<'_, UiConfigStore>) -> Result<UiCon
         if store.path.exists() {
             // Текущий файл может быть сломан ручной правкой: меняем версии
             // местами как есть, чтобы откат всё равно сработал.
-            let bytes = std::fs::read(&store.path).map_err(|_| "Не удалось сохранить откат".to_string())?;
-            std::fs::write(&previous, bytes).map_err(|_| "Не удалось сохранить откат".to_string())?;
+            let bytes =
+                std::fs::read(&store.path).map_err(|_| "Не удалось сохранить откат".to_string())?;
+            std::fs::write(&previous, bytes)
+                .map_err(|_| "Не удалось сохранить откат".to_string())?;
         }
         write_file(&store.path, &config)?;
         Ok(store.view(config, true))
@@ -146,12 +228,30 @@ pub async fn ui_config_reset(store: State<'_, UiConfigStore>) -> Result<UiConfig
     .map_err(|_| "Не удалось сбросить графический конфиг".to_string())?
 }
 
+#[derive(Serialize)]
+pub struct UiConfigStamp {
+    pub exists: bool,
+    pub modified: Option<u64>,
+    pub nanos: u32,
+}
+
+#[tauri::command]
+pub fn ui_config_mtime(store: State<'_, UiConfigStore>) -> UiConfigStamp {
+    let stamp = store.modified();
+    UiConfigStamp {
+        exists: store.path().exists(),
+        modified: stamp.map(|(seconds, _)| seconds),
+        nanos: stamp.map_or(0, |(_, nanos)| nanos),
+    }
+}
+
 #[tauri::command]
 pub fn ui_config_open(store: State<'_, UiConfigStore>) -> Result<(), String> {
     if !store.path.exists() {
         return Err("Графический конфиг ещё не сохранён".into());
     }
-    crate::settings::open_associated(store.path.as_os_str()).map_err(|_| "Не удалось открыть файл конфига".into())
+    crate::settings::open_associated(store.path.as_os_str())
+        .map_err(|_| "Не удалось открыть файл конфига".into())
 }
 
 #[tauri::command]
@@ -194,8 +294,10 @@ pub(crate) fn run_action(action: &Action, workspace: &str) -> Result<u32, String
     let mut directory = workspace.clone();
     if let Some(sub) = cwd {
         directory = workspace.join(sub);
-        let base = std::fs::canonicalize(&workspace).map_err(|_| "Рабочая папка недоступна".to_string())?;
-        let target = std::fs::canonicalize(&directory).map_err(|_| "Папка действия недоступна".to_string())?;
+        let base = std::fs::canonicalize(&workspace)
+            .map_err(|_| "Рабочая папка недоступна".to_string())?;
+        let target = std::fs::canonicalize(&directory)
+            .map_err(|_| "Папка действия недоступна".to_string())?;
         if !target.starts_with(&base) {
             return Err("Действие выходит за пределы рабочей папки".into());
         }
@@ -254,7 +356,9 @@ mod tests {
             id: "noop".into(),
             label: "Ничего".into(),
             description: String::new(),
-            action: Action::Prompt { text: "привет".into() },
+            action: Action::Prompt {
+                text: "привет".into(),
+            },
             confirm: false,
         });
         assert!(run_button(&config.buttons[0], "C:/").is_err());
