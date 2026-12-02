@@ -13,7 +13,7 @@ const mentions = [
 ];
 let acpProfiles = [];
 let providerInfo = new Map();
-let acpTargetSignature = "";
+let profileTargetSignature = "";
 let agentStopsSignature = "";
 
 async function loadAcpProfiles() {
@@ -37,24 +37,49 @@ async function refreshProjectPermissions(id) {
   renderControls();
 }
 
-function renderAcpTarget(target, disabled) {
-  const select = $("acp-target");
+function renderProfileTargets(target, disabled) {
+  const inline = $("profile-targets");
+  const overflow = $("profile-overflow");
+  const popup = $("profile-overflow-options");
   const profiles = [{ id: "acp", name: "ACP", enabled: !disabledAgentMap.acp }, ...acpProfiles];
-  const options = profiles.filter((profile) => profile.enabled || profile.id === target);
+  const options = profiles.filter((profile) => profile.enabled || profile.id === target).map(({ id, name, alias, enabled, visible_models }) => ({
+    id, name, alias, enabled, label: visible_models && name.includes("/") ? name.split("/").at(-1) : name,
+  }));
+  const collapse = options.length > 2;
   const signature = JSON.stringify(options);
-  if (signature !== acpTargetSignature) {
-    acpTargetSignature = signature;
-    select.replaceChildren(new Option("Агенты ACP", "", true, true));
-    select.options[0].disabled = true;
-    for (const { id, name, enabled } of options) {
-      const option = new Option(enabled ? name : `${name} (отключён)`, id);
-      option.disabled = !enabled;
-      select.add(option);
+  if (signature !== profileTargetSignature) {
+    profileTargetSignature = signature;
+    inline.replaceChildren();
+    popup.replaceChildren();
+    for (const profile of options) {
+      const label = node("label");
+      label.title = profile.alias ? `${profile.name} (@${profile.alias})` : profile.name;
+      const radio = node("input");
+      radio.type = "radio";
+      radio.name = "target";
+      radio.value = profile.id;
+      radio.dataset.unavailable = String(!profile.enabled);
+      const chip = node("span", "target-chip");
+      const dot = node("i", "agent-dot profile-dot");
+      dot.setAttribute("aria-hidden", "true");
+      chip.append(dot, node("span", "target-name", profile.enabled ? profile.label : `${profile.label} (отключён)`));
+      label.append(radio, chip);
+      (collapse ? popup : inline).append(label);
     }
   }
-  select.hidden = !options.length;
-  select.disabled = disabled;
-  select.value = options.some((profile) => profile.id === target) ? target : "";
+  inline.hidden = collapse || !options.length;
+  overflow.hidden = !collapse;
+  const selected = options.find((profile) => profile.id === target);
+  overflow.classList.toggle("current", Boolean(selected));
+  $("profile-overflow-label").textContent = selected?.label || "Агенты";
+  const summary = overflow.querySelector("summary");
+  summary.title = selected?.name || "Выбрать агента";
+  summary.setAttribute("aria-disabled", String(disabled));
+  if (disabled || !collapse) overflow.open = false;
+  for (const radio of document.querySelectorAll('#profile-targets input, #profile-overflow-options input')) {
+    radio.checked = radio.value === target;
+    radio.disabled = disabled || radio.dataset.unavailable === "true";
+  }
 }
 
 function renderAgentStops(room) {
@@ -1100,7 +1125,10 @@ function renderControls() {
     radio.checked = radio.value === target;
     radio.disabled = targetDisabled;
   }
-  renderAcpTarget(target, targetDisabled);
+  renderProfileTargets(target, targetDisabled);
+  for (const radio of composer.querySelectorAll('input[name="target"]')) {
+    radio.parentElement.classList.toggle("target-running", Boolean(room?.busy.includes(radio.value)));
+  }
   $("send").disabled = targetDisabled || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   $("stop").disabled = !connected || stopping.has(activeId);
@@ -1672,8 +1700,38 @@ draft.addEventListener("keydown", (event) => {
   }
 });
 
+const profileOverflow = $("profile-overflow");
+const profileSummary = profileOverflow.querySelector("summary");
+profileSummary.addEventListener("click", (event) => {
+  if (profileSummary.getAttribute("aria-disabled") === "true") event.preventDefault();
+});
+profileOverflow.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !profileOverflow.open) return;
+  event.stopPropagation();
+  profileOverflow.open = false;
+  profileSummary.focus();
+});
+profileOverflow.addEventListener("toggle", () => {
+  if (!profileOverflow.open) return;
+  const first = [...profileOverflow.querySelectorAll('input[name="target"]')].find((radio) => !radio.disabled);
+  first?.focus();
+});
+profileSummary.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" || profileOverflow.open) return;
+  event.preventDefault();
+  profileOverflow.open = true;
+});
+document.addEventListener("pointerdown", (event) => {
+  if (!profileOverflow.contains(event.target)) profileOverflow.open = false;
+});
+
 composer.addEventListener("change", async (event) => {
   if (event.target.name !== "target") return;
+  if (profileOverflow.contains(event.target) && profileOverflow.open) {
+    profileOverflow.open = false;
+    profileSummary.focus();
+  }
+  closeComposerPopover();
   const id = activeId;
   const target = event.target.value;
   if (!id) {
