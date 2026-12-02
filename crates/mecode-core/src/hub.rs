@@ -3133,6 +3133,48 @@ for raw in sys.stdin:
     }
 
     #[tokio::test]
+    async fn long_dialogue_compaction_measures_tokens_and_keeps_files() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Длинный диалог", &workspace)?;
+        let filler = "Подробности хода: проверял поведение, менял код, запускал тесты и записывал вывод. ".repeat(6);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            for index in 0..30u64 {
+                let user = format!(
+                    "Шаг {index}: доработай crates/mecode-core/src/hub.rs, решение — хранить версии в папке данных"
+                );
+                hub.push_message(st, Message { seq: index * 2 + 1, author: Author::User, kind: MessageKind::Chat, text: user, ts: Utc::now(), attachments: Vec::new(), plan: false });
+                hub.push_message(st, Message { seq: index * 2 + 2, author: Author::Claude, kind: MessageKind::Chat, text: filler.clone(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            }
+            hub.push_message(st, Message { seq: 61, author: Author::User, kind: MessageKind::Chat, text: "Незавершённая задача: проверь desktop/ui/app.js перед релизом".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.cursors.insert(AgentId::Claude, 61);
+        }
+        let (before, messages): (u64, usize) = {
+            let rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get(&room.id).unwrap();
+            let count = st.messages.iter().filter(|m| m.kind == MessageKind::Chat).count();
+            (st.messages.iter().filter(|m| m.kind == MessageKind::Chat).map(|m| crate::tokens::estimate_tokens(&m.text)).sum(), count)
+        };
+        let preview = hub.preview_summary(&room.id)?;
+        let after = crate::tokens::estimate_tokens(&preview);
+        assert!(preview.contains("hub.rs"), "файлы потеряны: {preview}");
+        assert!(preview.contains("app.js"), "последняя задача потеряна: {preview}");
+        assert!(after * 5 < before, "сводка должна быть заметно короче: {before} → {after}");
+        eprintln!("длинный диалог: {messages} сообщений, {before} → {after} токенов ({}%)", after * 100 / before.max(1));
+        let compacted = hub.compact(&room.id, &preview)?;
+        assert!(compacted.compact.is_some());
+        assert!(compacted.sessions.is_empty(), "сессии пересоздаются");
+        assert_eq!(compacted.cursors[&AgentId::Claude], hub.messages(&room.id)?.iter().find(|m| m.kind == MessageKind::Compact).unwrap().seq);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn compact_rejects_empty_summary_and_working_agents() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
         let mut config = Config::default();
