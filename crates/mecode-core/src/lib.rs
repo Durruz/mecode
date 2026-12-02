@@ -6,6 +6,7 @@ pub mod automations;
 pub mod checkpoints;
 pub mod code_mode;
 pub mod config;
+pub mod github;
 pub mod hub;
 pub mod mcp;
 pub mod model;

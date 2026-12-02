@@ -7,6 +7,7 @@ use tauri::{Manager, WebviewWindowBuilder};
 
 mod automations;
 mod extensions;
+mod github;
 mod library;
 mod notifications;
 mod settings;
@@ -91,6 +92,7 @@ fn main() {
             workflows::list_workflow_runs,
             workflows::cancel_workflow,
             workflows::resume_workflow,
+            github::github_issues,
         ])
         .setup(move |app| {
             #[cfg(windows)]

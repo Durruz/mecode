@@ -384,6 +384,8 @@ pub struct ProjectContext {
     pub instructions: String,
     pub folders: Vec<String>,
     pub memory: Vec<MemoryNote>,
+    /// Разрешено ли читать открытые задачи GitHub этого проекта. По умолчанию нет.
+    pub github_read: bool,
 }
 
 /// Подбор заметок памяти под запрос хода: сперва релевантные по словам, затем свежие по времени.
@@ -722,6 +724,7 @@ mod tests {
             instructions: "будь краток".into(),
             folders: vec![],
             memory: vec![note("1", "первая заметка", None), note("2", "вторая заметка", None)],
+            github_read: false,
         };
         let out = ctx.prompt_with(&[note("1", "первая заметка", None)]);
         assert!(out.contains("первая заметка"));

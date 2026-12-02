@@ -509,7 +509,7 @@ async function renderProjects(page) {
   };
   const contextOf = (project) => {
     const current = contexts[project.workspace] || {};
-    return { instructions: current.instructions || "", folders: [...(current.folders || [])], memory: [...(current.memory || [])] };
+    return { ...current, instructions: current.instructions || "", folders: [...(current.folders || [])], memory: [...(current.memory || [])], github_read: Boolean(current.github_read) };
   };
 
   const top = node("div", "settings-row");
@@ -667,6 +667,44 @@ async function renderProjects(page) {
     budgetRow.append(node("span", "", "Бюджет заметок на ход, символов (0 — 2000)"), budget);
     memory.append(budgetRow);
     card.append(memory);
+    const github = node("div", "settings-row");
+    const githubToggle = document.createElement("input");
+    githubToggle.type = "checkbox";
+    githubToggle.className = "bb-check";
+    githubToggle.checked = Boolean(contextOf(project).github_read);
+    githubToggle.setAttribute("aria-label", "Разрешить чтение задач GitHub");
+    githubToggle.addEventListener("change", async () => {
+      try {
+        await saveContext(project, { ...contextOf(project), github_read: githubToggle.checked });
+        showError("settings-error", null);
+      } catch (error) {
+        githubToggle.checked = !githubToggle.checked;
+        fail(error);
+      }
+    });
+    const githubLabel = node("label", "settings-hint", "");
+    githubLabel.append(githubToggle, document.createTextNode(" Чтение открытых задач GitHub: только просмотр, без записи. В api.github.com уходят адрес репозитория и название проекта; вход не используется, закрытые репозитории недоступны"));
+    const githubList = node("div", "settings-hint", "");
+    github.append(githubLabel, settingsButton("Показать задачи", async () => {
+      if (!githubToggle.checked) {
+        fail(new Error("Сначала включите чтение задач GitHub"));
+        return;
+      }
+      try {
+        const issues = await settingInvoke("github_issues", { workspace: project.workspace });
+        githubList.replaceChildren();
+        if (!issues.length) githubList.append(node("p", "", "Открытых задач нет"));
+        for (const issue of issues) {
+          const link = node("a", "settings-link", `#${issue.number} ${issue.title}`);
+          link.href = issue.url;
+          link.target = "_blank";
+          link.rel = "noreferrer";
+          githubList.append(link);
+        }
+        showError("settings-error", null);
+      } catch (error) { fail(error); }
+    }), githubList);
+    card.append(projectSection("GitHub"), github);
 
     // Дополнительные папки
     const folders = projectSection("Дополнительные папки", "Агенты смогут читать их вместе с папкой проекта.");
