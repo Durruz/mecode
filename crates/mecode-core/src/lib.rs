@@ -10,6 +10,7 @@ pub mod github;
 pub mod hub;
 pub mod mcp;
 pub mod model;
+pub mod portable;
 pub mod preferences;
 pub mod research;
 pub mod router;
@@ -17,6 +18,7 @@ pub mod runs;
 pub mod sandbox;
 pub mod store;
 pub mod tokens;
+pub mod ui_config;
 
 pub use config::Config;
 pub use hub::Hub;

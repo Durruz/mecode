@@ -96,7 +96,7 @@ impl AcpProfiles {
         self.entries.iter().map(|(&id, profile)| (id, profile))
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == 1, "неподдерживаемая версия профилей ACP");
         let mut aliases = HashSet::new();
         for (id, profile) in &self.entries {
@@ -126,7 +126,7 @@ impl AcpProfiles {
 }
 
 impl AcpLaunch {
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
         let clean = |text: &str| text.len() <= 500 && !text.chars().any(|c| c.is_control());
         anyhow::ensure!(clean(&self.bin), "недопустимая программа ACP-агента");
         anyhow::ensure!(self.args.len() <= 32 && self.args.iter().all(|arg| clean(arg)), "недопустимые аргументы ACP-агента");
@@ -192,7 +192,7 @@ impl Preferences {
         Ok(preferences)
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.custom_instructions.len() <= 16 * 1024,
             "инструкции занимают больше 16 КиБ"
