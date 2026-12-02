@@ -76,6 +76,11 @@ fn artifacts_root(hub: &Hub, room_id: &str) -> PathBuf {
     hub.data_dir().join("artifacts").join(room_id)
 }
 
+/// Удаляет все результаты комнаты: вызывается вместе с удалением чата.
+pub fn remove(hub: &Hub, room_id: &str) {
+    let _ = std::fs::remove_dir_all(artifacts_root(hub, room_id));
+}
+
 fn artifact_dir(hub: &Hub, room_id: &str, artifact_id: &str) -> PathBuf {
     artifacts_root(hub, room_id).join(artifact_id)
 }
@@ -289,6 +294,22 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].exported_to.as_deref(), Some(path.as_str()));
 
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_room_removes_its_artifacts() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-artifacts-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let hub = hub(&dir)?;
+        let room = hub.create_room("Результаты", &dir.to_string_lossy())?;
+        hub.create_artifact(&room.id, "Отчёт", "md", "текст")?;
+        let location = dir.join("artifacts").join(&room.id);
+        assert!(location.exists(), "результат лежит в папке данных");
+        hub.delete(&room.id)?;
+        assert!(!location.exists(), "удаление чата убирает его результаты");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())
