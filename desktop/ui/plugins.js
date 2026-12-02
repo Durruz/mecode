@@ -232,11 +232,7 @@ function mountPluginFrame(card, entry) {
   const frame = document.createElement("iframe");
   frame.className = "plugin-frame";
   frame.sandbox = "allow-scripts";
-  frame.src = "plugin-sandbox.html";
   frame.title = `Интерфейс плагина ${entry.plugin.name}`;
-  const host = node("div", "plugin-frame-host");
-  host.append(frame);
-  card.append(host);
 
   const frameId = pluginFrameId(frame);
   const listener = (event) => {
@@ -260,11 +256,17 @@ function mountPluginFrame(card, entry) {
       if (record.count >= 3) void disablePluginCodeAfterErrors(entry);
     }
   };
-  window.addEventListener("message", listener);
-  pluginFrameCleanup.push(() => window.removeEventListener("message", listener));
+  // Слушатель загрузки ставится до src: иначе быстрый iframe успевает
+  // загрузиться раньше, чем хост отправит код, и панель остаётся пустой.
   frame.addEventListener("load", () => {
     frame.contentWindow?.postMessage({ type: "mecode:init", code: source, plugin: entry.plugin.id }, "*");
   });
+  window.addEventListener("message", listener);
+  pluginFrameCleanup.push(() => window.removeEventListener("message", listener));
+  frame.src = "plugin-sandbox.html";
+  const host = node("div", "plugin-frame-host");
+  host.append(frame);
+  card.append(host);
 }
 
 function renderPluginsPanel(content) {
