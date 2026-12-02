@@ -2041,6 +2041,23 @@ async function insertResearchMessage() {
   }
 }
 
+// Собирает читаемый отчёт: вопрос и по разделу на источник со ссылкой и выдержкой.
+// Исходный текст — промпт для агента, его служебная строка «Отвечай по этим источникам» в отчёт не попадает.
+function researchReport(question, text) {
+  const start = text.indexOf("Источники:");
+  if (start < 0) return null;
+  const tail = text.slice(start);
+  const pattern = /\n\[(\d+)\]\s+(.+?)\s+—\s+(\S+)\n([\s\S]*?)(?=\n\[\d+\]|\nОтвечай по этим|$)/g;
+  const parts = [];
+  for (const match of tail.matchAll(pattern)) {
+    const [, number, title, url, body] = match;
+    const excerpt = body.trim().replace(/\s+/g, " ").slice(0, 900);
+    parts.push(`### ${number}. [${title}](${url})\n\n${excerpt}`);
+  }
+  if (!parts.length) return null;
+  return `# ${question}\n\n${parts.join("\n\n")}\n`;
+}
+
 async function saveResearchArtifact() {
   let query;
   try {
@@ -2059,7 +2076,8 @@ async function saveResearchArtifact() {
       .filter(Boolean)
       .map((source, index) => `${index + 1}. [${source.title || source.url}](${source.url})`)
       .join("\n");
-    const report = `${text.trim()}\n\n## Источники\n\n${sources}`;
+    const report = researchReport(query.question, text)
+      ?? `${text.trim()}\n\n## Источники\n\n${sources}`;
     await request(roomPath(activeId, "/artifacts"), "POST", { title: query.question, kind: "md", text: report });
     researchDialog.close();
     void openArtifacts();
