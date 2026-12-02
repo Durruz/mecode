@@ -11,6 +11,7 @@ pub mod hub;
 pub mod mcp;
 pub mod model;
 pub mod portable;
+pub mod portable_scan;
 pub mod preferences;
 pub mod research;
 pub mod router;
@@ -23,6 +24,6 @@ pub mod ui_config;
 pub use config::Config;
 pub use hub::Hub;
 pub use model::{
-    AgentId, AgentSettings, Attachment, Author, SavedPrompt, ContextUsage, Event, LimitWindow, Limits, Message, MessageKind, Permission, Room,
-    Target,
+    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, LimitWindow, Limits, Message,
+    MessageKind, Permission, Room, SavedPrompt, Target,
 };

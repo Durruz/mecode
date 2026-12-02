@@ -10,17 +10,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{ensure, Context};
+use anyhow::{Context, ensure};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::mcp::McpServer;
 use crate::model::{AgentId, CompactionPolicy, Permission, ProjectContext, Retention, Target};
 use crate::preferences::{AcpLaunch, AcpProfiles, AgentDefaults, Preferences};
+use crate::ui_config::UiConfig;
 
 pub const FORMAT: &str = "mecode.config";
 pub const VERSION: u32 = 1;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// SHA-256 содержимого файла: предпросмотр и применение обязаны видеть один
+/// и тот же файл.
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    format!("{:x}", sha2::Sha256::digest(bytes))
+}
 
 /// Корневой документ экспорта.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -35,6 +43,10 @@ pub struct Bundle {
     pub settings: Option<PortableSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<PortableUi>,
+    /// Расширенный графический конфиг (`ui-config.json`). В старых файлах
+    /// поля нет — это штатная совместимость версии 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_config: Option<UiConfig>,
     #[serde(default)]
     pub omitted: Omitted,
 }
@@ -122,7 +134,9 @@ impl PortableSettings {
             .servers
             .iter()
             .map(|(id, server)| {
-                omitted.mcp_environment_keys.extend(server.env.keys().cloned());
+                omitted
+                    .mcp_environment_keys
+                    .extend(server.env.keys().cloned());
                 (
                     id.clone(),
                     PortableMcpServer {
@@ -164,10 +178,22 @@ impl PortableSettings {
 
     /// Проверяет документ до применения, не трогая текущие настройки.
     pub fn validate(&self) -> anyhow::Result<()> {
-        ensure!(self.custom_instructions.len() <= 16 * 1024, "инструкции занимают больше 16 КиБ");
-        ensure!(self.max_concurrent_agents != Some(0), "лимит одновременных агентов должен быть больше нуля");
-        ensure!(self.provider_start_retries <= 3, "можно включить до трёх повторов запуска");
-        ensure!(!self.agent_defaults.claude.fast, "Fast mode доступен только Codex");
+        ensure!(
+            self.custom_instructions.len() <= 16 * 1024,
+            "инструкции занимают больше 16 КиБ"
+        );
+        ensure!(
+            self.max_concurrent_agents != Some(0),
+            "лимит одновременных агентов должен быть больше нуля"
+        );
+        ensure!(
+            self.provider_start_retries <= 3,
+            "можно включить до трёх повторов запуска"
+        );
+        ensure!(
+            !self.agent_defaults.claude.fast,
+            "Fast mode доступен только Codex"
+        );
         self.agent_defaults.claude.validate()?;
         self.agent_defaults.codex.validate()?;
         self.agent_defaults.acp.validate()?;
@@ -178,7 +204,10 @@ impl PortableSettings {
         .into_iter()
         .flatten()
         {
-            ensure!((1..=3650).contains(&days), "срок хранения должен быть от 1 до 3650 дней");
+            ensure!(
+                (1..=3650).contains(&days),
+                "срок хранения должен быть от 1 до 3650 дней"
+            );
         }
         ensure!(
             ![AgentId::Claude, AgentId::Codex]
@@ -189,38 +218,78 @@ impl PortableSettings {
         self.acp_agent.validate()?;
         self.acp_profiles.validate()?;
         if let Some(agent @ AgentId::AcpProfile(_)) = self.default_target.agent() {
-            ensure!(self.acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+            ensure!(
+                self.acp_profiles.get(agent).is_some(),
+                "профиль ACP не найден"
+            );
         }
         ensure!(self.project_context.len() <= 128, "слишком много проектов");
         for (path, context) in &self.project_context {
-            ensure!(!path.trim().is_empty() && path.len() <= 1024, "недопустимый путь проекта");
+            ensure!(
+                !path.trim().is_empty() && path.len() <= 1024,
+                "недопустимый путь проекта"
+            );
             context.validate()?;
         }
-        ensure!(self.project_agent_permissions.len() <= 128, "слишком много проектов с правилами разрешений");
+        ensure!(
+            self.project_agent_permissions.len() <= 128,
+            "слишком много проектов с правилами разрешений"
+        );
         for (path, agents) in &self.project_agent_permissions {
-            ensure!(!path.trim().is_empty() && path.len() <= 1024 && !path.chars().any(char::is_control), "недопустимый путь проекта");
+            ensure!(
+                !path.trim().is_empty()
+                    && path.len() <= 1024
+                    && !path.chars().any(char::is_control),
+                "недопустимый путь проекта"
+            );
             ensure!(!agents.is_empty(), "у проекта нет правил разрешений");
             for &agent in agents.keys() {
                 if matches!(agent, AgentId::AcpProfile(_)) {
-                    ensure!(self.acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+                    ensure!(
+                        self.acp_profiles.get(agent).is_some(),
+                        "профиль ACP не найден"
+                    );
                 }
             }
         }
         ensure!(self.mcp_servers.len() <= 32, "не больше 32 MCP-серверов");
         for (id, server) in &self.mcp_servers {
-            ensure!(!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()), "недопустимый ID сервера");
-            ensure!(!server.name.trim().is_empty() && server.name.len() <= 100, "недопустимое имя MCP-сервера");
-            ensure!(!server.command.trim().is_empty() && server.command.len() <= 500, "недопустимая команда MCP-сервера");
-            ensure!(server.args.len() <= 64 && server.args.iter().all(|arg| !arg.is_empty() && arg.len() <= 500), "недопустимые аргументы MCP-сервера");
+            ensure!(
+                !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()),
+                "недопустимый ID сервера"
+            );
+            ensure!(
+                !server.name.trim().is_empty() && server.name.len() <= 100,
+                "недопустимое имя MCP-сервера"
+            );
+            ensure!(
+                !server.command.trim().is_empty() && server.command.len() <= 500,
+                "недопустимая команда MCP-сервера"
+            );
+            ensure!(
+                server.args.len() <= 64
+                    && server
+                        .args
+                        .iter()
+                        .all(|arg| !arg.is_empty() && arg.len() <= 500),
+                "недопустимые аргументы MCP-сервера"
+            );
         }
         self.context_compaction.validate()?;
-        ensure!(self.memory_budget_chars <= 100_000, "бюджет заметок памяти больше 100 000 символов");
+        ensure!(
+            self.memory_budget_chars <= 100_000,
+            "бюджет заметок памяти больше 100 000 символов"
+        );
         Ok(())
     }
 
     /// Применяет настройки к текущим. Переменные среды всегда остаются
     /// текущими: их значения в файле отсутствуют.
-    pub fn apply_to(&self, current: &Preferences, options: &ApplyOptions) -> anyhow::Result<Preferences> {
+    pub fn apply_to(
+        &self,
+        current: &Preferences,
+        options: &ApplyOptions,
+    ) -> anyhow::Result<Preferences> {
         options.validate()?;
         let mut next = current.clone();
         next.custom_instructions = self.custom_instructions.clone();
@@ -264,7 +333,8 @@ impl PortableSettings {
 
         next.project_agent_permissions = current.project_agent_permissions.clone();
         for (path, agents) in &self.project_agent_permissions {
-            next.project_agent_permissions.insert(remap_path(path, &options.path_map), agents.clone());
+            next.project_agent_permissions
+                .insert(remap_path(path, &options.path_map), agents.clone());
         }
 
         next.mcp_servers = current.mcp_servers.clone();
@@ -311,7 +381,10 @@ impl PortableSettings {
                 commands.insert(server.command.clone());
             }
         }
-        (projects.into_iter().collect(), commands.into_iter().collect())
+        (
+            projects.into_iter().collect(),
+            commands.into_iter().collect(),
+        )
     }
 }
 
@@ -329,16 +402,36 @@ pub struct ApplyOptions {
 
 impl ApplyOptions {
     fn validate(&self) -> anyhow::Result<()> {
-        ensure!(self.path_map.len() <= 128, "слишком много переназначений путей");
+        ensure!(
+            self.path_map.len() <= 128,
+            "слишком много переназначений путей"
+        );
         for (from, to) in &self.path_map {
-            ensure!(!from.trim().is_empty() && from.len() <= 1024 && !from.chars().any(char::is_control), "недопустимый исходный путь");
-            ensure!(!to.trim().is_empty() && to.len() <= 1024 && !to.chars().any(char::is_control), "недопустимый новый путь");
+            ensure!(
+                !from.trim().is_empty()
+                    && from.len() <= 1024
+                    && !from.chars().any(char::is_control),
+                "недопустимый исходный путь"
+            );
+            ensure!(
+                !to.trim().is_empty() && to.len() <= 1024 && !to.chars().any(char::is_control),
+                "недопустимый новый путь"
+            );
             ensure!(path_like_absolute(to), "новый путь должен быть абсолютным");
         }
-        ensure!(self.command_map.len() <= 64, "слишком много переназначений команд");
+        ensure!(
+            self.command_map.len() <= 64,
+            "слишком много переназначений команд"
+        );
         for (from, to) in &self.command_map {
-            ensure!(!from.trim().is_empty() && from.len() <= 500 && !from.chars().any(char::is_control), "недопустимая исходная команда");
-            ensure!(!to.trim().is_empty() && to.len() <= 500 && !to.chars().any(char::is_control), "недопустимая новая команда");
+            ensure!(
+                !from.trim().is_empty() && from.len() <= 500 && !from.chars().any(char::is_control),
+                "недопустимая исходная команда"
+            );
+            ensure!(
+                !to.trim().is_empty() && to.len() <= 500 && !to.chars().any(char::is_control),
+                "недопустимая новая команда"
+            );
         }
         Ok(())
     }
@@ -421,34 +514,85 @@ impl Default for UiPreferences {
 
 impl UiPreferences {
     pub fn validate(&self) -> anyhow::Result<()> {
-        ensure!(self.branch_prefix.chars().count() <= 60 && !self.branch_prefix.chars().any(char::is_control), "недопустимый префикс ветки");
-        ensure!(matches!(self.theme.as_str(), "graphite" | "slate" | "warm"), "неизвестный фон тёмной темы");
-        ensure!(matches!(self.text_size.as_str(), "normal" | "large"), "неизвестный размер текста");
-        ensure!(matches!(self.send_key.as_str(), "enter" | "ctrl-enter"), "неизвестная клавиша отправки");
-        ensure!(matches!(self.color_mode.as_str(), "system" | "light" | "dark"), "неизвестный режим цвета");
-        ensure!(matches!(self.palette.as_str(), "default" | "nord" | "dracula" | "solarized" | "gruvbox" | "catppuccin"), "неизвестная палитра");
         ensure!(
-            matches!(self.favicon_color.as_str(), "default" | "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"),
+            self.branch_prefix.chars().count() <= 60
+                && !self.branch_prefix.chars().any(char::is_control),
+            "недопустимый префикс ветки"
+        );
+        ensure!(
+            matches!(self.theme.as_str(), "graphite" | "slate" | "warm"),
+            "неизвестный фон тёмной темы"
+        );
+        ensure!(
+            matches!(self.text_size.as_str(), "normal" | "large"),
+            "неизвестный размер текста"
+        );
+        ensure!(
+            matches!(self.send_key.as_str(), "enter" | "ctrl-enter"),
+            "неизвестная клавиша отправки"
+        );
+        ensure!(
+            matches!(self.color_mode.as_str(), "system" | "light" | "dark"),
+            "неизвестный режим цвета"
+        );
+        ensure!(
+            matches!(
+                self.palette.as_str(),
+                "default" | "nord" | "dracula" | "solarized" | "gruvbox" | "catppuccin"
+            ),
+            "неизвестная палитра"
+        );
+        ensure!(
+            matches!(
+                self.favicon_color.as_str(),
+                "default"
+                    | "red"
+                    | "orange"
+                    | "yellow"
+                    | "green"
+                    | "teal"
+                    | "blue"
+                    | "purple"
+                    | "pink"
+            ),
             "неизвестный цвет значка"
         );
-        ensure!(matches!(self.notify_level.as_str(), "off" | "input" | "all"), "неизвестный уровень уведомлений");
-        ensure!(matches!(self.followup.as_str(), "queue" | "steer"), "неизвестное поведение Enter");
-        ensure!((10..=24).contains(&self.terminal_font_size), "размер шрифта терминала — от 10 до 24");
+        ensure!(
+            matches!(self.notify_level.as_str(), "off" | "input" | "all"),
+            "неизвестный уровень уведомлений"
+        );
+        ensure!(
+            matches!(self.followup.as_str(), "queue" | "steer"),
+            "неизвестное поведение Enter"
+        );
+        ensure!(
+            (10..=24).contains(&self.terminal_font_size),
+            "размер шрифта терминала — от 10 до 24"
+        );
         ensure!(
             self.self_host_url.is_empty()
                 || (self.self_host_url.len() <= 2048
-                    && (self.self_host_url.starts_with("http://") || self.self_host_url.starts_with("https://"))),
+                    && (self.self_host_url.starts_with("http://")
+                        || self.self_host_url.starts_with("https://"))),
             "недопустимый адрес сервера"
         );
-        ensure!(self.shortcut_map.len() <= 100, "слишком много горячих клавиш");
+        ensure!(
+            self.shortcut_map.len() <= 100,
+            "слишком много горячих клавиш"
+        );
         for (id, combo) in &self.shortcut_map {
             ensure!(
                 !id.is_empty()
                     && id.len() <= 80
-                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
                 "недопустимый идентификатор горячей клавиши"
             );
-            ensure!(combo.len() <= 40 && !combo.chars().any(char::is_control), "недопустимое сочетание клавиш");
+            ensure!(
+                combo.len() <= 40 && !combo.chars().any(char::is_control),
+                "недопустимое сочетание клавиш"
+            );
         }
         Ok(())
     }
@@ -464,10 +608,16 @@ pub struct PanelWidths {
 impl PanelWidths {
     pub fn validate(&self) -> anyhow::Result<()> {
         if let Some(width) = self.sidebar {
-            ensure!((180..=480).contains(&width), "ширина списка чатов должна быть от 180 до 480");
+            ensure!(
+                (180..=480).contains(&width),
+                "ширина списка чатов должна быть от 180 до 480"
+            );
         }
         if let Some(width) = self.inspector {
-            ensure!((260..=900).contains(&width), "ширина панели контекста должна быть от 260 до 900");
+            ensure!(
+                (260..=900).contains(&width),
+                "ширина панели контекста должна быть от 260 до 900"
+            );
         }
         Ok(())
     }
@@ -475,7 +625,12 @@ impl PanelWidths {
 
 impl Bundle {
     /// Создаёт документ из текущих настроек.
-    pub fn build(app_version: &str, source: Source, preferences: &Preferences, ui: Option<PortableUi>) -> Self {
+    pub fn build(
+        app_version: &str,
+        source: Source,
+        preferences: &Preferences,
+        ui: Option<PortableUi>,
+    ) -> Self {
         let (settings, omitted) = PortableSettings::from_preferences(preferences);
         Self {
             format: FORMAT.to_owned(),
@@ -485,6 +640,7 @@ impl Bundle {
             source,
             settings: Some(settings),
             ui,
+            ui_config: None,
             omitted,
         }
     }
@@ -500,10 +656,22 @@ impl Bundle {
 
     pub fn validate(&self) -> anyhow::Result<()> {
         ensure!(self.format == FORMAT, "неизвестный формат конфига Mecode");
-        ensure!(self.version == VERSION, "неподдерживаемая версия конфига: нужна версия {VERSION}");
-        ensure!(self.app_version.len() <= 64, "недопустимая версия приложения");
-        ensure!(self.source.os.len() <= 64 && self.source.host.len() <= 256, "недопустимые данные источника");
-        ensure!(self.source.data_dir.is_empty() || self.source.data_dir.len() <= 1024, "недопустимый путь данных");
+        ensure!(
+            self.version == VERSION,
+            "неподдерживаемая версия конфига: нужна версия {VERSION}"
+        );
+        ensure!(
+            self.app_version.len() <= 64,
+            "недопустимая версия приложения"
+        );
+        ensure!(
+            self.source.os.len() <= 64 && self.source.host.len() <= 256,
+            "недопустимые данные источника"
+        );
+        ensure!(
+            self.source.data_dir.is_empty() || self.source.data_dir.len() <= 1024,
+            "недопустимый путь данных"
+        );
         if let Some(settings) = &self.settings {
             settings.validate()?;
         }
@@ -511,12 +679,22 @@ impl Bundle {
             ui.preferences.validate()?;
             ui.panel_widths.validate()?;
         }
-        ensure!(self.omitted.note.len() <= 512, "некорректное пояснение о пропущенных данных");
+        if let Some(ui_config) = &self.ui_config {
+            ui_config.validate()?;
+        }
+        ensure!(
+            self.omitted.note.len() <= 512,
+            "некорректное пояснение о пропущенных данных"
+        );
         Ok(())
     }
 
     /// Краткое описание для предпросмотра. Секретов не содержит.
     pub fn preview(&self) -> Preview {
+        self.preview_with_digest("")
+    }
+
+    pub fn preview_with_digest(&self, digest: &str) -> Preview {
         let mut sections = BTreeMap::new();
         let (projects, commands) = self
             .settings
@@ -527,21 +705,41 @@ impl Bundle {
             sections.insert("profiles".to_owned(), settings.acp_profiles.entries.len());
             sections.insert("projects".to_owned(), settings.project_context.len());
             sections.insert("mcp_servers".to_owned(), settings.mcp_servers.len());
-            sections.insert("shortcuts".to_owned(), self.ui.as_ref().map_or(0, |ui| ui.preferences.shortcut_map.len()));
+            sections.insert(
+                "shortcuts".to_owned(),
+                self.ui
+                    .as_ref()
+                    .map_or(0, |ui| ui.preferences.shortcut_map.len()),
+            );
         }
         sections.insert("ui".to_owned(), usize::from(self.ui.is_some()));
+        if self.ui_config.is_some() {
+            sections.insert("ui_config".to_owned(), 1);
+        }
         let mut warnings = Vec::new();
         if !projects.is_empty() {
-            warnings.push("Проверьте пути проектов: на другой машине их нужно переназначить.".to_owned());
+            warnings.push(
+                "Проверьте пути проектов: на другой машине их нужно переназначить.".to_owned(),
+            );
         }
         if !commands.is_empty() {
-            warnings.push("Проверьте команды запуска: пути к программам могут отличаться.".to_owned());
+            warnings
+                .push("Проверьте команды запуска: пути к программам могут отличаться.".to_owned());
         }
-        if !self.omitted.environment_keys.is_empty() || !self.omitted.mcp_environment_keys.is_empty() {
+        if !self.omitted.environment_keys.is_empty()
+            || !self.omitted.mcp_environment_keys.is_empty()
+        {
             warnings.push(self.omitted.note.clone());
         }
         if self.ui.is_some() {
-            warnings.push("Интерфейс применится отдельно и может быть отменён кнопкой отката.".to_owned());
+            warnings.push(
+                "Интерфейс применится отдельно и может быть отменён кнопкой отката.".to_owned(),
+            );
+        }
+        if self.ui_config.is_some() {
+            warnings.push(
+                "Графическое оформление применится к ui-config.json с резервной копией.".to_owned(),
+            );
         }
         Preview {
             format: self.format.clone(),
@@ -555,7 +753,13 @@ impl Bundle {
             environment_keys: self.omitted.environment_keys.clone(),
             mcp_environment_keys: self.omitted.mcp_environment_keys.clone(),
             warnings,
+            digest: digest.to_owned(),
         }
+    }
+
+    /// Похожие на секреты значения в аргументах, URL и свободном тексте.
+    pub fn scan(&self) -> crate::portable_scan::Scan {
+        crate::portable_scan::scan(self)
     }
 }
 
@@ -573,6 +777,8 @@ pub struct Preview {
     pub environment_keys: Vec<String>,
     pub mcp_environment_keys: Vec<String>,
     pub warnings: Vec<String>,
+    /// SHA-256 исходного файла. Пустая строка для документа, собранного в памяти.
+    pub digest: String,
 }
 
 fn remap_launch(launch: &AcpLaunch, commands: &BTreeMap<String, String>) -> AcpLaunch {
@@ -583,7 +789,10 @@ fn remap_launch(launch: &AcpLaunch, commands: &BTreeMap<String, String>) -> AcpL
 }
 
 fn remap_command(command: &str, commands: &BTreeMap<String, String>) -> String {
-    commands.get(command).cloned().unwrap_or_else(|| command.to_owned())
+    commands
+        .get(command)
+        .cloned()
+        .unwrap_or_else(|| command.to_owned())
 }
 
 fn path_like_absolute(path: &str) -> bool {
@@ -594,22 +803,38 @@ fn path_like_absolute(path: &str) -> bool {
 /// и регистр сравниваются без учёта, хвост сохраняется как есть.
 fn remap_path(path: &str, map: &BTreeMap<String, String>) -> String {
     let normalized = path.replace('\\', "/");
-    let target = if cfg!(windows) { normalized.to_lowercase() } else { normalized.clone() };
+    let target = if cfg!(windows) {
+        normalized.to_lowercase()
+    } else {
+        normalized.clone()
+    };
     let mut best: Option<(&String, &String, String)> = None;
     for (from, to) in map {
         let base = from.replace('\\', "/");
-        let base_cmp = if cfg!(windows) { base.to_lowercase() } else { base.clone() };
+        let base_cmp = if cfg!(windows) {
+            base.to_lowercase()
+        } else {
+            base.clone()
+        };
         let matches = target == base_cmp
             || target
                 .strip_prefix(&base_cmp)
                 .is_some_and(|tail| tail.starts_with('/'));
-        if matches && best.as_ref().is_none_or(|(previous, _, _)| base_cmp.len() > previous.len()) {
+        if matches
+            && best
+                .as_ref()
+                .is_none_or(|(previous, _, _)| base_cmp.len() > previous.len())
+        {
             let suffix = target.strip_prefix(&base_cmp).unwrap_or("").to_owned();
             best = Some((from, to, suffix));
         }
     }
     match best {
-        Some((_, to, suffix)) => format!("{}{}", to.trim_end_matches(['/', '\\']).replace('\\', "/"), suffix),
+        Some((_, to, suffix)) => format!(
+            "{}{}",
+            to.trim_end_matches(['/', '\\']).replace('\\', "/"),
+            suffix
+        ),
         None => path.to_owned(),
     }
 }
@@ -643,11 +868,18 @@ mod tests {
             resume_interrupted: true,
             retention: Retention::default(),
             disabled_agents: vec![AgentId::Acp],
-            acp_agent: AcpLaunch { bin: "C:\\old\\acp.exe".into(), args: vec!["--stdio".into()] },
+            acp_agent: AcpLaunch {
+                bin: "C:\\old\\acp.exe".into(),
+                args: vec!["--stdio".into()],
+            },
             acp_profiles: AcpProfiles::default(),
             project_context: BTreeMap::from([(
                 "C:\\work\\app".into(),
-                ProjectContext { instructions: "Проект".into(), folders: vec!["C:\\work\\app\\src".into()], ..Default::default() },
+                ProjectContext {
+                    instructions: "Проект".into(),
+                    folders: vec!["C:\\work\\app\\src".into()],
+                    ..Default::default()
+                },
             )]),
             project_agent_permissions: BTreeMap::from([(
                 "C:\\work\\app".into(),
@@ -662,7 +894,10 @@ mod tests {
     fn ui() -> PortableUi {
         PortableUi {
             preferences: UiPreferences::default(),
-            panel_widths: PanelWidths { sidebar: Some(240), inspector: Some(340) },
+            panel_widths: PanelWidths {
+                sidebar: Some(240),
+                inspector: Some(340),
+            },
         }
     }
 
@@ -670,11 +905,20 @@ mod tests {
     fn export_never_contains_environment_values_or_secrets() {
         let bundle = Bundle::build("0.1.8", Source::default(), &preferences(), Some(ui()));
         let json = serde_json::to_string(&bundle).unwrap();
-        assert!(!json.contains("super-secret"), "значение глобальной переменной не экспортируется");
-        assert!(!json.contains("hunter2"), "значение проектной переменной не экспортируется");
+        assert!(
+            !json.contains("super-secret"),
+            "значение глобальной переменной не экспортируется"
+        );
+        assert!(
+            !json.contains("hunter2"),
+            "значение проектной переменной не экспортируется"
+        );
         assert!(json.contains("API_TOKEN"), "имя переменной показывается");
         let parsed = Bundle::parse(json.as_bytes()).unwrap();
-        assert_eq!(parsed.omitted.environment_keys, vec!["API_TOKEN", "DB_PASSWORD"]);
+        assert_eq!(
+            parsed.omitted.environment_keys,
+            vec!["API_TOKEN", "DB_PASSWORD"]
+        );
     }
 
     #[test]
@@ -682,7 +926,10 @@ mod tests {
         let source = preferences();
         let (settings, _) = PortableSettings::from_preferences(&source);
         let mut current = source.clone();
-        current.environment.global.insert("LOCAL".into(), "keep-me".into());
+        current
+            .environment
+            .global
+            .insert("LOCAL".into(), "keep-me".into());
         current.project_context.clear();
         current.project_agent_permissions.clear();
         let options = ApplyOptions {
@@ -693,19 +940,43 @@ mod tests {
         let next = settings.apply_to(&current, &options).unwrap();
         assert_eq!(next.acp_agent.bin, "D:\\tools\\acp.exe");
         assert!(next.project_context.contains_key("D:/projects/app"));
-        assert_eq!(next.project_context["D:/projects/app"].folders, vec!["D:/projects/app/src"]);
-        assert!(next.project_agent_permissions.contains_key("D:/projects/app"));
-        assert_eq!(next.environment.global.get("LOCAL").map(String::as_str), Some("keep-me"));
-        assert_eq!(next.environment.global.get("API_TOKEN").map(String::as_str), Some("super-secret"));
+        assert_eq!(
+            next.project_context["D:/projects/app"].folders,
+            vec!["D:/projects/app/src"]
+        );
+        assert!(
+            next.project_agent_permissions
+                .contains_key("D:/projects/app")
+        );
+        assert_eq!(
+            next.environment.global.get("LOCAL").map(String::as_str),
+            Some("keep-me")
+        );
+        assert_eq!(
+            next.environment.global.get("API_TOKEN").map(String::as_str),
+            Some("super-secret")
+        );
     }
 
     #[test]
     fn invalid_files_are_rejected_before_apply() {
-        let mut value = serde_json::to_value(Bundle::build("0.1.8", Source::default(), &preferences(), None)).unwrap();
+        let mut value = serde_json::to_value(Bundle::build(
+            "0.1.8",
+            Source::default(),
+            &preferences(),
+            None,
+        ))
+        .unwrap();
         value["format"] = serde_json::json!("other.format");
         assert!(Bundle::parse(serde_json::to_vec(&value).unwrap().as_slice()).is_err());
 
-        let mut value = serde_json::to_value(Bundle::build("0.1.8", Source::default(), &preferences(), None)).unwrap();
+        let mut value = serde_json::to_value(Bundle::build(
+            "0.1.8",
+            Source::default(),
+            &preferences(),
+            None,
+        ))
+        .unwrap();
         value["version"] = serde_json::json!(99);
         assert!(Bundle::parse(serde_json::to_vec(&value).unwrap().as_slice()).is_err());
 
@@ -714,11 +985,23 @@ mod tests {
 
     #[test]
     fn unknown_fields_and_ui_secrets_are_rejected() {
-        let mut value = serde_json::to_value(Bundle::build("0.1.8", Source::default(), &preferences(), Some(ui()))).unwrap();
+        let mut value = serde_json::to_value(Bundle::build(
+            "0.1.8",
+            Source::default(),
+            &preferences(),
+            Some(ui()),
+        ))
+        .unwrap();
         value["settings"]["codex_api_key"] = serde_json::json!("sk-secret");
         assert!(Bundle::parse(serde_json::to_vec(&value).unwrap().as_slice()).is_err());
 
-        let mut value = serde_json::to_value(Bundle::build("0.1.8", Source::default(), &preferences(), Some(ui()))).unwrap();
+        let mut value = serde_json::to_value(Bundle::build(
+            "0.1.8",
+            Source::default(),
+            &preferences(),
+            Some(ui()),
+        ))
+        .unwrap();
         value["ui"]["preferences"]["apiToken"] = serde_json::json!("sk-secret");
         assert!(Bundle::parse(serde_json::to_vec(&value).unwrap().as_slice()).is_err());
     }
@@ -770,7 +1053,17 @@ mod tests {
         let mut current = source.clone();
         current.mcp_servers.servers.get_mut("srv1").unwrap().env =
             BTreeMap::from([("MCP_TOKEN".into(), "local-value".into())]);
-        let next = bundle.settings.unwrap().apply_to(&current, &ApplyOptions::default()).unwrap();
-        assert_eq!(next.mcp_servers.servers["srv1"].env.get("MCP_TOKEN").map(String::as_str), Some("local-value"));
+        let next = bundle
+            .settings
+            .unwrap()
+            .apply_to(&current, &ApplyOptions::default())
+            .unwrap();
+        assert_eq!(
+            next.mcp_servers.servers["srv1"]
+                .env
+                .get("MCP_TOKEN")
+                .map(String::as_str),
+            Some("local-value")
+        );
     }
 }

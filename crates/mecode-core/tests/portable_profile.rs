@@ -46,24 +46,48 @@ fn export_to_clean_profile_import_and_restart() {
             },
         );
         hub.set_preferences(prefs).unwrap();
-        hub.set_env_var(None, "DEPLOY_TOKEN", Some("never-export-me".into())).unwrap();
+        hub.set_env_var(None, "DEPLOY_TOKEN", Some("never-export-me".into()))
+            .unwrap();
         hub
     };
 
     let ui = PortableUi {
         preferences: UiPreferences::default(),
-        panel_widths: PanelWidths { sidebar: Some(260), inspector: Some(360) },
+        panel_widths: PanelWidths {
+            sidebar: Some(260),
+            inspector: Some(360),
+        },
     };
-    let bundle = Bundle::build("0.1.8-test", Source { os: "windows".into(), host: "test".into(), data_dir: source_dir.display().to_string() }, &source.preferences(), Some(ui));
+    let bundle = Bundle::build(
+        "0.1.8-test",
+        Source {
+            os: "windows".into(),
+            host: "test".into(),
+            data_dir: source_dir.display().to_string(),
+        },
+        &source.preferences(),
+        Some(ui),
+    );
+    let mut bundle = bundle;
+    let mut ui_config = mecode_core::ui_config::UiConfig::default();
+    ui_config.appearance.font_scale = 1.2;
+    bundle.ui_config = Some(ui_config);
     let bytes = serde_json::to_vec_pretty(&bundle).unwrap();
     let file = source_dir.join("mecode-config.json");
     std::fs::write(&file, &bytes).unwrap();
     drop(source);
 
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(!text.contains("never-export-me"), "значение переменной среды не попадает в экспорт");
+    assert!(text.contains("ui_config"), "оформление включено в файл");
+    assert!(
+        !text.contains("never-export-me"),
+        "значение переменной среды не попадает в экспорт"
+    );
     assert!(!text.contains("api_key"), "в экспорте нет поля API-ключа");
-    assert!(text.contains("DEPLOY_TOKEN"), "имя переменной остаётся в списке пропущенного");
+    assert!(
+        text.contains("DEPLOY_TOKEN"),
+        "имя переменной остаётся в списке пропущенного"
+    );
 
     // Чистый профиль: импорт с переназначением пути и команды.
     let target = {
@@ -71,12 +95,23 @@ fn export_to_clean_profile_import_and_restart() {
         let hub = Hub::new(config, &target_dir).unwrap();
         assert!(hub.preferences().custom_instructions.is_empty());
         let parsed = Bundle::parse(&bytes).unwrap();
+        let imported_ui = parsed.ui_config.clone().expect("ui_config");
+        assert_eq!(imported_ui.appearance.font_scale, 1.2);
+        std::fs::write(
+            target_dir.join("ui-config.json"),
+            serde_json::to_vec_pretty(&imported_ui).unwrap(),
+        )
+        .unwrap();
         let options = ApplyOptions {
             path_map: BTreeMap::from([("C:\\work".into(), "D:\\projects".into())]),
             command_map: BTreeMap::new(),
             replace_profiles: false,
         };
-        let next = parsed.settings.unwrap().apply_to(&hub.preferences(), &options).unwrap();
+        let next = parsed
+            .settings
+            .unwrap()
+            .apply_to(&hub.preferences(), &options)
+            .unwrap();
         hub.set_preferences(next).unwrap();
         hub
     };
@@ -91,9 +126,15 @@ fn export_to_clean_profile_import_and_restart() {
     assert_eq!(prefs.custom_instructions, "Отвечай по-русски");
     assert_eq!(prefs.max_agent_hops, 5);
     assert!(prefs.project_context.contains_key("D:/projects/app"));
-    assert!(prefs.environment.global.is_empty(), "значения среды не импортируются");
+    assert!(
+        prefs.environment.global.is_empty(),
+        "значения среды не импортируются"
+    );
     let stored = std::fs::read_to_string(target_dir.join("preferences.json")).unwrap();
     assert!(!stored.contains("never-export-me"));
+    let ui_text = std::fs::read_to_string(target_dir.join("ui-config.json")).unwrap();
+    let ui = mecode_core::ui_config::UiConfig::parse(ui_text.as_bytes()).unwrap();
+    assert_eq!(ui.appearance.font_scale, 1.2);
 
     drop(restarted);
     cleanup(&source_dir);
@@ -117,10 +158,28 @@ fn rollback_restores_previous_settings_after_import() {
     hub.set_preferences(imported).unwrap();
     assert_eq!(hub.preferences().custom_instructions, "Стало");
 
-    let restored = backup.settings.unwrap().apply_to(&hub.preferences(), &ApplyOptions::default()).unwrap();
+    let restored = backup
+        .settings
+        .unwrap()
+        .apply_to(&hub.preferences(), &ApplyOptions::default())
+        .unwrap();
     hub.set_preferences(restored).unwrap();
     assert_eq!(hub.preferences().custom_instructions, "Было");
 
+    drop(hub);
+    cleanup(&dir);
+}
+
+#[test]
+fn old_file_without_ui_config_still_parses() {
+    let dir = temp_dir("compat");
+    let config = Config::load_or_create(&dir).unwrap();
+    let hub = Hub::new(config, &dir).unwrap();
+    let bundle = Bundle::build("0.1.8-test", Source::default(), &hub.preferences(), None);
+    let mut value = serde_json::to_value(bundle).unwrap();
+    value.as_object_mut().unwrap().remove("ui_config");
+    let parsed = Bundle::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
+    assert!(parsed.ui_config.is_none());
     drop(hub);
     cleanup(&dir);
 }
