@@ -188,7 +188,19 @@ impl WorkflowRuns {
         active: &ActiveRun,
         steps: &[String],
     ) -> Result<(), String> {
-        for (index, step) in steps.iter().enumerate() {
+        self.execute_from(hub, active, steps, 0).await
+    }
+
+    /// Выполняет шаги начиная с `start`: повтор с выбранного шага не трогает
+    /// завершённые шаги.
+    async fn execute_from(
+        &self,
+        hub: &Arc<Hub>,
+        active: &ActiveRun,
+        steps: &[String],
+        start: usize,
+    ) -> Result<(), String> {
+        for (index, step) in steps.iter().enumerate().skip(start) {
             let turn = {
                 let run = active.lock().unwrap();
                 if !run.status.active() {
@@ -342,6 +354,75 @@ pub fn start_workflow(
     Ok(run)
 }
 
+/// С какого шага продолжать: по умолчанию со следующего незавершённого.
+fn resume_index(completed: usize, from_step: Option<usize>, total: usize) -> Result<usize, String> {
+    let start = from_step.unwrap_or(completed);
+    if start >= total {
+        return Err(if from_step.is_some() {
+            "Выбранный шаг вне сценария".into()
+        } else {
+            "Все шаги сценария уже выполнены".into()
+        });
+    }
+    Ok(start)
+}
+
+#[tauri::command]
+pub fn resume_workflow(
+    hub: State<'_, Arc<Hub>>,
+    library: State<'_, Library>,
+    workflows: State<'_, Arc<WorkflowRuns>>,
+    run_id: String,
+    from_step: Option<usize>,
+) -> Result<WorkflowRun, String> {
+    let run = workflows
+        .list()?
+        .into_iter()
+        .find(|run| run.id == run_id)
+        .ok_or("Запуск не найден")?;
+    if run.status.active() {
+        return Err("Запуск ещё идёт".into());
+    }
+    hub.room(&run.room_id)
+        .map_err(|_| "Чат запуска удалён — повтор невозможен".to_string())?;
+    let (title, text) = library.workflow(&run.workflow_id)?;
+    let steps = parse_steps(&text)?;
+    let start = resume_index(run.completed_steps, from_step, steps.len())?;
+    let lock = workflows.lock_file(&run.id).and_then(|lock| {
+        lock.lock()?;
+        Ok(lock)
+    });
+    let lock = lock.map_err(|error| error.to_string())?;
+    let mut state = WorkflowRun { title, total_steps: steps.len(), ..run }.clone();
+    workflows.transition(&mut state, WorkflowStatus::Queued, start, None)?;
+    let active = Arc::new(Mutex::new(state.clone()));
+    workflows
+        .active
+        .lock()
+        .unwrap()
+        .insert(state.id.clone(), active.clone());
+    let hub = hub.inner().clone();
+    let workflows = workflows.inner().clone();
+    let id = state.id.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = workflows.execute_from(&hub, &active, &steps, start).await {
+            let mut run = active.lock().unwrap();
+            if run.status.active() {
+                let _ = hub.stop(&run.room_id);
+                let completed = run.completed_steps;
+                if let Err(save_error) =
+                    workflows.transition(&mut run, WorkflowStatus::Failed, completed, Some(error))
+                {
+                    eprintln!("Не удалось сохранить состояние запуска {id}: {save_error}");
+                }
+            }
+        }
+        workflows.active.lock().unwrap().remove(&id);
+        drop(lock);
+    });
+    Ok(state)
+}
+
 #[tauri::command]
 pub fn list_workflow_runs(
     workflows: State<'_, Arc<WorkflowRuns>>,
@@ -372,6 +453,15 @@ mod tests {
         assert!(parse_steps("first\n---").is_err());
         let too_many = format!("{}last", "text\n---\n".repeat(MAX_STEPS));
         assert!(parse_steps(&too_many).is_err());
+    }
+
+    #[test]
+    fn resume_starts_at_next_incomplete_step_or_requested_one() {
+        assert_eq!(resume_index(2, None, 5).unwrap(), 2);
+        assert_eq!(resume_index(0, Some(3), 5).unwrap(), 3);
+        assert!(resume_index(5, None, 5).is_err(), "все шаги выполнены");
+        assert!(resume_index(4, Some(5), 5).is_err(), "шаг вне сценария");
+        assert!(resume_index(0, Some(9), 5).is_err());
     }
 
     #[test]

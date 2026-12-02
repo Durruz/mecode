@@ -1127,6 +1127,21 @@ async function renderWorkflowRuns(list) {
       $("settings-dialog").close();
       selectRoom(run.room_id);
     }));
+    if (run.status === "failed" || run.status === "canceled") actions.append(settingsButton("Продолжить", async () => {
+      const answer = window.prompt(`С какого шага продолжить? Выполнено ${run.completed_steps} из ${run.total_steps}.`, String(Math.min(run.total_steps, run.completed_steps + 1)));
+      if (answer === null) return;
+      const step = Number(answer);
+      if (!Number.isInteger(step) || step < 1 || step > run.total_steps) {
+        showError("settings-error", new Error(`Шаг должен быть от 1 до ${run.total_steps}`));
+        return;
+      }
+      try {
+        await settingInvoke("resume_workflow", { runId: run.id, fromStep: step - 1 });
+        await renderWorkflowRuns(list);
+      } catch (error) {
+        if (list.isConnected) showError("settings-error", error);
+      }
+    }));
     if (isActiveWorkflow(run)) actions.append(settingsButton("Остановить", async () => {
       try {
         await settingInvoke("cancel_workflow", { runId: run.id });

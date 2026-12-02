@@ -90,6 +90,7 @@ fn main() {
             workflows::start_workflow,
             workflows::list_workflow_runs,
             workflows::cancel_workflow,
+            workflows::resume_workflow,
         ])
         .setup(move |app| {
             #[cfg(windows)]
