@@ -531,7 +531,9 @@ impl Hub {
             capabilities.models |= visible_models.is_some();
             ProviderInfo {
                 id,
-                name: profile.map_or_else(|| id.display().into(), |entry| entry.name.clone()),
+                name: profile.map_or_else(|| id.display().into(), |entry| {
+                    entry.claude_api.as_ref().map_or_else(|| entry.name.clone(), |api| api.display_name(&entry.name))
+                }),
                 alias: profile.map_or_else(|| id.name(), |entry| entry.alias.clone()),
                 enabled: self.agent_enabled(&preferences, id),
                 adapter,
@@ -1979,7 +1981,6 @@ impl Hub {
         let claude_api = preferences.acp_profiles.get(agent).and_then(|profile| profile.claude_api.clone());
         if let Some(api) = &claude_api {
             settings.model = api.selected_model(&settings.model);
-            settings.effort.clear();
         }
         let spec = TurnSpec {
             agent,

@@ -25,7 +25,7 @@ let promptsBusy = false;
 
 function modelEntries(agent) {
   const visible = providerInfo.get(agent)?.visible_models;
-  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0 })) : modelCatalog?.[agent] || [];
+  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : modelCatalog?.[agent] || [];
 }
 
 function modelEntry(agent, id) {
@@ -65,7 +65,7 @@ function composerAgentSettings(room, agent = composerAgent) {
   const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
   const visible = providerInfo.get(agent)?.visible_models;
   return visible && settings ? {
-    ...settings, model: visible.includes(settings.model) ? settings.model : visible[0], effort: "", fast: false,
+    ...settings, model: visible.includes(settings.model) ? settings.model : visible[0], effort: settings.effort || "", fast: false,
   } : settings;
 }
 
@@ -82,7 +82,7 @@ function renderComposerControls(room) {
   $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
   const effortLabel = effortLabels[effort] || effort || "Авто";
   $("effort-current").textContent = effortLabel;
-  $("effort-current").hidden = custom;
+  $("effort-current").hidden = false;
   const modelSummary = [$("model-current").textContent, effortLabel].filter(Boolean).join(" · ");
   $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
   $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
@@ -290,7 +290,14 @@ function renderModelPicker() {
   const levels = $("reasoning-options");
   const activeModel = modelEntry(edit.agent, edit.model);
   const custom = Boolean(providerInfo.get(edit.agent)?.visible_models);
-  $("reasoning-slider").closest(".picker-reasoning").hidden = custom;
+  const externalTabs = $("picker-custom-providers");
+  externalTabs.replaceChildren();
+  for (const profile of acpProfiles.filter((item) => item.visible_models && item.enabled)) {
+    const button = node("button", "", profile.name);
+    button.type = "button";
+    button.dataset.pickerAgent = profile.id;
+    externalTabs.append(button);
+  }
   const entries = [...modelEntries(edit.agent)];
   if (!custom) {
     if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
@@ -304,9 +311,8 @@ function renderModelPicker() {
   $("confirm-handoff").hidden = !edit.handoff;
   $("confirm-handoff").disabled = busy || !connected;
   for (const tab of document.querySelectorAll("[data-picker-agent]")) {
-    tab.hidden = custom;
     tab.setAttribute("aria-pressed", String(tab.dataset.pickerAgent === edit.agent));
-    tab.disabled = agentWritePending || handoffPending;
+    tab.disabled = agentWritePending || handoffPending || savingTarget.has(edit.id);
   }
   list.replaceChildren();
   const matches = entries.filter((entry) => `${entry.name} ${entry.id}`.toLowerCase().includes(search));
@@ -455,14 +461,59 @@ function attachmentChip(file, remove) {
   return chip;
 }
 
+function attachmentPreview(file, roomId, remove) {
+  const kind = file.is_image ? "image" : viewerKind(file.name);
+  if (!["image", "video", "audio"].includes(kind) || (!remove && (!roomId || !file.path))) {
+    return attachmentChip(file, remove);
+  }
+  const card = node("div", `attachment-preview attachment-preview-${kind}`);
+  const media = node({ image: "img", video: "video", audio: "audio" }[kind]);
+  if (kind === "image") {
+    media.alt = file.name;
+    media.loading = "lazy";
+  } else {
+    media.controls = true;
+    media.preload = "metadata";
+    media.setAttribute("aria-label", file.name);
+    if (kind === "video") media.playsInline = true;
+  }
+  media.addEventListener("error", () => card.replaceWith(attachmentChip(file, remove)), { once: true });
+  if (kind === "image" && !remove) {
+    const open = node("button", "attachment-image-button");
+    open.type = "button";
+    open.setAttribute("aria-label", `Открыть ${file.name} в панели`);
+    open.addEventListener("click", () => openInViewer(file.path, file.name));
+    open.append(media);
+    card.append(open);
+  } else {
+    card.append(media);
+  }
+  if (remove) {
+    const button = node("button", "attachment-remove", "×");
+    button.type = "button";
+    button.setAttribute("aria-label", `Убрать ${file.name}`);
+    button.addEventListener("click", remove);
+    card.append(button);
+    const url = URL.createObjectURL(file);
+    draftMediaUrls.push(url);
+    media.src = url;
+  } else {
+    media.src = viewerSource(roomId, file.path, kind);
+  }
+  return card;
+}
+
+const draftMediaUrls = [];
+
 function renderDraftFiles() {
   const id = activeId;
   const container = $("draft-files");
   const files = pendingFiles.get(id) || [];
   container.replaceChildren();
+  for (const url of draftMediaUrls.splice(0)) URL.revokeObjectURL(url);
   container.hidden = !files.length;
   for (const entry of files) {
-    container.append(attachmentChip(entry.file, () => {
+    container.append(attachmentPreview(entry.file, id, () => {
       if (sending.has(id)) return;
       pendingFiles.set(id, files.filter((item) => item !== entry));
       renderDraftFiles();
@@ -812,17 +863,19 @@ function initializeComposer() {
   $("confirm-handoff").addEventListener("click", () => {
     if (modelEdit?.handoff) void handoffComposer(modelEdit);
   });
-  for (const button of document.querySelectorAll("[data-picker-agent]")) {
-    button.addEventListener("click", () => {
-      const agent = button.dataset.pickerAgent;
-      if (!modelEdit || modelEdit.agent === agent) return;
-      if (!modelEdit.handoff) {
-        composerAgent = agent;
-        renderControls();
-      }
-      switchModelEditor(agent, modelEdit.handoff);
-    });
-  }
+  $("composer-model-panel").addEventListener("click", async (event) => {
+    const agent = event.target.closest("[data-picker-agent]")?.dataset.pickerAgent;
+    const edit = modelEdit;
+    if (!agent || !edit || edit.agent === agent) return;
+    if (!edit.handoff) {
+      const external = providerInfo.get(agent)?.visible_models || providerInfo.get(edit.agent)?.visible_models;
+      if (external && !await changeComposerTarget(agent)) return;
+      if (modelEdit !== edit) return;
+      composerAgent = agent;
+      renderControls();
+    }
+    switchModelEditor(agent, edit.handoff);
+  });
   $("toggle-plan").addEventListener("click", togglePlan);
   $("plan-chip").addEventListener("click", togglePlan);
   $("attach-files").addEventListener("click", () => {

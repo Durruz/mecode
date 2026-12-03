@@ -399,7 +399,15 @@ async function renderClaudeApiSettings(page) {
     const api = profile.claude_api;
     const models = claudeApiModelList();
     models.update([api.model, ...(api.catalog || [])], api.hidden || []);
-    const card = bbCard(profile.name,
+    const providerName = node("input", "bb-input");
+    providerName.value = providerInfo.get(id)?.name || profile.name;
+    providerName.required = true;
+    providerName.setAttribute("aria-label", "Имя провайдера");
+    const saveProfile = (patch) => saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
+    const saveCatalog = () => saveProfile({
+      claude_api: { catalog: models.catalog(), hidden: models.hidden() },
+    });
+    const card = bbCard(providerName.value,
       bbRow("Упоминание", "", node("code", "", `@${profile.alias}`)),
       bbRow("URL", "", node("code", "", api.base_url)));
     const refresh = settingsButton("Обновить каталог", async () => {
@@ -408,16 +416,19 @@ async function renderClaudeApiSettings(page) {
       try {
         const catalog = await settingInvoke("claude_api_profile_models", { id });
         models.update([api.model, ...catalog], models.hidden());
+        await saveCatalog();
+        refresh.textContent = "Каталог обновлён";
       } catch (error) {
         if (card.isConnected) showError("settings-error", error);
       } finally {
         refresh.disabled = false;
       }
     });
-    settingsForm(card, [models.list, refresh], "Сохранить видимость", () =>
-      saveCoreSettings({ acp_profiles: { entries: { [id]: {
-        claude_api: { catalog: models.catalog(), hidden: models.hidden() },
-      } } } }));
+    settingsForm(card, [bbRow("Имя провайдера", "Отображается в чате.", providerName)], "Сохранить имя", async () => {
+      await saveProfile({ name: providerName.value.trim() });
+      await openSettingsSection("agents");
+    });
+    settingsForm(card, [models.list, refresh], "Сохранить видимость", saveCatalog);
     const newKey = node("input", "bb-input");
     newKey.type = "password";
     newKey.required = true;
@@ -450,7 +461,7 @@ async function renderClaudeApiSettings(page) {
   const key = field("API-ключ", "", "password");
   key.autocomplete = "off";
   const model = field("ID модели", "Введите ID или загрузите список");
-  const name = field("Имя агента", "Например, DeepSeek");
+  const name = field("Имя провайдера", "Например, Entrim");
   const alias = field("Упоминание агента", "Например, deepseek");
   name.required = false;
   alias.required = false;
@@ -507,7 +518,7 @@ async function renderClaudeApiSettings(page) {
     bbRow("Базовый URL", "Адрес шлюза с поддержкой Anthropic Messages.", baseUrl),
     bbRow("API-ключ", "Ключ для заголовка Authorization: Bearer.", key),
     bbRow("ID модели по умолчанию", "Можно указать вручную. Иначе используется первая видимая модель.", model),
-    bbRow("Имя агента", "Если оставить пустым, используем имя модели.", name),
+    bbRow("Имя провайдера", "Если оставить пустым, используем имя по адресу API.", name),
     bbRow("Упоминание", "Можно оставить пустым. Для своего упоминания используйте строчные латинские буквы, цифры и подчёркивания.", alias),
     loadModels, models.list, check, status,
   ], "Добавить агента", async () => {

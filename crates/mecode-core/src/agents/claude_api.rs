@@ -15,6 +15,24 @@ pub struct ClaudeApi {
 }
 
 impl ClaudeApi {
+    pub fn provider_name(&self) -> String {
+        let domain = self.endpoint().ok().and_then(|url| url.host_str().map(str::to_owned));
+        let Some(domain) = domain else { return "API".into() };
+        let name = domain.split('.').find(|label| !matches!(*label, "api" | "www") && !label.is_empty());
+        match name {
+            Some(name) if name.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) => {
+                let mut letters = name.chars();
+                letters.next().unwrap().to_uppercase().chain(letters).collect()
+            }
+            _ => domain,
+        }
+    }
+
+    pub fn display_name(&self, saved: &str) -> String {
+        let legacy_default: String = self.model.chars().take(25).collect();
+        if saved == legacy_default { self.provider_name() } else { saved.to_owned() }
+    }
+
     pub fn endpoint(&self) -> anyhow::Result<Url> {
         let url = Url::parse(&self.base_url).context("Укажите полный URL провайдера")?;
         let loopback = match url.host() {

@@ -180,6 +180,11 @@ const panelLayouts = {
   sidebar: { narrow: narrowSidebar, toggle: $("navigation-toggle") },
   inspector: { narrow: narrowInspector, toggle: $("inspector-toggle") }
 };
+// Доступное имя кнопки описывает действие, а не только панель: скрыть/показать.
+const panelToggleLabels = {
+  sidebar: { open: "Скрыть панель чатов", closed: "Показать панель чатов" },
+  inspector: { open: "Скрыть панель контекста", closed: "Показать панель контекста" }
+};
 const permissions = {
   read: ["Только чтение", "Файлы можно читать. Запись заблокирована песочницей."],
   edits: ["Разрешать правки", "Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками Codex."],
@@ -461,7 +466,7 @@ function messageNode(message) {
   }
   if (message.attachments?.length) {
     const files = node("div", "attachment-list");
-    for (const item of message.attachments) files.append(attachmentChip(item));
+    for (const item of message.attachments) files.append(attachmentPreview(item, message.room_id || activeId));
     content.append(files);
   }
   return article;
@@ -1752,14 +1757,18 @@ composer.addEventListener("change", async (event) => {
     profileSummary.focus();
   }
   closeComposerPopover();
+  await changeComposerTarget(event.target.value);
+});
+
+async function changeComposerTarget(target) {
   const id = activeId;
-  const target = event.target.value;
   if (!id) {
     homeTarget = target;
     if (messageAgents.includes(target)) composerAgent = target;
     renderControls();
-    return;
+    return true;
   }
+  if (savingTarget.has(id) || sending.has(id)) return false;
   savingTarget.set(id, target);
   renderControls();
   try {
@@ -1769,13 +1778,15 @@ composer.addEventListener("change", async (event) => {
       if (messageAgents.includes(target)) composerAgent = target;
       else if (!agents.includes(composerAgent)) composerAgent = agents[0];
     }
+    return true;
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
+    return false;
   } finally {
     savingTarget.delete(id);
     renderControls();
   }
-});
+}
 
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -2511,6 +2522,9 @@ function syncPanelLayout(drawer) {
   drawer.inert = !open;
   drawer.setAttribute("aria-hidden", String(!open));
   toggle.setAttribute("aria-expanded", String(open));
+  const label = panelToggleLabels[drawer.id][open ? "open" : "closed"];
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
   if (drawer.id === "inspector") $("open-changes").setAttribute("aria-expanded", String(open && panel === "changes"));
 }
 

@@ -38,9 +38,9 @@ pub async fn claude_api_save(
 ) -> Result<(), String> {
     let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
     api.check(&key).await.map_err(|error| error.to_string())?;
-    let name = if name.is_empty() { api.model.chars().take(25).collect() } else { name };
+    let name = if name.is_empty() { api.provider_name() } else { name };
     let alias = if alias.is_empty() {
-        let base: String = api.model.to_ascii_lowercase().chars()
+        let base: String = name.to_ascii_lowercase().chars()
             .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '_' })
             .skip_while(|c| !c.is_ascii_lowercase()).take(22).collect();
         let base = base.trim_end_matches('_');

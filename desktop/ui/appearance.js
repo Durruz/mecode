@@ -6,6 +6,7 @@ let uiConfigState = null;
 let uiConfigSaved = null;
 let uiConfigBusy = false;
 let uiConfigStartPanelDone = false;
+let uiConfigPanelState = null;
 let uiConfigStamp = null;
 let uiConfigExternalError = "";
 
@@ -77,8 +78,21 @@ function applyUiConfig(config) {
     applyPanelWidths({ sidebar: config.panels?.sidebar_width ?? null, inspector: config.panels?.inspector_width ?? null });
   }
   if (typeof setPanelVisibility === "function" && $("sidebar") && $("inspector")) {
-    setPanelVisibility($("sidebar"), config.panels?.sidebar !== false, $("navigation-toggle"));
-    setPanelVisibility($("inspector"), config.panels?.inspector !== false, $("inspector-toggle"));
+    // Панели помнят последнее состояние пользователя в localStorage. Конфиг даёт
+    // значения только для нового профиля и когда его переключают в настройках,
+    // иначе после перезапуска скрытая панель снова открывалась бы.
+    const panels = config.panels || {};
+    for (const id of ["sidebar", "inspector"]) {
+      if (typeof panels[id] !== "boolean") continue;
+      const firstApply = uiConfigPanelState === null;
+      if (firstApply) {
+        if (localStorage.getItem(`mecode.panel.${id}`) !== null) continue;
+      } else if (panels[id] === uiConfigPanelState[id]) {
+        continue;
+      }
+      setPanelVisibility($(id), panels[id], $(id === "sidebar" ? "navigation-toggle" : "inspector-toggle"));
+    }
+    uiConfigPanelState = { sidebar: panels.sidebar, inspector: panels.inspector };
     if (!uiConfigStartPanelDone && config.panels?.start_panel && typeof selectPanel === "function") {
       uiConfigStartPanelDone = true;
       selectPanel(config.panels.start_panel);

@@ -106,6 +106,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible + span, summar
 .sidebar, .inspector { grid-row: 1; min-width: 0; }
 .sidebar {
   grid-column: 1;
+  container-type: inline-size;
   background: var(--page);
   border-right: 1px solid var(--line);
   display: flex;
@@ -190,7 +191,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible + span, summar
 .message-match small { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .message[data-seq]:focus { outline: 1px solid var(--accent); outline-offset: 3px; }
 .rooms-empty { margin: 9px; color: var(--muted); font-size: 12px; }
-.room-list { min-height: 0; flex: 1; overflow-y: auto; }
+.room-list { min-width: 0; min-height: 0; flex: 1; overflow: hidden auto; }
 .room-button { width: 100%; text-align: left; display: flex; gap: 9px; align-items: center; padding: 7px 8px; margin: 2px 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; }
 .room-button:hover { background: var(--hover); color: var(--text); }
 .room-button[aria-current="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--text); }
@@ -435,6 +436,14 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .file-size { flex-shrink: 0; color: var(--muted); }
 .attachment-chip button { background: none; border: 0; padding: 0 2px; color: var(--muted); }
 .attachment-chip button:hover { color: var(--text); }
+.attachment-preview { position: relative; display: grid; max-width: 100%; min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+.attachment-preview :is(img, video) { display: block; max-width: 100%; max-height: 220px; object-fit: contain; }
+.attachment-preview video { width: min(340px, 100%); }
+.attachment-preview audio { width: min(280px, 100%); }
+.attachment-image-button { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.attachment-image-button:focus-visible { outline-offset: -2px; }
+#draft-files .attachment-preview :is(img, video) { max-height: 110px; }
+.attachment-remove { position: absolute; top: 4px; right: 4px; border-radius: 6px; background: var(--raised); }
 .composer-popover { position: absolute; z-index: 3; left: 12px; bottom: 47px; max-width: calc(100% - 24px); max-height: min(490px, 68dvh); overflow: auto; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--raised); box-shadow: 0 10px 36px #0008; font-size: 12px; }
 .composer-popover:not([hidden]) { transform-origin: left bottom; animation: panel-pop 200ms cubic-bezier(.18,.8,.24,1); }
 @keyframes panel-pop {
@@ -729,6 +738,9 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .targets input:focus-visible + span, .targets summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .targets input:disabled + span, .targets summary[aria-disabled="true"] { opacity: .58; cursor: default; }
 .targets .agent-dot { width: 5px; height: 5px; }
+.picker-custom-providers { display: contents; }
+.picker-agents { flex-wrap: wrap; }
+.picker-custom-providers button { overflow-wrap: anywhere; }
 .profile-dot { background: var(--accent); flex: none; }
 .profile-targets { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .profile-targets .target-name, #profile-overflow-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 11rem; }
@@ -853,7 +865,7 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .meter-caption > :last-child, .quota-heading strong { color: var(--text); }
 .limits-toolbar { display: grid; justify-items: start; gap: 5px; padding-top: 9px; }
 .limits-toolbar button { font: 11px var(--mono); }
-.sidebar-limits { flex: 0 1 auto; min-height: 0; max-height: min(61dvh, 350px); overflow: auto; border-top: 1px solid var(--line); padding: 8px 0 10px; }
+.sidebar-limits { flex: 0 1 auto; min-height: 0; max-height: min(61dvh, 350px); overflow: hidden auto; border-top: 1px solid var(--line); padding: 8px 0 10px; }
 .sidebar-limits summary { cursor: pointer; color: var(--body); font-size: 12px; font-weight: 600; padding: 3px 4px; }
 #limits-content { margin-top: 8px; }
 .quota-card { background: var(--raised); border: 1px solid var(--line); border-radius: 9px; padding: 10px; }
@@ -1156,14 +1168,27 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
   .message-actions { gap: 1px; }
   .permission-control { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-.limits-bar { display: flex; align-items: center; gap: 6px; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+/* Строка лимитов всегда в одну линию: All/Codex/Claude, MAIN, обновление и стрелка.
+   При нехватке места первым исчезает декоративный MAIN, кнопки не переносятся. */
+.limits-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; padding: 0 0 8px; border-bottom: 1px solid var(--line); }
 .sidebar-limits.collapsed .limits-bar { border-bottom-color: transparent; }
-.limits-tabs { display: flex; gap: 4px; margin: 0; }
-.limits-tabs button { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text); padding: 0 8px; font-size: 12px; font-weight: 600; }
+.limits-tabs { display: flex; flex: 0 0 auto; flex-wrap: nowrap; gap: 2px; margin: 0; min-width: 0; }
+.limits-tabs button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--text); padding: 0 8px; font-size: 12px; font-weight: 600; }
 .limits-tabs button:hover { background: var(--raised); }
 .limits-tabs button[aria-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
-.limits-scope { margin-left: auto; color: var(--text); font: 600 11px var(--mono); letter-spacing: .05em; }
-.limits-icon { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text); padding: 0; }
+.limits-scope { flex: 0 0 auto; margin-left: auto; color: var(--text); font: 600 11px var(--mono); letter-spacing: .05em; white-space: nowrap; }
+.limits-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text); padding: 0; }
+/* MAIN не помещается рядом с кнопками — убираем его, обновление прижимаем вправо. */
+@container (max-width: 224px) {
+  .limits-scope { display: none; }
+  #refresh-limits { margin-left: auto; }
+}
+/* Совсем узкий сайдбар: компактные отступы, но подписи и доступные имена сохраняются. */
+@container (max-width: 190px) {
+  .limits-bar { gap: 3px; }
+  .limits-tabs button { min-width: 25px; padding-inline: 5px; }
+  .limits-icon { width: 23px; }
+}
 .limits-icon:hover:not(:disabled) { background: var(--raised); }
 .limits-icon:disabled { opacity: .45; }
 .limits-icon[aria-expanded="false"] svg { transform: rotate(-90deg); }
