@@ -18,6 +18,44 @@ pub fn estimate_tokens(text: &str) -> u64 {
     chars.div_ceil(3)
 }
 
+/// Точный расход одной модели в ходе (из `modelUsage` провайдера).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub model: String,
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+}
+
+/// Точный usage хода из финального события провайдера.
+///
+/// `input_tokens` — только некэшированный вход, как его считает API; кэш хранится
+/// отдельно, поэтому сумма «вход + кэш» не удваивает токены.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Фактически использованная модель (самая крупная в ходе).
+    pub model: Option<String>,
+    pub models: Vec<ModelUsage>,
+}
+
+impl TurnUsage {
+    /// Итоговый вход: некэшированный вход плюс запись и чтение кэша.
+    pub fn total_input(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
+    }
+}
+
 /// Запись журнала расхода токенов на один ход агента.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TokenUsage {
@@ -33,6 +71,127 @@ pub struct TokenUsage {
     pub window: Option<u64>,
     /// Ход выполнялся после сжатия контекста.
     pub after_compaction: bool,
+    /// ID профиля API-провайдера (`acp-<uuid>`), если ход шёл через профиль.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Отображаемое имя провайдера на момент хода (например, «Entrim»).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// Фактически использованная модель из usage провайдера. Для старых записей отсутствует.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Точный некэшированный вход из usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
+    /// `true` — числа взяты из usage провайдера, `false` — текстовая оценка.
+    #[serde(default)]
+    pub exact: bool,
+    /// Разбивка по моделям, если провайдер её сообщил.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelUsage>,
+}
+
+impl TokenUsage {
+    /// Вход для сумм: точный (вход + кэш) либо оценка по тексту.
+    pub fn total_input(&self) -> u64 {
+        match self.input_tokens {
+            Some(input) => input
+                .saturating_add(self.cache_read_tokens.unwrap_or(0))
+                .saturating_add(self.cache_write_tokens.unwrap_or(0)),
+            None => self.prompt_tokens,
+        }
+    }
+
+    /// Выход для сумм: точный либо оценка.
+    pub fn total_output(&self) -> u64 {
+        self.output_tokens.unwrap_or(self.response_tokens)
+    }
+
+    pub fn cached_tokens(&self) -> u64 {
+        self.cache_read_tokens.unwrap_or(0)
+    }
+}
+
+/// Суммы по группе ходов с разделением точных и оценочных записей.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct UsageTotals {
+    pub turns: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    /// Ходы без точного usage: их токены — текстовая оценка.
+    pub estimated_turns: usize,
+}
+
+impl UsageTotals {
+    pub fn total(&self) -> u64 {
+        self.input_tokens.saturating_add(self.output_tokens)
+    }
+
+    pub fn add(&mut self, usage: &TokenUsage) {
+        self.turns += 1;
+        self.input_tokens = self.input_tokens.saturating_add(usage.total_input());
+        self.output_tokens = self.output_tokens.saturating_add(usage.total_output());
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(usage.cache_read_tokens.unwrap_or(0));
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(usage.cache_write_tokens.unwrap_or(0));
+        if !usage.exact {
+            self.estimated_turns += 1;
+        }
+    }
+}
+
+pub fn summarize<'a>(entries: impl IntoIterator<Item = &'a TokenUsage>) -> UsageTotals {
+    let mut totals = UsageTotals::default();
+    for entry in entries {
+        totals.add(entry);
+    }
+    totals
+}
+
+/// Учтённый локально расход по профилю: используется панелью лимитов.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountedUsage {
+    pub turns: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub estimated_turns: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_at: Option<DateTime<Utc>>,
+}
+
+impl AccountedUsage {
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a TokenUsage>) -> Self {
+        let mut totals = UsageTotals::default();
+        let mut last_at: Option<DateTime<Utc>> = None;
+        for entry in entries {
+            totals.add(entry);
+            if last_at.is_none_or(|ts| entry.ts > ts) {
+                last_at = Some(entry.ts);
+            }
+        }
+        Self {
+            turns: totals.turns,
+            input_tokens: totals.input_tokens,
+            output_tokens: totals.output_tokens,
+            cache_read_tokens: totals.cache_read_tokens,
+            cache_write_tokens: totals.cache_write_tokens,
+            estimated_turns: totals.estimated_turns,
+            last_at,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.turns == 0
+    }
 }
 
 /// Дописывает запись в `tokens.jsonl`. Ошибки записи не прерывают ход.
@@ -121,7 +280,95 @@ mod tests {
             context_used: None,
             window: None,
             after_compaction,
+            profile: None,
+            provider: None,
+            model: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            exact: false,
+            models: Vec::new(),
         }
+    }
+
+    fn exact(model: &str, input: u64, output: u64, cache_read: u64, cache_write: u64) -> TokenUsage {
+        TokenUsage {
+            ts: Utc::now(),
+            room_id: "one".into(),
+            agent: AgentId::AcpProfile(uuid::Uuid::nil()),
+            prompt_tokens: 999_999,
+            response_tokens: 999_999,
+            context_used: None,
+            window: None,
+            after_compaction: false,
+            profile: Some("acp-00000000-0000-0000-0000-000000000000".into()),
+            provider: Some("Entrim".into()),
+            model: Some(model.into()),
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            cache_read_tokens: Some(cache_read),
+            cache_write_tokens: Some(cache_write),
+            exact: true,
+            models: vec![ModelUsage {
+                model: model.into(),
+                input_tokens: input,
+                output_tokens: output,
+                cache_read_tokens: cache_read,
+                cache_write_tokens: cache_write,
+            }],
+        }
+    }
+
+    #[test]
+    fn exact_usage_beats_estimate_and_cache_is_not_double_counted() {
+        let entry = exact("deepseek-ai/DeepSeek-V4.1-Flash-1017", 1200, 42, 500, 300);
+        // Вход = 1200 некэшированных + 500 чтения + 300 записи кэша; оценка не используется.
+        assert_eq!(entry.total_input(), 2000);
+        assert_eq!(entry.total_output(), 42);
+        assert_eq!(entry.cached_tokens(), 500);
+        let totals = summarize([&entry]);
+        assert_eq!(totals.turns, 1);
+        assert_eq!(totals.input_tokens, 2000);
+        assert_eq!(totals.output_tokens, 42);
+        assert_eq!(totals.cache_read_tokens, 500);
+        assert_eq!(totals.estimated_turns, 0);
+    }
+
+    #[test]
+    fn old_entries_stay_estimates_without_invented_model() {
+        let entry = usage(300, false);
+        assert_eq!(entry.total_input(), 300);
+        assert_eq!(entry.total_output(), 5);
+        assert!(entry.model.is_none());
+        assert!(entry.provider.is_none());
+        assert!(entry.profile.is_none());
+        let totals = summarize([&entry]);
+        assert_eq!(totals.estimated_turns, 1);
+    }
+
+    #[test]
+    fn accounted_usage_sums_only_matching_profile_and_keeps_last_turn() {
+        let mut a = exact("model-a", 100, 10, 20, 5);
+        a.ts = Utc::now() - chrono::Duration::hours(3);
+        let mut b = exact("model-b", 50, 8, 0, 0);
+        b.ts = Utc::now();
+        let accounted = AccountedUsage::from_entries([&a, &b]);
+        assert_eq!(accounted.turns, 2);
+        assert_eq!(accounted.input_tokens, 175);
+        assert_eq!(accounted.output_tokens, 18);
+        assert_eq!(accounted.cache_read_tokens, 20);
+        assert_eq!(accounted.last_at, Some(b.ts));
+    }
+
+    #[test]
+    fn legacy_json_without_usage_fields_still_reads() {
+        let line = r#"{"ts":"2026-01-02T03:04:05Z","room_id":"r","agent":"claude","prompt_tokens":12,"response_tokens":3,"context_used":null,"window":null,"after_compaction":false}"#;
+        let entry: TokenUsage = serde_json::from_str(line).expect("старый формат читается");
+        assert!(!entry.exact);
+        assert_eq!(entry.total_input(), 12);
+        assert!(entry.model.is_none());
+        assert!(entry.models.is_empty());
     }
 
     #[test]
@@ -169,6 +416,15 @@ mod tests {
                     context_used: None,
                     window: None,
                     after_compaction: false,
+                    profile: None,
+                    provider: None,
+                    model: None,
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_read_tokens: None,
+                    cache_write_tokens: None,
+                    exact: false,
+                    models: Vec::new(),
                 },
             );
         }

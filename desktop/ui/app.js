@@ -26,6 +26,9 @@ async function loadAcpProfiles() {
     if (!messageAgents.includes(profile.id)) messageAgents.push(profile.id);
   }
   applyDisabledAgents(providers.filter((provider) => !provider.enabled).map((provider) => provider.id));
+  // Новые API-профили должны сразу получить фильтр в панели лимитов.
+  if (typeof renderLimitTabs === "function") renderLimitTabs();
+  if (typeof renderLimits === "function") renderLimits();
 }
 
 async function refreshProjectPermissions(id) {
@@ -615,6 +618,9 @@ function renderOverviewContent(area, period) {
     metrics.append(card);
   }
   area.append(metrics);
+  const tokenSection = node("section", "start-token-card");
+  area.append(tokenSection);
+  void fillTokenOverview(tokenSection, period);
 
   const chart = node("div", "chart-area");
   const heading = node("div", "chart-heading");
@@ -664,7 +670,88 @@ function renderOverviewContent(area, period) {
   area.append(chart);
 }
 
-let startTokenRequest;
+function tokenEntryTotals(entry) {
+  const exact = entry.exact === true;
+  const input = exact
+    ? (entry.input_tokens ?? 0) + (entry.cache_read_tokens ?? 0) + (entry.cache_write_tokens ?? 0)
+    : (entry.prompt_tokens ?? 0);
+  const output = exact ? (entry.output_tokens ?? 0) : (entry.response_tokens ?? 0);
+  const cached = exact ? (entry.cache_read_tokens ?? 0) : 0;
+  return { exact, input, output, cached, total: input + output };
+}
+
+// Один ход может задеть несколько моделей: провайдер присылает modelUsage.
+// Для старых записей модели нет — не придумываем её.
+function tokenEntryBreakdown(entry) {
+  const provider = entry.provider || providerInfo.get(entry.profile || entry.agent)?.name || names[entry.agent] || entry.agent;
+  const totals = tokenEntryTotals(entry);
+  if (Array.isArray(entry.models) && entry.models.length) {
+    return entry.models.map((model) => ({
+      provider,
+      model: model.model,
+      input: (model.input_tokens ?? 0) + (model.cache_read_tokens ?? 0) + (model.cache_write_tokens ?? 0),
+      output: model.output_tokens ?? 0,
+      cached: model.cache_read_tokens ?? 0,
+      exact: totals.exact,
+    }));
+  }
+  return [{ provider, model: entry.model || null, input: totals.input, output: totals.output, cached: totals.cached, exact: totals.exact }];
+}
+
+// Суммы по локальным календарным дням: 7/30/90 и граница суток считаются
+// по местному времени, как и остальные периоды стартового экрана.
+function summarizeTokens(entries, period) {
+  const today = new Date();
+  const dayFormat = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short" });
+  const start = new Date(today);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - (period - 1));
+  const days = new Map();
+  for (let index = 0; index < period; index++) {
+    const day = new Date(start);
+    day.setDate(start.getDate() + index);
+    days.set(day.toDateString(), { label: dayFormat.format(day), total: 0, groups: new Map() });
+  }
+  const groups = new Map();
+  const providers = new Map();
+  const summary = { turns: 0, input: 0, output: 0, cached: 0, total: 0, estimated: 0, days, groups, providers };
+  for (const entry of entries) {
+    const ts = new Date(entry.ts);
+    if (Number.isNaN(ts.getTime())) continue;
+    const day = days.get(ts.toDateString());
+    if (!day) continue;
+    const totals = tokenEntryTotals(entry);
+    summary.turns += 1;
+    summary.input += totals.input;
+    summary.output += totals.output;
+    summary.cached += totals.cached;
+    summary.total += totals.total;
+    if (!totals.exact) summary.estimated += 1;
+    const breakdown = tokenEntryBreakdown(entry);
+    for (const part of breakdown) {
+      const tokens = part.input + part.output;
+      if (tokens <= 0) continue;
+      const key = part.provider + "\u0000" + (part.model ?? "");
+      const group = groups.get(key) || { key, provider: part.provider, model: part.model, total: 0, estimated: false };
+      group.total += tokens;
+      group.estimated ||= !part.exact;
+      groups.set(key, group);
+      day.total += tokens;
+      day.groups.set(key, (day.groups.get(key) ?? 0) + tokens);
+    }
+    const provider = breakdown[0]?.provider;
+    if (provider) providers.set(provider, (providers.get(provider) ?? 0) + totals.total);
+  }
+  summary.groupList = [...groups.values()].sort((a, b) => b.total - a.total);
+  summary.providerList = [...providers.entries()].sort((a, b) => b[1] - a[1]);
+  return summary;
+}
+
+let tokenEntriesRequest = null;
+function loadTokenEntries() {
+  tokenEntriesRequest ??= request("/api/tokens?limit=100000").finally(() => { tokenEntriesRequest = null; });
+  return tokenEntriesRequest;
+}
 
 async function renderModelsContent(area, period = startTokenPeriod) {
   area.replaceChildren();
@@ -688,55 +775,39 @@ async function renderModelsContent(area, period = startTokenPeriod) {
   const status = node("p", "metric-sub", connected ? "Загружаем расход токенов…" : "Локальный сервер недоступен.");
   area.append(status);
   if (!connected) return;
-  startTokenRequest ??= request("/api/tokens?limit=100000").finally(() => { startTokenRequest = null; });
   let entries;
   try {
-    ({ entries } = await startTokenRequest);
+    ({ entries } = await loadTokenEntries());
   } catch (error) {
     status.textContent = `Не удалось загрузить расход токенов: ${error.message}`;
     return;
   }
   if (!area.isConnected) return;
-  const today = new Date();
-  const formatter = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short" });
-  const days = new Map(Array.from({ length: period }, (_, index) => {
-    const date = new Date(today);
-    date.setDate(today.getDate() - (period - 1) + index);
-    return [date.toDateString(), { label: formatter.format(date), providers: new Map(), total: 0 }];
-  }));
-  const providers = new Map();
-  for (const entry of entries) {
-    const day = days.get(new Date(entry.ts).toDateString());
-    if (!day) continue;
-    const tokens = (entry.prompt_tokens ?? 0) + (entry.response_tokens ?? 0);
-    if (tokens <= 0) continue;
-    day.total += tokens;
-    day.providers.set(entry.agent, (day.providers.get(entry.agent) ?? 0) + tokens);
-    providers.set(entry.agent, (providers.get(entry.agent) ?? 0) + tokens);
-  }
-  if (!providers.size) {
+  const summary = summarizeTokens(entries, period);
+  if (!summary.groupList.length) {
     status.textContent = `За последние ${period} дней нет записей о расходе токенов.`;
     return;
   }
-  const colors = ["#8898ff", "#59b6d2", "#ac86df", "#e7a37f", "#84bd9c"];
-  const ids = [...providers.keys()];
-  const peak = Math.max(1, ...[...days.values()].map((day) => day.total));
+  const colors = ["#8898ff", "#59b6d2", "#ac86df", "#e7a37f", "#84bd9c", "#d2c46e", "#c98bb8", "#73c2b4"];
+  const groupList = summary.groupList;
+  const ids = groupList.map((group) => group.key);
+  const peak = Math.max(1, ...[...summary.days.values()].map((day) => day.total));
   const chart = node("div", "chart-area");
-  chart.append(node("span", "chart-title", `Оценка токенов по провайдерам · ${period} дней`));
+  chart.append(node("span", "chart-title", `Токены по провайдерам и моделям · ${period} дней`));
   const plot = node("div", "model-usage-plot");
   plot.style.gap = period > 7 ? "2px" : "5px";
-  const dayList = [...days.values()];
+  const dayList = [...summary.days.values()];
   const labelEvery = period > 7 ? Math.ceil(period / 7) : 1;
-  for (const [index, day] of dayList.entries()) {
+  for (const day of dayList) {
     const column = node("div", "model-usage-column");
     const stack = node("div", "model-usage-stack");
     stack.title = `${day.label}: ${day.total.toLocaleString("ru")}`;
-    for (const [providerIndex, agent] of ids.entries()) {
-      const count = day.providers.get(agent);
+    for (const [groupIndex, key] of ids.entries()) {
+      const count = day.groups.get(key);
       if (!count) continue;
       const slice = node("span", "model-usage-slice");
       slice.style.height = `${100 * count / peak}%`;
-      slice.style.background = colors[providerIndex % colors.length];
+      slice.style.background = colors[groupIndex % colors.length];
       stack.append(slice);
     }
     column.append(stack);
@@ -767,16 +838,70 @@ async function renderModelsContent(area, period = startTokenPeriod) {
     for (const mark of marks) axis.append(node("span", "", dayList[mark].label));
     chart.append(axis);
   }
-  for (const [index, [agent, total]] of [...providers].entries()) {
+  const legendCount = Math.min(groupList.length, 8);
+  for (let index = 0; index < legendCount; index++) {
+    const group = groupList[index];
     const row = node("div", "model-usage-legend");
     const key = node("span", "model-usage-key");
     key.style.background = colors[index % colors.length];
-    row.append(key, node("span", "", providerInfo.get(agent)?.name || names[agent] || agent), node("span", "", total.toLocaleString("ru")));
+    const label = node("span", "", group.model ? `${group.provider} · ${group.model}` : `${group.provider} · модель не указана`);
+    if (!group.model) label.title = "Старая запись журнала: провайдер не сообщил модель.";
+    row.append(key, label, node("span", "", `${group.estimated ? "≈ " : ""}${group.total.toLocaleString("ru")}`));
     chart.append(row);
   }
-  if (entries.length >= 1000) chart.append(node("small", "metric-sub", "Учтены последние 1000 записей журнала."));
+  if (groupList.length > legendCount) {
+    chart.append(node("small", "metric-sub", `Ещё ${groupList.length - legendCount} групп — в журнале расхода.`));
+  }
+  if (summary.estimated) {
+    chart.append(node("small", "metric-sub", `≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
+  }
   status.remove();
   area.replaceChildren(filters, chart);
+}
+
+async function fillTokenOverview(container, period) {
+  container.replaceChildren();
+  const heading = node("div", "chart-heading");
+  heading.append(node("span", "chart-title", `Расход токенов · ${period} дн.`));
+  container.append(heading);
+  if (!connected) {
+    container.append(node("p", "chart-empty", "Локальный сервер недоступен."));
+    return;
+  }
+  const status = node("p", "metric-sub", "Загружаем расход…");
+  container.append(status);
+  let entries;
+  try {
+    ({ entries } = await loadTokenEntries());
+  } catch (error) {
+    status.textContent = `Не удалось загрузить расход: ${error.message}`;
+    return;
+  }
+  if (!container.isConnected) return;
+  status.remove();
+  const summary = summarizeTokens(entries, period);
+  if (!summary.turns) {
+    container.append(node("p", "chart-empty", `За ${period} дн. нет учтённых ходов.`));
+    return;
+  }
+  const metrics = node("div", "metrics-grid token-metrics");
+  for (const [label, value] of [["Токены", summary.total], ["Вход", summary.input], ["Выход", summary.output]]) {
+    const card = node("div", "metric-card");
+    card.append(node("span", "metric-label", label), node("span", "metric-value", Number(value).toLocaleString("ru")));
+    metrics.append(card);
+  }
+  container.append(metrics);
+  if (summary.cached) {
+    container.append(node("small", "metric-sub", `Из них из кэша: ${summary.cached.toLocaleString("ru")} (входит во вход, отдельно не суммируется).`));
+  }
+  if (summary.estimated) {
+    container.append(node("small", "metric-sub", `≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
+  }
+  for (const [provider, total] of summary.providerList.slice(0, 4)) {
+    const row = node("div", "token-provider-row");
+    row.append(node("span", "", provider), node("span", "", Number(total).toLocaleString("ru")));
+    container.append(row);
+  }
 }
 
 function renderQuotasContent(area) {
@@ -786,12 +911,12 @@ function renderQuotasContent(area) {
   refresh.disabled = !connected;
   refresh.addEventListener("click", async () => {
     refresh.disabled = true;
-    await loadLimits();
+    await loadLimits(true);
     refresh.disabled = !connected;
   });
   heading.append(node("span", "chart-title", "Лимиты провайдеров"), refresh);
   const cards = node("div", "start-quota-cards");
-  renderQuotaCards(cards, agents);
+  renderQuotaCards(cards, limitAgentIds());
   area.append(heading, cards);
 }
 
@@ -1281,11 +1406,16 @@ function resetText(epoch) {
 
 function mergeQuotas(next) {
   quotas ||= {};
-  for (const agent of agents) {
-    if (!Object.hasOwn(next, agent)) continue;
-    const latest = next[agent];
-    const current = quotas[agent];
-    if (latest && (!current || Date.parse(latest.updated_at) >= Date.parse(current.updated_at))) quotas[agent] = latest;
+  // Профили приходят отдельной картой; подписки Claude/Codex — верхними полями.
+  const sources = [{ ...(next || {}), profiles: undefined }, next?.profiles || {}];
+  for (const source of sources) {
+    for (const [agent, latest] of Object.entries(source)) {
+      if (!latest || typeof latest !== "object" || !("windows" in latest)) continue;
+      const current = quotas[agent];
+      const latestAt = latest.updated_at ? Date.parse(latest.updated_at) : NaN;
+      const currentAt = current?.updated_at ? Date.parse(current.updated_at) : NaN;
+      if (!current || !Number.isFinite(currentAt) || (!Number.isFinite(latestAt) || latestAt >= currentAt)) quotas[agent] = latest;
+    }
   }
   const usage = agents.flatMap((agent) => {
     const percent = quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent;
@@ -1302,45 +1432,95 @@ const providerSvg = {
   claude: '<svg viewBox="0 0 149 149" width="16" height="16" fill="#d97757" aria-hidden="true"><path d="M29.05 98.54L58.19 82.19L58.68 80.77L58.19 79.98H56.77L51.9 79.68L35.25 79.23L20.81 78.63L6.82 77.88L3.3 77.13L0 72.78L0.340004 70.61L3.3 68.62L7.54 68.99L16.91 69.63L30.97 70.6L41.17 71.2L56.28 72.77H58.68L59.02 71.8L58.2 71.2L57.56 70.6L43.01 60.74L27.26 50.32L19.01 44.32L14.55 41.28L12.3 38.43L11.33 32.21L15.38 27.75L20.82 28.12L22.21 28.49L27.72 32.73L39.49 41.84L54.86 53.16L57.11 55.03L58.01 54.39L58.12 53.94L57.11 52.25L48.75 37.14L39.83 21.77L35.86 15.4L34.81 11.58C34.44 10.01 34.17 8.69 34.17 7.08L38.78 0.820007L41.33 0L47.48 0.820007L50.07 3.07001L53.89 11.81L60.08 25.57L69.68 44.28L72.49 49.83L73.99 54.97L74.55 56.54H75.52V55.64L76.31 45.1L77.77 32.16L79.19 15.51L79.68 10.82L82 5.2L86.61 2.16L90.21 3.88L93.17 8.12L92.76 10.86L91 22.3L87.55 40.22L85.3 52.22H86.61L88.11 50.72L94.18 42.66L104.38 29.91L108.88 24.85L114.13 19.26L117.5 16.6H123.87L128.56 23.57L126.46 30.77L119.9 39.09L114.46 46.14L106.66 56.64L101.79 65.04L102.24 65.71L103.4 65.6L121.02 61.85L130.54 60.13L141.9 58.18L147.04 60.58L147.6 63.02L145.58 68.01L133.43 71.01L119.18 73.86L97.96 78.88L97.7 79.07L98 79.44L107.56 80.34L111.65 80.56H121.66L140.3 81.95L145.17 85.17L148.09 89.11L147.6 92.11L140.1 95.93L129.98 93.53L106.36 87.91L98.26 85.89H97.14V86.56L103.89 93.16L116.26 104.33L131.75 118.73L132.54 122.29L130.55 125.1L128.45 124.8L114.84 114.56L109.59 109.95L97.7 99.94H96.91V100.99L99.65 105L114.12 126.75L114.87 133.42L113.82 135.59L110.07 136.9L105.95 136.15L97.48 124.26L88.74 110.87L81.69 98.87L80.83 99.36L76.67 144.17L74.72 146.46L70.22 148.18L66.47 145.33L64.48 140.72L66.47 131.61L68.87 119.72L70.82 110.27L72.58 98.53L73.63 94.63L73.56 94.37L72.7 94.48L63.85 106.63L50.39 124.82L39.74 136.22L37.19 137.23L32.77 134.94L33.18 130.85L35.65 127.21L50.39 108.46L59.28 96.84L65.02 90.13L64.98 89.16H64.64L25.49 114.58L18.52 115.48L15.52 112.67L15.89 108.06L17.31 106.56L29.08 98.46L29.04 98.5L29.05 98.54Z"/></svg>',
   codex: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.8956zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>',
 };
+function providerLabel(agent) {
+  return providerInfo.get(agent)?.name || names[agent] || String(agent).toUpperCase();
+}
 function providerIcon(agent) {
   const holder = document.createElement("span");
-  holder.className = `provider-icon ${agent}`;
-  holder.innerHTML = providerSvg[agent] || "";
+  holder.className = "provider-icon";
+  if (providerSvg[agent]) holder.innerHTML = providerSvg[agent];
+  else holder.append(node("span", "provider-letter", Array.from(providerLabel(agent))[0]?.toUpperCase() || "A"));
   return holder;
 }
+function limitAgentIds() {
+  const ids = [...agents];
+  for (const provider of providerInfo.values()) {
+    // Профиль Claude API — единственный внешний провайдер с каталогом моделей.
+    if (provider.visible_models && provider.enabled !== false && !ids.includes(provider.id)) ids.push(provider.id);
+  }
+  return ids;
+}
+function renderLimitTabs() {
+  const tabs = $("limits-tabs");
+  if (!tabs) return;
+  // Фильтры API-профилей: только те, по которым есть учтённые ходы или которые
+  // уже выбраны. Конфигурация «на будущее» не должна переполнять узкую панель.
+  const profiles = limitAgentIds()
+    .filter((id) => !agents.includes(id))
+    .filter((id) => id === limitsFilter || (quotas?.[id]?.accounted?.turns ?? 0) > 0)
+    // Один компактный фильтр: при 180px сайдбара ряд не должен уезжать за край.
+    .slice(0, 1);
+  const current = [...tabs.querySelectorAll("[data-profile]")].map((button) => button.dataset.filter);
+  if (current.join("|") === profiles.join("|")) return;
+  // Перестраиваем только при изменении набора, чтобы не терять фокус без нужды.
+  const focused = document.activeElement?.dataset?.filter;
+  for (const button of [...tabs.querySelectorAll("[data-profile]")]) button.remove();
+  for (const id of profiles) {
+    const button = node("button");
+    button.type = "button";
+    button.dataset.filter = id;
+    button.dataset.profile = "1";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-label", providerLabel(id));
+    button.title = providerLabel(id);
+    button.append(node("span", "limits-profile-chip", Array.from(providerLabel(id))[0]?.toUpperCase() || "A"));
+    tabs.append(button);
+  }
+  if (focused) tabs.querySelector(`[data-filter="${CSS.escape(focused)}"]`)?.focus();
+}
+
 function renderLimits() {
   const content = $("limits-content");
+  renderLimitTabs();
+  const ids = limitAgentIds();
+  if (limitsFilter !== "all" && !ids.includes(limitsFilter)) limitsFilter = "all";
   for (const tab of document.querySelectorAll("#limits-tabs [data-filter]")) {
     tab.setAttribute("aria-selected", String(tab.dataset.filter === limitsFilter));
   }
-  const visibleProviders = agents.filter((agent) => limitsFilter === "all" || limitsFilter === agent);
+  const visibleProviders = ids.filter((agent) => limitsFilter === "all" || limitsFilter === agent);
   const failed = visibleProviders.filter((agent) => failedLimitProviders.has(agent));
   const exhausted = visibleProviders.filter((agent) =>
     quotas?.[agent]?.windows?.some((window) => Number.isFinite(window.used_percent) && window.used_percent >= 100));
   const warnings = [
     limitsRequestError?.message || limitsRequestError,
-    failed.length && `Не удалось обновить лимиты: ${failed.map((agent) => names[agent]).join(", ")}.`,
-    exhausted.length && `Лимит исчерпан: ${exhausted.map((agent) => names[agent]).join(", ")}.`,
+    failed.length && `Не удалось обновить лимиты: ${failed.map(providerLabel).join(", ")}.`,
+    exhausted.length && `Лимит исчерпан: ${exhausted.map(providerLabel).join(", ")}.`,
   ].filter(Boolean);
   showError("limits-error", warnings.join(" "));
   renderQuotaCards(content, visibleProviders);
   const startCards = document.querySelector(".start-quota-cards");
-  if (startCards) renderQuotaCards(startCards, agents);
+  if (startCards) renderQuotaCards(startCards, ids);
 }
 
 function renderQuotaCards(content, providers) {
   content.replaceChildren();
   for (const agent of providers) {
     const limits = quotas?.[agent];
+    const info = providerInfo.get(agent);
+    const isProfile = Boolean(info?.visible_models);
     const group = node("section", `quota-card ${agent}`);
     const heading = node("div", "quota-heading");
-    const plan = limits?.plan;
-    const planLabel = plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "—";
-    const title = node("strong", "quota-account", limits?.account || names[agent]);
+    const title = node("strong", "quota-account", limits?.account || providerLabel(agent));
     title.prepend(providerIcon(agent));
-    heading.append(title, node("span", "quota-plan", planLabel));
+    heading.append(title);
+    if (!isProfile) {
+      const plan = limits?.plan;
+      heading.append(node("span", "quota-plan", plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "—"));
+    }
     group.append(heading);
-    if (!limits?.windows?.length) {
+    if (isProfile) {
+      renderProfileUsage(group, limits);
+    } else if (!limits?.windows?.length) {
       group.append(node("p", "empty-panel", quotaRequest ? "Загружаем…" : "Данных пока нет"));
     } else {
       for (const id of ["5h", "7d"]) {
@@ -1352,11 +1532,11 @@ function renderQuotaCards(content, providers) {
         const reset = node("span", "quota-reset", resetText(window?.resets_at));
         reset.title = window?.resets_at ? `Сброс: ${new Date(window.resets_at * 1000).toLocaleString()}` : "Время сброса неизвестно";
         if (window?.resets_at) reset.dataset.reset = String(window.resets_at);
-        row.append(node("span", "", id), meter(value, 100, `${names[agent]}, ${id}`), used, reset);
+        row.append(node("span", "", id), meter(value, 100, `${providerLabel(agent)}, ${id}`), used, reset);
         group.append(row);
       }
     }
-    if (limits?.updated_at) {
+    if (!isProfile && limits?.updated_at) {
       const updated = new Date(limits.updated_at);
       if (!Number.isNaN(updated.getTime())) {
         const today = updated.toDateString() === new Date().toDateString();
@@ -1374,6 +1554,43 @@ function renderQuotaCards(content, providers) {
   }
 }
 
+// API-профиль: провайдер не отдаёт квоту через API, поэтому показываем честные
+// локальные измерения и явное пояснение. Проценты, остаток и сброс не выдумываем.
+function renderProfileUsage(group, limits) {
+  group.append(node("p", "quota-note", "Провайдер не сообщает лимит."));
+  const usage = limits?.accounted;
+  if (!usage?.turns) {
+    group.append(node("p", "empty-panel", "Ходов через этот профиль ещё не было — расход появится после первого хода."));
+  } else {
+    const rows = [
+      ["Вход", usage.input_tokens, "Вход: некэшированный плюс записанный и прочитанный кэш"],
+      ["Выход", usage.output_tokens, ""],
+    ];
+    if (usage.cache_read_tokens) rows.push(["из них из кэша", usage.cache_read_tokens, "Прочитано из кэша; уже входит во вход и отдельно не суммируется"]);
+    for (const [label, value, title] of rows) {
+      const row = node("div", "quota-usage-row");
+      const name = node("span", "", label);
+      if (title) name.title = title;
+      row.append(name, node("span", "quota-usage-value", Number(value).toLocaleString("ru")));
+      group.append(row);
+    }
+    const turns = node("div", "quota-usage-row");
+    turns.append(
+      node("span", "", "Ходы"),
+      node("span", "quota-usage-value", usage.estimated_turns ? `${usage.turns} · оценка ${usage.estimated_turns}` : String(usage.turns)),
+    );
+    if (usage.estimated_turns) turns.lastChild.title = "Часть ходов без точного usage: токены оценены по тексту.";
+    group.append(turns);
+    if (usage.last_at) {
+      const last = new Date(usage.last_at);
+      if (!Number.isNaN(last.getTime())) {
+        group.append(node("small", "quota-last", `Последний ход: ${date.format(last)} · ${clock.format(last)}`));
+      }
+    }
+  }
+  if (limits?.note) group.append(node("small", "quota-note", limits.note));
+}
+
 async function loadLimits(refresh = false) {
   if (quotaRequest || (refresh && !connected)) return;
   if (refresh) {
@@ -1385,8 +1602,12 @@ async function loadLimits(refresh = false) {
   }
   try {
     if (refresh && limitsFilter !== "all") {
-      // Обновляется только выбранный провайдер: проверка Claude тратит квоту.
-      const query = limitsFilter === "claude" ? "?codex=false" : "?claude=false";
+      // Обновляется только выбранный провайдер: проверка Claude тратит квоту,
+      // а у API-профиля проверяется его собственный ключ и адрес.
+      const isApiProfile = limitAgentIds().includes(limitsFilter) && !agents.includes(limitsFilter);
+      const query = isApiProfile
+        ? `?claude=false&codex=false&profile=${encodeURIComponent(limitsFilter)}`
+        : limitsFilter === "claude" ? "?codex=false" : "?claude=false";
       const result = await request(`/api/limits/refresh${query}`, "POST");
       failedLimitProviders = new Set(result.failed ?? []);
       limitsRequestError = null;
@@ -1404,6 +1625,18 @@ async function loadLimits(refresh = false) {
       if (refresh) failedLimitProviders = new Set(result.failed ?? []);
       limitsRequestError = null;
       mergeQuotas(result);
+      if (refresh) {
+        // «Все» обновляет и API-профили: у каждого свой ключ и адрес.
+        for (const id of limitAgentIds().filter((agent) => !agents.includes(agent))) {
+          try {
+            const one = await request(`/api/limits/refresh?claude=false&codex=false&profile=${encodeURIComponent(id)}`, "POST");
+            if (one.failed?.includes(id)) failedLimitProviders.add(id);
+            mergeQuotas(one);
+          } catch {
+            // Профиль мог быть удалён или переименован между запросами.
+          }
+        }
+      }
     }
   } catch (error) {
     if (refresh || (!quotaRequest && !quotas)) {
@@ -1504,7 +1737,7 @@ function applyEvent(event) {
       renderControls();
       if (event.room.id === activeId) renderContext();
     }
-  } else if (event.type === "limits" && agents.includes(event.agent)) {
+  } else if (event.type === "limits" && limitAgentIds().includes(event.agent)) {
     if (event.limits) mergeQuotas({ [event.agent]: event.limits });
   } else if (event.type === "room_deleted") {
     forgetRoom(id);

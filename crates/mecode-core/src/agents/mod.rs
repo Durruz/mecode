@@ -40,6 +40,8 @@ pub enum AgentEvent {
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },
+    /// Точный usage хода из финального события провайдера (пишется в журнал один раз).
+    Usage(crate::tokens::TurnUsage),
     Limits(Limits),
 }
 

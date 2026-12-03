@@ -120,6 +120,44 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             if window.is_some() {
                 out.push(AgentEvent::Context { used: None, window });
             }
+            // Финальный usage хода. Промежуточные usage из `assistant` не суммируем:
+            // CLI повторяет их на каждое сообщение и в `message_start`, итог — только здесь.
+            if let Some(usage) = v["usage"].as_object()
+                && let Some(input_tokens) = usage["input_tokens"].as_u64()
+            {
+                let read = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+                // modelUsage в result накапливается по всей сессии (--resume),
+                // поэтому для хода берём прирост model_usage_since_last_result.
+                let models: Vec<crate::tokens::ModelUsage> = v["model_usage_since_last_result"]
+                    .as_object()
+                    .filter(|models| !models.is_empty())
+                    .or_else(|| v["modelUsage"].as_object())
+                    .into_iter()
+                    .flatten()
+                    .filter(|(id, _)| !id.is_empty())
+                    .map(|(id, m)| crate::tokens::ModelUsage {
+                        model: id.clone(),
+                        input_tokens: m["inputTokens"].as_u64().unwrap_or(0),
+                        output_tokens: m["outputTokens"].as_u64().unwrap_or(0),
+                        cache_read_tokens: m["cacheReadInputTokens"].as_u64().unwrap_or(0),
+                        cache_write_tokens: m["cacheCreationInputTokens"].as_u64().unwrap_or(0),
+                    })
+                    .filter(|m| m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens > 0)
+                    .collect();
+                // Фактическая модель — та, на которую пришлось больше всего токенов хода.
+                let model = models
+                    .iter()
+                    .max_by_key(|m| m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens)
+                    .map(|m| m.model.clone());
+                out.push(AgentEvent::Usage(crate::tokens::TurnUsage {
+                    input_tokens,
+                    output_tokens: read("output_tokens"),
+                    cache_read_tokens: read("cache_read_input_tokens"),
+                    cache_write_tokens: read("cache_creation_input_tokens"),
+                    model,
+                    models,
+                }));
+            }
             if v["is_error"].as_bool() == Some(true) {
                 let msg = v["result"].as_str().unwrap_or("ошибка Claude");
                 out.push(AgentEvent::Error(msg.to_string()));
@@ -144,7 +182,7 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
             })
         })
         .collect();
-    (!windows.is_empty()).then(|| Limits { plan: None, account: None, error: None, windows, updated_at: Utc::now() })
+    (!windows.is_empty()).then(|| Limits { plan: None, account: None, error: None, note: None, accounted: None, windows, updated_at: Utc::now() })
 }
 
 /// Текст действия-размышления; интерфейс узнаёт его по этому значению.
@@ -235,5 +273,69 @@ mod tests {
     fn reports_error_result() {
         let r = json!({"type":"result","is_error":true,"result":"limit"});
         assert_eq!(parse_line(&r), vec![AgentEvent::Error("limit".into())]);
+    }
+
+    #[test]
+    fn final_usage_wins_over_intermediate_message_usage() {
+        // CLI повторяет usage в assistant/message_start: пишем только финальный result.
+        let a = json!({"type":"assistant","message":{"model":"m-a","usage":{"input_tokens":1200,"cache_creation_input_tokens":300,"cache_read_input_tokens":500,"output_tokens":1},"content":[]}});
+        assert_eq!(parse_line(&a), vec![AgentEvent::Context { used: Some(2000), window: None }]);
+        let r = json!({
+            "type":"result","usage":{"input_tokens":1200,"cache_creation_input_tokens":300,"cache_read_input_tokens":500,"output_tokens":42},
+            "modelUsage":{"m-a":{"inputTokens":1200,"outputTokens":42,"cacheReadInputTokens":500,"cacheCreationInputTokens":300,"contextWindow":1000000}}
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.input_tokens, 1200);
+        assert_eq!(usage.output_tokens, 42, "не сумма промежуточного и финального");
+        assert_eq!(usage.cache_read_tokens, 500);
+        assert_eq!(usage.cache_write_tokens, 300);
+        assert_eq!(usage.total_input(), 2000);
+        assert_eq!(usage.model.as_deref(), Some("m-a"));
+        assert_eq!(usage.models.len(), 1);
+    }
+
+    #[test]
+    fn usage_picks_dominant_model_from_model_usage() {
+        let r = json!({
+            "type":"result","usage":{"input_tokens":100,"output_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+            "modelUsage":{
+                "main-model":{"inputTokens":80,"outputTokens":50,"cacheReadInputTokens":0,"cacheCreationInputTokens":0},
+                "helper-model":{"inputTokens":20,"outputTokens":10,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}
+            }
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.model.as_deref(), Some("main-model"));
+        assert_eq!(usage.models.len(), 2);
+        assert_eq!(usage.models.iter().map(|m| m.output_tokens).sum::<u64>(), 60);
+    }
+
+    #[test]
+    fn per_turn_delta_wins_over_cumulative_model_usage() {
+        // --resume: modelUsage накапливает прошлые ходы, прирост — только текущий.
+        let r = json!({
+            "type":"result",
+            "usage":{"input_tokens":700,"output_tokens":17,"cache_creation_input_tokens":0,"cache_read_input_tokens":900},
+            "modelUsage":{
+                "old-model":{"inputTokens":1200,"outputTokens":42,"cacheReadInputTokens":500,"cacheCreationInputTokens":300},
+                "new-model":{"inputTokens":700,"outputTokens":17,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}
+            },
+            "model_usage_since_last_result":{
+                "new-model":{"inputTokens":700,"outputTokens":17,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}
+            }
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.models.len(), 1, "только модель этого хода");
+        assert_eq!(usage.models[0].model, "new-model");
+        assert_eq!(usage.model.as_deref(), Some("new-model"));
+        assert_eq!(usage.output_tokens, 17);
+    }
+
+    #[test]
+    fn result_without_usage_keeps_no_exact_numbers() {
+        let r = json!({"type":"result","is_error":false,"result":"ok"});
+        assert!(parse_line(&r).iter().all(|e| !matches!(e, AgentEvent::Usage(_))));
     }
 }

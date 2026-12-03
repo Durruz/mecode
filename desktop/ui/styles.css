@@ -1179,15 +1179,17 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .limits-scope { flex: 0 0 auto; margin-left: auto; color: var(--text); font: 600 11px var(--mono); letter-spacing: .05em; white-space: nowrap; }
 .limits-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text); padding: 0; }
 /* MAIN не помещается рядом с кнопками — убираем его, обновление прижимаем вправо. */
-@container (max-width: 224px) {
+@container (max-width: 240px) {
   .limits-scope { display: none; }
   #refresh-limits { margin-left: auto; }
 }
 /* Совсем узкий сайдбар: компактные отступы, но подписи и доступные имена сохраняются. */
-@container (max-width: 190px) {
+@container (max-width: 216px) {
   .limits-bar { gap: 3px; }
-  .limits-tabs button { min-width: 25px; padding-inline: 5px; }
-  .limits-icon { width: 23px; }
+  .limits-tabs { gap: 2px; }
+  .limits-tabs button { min-width: 22px; padding-inline: 2px; }
+  .limits-tabs button[data-profile] { min-width: 20px; padding-inline: 1px; }
+  .limits-icon { width: 22px; }
 }
 .limits-icon:hover:not(:disabled) { background: var(--raised); }
 .limits-icon:disabled { opacity: .45; }
@@ -1207,6 +1209,23 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .quota-window .meter::-webkit-progress-value { background: var(--text); }
 .quota-window .meter::-moz-progress-bar { background: var(--text); }
 .quota-card .quota-updated { display: none; }
+/* API-профиль: локально учтённый расход вместо квоты провайдера. */
+.quota-note { margin: 0 0 6px; color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+.quota-note:last-child { margin-top: 6px; margin-bottom: 0; }
+.quota-usage-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 2px 0; color: var(--muted); font: 11px/1.5 var(--mono); }
+.quota-usage-value { color: var(--text); font-variant-numeric: tabular-nums; }
+.quota-last { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; }
+.provider-letter { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--raised); color: var(--text); font: 700 10px/1 var(--mono); }
+.limits-profile-chip { font: 700 10px/1 var(--mono); letter-spacing: .02em; }
+.limits-tabs button[data-profile] { min-width: 22px; padding-inline: 3px; }
+/* Обзор: расход токенов за выбранный период. */
+.start-token-card { display: grid; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.token-metrics { gap: 6px; }
+.token-provider-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.token-provider-row > :last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+@container (max-width: 190px) {
+  .limits-tabs button[data-profile] { min-width: 22px; padding-inline: 2px; }
+}
 .commit-box { display: grid; gap: 6px; margin-top: 10px; }
 .commit-message { resize: vertical; min-height: 44px; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px; font: inherit; }
 .commit-files { display: grid; gap: 3px; max-height: 140px; overflow: auto; }

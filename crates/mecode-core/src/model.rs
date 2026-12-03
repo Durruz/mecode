@@ -603,6 +603,12 @@ pub struct Limits {
     /// Причина последнего неудачного обновления; данные остаются прежними.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Пояснение для панели: например, что провайдер не сообщает квоту через API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Учтённый локально расход по API-профилю (не данные провайдера).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounted: Option<crate::tokens::AccountedUsage>,
     /// Почта аккаунта (для подписи в панели лимитов).
     #[serde(default)]
     pub account: Option<String>,

@@ -689,6 +689,9 @@ struct RefreshQuery {
     /// `?codex=false` — не трогать Codex.
     #[serde(default = "yes")]
     codex: bool,
+    /// `?profile=acp-...` — обновить карточку конкретного API-профиля.
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 fn yes() -> bool {
@@ -699,7 +702,10 @@ async fn refresh_limits(
     State(hub): State<Arc<Hub>>,
     axum::extract::Query(q): axum::extract::Query<RefreshQuery>,
 ) -> Json<mecode_core::hub::LimitsRefresh> {
-    Json(hub.refresh_limits_for(q.claude, q.codex).await)
+    let profile = q
+        .profile
+        .and_then(|id| <mecode_core::model::AgentId as TryFrom<String>>::try_from(id).ok());
+    Json(hub.refresh_limits_sel(q.claude, q.codex, profile).await)
 }
 
 #[derive(Deserialize)]

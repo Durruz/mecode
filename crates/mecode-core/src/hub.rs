@@ -106,11 +106,14 @@ pub struct ProviderInfo {
     pub visible_models: Option<Vec<String>>,
 }
 
-/// Последние известные лимиты подписок.
+/// Последние известные лимиты подписок и учтённый расход API-профилей.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AllLimits {
     pub claude: Option<Limits>,
     pub codex: Option<Limits>,
+    /// Профили Claude API (например, Entrim): ключ — `acp-<uuid>`.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Limits>,
 }
 
 #[derive(Debug, Serialize)]
@@ -233,10 +236,28 @@ impl Hub {
                 RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new() },
             );
         }
-        let limits = std::fs::read_to_string(data_dir.join("limits.json"))
+        let mut limits: AllLimits = std::fs::read_to_string(data_dir.join("limits.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        // API-профили получают карточку лимитов сразу: квоту провайдер не отдаёт,
+        // поэтому показываем локально учтённый расход и честное пояснение.
+        for (agent, profile) in preferences.acp_profiles.iter() {
+            let Some(api) = profile.claude_api.as_ref() else { continue };
+            let note = format!(
+                "{} не сообщает квоту, баланс и период сброса через API; ниже — расход, учтённый Mecode.",
+                api.display_name(&profile.name)
+            );
+            limits.profiles.entry(agent.name()).or_insert_with(|| Limits {
+                plan: None,
+                error: None,
+                note: Some(note),
+                accounted: None,
+                account: None,
+                windows: Vec::new(),
+                updated_at: chrono::DateTime::<Utc>::UNIX_EPOCH,
+            });
+        }
         let (tx, _) = broadcast::channel(1024);
         let mut code_records: Vec<crate::code_mode::CodeRunRecord> = std::fs::read_to_string(data_dir.join("code-runs.jsonl"))
             .ok()
@@ -584,15 +605,62 @@ impl Hub {
     }
 
     pub fn limits(&self) -> AllLimits {
-        self.limits.lock().unwrap().clone()
+        let mut all = self.limits.lock().unwrap().clone();
+        // Учтённый локально расход по API-профилям всегда пересчитывается из журнала:
+        // это наши измерения, а не данные провайдера, и они не устаревают.
+        if !all.profiles.is_empty() {
+            let entries = crate::tokens::read_usage(
+                &self.data_dir.join("tokens.jsonl"),
+                None,
+                usize::MAX,
+            );
+            for (id, limits) in all.profiles.iter_mut() {
+                limits.accounted = Some(self.accounted_from(&entries, id));
+            }
+        }
+        all
+    }
+
+    fn accounted_from(&self, entries: &[crate::tokens::TokenUsage], profile: &str) -> crate::tokens::AccountedUsage {
+        crate::tokens::AccountedUsage::from_entries(entries.iter().filter(|entry| {
+            entry.profile.as_deref() == Some(profile) || entry.agent.name() == profile
+        }))
+    }
+
+    pub fn accounted_usage(&self, profile: &str) -> crate::tokens::AccountedUsage {
+        let entries = crate::tokens::read_usage(&self.data_dir.join("tokens.jsonl"), None, usize::MAX);
+        self.accounted_from(&entries, profile)
+    }
+
+    fn save_limits(&self, all: &AllLimits) {
+        if let Ok(s) = serde_json::to_string_pretty(all) {
+            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
+        }
     }
 
     fn set_limits(&self, agent: AgentId, l: Limits) {
         let mut all = self.limits.lock().unwrap();
+        if let AgentId::AcpProfile(_) = agent {
+            let key = agent.name();
+            let old = all.profiles.get(&key).cloned();
+            if old.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
+                return;
+            }
+            // Пояснение и учтённый расход не приходят от провайдера — сохраняем известные.
+            let plan = l.plan.or_else(|| old.as_ref().and_then(|old| old.plan.clone()));
+            let account = l.account.or_else(|| old.as_ref().and_then(|old| old.account.clone()));
+            let note = l.note.or_else(|| old.as_ref().and_then(|old| old.note.clone()));
+            let accounted = l.accounted.or_else(|| old.as_ref().and_then(|old| old.accounted.clone()));
+            let limits = Limits { plan, account, note, accounted, error: None, ..l };
+            all.profiles.insert(key, limits.clone());
+            self.save_limits(&all);
+            self.emit(Event::Limits { agent, limits });
+            return;
+        }
         let slot = match agent {
             AgentId::Claude => &mut all.claude,
             AgentId::Codex => &mut all.codex,
-            // Протокол ACP не сообщает лимиты подписки.
+            // Протокол ACP не сообщает лимиты подписки; профили обработаны выше.
             AgentId::Acp | AgentId::AcpProfile(_) => return,
         };
         if slot.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
@@ -601,17 +669,25 @@ impl Hub {
         // У Claude план приходит не в каждом событии — сохраняем известный.
         let plan = l.plan.or_else(|| slot.as_ref().and_then(|old| old.plan.clone()));
         let account = l.account.or_else(|| slot.as_ref().and_then(|old| old.account.clone()));
-        let limits = Limits { plan, account, error: None, ..l };
+        let note = l.note.or_else(|| slot.as_ref().and_then(|old| old.note.clone()));
+        let limits = Limits { plan, account, note, error: None, ..l };
         *slot = Some(limits.clone());
-        if let Ok(s) = serde_json::to_string_pretty(&*all) {
-            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
-        }
+        self.save_limits(&all);
         self.emit(Event::Limits { agent, limits });
     }
 
     /// Сохраняет причину неудачного обновления, не трогая прежние данные и время.
     fn mark_limit_error(&self, agent: AgentId, reason: &str) {
         let mut all = self.limits.lock().unwrap();
+        if let AgentId::AcpProfile(_) = agent {
+            let key = agent.name();
+            let Some(old) = all.profiles.get(&key).cloned() else { return };
+            let limits = Limits { error: Some(reason.to_owned()), ..old };
+            all.profiles.insert(key, limits.clone());
+            self.save_limits(&all);
+            self.emit(Event::Limits { agent, limits });
+            return;
+        }
         let slot = match agent {
             AgentId::Claude => &mut all.claude,
             AgentId::Codex => &mut all.codex,
@@ -620,9 +696,7 @@ impl Hub {
         let Some(old) = slot.as_ref() else { return };
         let limits = Limits { error: Some(reason.to_owned()), ..old.clone() };
         *slot = Some(limits.clone());
-        if let Ok(s) = serde_json::to_string_pretty(&*all) {
-            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
-        }
+        self.save_limits(&all);
         self.emit(Event::Limits { agent, limits });
     }
 
@@ -634,31 +708,94 @@ impl Hub {
 
     /// Обновляет выбранных провайдеров: лишние запросы не тратят квоту.
     pub async fn refresh_limits_for(&self, claude: bool, codex: bool) -> LimitsRefresh {
+        self.refresh_limits_sel(claude, codex, None).await
+    }
+
+    /// Обновляет выбранных провайдеров и, если задан, конкретный API-профиль.
+    /// Профиль опрашивается по документированному `GET /v1/models`: это проверка
+    /// ключа и связи, квоту провайдер через API не отдаёт.
+    pub async fn refresh_limits_sel(&self, claude: bool, codex: bool, profile: Option<AgentId>) -> LimitsRefresh {
         let requested = Instant::now();
-        let (codex_error, claude_error) = tokio::join!(
-            async {
-                if codex {
-                    self.refresh_provider(AgentId::Codex, requested).await
-                } else {
-                    None
-                }
-            },
-            async {
-                if claude {
-                    self.refresh_provider(AgentId::Claude, requested).await
-                } else {
-                    None
-                }
+        let profile_error = async {
+            match profile {
+                Some(agent) if matches!(agent, AgentId::AcpProfile(_)) => self.refresh_profile_limits(agent).await,
+                _ => None,
             }
+        };
+        let ((codex_error, claude_error), profile_error) = tokio::join!(
+            async {
+                tokio::join!(
+                    async {
+                        if codex {
+                            self.refresh_provider(AgentId::Codex, requested).await
+                        } else {
+                            None
+                        }
+                    },
+                    async {
+                        if claude {
+                            self.refresh_provider(AgentId::Claude, requested).await
+                        } else {
+                            None
+                        }
+                    }
+                )
+            },
+            profile_error
         );
-        let failed = [
+        let mut failed: Vec<AgentId> = [
             (AgentId::Claude, claude && claude_error.is_some()),
             (AgentId::Codex, codex && codex_error.is_some()),
         ]
         .into_iter()
         .filter_map(|(agent, failed)| failed.then_some(agent))
         .collect();
+        if let (Some(agent), Some(_)) = (profile, profile_error.as_ref()) {
+            failed.push(agent);
+        }
         LimitsRefresh { limits: self.limits(), failed }
+    }
+
+    /// Проверяет ключ и связь с API-провайдером и обновляет карточку лимитов.
+    /// Возвращает причину ошибки, не раскрывая ключ.
+    async fn refresh_profile_limits(&self, agent: AgentId) -> Option<String> {
+        let (api, provider) = {
+            let preferences = self.preferences.lock().unwrap();
+            let profile = preferences.acp_profiles.get(agent)?;
+            let api = profile.claude_api.clone()?;
+            let provider = api.display_name(&profile.name);
+            (api, provider)
+        };
+        let note = format!(
+            "{provider} не сообщает квоту, баланс и период сброса через API; ниже — расход, учтённый Mecode."
+        );
+        let accounted = self.accounted_usage(&agent.name());
+        let error = match api.load_key(agent) {
+            Err(failure) => Some(format!("{failure:#}")),
+            Ok(key) => match api.probe(&key).await {
+                Ok(()) => None,
+                Err(reason) => Some(reason),
+            },
+        };
+        match error {
+            None => {
+                self.set_limits(agent, Limits {
+                    plan: None,
+                    error: None,
+                    note: Some(note),
+                    accounted: Some(accounted),
+                    account: None,
+                    windows: Vec::new(),
+                    updated_at: Utc::now(),
+                });
+                None
+            }
+            Some(reason) => {
+                // Ошибка не стирает прежние данные и время успешной проверки.
+                self.mark_limit_error(agent, &reason);
+                Some(reason)
+            }
+        }
     }
 
     pub async fn poll_limits(&self) {
@@ -1866,7 +2003,16 @@ impl Hub {
 
     /// Завершённый ход попадает в журнал токенов: оценка запроса и ответа плюс
     /// измерение провайдера. Журнал сравнивает одинаковые задачи до и после сжатия.
-    fn record_tokens(&self, room_id: &str, agent: AgentId, prompt_tokens: u64, said: &str) {
+    fn record_tokens(
+        &self,
+        room_id: &str,
+        agent: AgentId,
+        prompt_tokens: u64,
+        said: &str,
+        usage: Option<&crate::tokens::TurnUsage>,
+        profile: Option<&str>,
+        provider: Option<&str>,
+    ) {
         let context = {
             let rooms = self.rooms.lock().unwrap();
             match rooms.get(room_id) {
@@ -1874,6 +2020,8 @@ impl Hub {
                 None => return,
             }
         };
+        // Оценки по тексту остаются для сравнения до/после сжатия и для провайдеров
+        // без usage. Точные числа берутся из финального usage один раз за ход.
         let entry = crate::tokens::TokenUsage {
             ts: Utc::now(),
             room_id: room_id.to_string(),
@@ -1883,6 +2031,15 @@ impl Hub {
             context_used: context.used.ne(&0).then_some(context.used),
             window: context.window,
             after_compaction: self.rooms.lock().unwrap().get(room_id).is_some_and(|st| st.room.compact.is_some()),
+            profile: profile.map(str::to_owned),
+            provider: provider.map(str::to_owned),
+            model: usage.and_then(|u| u.model.clone()),
+            input_tokens: usage.map(|u| u.input_tokens),
+            output_tokens: usage.map(|u| u.output_tokens),
+            cache_read_tokens: usage.map(|u| u.cache_read_tokens),
+            cache_write_tokens: usage.map(|u| u.cache_write_tokens),
+            exact: usage.is_some(),
+            models: usage.map(|u| u.models.clone()).unwrap_or_default(),
         };
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }
@@ -1979,6 +2136,19 @@ impl Hub {
             system.push_str("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.");
         }
         let claude_api = preferences.acp_profiles.get(agent).and_then(|profile| profile.claude_api.clone());
+        // Профиль и имя провайдера фиксируем на момент хода: переименование в настройках
+        // не должно переписывать историю расхода.
+        let profile_id = matches!(agent, AgentId::AcpProfile(_)).then(|| agent.name());
+        let provider_name = preferences
+            .acp_profiles
+            .get(agent)
+            .map(|profile| {
+                profile
+                    .claude_api
+                    .as_ref()
+                    .map_or_else(|| profile.name.clone(), |api| api.display_name(&profile.name))
+            })
+            .or_else(|| Some(agent.display().to_string()));
         if let Some(api) = &claude_api {
             settings.model = api.selected_model(&settings.model);
         }
@@ -2007,11 +2177,21 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.effective_config_for(preferences, agent);
-        tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, claude_api).await });
+        tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, claude_api, profile_id, provider_name).await });
         true
     }
 
-    async fn run(self: Arc<Self>, room_id: String, spec: TurnSpec, token: CancellationToken, cursors: (u64, u64), cfg: Config, claude_api: Option<agents::claude_api::ClaudeApi>) {
+    async fn run(
+        self: Arc<Self>,
+        room_id: String,
+        spec: TurnSpec,
+        token: CancellationToken,
+        cursors: (u64, u64),
+        cfg: Config,
+        claude_api: Option<agents::claude_api::ClaudeApi>,
+        profile_id: Option<String>,
+        provider_name: Option<String>,
+    ) {
         let agent = spec.agent;
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
         let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
@@ -2043,6 +2223,8 @@ impl Hub {
         let mut context_changed = false;
         // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
         let mut provider_error: Option<String> = None;
+        // Точный usage финального события; промежуточные usage не суммируются.
+        let mut exact_usage: Option<crate::tokens::TurnUsage> = None;
         // Агент принял промпт: процесс стартовал и что-то ответил.
         let mut accepted = false;
         // Время до первого видимого текста: метрика P0 для App Server и CLI.
@@ -2060,6 +2242,11 @@ impl Hub {
                     self.set_limits(agent, l);
                     continue;
                 }
+                AgentEvent::Usage(usage) => {
+                    // Финальный result приходит последним: сохраняем только его.
+                    exact_usage = Some(usage);
+                    continue;
+                }
                 _ => {}
             }
             let mut rooms = self.rooms.lock().unwrap();
@@ -2070,7 +2257,7 @@ impl Hub {
                     st.room.sessions.insert(agent, id);
                     let _ = self.store.save_room(&st.room);
                 }
-                AgentEvent::Delta(_) | AgentEvent::Limits(_) => {}
+                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
                     if let Some(u) = used {
@@ -2125,7 +2312,15 @@ impl Hub {
                 }
             }
         }
-        self.record_tokens(&room_id, agent, prompt_tokens, &said);
+        self.record_tokens(
+            &room_id,
+            agent,
+            prompt_tokens,
+            &said,
+            exact_usage.as_ref(),
+            profile_id.as_deref(),
+            provider_name.as_deref(),
+        );
         self.finish(&room_id, agent, &said, failure, provider_error, first_text_ms, token.is_cancelled(), context_changed);
     }
 
@@ -2577,7 +2772,7 @@ mod tests {
         config.codex.bin = missing;
         let hub = Hub::new(config, &dir)?;
         let cached_at = Utc::now();
-        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, windows: vec![], updated_at: cached_at });
+        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, note: None, accounted: None, windows: vec![], updated_at: cached_at });
 
         let polling = hub.clone();
         let task = tokio::spawn(async move { polling.poll_limits().await });
@@ -3452,6 +3647,15 @@ for raw in sys.stdin:
             context_used: None,
             window: None,
             after_compaction: after,
+            profile: None,
+            provider: None,
+            model: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+            exact: false,
+            models: Vec::new(),
         };
         let path = dir.join("tokens.jsonl");
         for usage in [entry(&room.id, 900, false), entry(&room.id, 100, true), entry(&other.id, 5000, false)] {

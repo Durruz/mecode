@@ -139,6 +139,27 @@ impl ClaudeApi {
         Ok(())
     }
 
+    /// Проверяет ключ и связь по документированному `GET /v1/models`.
+    /// Квоту и баланс провайдер через API не отдаёт — это проверка доступа.
+    /// Сообщения об ошибке не содержат ключ и тело ответа.
+    pub async fn probe(&self, key: &str) -> Result<(), String> {
+        let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
+        let url = self.route("models").map_err(|error| format!("{error:#}"))?;
+        let response = client
+            .get(&url)
+            .bearer_auth(key)
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await
+            .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            401 | 403 => Err("Провайдер отклонил ключ (HTTP 401/403).".into()),
+            429 => Err("Провайдер ограничил частоту запросов (HTTP 429); квоту он не сообщает.".into()),
+            status => Err(format!("Проверка провайдера вернула HTTP {status}.")),
+        }
+    }
+
     #[cfg(windows)]
     fn credential_target(&self, id: AgentId) -> anyhow::Result<Vec<u16>> {
         use sha2::{Digest, Sha256};
