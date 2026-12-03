@@ -202,9 +202,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible + span, summar
 .chat-icon::after { content: ""; position: absolute; bottom: -3px; left: 2px; width: 3px; height: 3px; background: currentColor; clip-path: polygon(0 0, 100% 0, 0 100%); }
 small { color: var(--muted); display: block; font-size: 11px; margin-top: 3px; }
 .conversation { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.conversation:has(.empty-feed) {
-  background: radial-gradient(ellipse at 48% 110%, #243853 0%, #171f33 31%, transparent 64%), var(--page);
-}
+.conversation:has(.empty-feed) { background: transparent; }
 .conversation-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 24px; border-bottom: 1px solid var(--line); }
 .heading-group { min-width: 0; }
 h1 { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 5px; overflow-wrap: anywhere; }
@@ -900,7 +898,7 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 /* ===== START SCREEN: STATS PANEL ===== */
 .feed:has(> .start-screen) { padding-top: 0; }
 .conversation:has(.start-screen):has(#room-actions[hidden]) .conversation-header { display: none; }
-body:has(.start-screen):has(#room-actions[hidden]) .topbar { background: var(--page); border-bottom-color: transparent; }
+body:has(.start-screen):has(#room-actions[hidden]) .topbar { background: transparent; border-bottom-color: transparent; }
 body:has(.start-screen):has(#room-actions[hidden]) .new-room {
   border-color: transparent;
   background: transparent;
@@ -967,13 +965,30 @@ body:has(.start-screen):has(#room-actions[hidden]) .new-room:hover:enabled { bac
   flex: 0 0 auto;
   background: url("mecode-mark.png") center / contain no-repeat;
 }
+/* Единый слой темы стартового экрана: фон и свечение принадлежат всему окну,
+   а панели становятся прозрачными поверхностями — без шва на границе колонок. */
+body:has(.start-screen),
+body:has(.empty-feed) {
+  background:
+    repeating-linear-gradient(0deg, transparent 0 5px, #91b9f003 6px 7px),
+    radial-gradient(ellipse 122% 74% at 50% 109%, #365967, #182f52 42%, transparent 90%),
+    var(--page);
+  background-attachment: fixed;
+}
+:root[data-mode="light"] body:has(.start-screen),
+:root[data-mode="light"] body:has(.empty-feed) {
+  background: radial-gradient(ellipse 118% 68% at 50% 108%, #cadcf2, transparent 92%), var(--page);
+  background-attachment: fixed;
+}
+/* Панели и бары становятся поверхностями той же темы, а не отдельными плашками. */
+body:has(.start-screen) :is(.conversation, .topbar, .statusbar) { background: transparent; }
+/* В drawer боковая панель остаётся непрозрачной поверхностью: она перекрывает центр. */
+@media (min-width: 651px) {
+  body:has(.start-screen) :is(.sidebar, .inspector) { background: transparent; }
+}
 .conversation:has(.start-screen) {
   position: relative;
   isolation: isolate;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 5px, #91b9f003 6px 7px),
-    radial-gradient(ellipse 93% 63% at 61% 113%, #365967, #182f52 44%, transparent 90%),
-    var(--page);
 }
 .home-ripple { display: none; }
 .conversation:has(.start-screen) .home-ripple {
@@ -985,24 +1000,7 @@ body:has(.start-screen):has(#room-actions[hidden]) .new-room:hover:enabled { bac
   z-index: -1;
   pointer-events: none;
 }
-:root[data-mode="light"] .conversation:has(.start-screen) {
-  background: radial-gradient(ellipse 85% 55% at 62% 109%, #cadcf2, transparent 91%), var(--page);
-}
-.conversation:has(.start-screen)::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: 69%;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 61% 54% at 28% 100%, #386b844d 0%, transparent 100%),
-    radial-gradient(ellipse 61% 60% at 77% 96%, #425bb34f 0%, transparent 100%);
-  background-size: 145% 100%;
-  animation: home-horizon 9s ease-in-out infinite alternate;
-}
-@keyframes home-horizon {
-  from { background-position: 0 100%, 100% 100%; opacity: .43; }
+.conversation:has(.start-screen)::before { content: none; }
   to { background-position: 100% 100%, 0 100%; opacity: .95; }
 }
 .stats-tabs {

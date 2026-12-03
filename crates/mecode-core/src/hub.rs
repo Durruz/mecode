@@ -23,7 +23,8 @@ use crate::agents::info::ModelInfo;
 use crate::agents::{self, Adapter, AgentEvent, Capabilities, TurnSpec};
 use crate::config::Config;
 use crate::model::{
-    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Permission, Room, SavedPrompt, Target,
+    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Permission, ProviderLimit, Room,
+    SavedPrompt, Target,
 };
 use crate::preferences::Preferences;
 use crate::router;
@@ -245,7 +246,7 @@ impl Hub {
         for (agent, profile) in preferences.acp_profiles.iter() {
             let Some(api) = profile.claude_api.as_ref() else { continue };
             let note = format!(
-                "{} не сообщает квоту, баланс и период сброса через API; ниже — расход, учтённый Mecode.",
+                "Лимит {} ещё не проверялся. Ниже — расход, учтённый Mecode.",
                 api.display_name(&profile.name)
             );
             limits.profiles.entry(agent.name()).or_insert_with(|| Limits {
@@ -253,6 +254,7 @@ impl Hub {
                 error: None,
                 note: Some(note),
                 accounted: None,
+                provider: None,
                 account: None,
                 windows: Vec::new(),
                 updated_at: chrono::DateTime::<Utc>::UNIX_EPOCH,
@@ -756,8 +758,8 @@ impl Hub {
         LimitsRefresh { limits: self.limits(), failed }
     }
 
-    /// Проверяет ключ и связь с API-провайдером и обновляет карточку лимитов.
-    /// Возвращает причину ошибки, не раскрывая ключ.
+    /// Проверяет ключ и обновляет карточку лимитов профиля по документированному
+    /// API провайдера. Возвращает причину ошибки, не раскрывая ключ.
     async fn refresh_profile_limits(&self, agent: AgentId) -> Option<String> {
         let (api, provider) = {
             let preferences = self.preferences.lock().unwrap();
@@ -766,31 +768,75 @@ impl Hub {
             let provider = api.display_name(&profile.name);
             (api, provider)
         };
-        let note = format!(
-            "{provider} не сообщает квоту, баланс и период сброса через API; ниже — расход, учтённый Mecode."
-        );
         let accounted = self.accounted_usage(&agent.name());
-        let error = match api.load_key(agent) {
-            Err(failure) => Some(format!("{failure:#}")),
-            Ok(key) => match api.probe(&key).await {
-                Ok(()) => None,
-                Err(reason) => Some(reason),
+        let key = match api.load_key(agent) {
+            Ok(key) => key,
+            Err(failure) => {
+                let reason = format!("{failure:#}");
+                self.mark_limit_error(agent, &reason);
+                return Some(reason);
+            }
+        };
+        let base = |note: String, provider_limit: Option<ProviderLimit>| Limits {
+            plan: None,
+            error: None,
+            note: Some(note),
+            accounted: Some(accounted.clone()),
+            provider: provider_limit,
+            account: None,
+            windows: Vec::new(),
+            updated_at: Utc::now(),
+        };
+        let result = match api.limits_kind() {
+            crate::agents::claude_api::LimitsKind::OpenRouter => match api.openrouter_key(&key).await {
+                Ok(info) => Ok(base(
+                    "Денежный лимит ключа OpenRouter (не токены).".into(),
+                    Some(ProviderLimit {
+                        kind: "key".into(),
+                        currency: Some("USD".into()),
+                        limit: info.limit,
+                        remaining: info.remaining,
+                        used: info.used,
+                        reset_label: info.reset,
+                        resets_at: info.resets_at.and_then(|seconds| chrono::DateTime::<Utc>::from_timestamp(seconds, 0)),
+                    }),
+                )),
+                Err(reason) => Err(reason),
+            },
+            crate::agents::claude_api::LimitsKind::DeepSeek => match api.deepseek_balance(&key).await {
+                Ok(balance) => Ok(base(
+                    format!(
+                        "Баланс аккаунта DeepSeek, не квота. Пополнено {:.2}, бонусы {:.2}.{}",
+                        balance.topped_up,
+                        balance.granted,
+                        if balance.available { "" } else { " Недостаточно средств для запросов." }
+                    ),
+                    Some(ProviderLimit {
+                        kind: "balance".into(),
+                        currency: Some(balance.currency),
+                        limit: None,
+                        remaining: Some(balance.total),
+                        used: None,
+                        reset_label: None,
+                        resets_at: None,
+                    }),
+                )),
+                Err(reason) => Err(reason),
+            },
+            _ => match api.probe(&key).await {
+                Ok(()) => Ok(base(
+                    format!("{provider} не сообщает квоту, баланс и период сброса через API; ниже — расход, учтённый Mecode."),
+                    None,
+                )),
+                Err(reason) => Err(reason),
             },
         };
-        match error {
-            None => {
-                self.set_limits(agent, Limits {
-                    plan: None,
-                    error: None,
-                    note: Some(note),
-                    accounted: Some(accounted),
-                    account: None,
-                    windows: Vec::new(),
-                    updated_at: Utc::now(),
-                });
+        match result {
+            Ok(limits) => {
+                self.set_limits(agent, limits);
                 None
             }
-            Some(reason) => {
+            Err(reason) => {
                 // Ошибка не стирает прежние данные и время успешной проверки.
                 self.mark_limit_error(agent, &reason);
                 Some(reason)
@@ -2772,7 +2818,7 @@ mod tests {
         config.codex.bin = missing;
         let hub = Hub::new(config, &dir)?;
         let cached_at = Utc::now();
-        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, note: None, accounted: None, windows: vec![], updated_at: cached_at });
+        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, note: None, accounted: None, provider: None, windows: vec![], updated_at: cached_at });
 
         let polling = hub.clone();
         let task = tokio::spawn(async move { polling.poll_limits().await });

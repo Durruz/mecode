@@ -4,6 +4,18 @@ use url::Url;
 
 use crate::model::AgentId;
 
+/// Какие лимиты/баланс умеет отдавать провайдер профиля.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitsKind {
+    /// Квоту через API не отдаёт (только панель провайдера).
+    Entrim,
+    /// `GET /api/v1/key`: денежный лимит ключа.
+    OpenRouter,
+    /// `GET /user/balance`: баланс аккаунта, не квота.
+    DeepSeek,
+    Other,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaudeApi {
     pub base_url: String,
@@ -12,6 +24,32 @@ pub struct ClaudeApi {
     pub catalog: Vec<String>,
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// Явный адаптер для шлюзов и локального стенда: `openrouter` | `deepseek` | `entrim` | `none`.
+    /// Пусто — определяется по хосту URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits_adapter: Option<String>,
+}
+
+/// Ответ `GET /api/v1/key` OpenRouter: денежный лимит ключа, не токены.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyLimit {
+    pub limit: Option<f64>,
+    pub remaining: Option<f64>,
+    pub used: Option<f64>,
+    /// `daily` | `weekly` | `monthly`; провайдер может не присылать.
+    pub reset: Option<String>,
+    /// Unix-время сброса, если провайдер прислал ISO-дату.
+    pub resets_at: Option<i64>,
+}
+
+/// Ответ `GET /user/balance` DeepSeek: баланс аккаунта, не квота.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AccountBalance {
+    pub available: bool,
+    pub currency: String,
+    pub total: f64,
+    pub granted: f64,
+    pub topped_up: f64,
 }
 
 impl ClaudeApi {
@@ -50,6 +88,10 @@ impl ClaudeApi {
 
     pub fn validate(&self) -> anyhow::Result<()> {
         self.endpoint()?;
+        if let Some(adapter) = self.limits_adapter.as_deref().filter(|value| !value.trim().is_empty()) {
+            ensure!(matches!(adapter.trim(), "openrouter" | "deepseek" | "entrim" | "none"),
+                "Неизвестный адаптер лимитов: {adapter}");
+        }
         ensure!(Self::valid_model(&self.model), "Укажите ID модели");
         ensure!(self.catalog.len() <= 5000 && self.catalog.iter().all(|model| Self::valid_model(model)),
             "Каталог содержит недопустимые ID моделей");
@@ -137,6 +179,122 @@ impl ClaudeApi {
         ensure!(payload["type"] == "message" && payload["content"].is_array(),
             "API должен поддерживать Anthropic Messages");
         Ok(())
+    }
+
+    /// Определяет адаптер лимитов: явное значение профиля важнее хоста.
+    pub fn limits_kind(&self) -> LimitsKind {
+        match self.limits_adapter.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            Some("openrouter") => return LimitsKind::OpenRouter,
+            Some("deepseek") => return LimitsKind::DeepSeek,
+            Some("entrim") => return LimitsKind::Entrim,
+            Some("none") => return LimitsKind::Other,
+            _ => {}
+        }
+        let host = self
+            .endpoint()
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_default();
+        if host == "openrouter.ai" || host.ends_with(".openrouter.ai") {
+            LimitsKind::OpenRouter
+        } else if host == "deepseek.com" || host.ends_with(".deepseek.com") {
+            LimitsKind::DeepSeek
+        } else if host == "entrim.ai" || host.ends_with(".entrim.ai") {
+            LimitsKind::Entrim
+        } else {
+            LimitsKind::Other
+        }
+    }
+
+    fn origin(&self) -> Result<String, String> {
+        let url = self.endpoint().map_err(|error| format!("{error:#}"))?;
+        Ok(url.origin().ascii_serialization())
+    }
+
+    async fn get_json(&self, url: &str, key: &str) -> Result<serde_json::Value, String> {
+        let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
+        let response = client
+            .get(url)
+            .bearer_auth(key)
+            .header("accept", "application/json")
+            .send()
+            .await
+            .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
+        let status = response.status().as_u16();
+        if !(200..=299).contains(&status) {
+            return Err(match status {
+                401 | 403 => "Провайдер отклонил ключ (HTTP 401/403).".to_string(),
+                429 => "Провайдер ограничил частоту запросов (HTTP 429).".to_string(),
+                _ => format!("Провайдер вернул HTTP {status}."),
+            });
+        }
+        response
+            .json()
+            .await
+            .map_err(|_| "Провайдер вернул неверный JSON.".to_string())
+    }
+
+    /// Денежный лимит ключа OpenRouter (`GET /api/v1/key`).
+    pub async fn openrouter_key(&self, key: &str) -> Result<KeyLimit, String> {
+        let gateway = self.gateway_base().map_err(|error| format!("{error:#}"))?;
+        let body = self.get_json(&format!("{gateway}/v1/key"), key).await?;
+        Self::parse_openrouter_key(&body)
+    }
+
+    pub fn parse_openrouter_key(body: &serde_json::Value) -> Result<KeyLimit, String> {
+        let data = body.get("data").ok_or("В ответе нет данных ключа.")?;
+        let number = |value: &serde_json::Value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_str().and_then(|text| text.parse::<f64>().ok()))
+        };
+        let limit = data.get("limit").and_then(number);
+        let remaining = data.get("limit_remaining").and_then(number);
+        let spent = data.pointer("/effective_budget/spend_usd").and_then(number);
+        let used = spent.or_else(|| match (limit, remaining) {
+            (Some(limit), Some(remaining)) => Some((limit - remaining).max(0.0)),
+            _ => None,
+        });
+        let resets_at = data
+            .pointer("/effective_budget/resets_at")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+            .map(|date| date.timestamp());
+        Ok(KeyLimit {
+            limit,
+            remaining,
+            used,
+            reset: data.get("limit_reset").and_then(serde_json::Value::as_str).map(str::to_owned),
+            resets_at,
+        })
+    }
+
+    /// Баланс аккаунта DeepSeek (`GET /user/balance`), не токеновая квота.
+    pub async fn deepseek_balance(&self, key: &str) -> Result<AccountBalance, String> {
+        let origin = self.origin()?;
+        let body = self.get_json(&format!("{origin}/user/balance"), key).await?;
+        Self::parse_deepseek_balance(&body)
+    }
+
+    pub fn parse_deepseek_balance(body: &serde_json::Value) -> Result<AccountBalance, String> {
+        let infos = body
+            .get("balance_infos")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("В ответе нет списка балансов.")?;
+        let first = infos.first().ok_or("Список балансов пуст.")?;
+        let money = |key: &str| {
+            first
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .and_then(|text| text.parse::<f64>().ok())
+        };
+        Ok(AccountBalance {
+            available: body.get("is_available").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            currency: first.get("currency").and_then(serde_json::Value::as_str).unwrap_or("").to_owned(),
+            total: money("total_balance").ok_or("В балансе нет total_balance.")?,
+            granted: money("granted_balance").unwrap_or(0.0),
+            topped_up: money("topped_up_balance").unwrap_or(0.0),
+        })
     }
 
     /// Проверяет ключ и связь по документированному `GET /v1/models`.
@@ -288,5 +446,64 @@ mod tests {
         assert!(wrong_endpoint.is_err());
         assert!(api.load_key(id).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn limits_kind_follows_host_then_override() {
+        let api = |url: &str| ClaudeApi { base_url: url.into(), model: "m".into(), ..Default::default() };
+        assert_eq!(api("https://openrouter.ai/api").limits_kind(), LimitsKind::OpenRouter);
+        assert_eq!(api("https://api.deepseek.com/anthropic").limits_kind(), LimitsKind::DeepSeek);
+        assert_eq!(api("https://api.entrim.ai").limits_kind(), LimitsKind::Entrim);
+        assert_eq!(api("https://gateway.test").limits_kind(), LimitsKind::Other);
+        let mut local = api("http://127.0.0.1:8799");
+        local.limits_adapter = Some("openrouter".into());
+        assert_eq!(local.limits_kind(), LimitsKind::OpenRouter);
+        local.limits_adapter = Some("none".into());
+        assert_eq!(local.limits_kind(), LimitsKind::Other);
+    }
+
+    #[test]
+    fn openrouter_key_reads_money_limit_and_reset() {
+        let body = serde_json::json!({
+            "data": {
+                "label": "test-key",
+                "limit": 10.0,
+                "limit_remaining": 4.25,
+                "limit_reset": "weekly",
+                "effective_budget": { "spend_usd": 5.75, "resets_at": "2026-12-10T00:00:00Z" }
+            }
+        });
+        let key = ClaudeApi::parse_openrouter_key(&body).unwrap();
+        assert_eq!(key.limit, Some(10.0));
+        assert_eq!(key.remaining, Some(4.25));
+        assert_eq!(key.used, Some(5.75));
+        assert_eq!(key.reset.as_deref(), Some("weekly"));
+        assert_eq!(key.resets_at, Some(1796860800));
+    }
+
+    #[test]
+    fn openrouter_key_supports_missing_limit() {
+        let body = serde_json::json!({ "data": { "limit": null, "limit_remaining": null, "limit_reset": null } });
+        let key = ClaudeApi::parse_openrouter_key(&body).unwrap();
+        assert_eq!(key.limit, None);
+        assert_eq!(key.remaining, None);
+        assert_eq!(key.used, None);
+        assert_eq!(key.reset, None);
+        assert!(ClaudeApi::parse_openrouter_key(&serde_json::json!({ "error": "nope" })).is_err());
+    }
+
+    #[test]
+    fn deepseek_balance_is_an_account_balance() {
+        let body = serde_json::json!({
+            "is_available": true,
+            "balance_infos": [{ "currency": "CNY", "total_balance": "110.25", "granted_balance": "10.25", "topped_up_balance": "100.00" }]
+        });
+        let balance = ClaudeApi::parse_deepseek_balance(&body).unwrap();
+        assert!(balance.available);
+        assert_eq!(balance.currency, "CNY");
+        assert_eq!(balance.total, 110.25);
+        assert_eq!(balance.granted, 10.25);
+        assert_eq!(balance.topped_up, 100.0);
+        assert!(ClaudeApi::parse_deepseek_balance(&serde_json::json!({ "balance_infos": [] })).is_err());
     }
 }

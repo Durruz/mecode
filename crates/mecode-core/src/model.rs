@@ -597,6 +597,26 @@ pub struct LimitWindow {
     pub resets_at: Option<i64>,
 }
 
+/// Лимит или баланс, который провайдер отдаёт по API.
+/// `key` — денежный лимит ключа (OpenRouter), `balance` — баланс аккаунта (DeepSeek).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProviderLimit {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<f64>,
+    /// Период сброса от провайдера: `daily`/`weekly`/`monthly`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
     pub plan: Option<String>,
@@ -609,6 +629,9 @@ pub struct Limits {
     /// Учтённый локально расход по API-профилю (не данные провайдера).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounted: Option<crate::tokens::AccountedUsage>,
+    /// Лимит или баланс из документированного API провайдера, если он есть.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderLimit>,
     /// Почта аккаунта (для подписи в панели лимитов).
     #[serde(default)]
     pub account: Option<String>,

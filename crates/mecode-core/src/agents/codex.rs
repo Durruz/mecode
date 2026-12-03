@@ -208,6 +208,7 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
         error: None,
         note: None,
         accounted: None,
+        provider: None,
         windows,
         updated_at: Utc::now(),
     })

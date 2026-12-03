@@ -225,6 +225,7 @@ window.addEventListener("mecode-open-room", () => {
 });
 let health = null;
 let connected = false;
+let connectedOnce = false;
 let historySync = null;
 let panel = "activity";
 let mentionIndex = 0;
@@ -683,7 +684,7 @@ function tokenEntryTotals(entry) {
 // Один ход может задеть несколько моделей: провайдер присылает modelUsage.
 // Для старых записей модели нет — не придумываем её.
 function tokenEntryBreakdown(entry) {
-  const provider = entry.provider || providerInfo.get(entry.profile || entry.agent)?.name || names[entry.agent] || entry.agent;
+  const provider = providerInfo.get(entry.profile || entry.agent)?.name || entry.provider || names[entry.agent] || entry.agent;
   const totals = tokenEntryTotals(entry);
   if (Array.isArray(entry.models) && entry.models.length) {
     return entry.models.map((model) => ({
@@ -865,7 +866,10 @@ async function fillTokenOverview(container, period) {
   heading.append(node("span", "chart-title", `Расход токенов · ${period} дн.`));
   container.append(heading);
   if (!connected) {
-    container.append(node("p", "chart-empty", "Локальный сервер недоступен."));
+    // Стартовый экран рисуется до открытия WebSocket: первое подключение
+    // ещё не ошибка, о недоступности говорим только после обрыва.
+    const message = connectedOnce || !apiBase ? "Локальный сервер недоступен." : "Подключаемся к локальному серверу…";
+    container.append(node("p", "chart-empty", message));
     return;
   }
   const status = node("p", "metric-sub", "Загружаем расход…");
@@ -1556,8 +1560,58 @@ function renderQuotaCards(content, providers) {
 
 // API-профиль: провайдер не отдаёт квоту через API, поэтому показываем честные
 // локальные измерения и явное пояснение. Проценты, остаток и сброс не выдумываем.
+function formatMoney(value, currency) {
+  if (value == null || !Number.isFinite(Number(value))) return "—";
+  const amount = Number(value);
+  if (currency) {
+    try {
+      return new Intl.NumberFormat("ru", { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
+    } catch {
+      // Неизвестная валюта — ниже покажем код рядом с числом.
+    }
+  }
+  const text = amount.toLocaleString("ru", { maximumFractionDigits: 2 });
+  return currency ? `${text} ${currency}` : text;
+}
+
+function resetPeriod(label) {
+  return { daily: "ежедневно", weekly: "еженедельно", monthly: "ежемесячно" }[label] || label || "";
+}
+
+// Денежный лимит ключа (OpenRouter) или баланс аккаунта (DeepSeek) — не токенная квота.
+function renderProviderLimit(group, limit) {
+  if (limit.kind === "balance") {
+    const row = node("div", "quota-usage-row");
+    row.append(node("span", "", "Баланс (не квота)"), node("span", "quota-usage-value", formatMoney(limit.remaining, limit.currency)));
+    group.append(row);
+    return;
+  }
+  if (limit.kind !== "key") return;
+  const rows = [["Лимит ключа", limit.limit == null ? "Без лимита" : formatMoney(limit.limit, limit.currency)]];
+  if (limit.remaining != null) rows.push(["Осталось", formatMoney(limit.remaining, limit.currency)]);
+  if (limit.used != null) rows.push(["Использовано", formatMoney(limit.used, limit.currency)]);
+  for (const [label, value] of rows) {
+    const row = node("div", "quota-usage-row");
+    row.append(node("span", "", label), node("span", "quota-usage-value", value));
+    group.append(row);
+  }
+  if (limit.limit > 0 && limit.used != null) {
+    const percent = Math.min(100, Math.max(0, (limit.used / limit.limit) * 100));
+    group.append(meter(percent, 100, `Использовано ${Math.round(percent)}% лимита ключа`));
+    group.append(node("small", "quota-last", `Использовано ${Math.round(percent)}% лимита ключа`));
+  }
+  const parts = [];
+  const period = resetPeriod(limit.reset_label);
+  if (period) parts.push(`Сброс ${period}`);
+  const at = limit.resets_at ? new Date(limit.resets_at) : null;
+  if (at && !Number.isNaN(at.getTime())) parts.push(`до ${date.format(at)} ${clock.format(at)}`);
+  if (parts.length) group.append(node("small", "quota-last", parts.join(" · ")));
+}
+
 function renderProfileUsage(group, limits) {
-  group.append(node("p", "quota-note", "Провайдер не сообщает лимит."));
+  const providerLimit = limits?.provider;
+  if (providerLimit) renderProviderLimit(group, providerLimit);
+  else if (limits && !limits.error) group.append(node("p", "quota-note", "Провайдер не сообщает лимит."));
   const usage = limits?.accounted;
   if (!usage?.turns) {
     group.append(node("p", "empty-panel", "Ходов через этот профиль ещё не было — расход появится после первого хода."));
@@ -1588,7 +1642,7 @@ function renderProfileUsage(group, limits) {
       }
     }
   }
-  if (limits?.note) group.append(node("small", "quota-note", limits.note));
+  if (limits?.note && !limits?.error) group.append(node("small", "quota-note", limits.note));
 }
 
 async function loadLimits(refresh = false) {
@@ -1819,12 +1873,26 @@ function applyEvent(event) {
 }
 
 function setConnection(value) {
-  if (value && !connected) showError("inline-error", null);
+  const reconnected = value && !connected;
+  if (reconnected) showError("inline-error", null);
+  if (value) connectedOnce = true;
   connected = value;
   $("connection").classList.toggle("online", value);
   $("connection-text").textContent = value ? "Локально" : "Переподключение…";
   $("refresh-limits").disabled = !value || quotaRequest;
   renderControls();
+  if (reconnected) refreshTokenSurfaces();
+}
+
+// Перерисовывает только те блоки стартового экрана, которые зависят от связи.
+function refreshTokenSurfaces() {
+  if (!document.querySelector(".start-screen")) return;
+  for (const card of document.querySelectorAll(".start-token-card")) void fillTokenOverview(card, startPeriod);
+  const active = document.querySelector('.stats-tabs .stats-tab[aria-pressed="true"]');
+  if (active?.textContent === "Модели") {
+    const panel = document.querySelector(".start-content .stats-panel");
+    if (panel) void renderModelsContent(panel);
+  }
 }
 
 function connect() {
