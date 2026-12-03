@@ -3,24 +3,24 @@ use std::ffi::OsStr;
 use serde::Serialize;
 use tauri::Url;
 
-use mecode_core::{AgentId, Hub, agents::claude_api::ClaudeApi};
+use mecode_core::{AgentId, Hub, agents::claude_api::{CatalogModel, ClaudeApi, suggest_alias}};
 use std::sync::Arc;
 
 #[tauri::command]
-pub async fn claude_api_models(base_url: String, key: String) -> Result<Vec<String>, String> {
+pub async fn claude_api_models(base_url: String, key: String) -> Result<Vec<CatalogModel>, String> {
     let api = ClaudeApi { base_url, ..Default::default() };
-    api.models(&key).await.map_err(|error| error.to_string())
+    api.catalog(&key).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub async fn claude_api_profile_models(
     hub: tauri::State<'_, Arc<Hub>>,
     id: AgentId,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<CatalogModel>, String> {
     let api = hub.preferences().acp_profiles.get(id).and_then(|profile| profile.claude_api.clone())
         .ok_or("Профиль Claude Code не найден")?;
     let key = api.load_key(id).map_err(|error| error.to_string())?;
-    api.models(&key).await.map_err(|error| error.to_string())
+    api.catalog(&key).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -31,31 +31,31 @@ pub async fn claude_api_check(api: ClaudeApi, key: String) -> Result<(), String>
 #[tauri::command]
 pub async fn claude_api_save(
     hub: tauri::State<'_, Arc<Hub>>,
-    api: ClaudeApi,
+    mut api: ClaudeApi,
     key: String,
     name: String,
     alias: String,
 ) -> Result<(), String> {
     let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
-    api.check(&key).await.map_err(|error| error.to_string())?;
-    let name = if name.is_empty() { api.provider_name() } else { name };
-    let alias = if alias.is_empty() {
-        let base: String = name.to_ascii_lowercase().chars()
-            .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { '_' })
-            .skip_while(|c| !c.is_ascii_lowercase()).take(22).collect();
-        let base = base.trim_end_matches('_');
-        let base = if base.is_empty() { "agent" } else { base };
-        let preferences = hub.preferences();
-        if matches!(base, "claude" | "codex" | "acp" | "all" | "both" | "user" | "system")
-            || preferences.acp_profiles.iter().any(|(_, profile)| !profile.archived && profile.alias == base)
-        {
-            format!("{base}_{}", &id.name()[4..12])
-        } else {
-            base.to_owned()
+    if api.model.trim().is_empty() {
+        if let Some(first) = api.visible_models().first() {
+            api.model = first.clone();
         }
+    }
+    api.check(&key).await.map_err(|error| error.to_string())?;
+    let preferences = hub.preferences();
+    let name = if name.trim().is_empty() { api.provider_name() } else { name.trim().to_owned() };
+    let taken: Vec<String> = preferences.acp_profiles.iter()
+        .filter(|(_, profile)| !profile.archived)
+        .map(|(_, profile)| profile.alias.clone())
+        .collect();
+    let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
+    let alias = if alias.trim().is_empty() {
+        suggest_alias(&name, &api.base_url, &taken)
     } else {
-        alias
+        alias.trim().to_owned()
     };
+    api.validate().map_err(|error| error.to_string())?;
     api.store_key(id, &key).map_err(|error| error.to_string())?;
     let result = hub.patch_preferences(serde_json::json!({
         "acp_profiles": { "entries": { id.name(): {
@@ -66,6 +66,71 @@ pub async fn claude_api_save(
     if let Err(error) = result {
         api.discard_new_key(id);
         return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// Редактирование сохранённого API-профиля. При смене адреса обязателен новый ключ:
+/// он проверяется до записи и хранится под новым адресом, прежний ключ туда не уходит.
+/// Ошибка на любом шаге оставляет исходный профиль и ключ рабочими.
+#[tauri::command]
+pub async fn claude_api_profile_update(
+    hub: tauri::State<'_, Arc<Hub>>,
+    id: AgentId,
+    mut api: ClaudeApi,
+    name: String,
+    alias: String,
+    key: Option<String>,
+) -> Result<(), String> {
+    let (old_api, old_name, old_alias, taken) = {
+        let preferences = hub.preferences();
+        let profile = preferences.acp_profiles.get(id).ok_or("Профиль Claude Code не найден")?;
+        let old_api = profile.claude_api.clone().ok_or("Профиль не использует Claude API")?;
+        let taken: Vec<String> = preferences.acp_profiles.iter()
+            .filter(|(other, profile)| *other != id && !profile.archived)
+            .map(|(_, profile)| profile.alias.clone())
+            .collect();
+        (old_api, profile.name.clone(), profile.alias.clone(), taken)
+    };
+    if api.model.trim().is_empty() {
+        if let Some(first) = api.visible_models().first() {
+            api.model = first.clone();
+        }
+    }
+    api.validate().map_err(|error| error.to_string())?;
+    let name = if name.trim().is_empty() { api.provider_name() } else { name.trim().to_owned() };
+    let alias = if alias.trim().is_empty() {
+        let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
+        suggest_alias(&name, &api.base_url, &taken)
+    } else {
+        alias.trim().to_owned()
+    };
+    let endpoint_changed = old_api.normalized_base().ok() != api.normalized_base().ok();
+    let key = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty());
+    if endpoint_changed && key.is_none() {
+        return Err("Адрес API изменился. Введите ключ для нового адреса: старый ключ туда не отправляется.".into());
+    }
+    if let Some(key) = &key {
+        api.check(key).await.map_err(|error| error.to_string())?;
+    }
+    if endpoint_changed {
+        let key = key.expect("ключ проверен выше");
+        api.store_key(id, &key).map_err(|error| error.to_string())?;
+        if let Err(error) = hub.update_api_profile(id, name, alias, api.clone()) {
+            // Новый ключ относится к несменённому профилю — убираем его.
+            api.discard_new_key(id);
+            return Err(error.to_string());
+        }
+        // Прежний ключ остаётся на прежнем адресе до успешной записи профиля.
+        old_api.discard_new_key(id);
+    } else {
+        hub.update_api_profile(id, name, alias, api.clone()).map_err(|error| error.to_string())?;
+        if let Some(key) = key {
+            if let Err(error) = api.store_key(id, &key) {
+                let _ = hub.update_api_profile(id, old_name, old_alias, old_api);
+                return Err(error.to_string());
+            }
+        }
     }
     Ok(())
 }

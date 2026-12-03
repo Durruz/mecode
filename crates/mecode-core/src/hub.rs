@@ -476,6 +476,54 @@ impl Hub {
         Ok(next)
     }
 
+    /// Обновляет API-профиль целиком: имя, упоминание, адрес, модель и видимость.
+    /// Обычный PATCH настроек намеренно не меняет `base_url`: ключ привязан к адресу,
+    /// поэтому сюда приходят только после проверки и сохранения ключа нового адреса.
+    /// При смене адреса внешние сессии Claude Code сбрасываются: продолжать их на другом
+    /// провайдере нельзя. ID профиля и история MeCode сохраняются.
+    pub fn update_api_profile(
+        self: &Arc<Self>,
+        id: AgentId,
+        name: String,
+        alias: String,
+        api: agents::claude_api::ClaudeApi,
+    ) -> anyhow::Result<Preferences> {
+        api.validate()?;
+        let (next, endpoint_changed) = {
+            let mut current = self.preferences.lock().unwrap();
+            let endpoint_changed = {
+                let profile = current.acp_profiles.get(id).context("профиль Claude Code не найден")?;
+                let old = profile.claude_api.as_ref().context("профиль не использует Claude API")?;
+                old.gateway_base().ok() != api.gateway_base().ok()
+            };
+            let mut next = current.clone();
+            let profile = next.acp_profiles.entries.get_mut(&id).context("профиль Claude Code не найден")?;
+            profile.name = if name.trim().is_empty() { api.provider_name() } else { name };
+            profile.alias = alias;
+            profile.claude_api = Some(api);
+            // Проверка до записи: при конфликте псевдонима или модели файл не меняется.
+            next.validate()?;
+            next.save(&self.data_dir)?;
+            *current = next.clone();
+            (next, endpoint_changed)
+        };
+        if endpoint_changed {
+            let mut rooms = self.rooms.lock().unwrap();
+            for state in rooms.values_mut() {
+                if state.room.sessions.remove(&id).is_some() {
+                    let _ = self.store.save_room(&state.room);
+                }
+            }
+        }
+        {
+            let mut rooms = self.rooms.lock().unwrap();
+            let mut turns = self.turns.lock().unwrap();
+            self.dispatch_turns(&mut rooms, &mut turns);
+        }
+        self.emit(Event::AcpProfilesChanged);
+        Ok(next)
+    }
+
     /// Задаёт или удаляет (`value == None`) одну переменную среды: общую или проектную.
     pub fn set_env_var(&self, project: Option<&str>, name: &str, value: Option<String>) -> anyhow::Result<()> {
         let mut current = self.preferences.lock().unwrap();
@@ -4263,6 +4311,48 @@ for raw in sys.stdin:
         assert_eq!(retried.last_status.as_deref(), Some("Промпт отправлен"));
 
         settle(&hub, &room.id).await;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn api_profile_url_change_keeps_history_but_starts_a_new_external_session() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-api-profile-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_quick_room("", None)?;
+        let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": { id.name(): {
+            "name": "Old", "alias": "old", "launch": { "bin": "", "args": [] },
+            "claude_api": { "base_url": "https://old.example.test", "model": "m1" }
+        } } } }))?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&room.id).unwrap();
+            state.room.sessions.insert(id, "claude-session".into());
+            state.messages.push(msg(1, Author::User, "history"));
+        }
+        let new_api = agents::claude_api::ClaudeApi {
+            base_url: "https://new.example.test".into(),
+            model: "m1".into(),
+            ..Default::default()
+        };
+        hub.update_api_profile(id, "New".into(), "new".into(), new_api.clone())?;
+        let after = hub.room(&room.id)?;
+        assert!(!after.room.sessions.contains_key(&id), "сессия прежнего API не продолжается");
+        assert_eq!(hub.messages(&room.id)?.len(), 1, "история MeCode сохраняется");
+        let profile = hub.preferences().acp_profiles.get(id).cloned().unwrap();
+        assert_eq!(profile.name, "New");
+        assert_eq!(profile.alias, "new");
+        assert_eq!(profile.claude_api.as_ref().unwrap().base_url, new_api.base_url);
+        // Конфликт псевдонима: файл настроек и профиль не меняются частично.
+        assert!(hub.update_api_profile(id, "Broken".into(), "claude".into(), new_api).is_err());
+        assert_eq!(hub.preferences().acp_profiles.get(id).unwrap().name, "New");
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let restored = hub.preferences().acp_profiles.get(id).cloned().unwrap();
+        assert_eq!((restored.name.as_str(), restored.alias.as_str()), ("New", "new"));
+        assert_eq!(restored.claude_api.unwrap().base_url, "https://new.example.test");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

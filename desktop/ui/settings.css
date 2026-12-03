@@ -106,6 +106,8 @@ dialog.settings-dialog {
 .settings-check input { accent-color: var(--accent); }
 .claude-api-model-list { min-width: 0; max-height: 15rem; overflow: auto; margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; }
 .claude-api-model-list label { padding-block: 4px; overflow-wrap: anywhere; }
+.claude-api-model-control { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.claude-api-model-control input, .claude-api-model-control select { width: 100%; }
 .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .settings-row button { margin: 0; }
 .settings-list { padding: 0; list-style: none; }
