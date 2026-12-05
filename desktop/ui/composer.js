@@ -215,7 +215,7 @@ function renderPermissionPicker(settings) {
     button.setAttribute("aria-pressed", String(effective === mode));
     button.querySelector(".permission-description").textContent = external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
-      : (agent === "claude" && claudePermissionDescriptions[mode]) || permissions[mode][1];
+      : permissions[mode][1];
     button.disabled = disabled || !available.includes(mode);
   }
   $("confirm-full-permission").disabled = disabled;

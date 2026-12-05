@@ -37,6 +37,10 @@ pub struct RoomView {
     pub busy: Vec<AgentId>,
     pub queued: Vec<AgentId>,
     pub project_permissions: BTreeMap<AgentId, Permission>,
+    /// Время последнего содержательного сообщения: по нему список сортируется «по активности».
+    /// Границы очистки и сжатия контекста активностью не считаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<chrono::DateTime<Utc>>,
 }
 
 struct RoomState {
@@ -83,7 +87,13 @@ impl RoomState {
             .filter_map(|(id, agent)| (id == &self.room.id).then_some(*agent))
             .collect();
         let project_permissions = preferences.project_permissions(&self.room.workspace);
-        RoomView { room: self.room.clone(), busy, queued, project_permissions }
+        let last_activity = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !matches!(message.kind, MessageKind::Clear | MessageKind::Compact))
+            .map(|message| message.ts);
+        RoomView { room: self.room.clone(), busy, queued, project_permissions, last_activity }
     }
 }
 
@@ -3076,6 +3086,31 @@ for raw in sys.stdin:
         // Во время хода переносить нельзя.
         hub.send(&room.id, "привет", SendOptions::default())?;
         assert!(hub.set_room_workspace(&room.id, one.clone()).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_view_reports_last_activity_without_context_boundaries() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir.join("data"))?;
+        let work = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Активность", &work)?;
+        assert!(hub.room(&room.id)?.last_activity.is_none(), "новый чат без сообщений");
+        let chat_at = Utc::now() - chrono::Duration::minutes(5);
+        let activity_at = chat_at + chrono::Duration::minutes(1);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, Message { seq: 1, author: Author::User, kind: MessageKind::Chat, text: "привет".into(), ts: chat_at, attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 2, author: Author::Claude, kind: MessageKind::Activity, text: "Bash: cargo build".into(), ts: activity_at, attachments: Vec::new(), plan: false });
+            // Границы очистки и сжатия свежее разговора, но активностью не считаются.
+            hub.push_message(st, Message { seq: 3, author: Author::System, kind: MessageKind::Clear, text: String::new(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 4, author: Author::System, kind: MessageKind::Compact, text: "сводка".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+        }
+        assert_eq!(hub.room(&room.id)?.last_activity, Some(activity_at));
+        assert_eq!(hub.list_rooms()[0].last_activity, Some(activity_at), "список комнат отдаёт активность");
         drop(hub);
         std::fs::remove_dir_all(dir)?;
         Ok(())

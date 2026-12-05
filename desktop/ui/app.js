@@ -182,15 +182,9 @@ const panelLayouts = {
 };
 const permissions = {
   read: ["Только чтение", "Файлы можно читать. Запись заблокирована песочницей."],
-  edits: ["Разрешать правки", "Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками Codex."],
+  edits: ["Разрешать правки", "Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками агента."],
   auto: ["Автопроверка", "Правки в рабочей папке разрешены. Запросы на расширение доступа проверяются автоматически."],
-  full: ["Полный доступ", "Codex запускает команды без песочницы и запросов подтверждения."]
-};
-const claudePermissionDescriptions = {
-  read: "Claude может читать файлы. Действия, требующие разрешения, отклоняются.",
-  edits: "Claude автоматически принимает правки. Другие действия, требующие разрешения, отклоняются.",
-  auto: "Claude оценивает действия автоматически и может разрешить доступ за пределами рабочей папки.",
-  full: "Claude отключает проверки разрешений. Доступ зависит от прав пользователя и настроек окружения."
+  full: ["Полный доступ", "Агент запускает команды без песочницы и запросов подтверждения."]
 };
 const tokenNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const radios = [...document.querySelectorAll('input[name="target"]')];
@@ -1098,6 +1092,7 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   roomMenu.setAttribute("aria-label", `Действия с чатом «${room.title}»`);
   const title = node("div", "room-menu-title", room.title);
   title.title = room.title;
+  title.setAttribute("role", "presentation");
   roomMenu.append(title);
 
   const pinned = pinnedRooms.has(roomId);
@@ -1154,7 +1149,9 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
     void createQuickChat(room.workspace);
   }, { disabled: !connected || creatingRoom || !room.workspace });
 
-  roomMenu.append(node("div", "room-menu-sep"));
+  const separator = node("div", "room-menu-sep");
+  separator.setAttribute("role", "separator");
+  roomMenu.append(separator);
   addRoomMenuItem("Удалить чат", () => {
     closeRoomMenu({ restoreFocus: false });
     openRoomDialog("delete", roomId, trigger);
@@ -1191,6 +1188,12 @@ document.addEventListener("pointerdown", (event) => {
   if (event.target.closest?.(".room-more")) return;
   closeRoomMenu({ restoreFocus: false });
 });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || roomMenu.hidden || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeRoomMenu();
+}, true);
 document.addEventListener("scroll", () => closeRoomMenu({ restoreFocus: false }), true);
 window.addEventListener("resize", () => closeRoomMenu({ restoreFocus: false }));
 
@@ -1259,7 +1262,7 @@ function hasRoomDraft(id) {
 }
 
 function isListedRoom(room) {
-  return Boolean(room.last_activity || room.busy?.length || room.queued?.length || room.workflow || hasRoomDraft(room.id));
+  return Boolean(room.id === activeId || pinnedRooms.has(room.id) || roomIsUnread(room) || room.last_activity || room.busy?.length || room.queued?.length || room.workflow || hasRoomDraft(room.id));
 }
 
 function renderRooms() {
@@ -1981,6 +1984,7 @@ function selectRoom(id, { load = true } = {}) {
 
 function forgetRoom(id) {
   if (typeof closeTerminalFor === "function") closeTerminalFor(id);
+  if (roomMenuTarget === id) closeRoomMenu({ restoreFocus: false });
   try {
     roomReadApi()?.forget?.(id);
   } catch { /* состояние прочтения не критично */ }
@@ -3008,6 +3012,7 @@ $("cancel-room").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   if (dialogTrigger?.getClientRects().length) dialogTrigger.focus();
   else if (roomAction && rooms.has(roomAction.id)) focusAfterRoomChange(roomAction.id);
+  else if (roomAction) focusAfterRoomChange(null);
   else if ($("new-room").getClientRects().length) $("new-room").focus();
 });
 dialog.addEventListener("cancel", (event) => {

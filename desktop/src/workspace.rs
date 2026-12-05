@@ -182,7 +182,7 @@ pub struct TextPreview {
     text: String,
 }
 
-fn is_sensitive_path(path: &Path) -> bool {
+pub(super) fn is_sensitive_path(path: &Path) -> bool {
     path.components().any(|component| {
         let name = component.as_os_str().to_string_lossy().to_ascii_lowercase();
         matches!(

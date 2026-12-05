@@ -92,6 +92,7 @@ fn main() {
             projects::projects_register,
             projects::projects_rename,
             projects::projects_move_room,
+            projects::projects_context_file,
             projects::projects_remove,
             workflows::start_workflow,
             workflows::list_workflow_runs,
@@ -136,6 +137,12 @@ fn main() {
                 ));
             if data_dir_override.is_some() {
                 window = window.data_directory(data_dir.join("webview"));
+            }
+            // Диагностика: дополнительные аргументы WebView2 (например, remote debugging для тестов).
+            if let Ok(args) = std::env::var("MECODE_WEBVIEW2_ARGS") {
+                if !args.trim().is_empty() {
+                    window = window.additional_browser_args(&args);
+                }
             }
             window.build()?;
             {

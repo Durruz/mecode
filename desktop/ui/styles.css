@@ -235,7 +235,8 @@ button:focus-visible, textarea:focus-visible, input:focus-visible + span, summar
 .room-menu[hidden] { display: none; }
 .room-menu-title { padding: 6px 8px 5px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-menu-item { display: block; width: 100%; border: 0; border-radius: 5px; background: transparent; padding: 7px 8px; color: var(--body); font-size: 12px; text-align: left; white-space: nowrap; }
-.room-menu-item:hover:enabled, .room-menu-item:focus { background: var(--hover); color: var(--text); outline: none; }
+.room-menu-item:hover:enabled { background: var(--hover); color: var(--text); }
+.room-menu-item:focus { background: var(--hover); color: var(--text); outline: 1px solid var(--accent); outline-offset: -1px; }
 .room-menu-item:disabled { color: var(--muted); opacity: .5; }
 .room-menu-item.danger { color: #f1a59c; }
 .room-menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
