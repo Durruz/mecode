@@ -202,13 +202,12 @@ impl Adapter {
                 )
                 .await;
                 // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
-                if let Some(id) = session.into_inner().unwrap() {
-                    if let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
+                if let Some(id) = session.into_inner().unwrap()
+                    && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
                         for ev in evs {
                             let _ = tx.send(ev);
                         }
                     }
-                }
                 res
             }
         }

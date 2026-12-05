@@ -49,7 +49,7 @@ fn router_with_origin(
     devices: Option<Arc<devices::Devices>>,
 ) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(TAURI_ORIGINS.map(|o| HeaderValue::from_static(o)))
+        .allow_origin(TAURI_ORIGINS.map(HeaderValue::from_static))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE]);
 

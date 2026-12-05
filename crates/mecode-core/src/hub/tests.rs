@@ -1,0 +1,1602 @@
+    use super::*;
+    use super::compaction::{build_summary, merge_summaries};
+
+
+    #[test]
+    pub(crate) fn parent_assignment_persists_and_rejects_cycles() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-parent-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let parent = hub.create_quick_room("", None)?;
+        let child = hub.create_workspace_fork(&parent.id, parent.workspace.clone())?;
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert!(hub.set_room_parent(&parent.id, Some(child.id.clone())).is_err());
+        let next = hub.create_quick_room("", None)?;
+        hub.set_room_parent(&child.id, Some(next.id.clone()))?;
+        assert!(hub.room_storage_path("..").is_err());
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.room(&child.id)?.room.parent_id, Some(next.id));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn quick_chat_uses_default_workspace_and_the_first_message_for_its_title() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-quick-{}", uuid::Uuid::new_v4()));
+        let chosen = dir.join("chosen");
+        std::fs::create_dir_all(&chosen)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(!hub.preferences().auto_title_rooms);
+        let room = hub.create_quick_room("", None)?;
+        assert_eq!(room.workspace, dir.join("workspace"));
+        assert!(room.workspace.is_dir());
+        assert_eq!(room.title, "Новый чат");
+        let reused = hub.create_quick_room(&chosen.to_string_lossy(), Some(&room.id))?;
+        assert_eq!(reused.id, room.id);
+        assert_eq!(reused.workspace, chosen);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&room.id).unwrap();
+            let first = msg(1, Author::User, "@codex\nИсправь сборку\nПодробности");
+            hub.maybe_title_room(state, &first);
+            hub.push_message(state, first);
+            hub.maybe_title_room(state, &msg(2, Author::User, "Другая задача"));
+        }
+        let another = hub.create_quick_room(&dir.to_string_lossy(), Some(&room.id))?;
+        assert_ne!(another.id, room.id);
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let original = hub.room(&room.id)?.room;
+        assert_eq!(original.title, "Исправь сборку");
+        assert_eq!(original.workspace, chosen);
+        assert_eq!(hub.messages(&room.id)?.len(), 1);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn handoff_applies_the_selected_model_to_the_new_room() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-handoff-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let source = hub.create_room("Source", &dir.to_string_lossy())?;
+        let initial = AgentSettings { permission: crate::model::Permission::Read, ..Default::default() };
+        hub.set_agent(&source.id, AgentId::Codex, initial.clone())?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&source.id).unwrap();
+            hub.push(state, Author::User, MessageKind::Chat, "Original context".into());
+        }
+        let invalid = HandoffModel { agent: AgentId::Codex, model: "example model".into(), effort: "high".into(), fast: true };
+        assert!(hub.handoff(&source.id, "", Some(invalid)).is_err());
+        assert_eq!(hub.list_rooms().len(), 1);
+
+        let model = HandoffModel { agent: AgentId::Codex, model: "example-model".into(), effort: "high".into(), fast: true };
+        let next = hub.handoff(&source.id, "", Some(model))?;
+        assert_eq!(next.default_target, Target::Codex);
+        assert_eq!(next.agents[&AgentId::Codex], AgentSettings { model: "example-model".into(), effort: "high".into(), fast: true, ..initial.clone() });
+        assert_eq!(hub.room(&source.id)?.room.agents[&AgentId::Codex], initial);
+        assert!(hub.messages(&next.id)?[0].text.contains("Original context"));
+        assert_eq!(hub.handoff(&source.id, "", None)?.agents[&AgentId::Codex], initial);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn limits_poll_every_fifteen_minutes_and_keep_the_cache_on_failure() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-limits-{}", uuid::Uuid::new_v4()));
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        let mut config = Config::default();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let cached_at = Utc::now();
+        hub.set_limits(AgentId::Claude, Limits { plan: Some("pro".into()), account: None, error: None, windows: vec![], updated_at: cached_at });
+
+        let polling = hub.clone();
+        let task = tokio::spawn(async move { polling.poll_limits().await });
+        tokio::task::yield_now().await;
+        let second = Duration::from_secs(1);
+        tokio::time::sleep(LIMITS_REFRESH_INTERVAL - second).await;
+        assert!(hub.claude_refresh.lock().await.is_none());
+        assert!(hub.codex_refresh.lock().await.is_none());
+
+        tokio::time::sleep(second * 2).await;
+        let (first, has_error) = {
+            let cache = hub.claude_refresh.lock().await;
+            let (first, error) = cache.as_ref().unwrap();
+            (*first, error.is_some())
+        };
+        assert!(has_error, "причина сбоя сохранена");
+        assert!(hub.codex_refresh.lock().await.is_some());
+        assert!(hub.refresh_provider(AgentId::Claude, first).await.is_some(), "повторный запрос получает ту же ошибку");
+        assert!(hub.limits().claude.and_then(|limits| limits.error).is_some(), "ошибка видна в данных лимитов");
+        assert_eq!(hub.claude_refresh.lock().await.as_ref().unwrap().0, first);
+
+        tokio::time::sleep(LIMITS_REFRESH_INTERVAL).await;
+        assert!(hub.claude_refresh.lock().await.as_ref().unwrap().0 > first);
+        assert_eq!(hub.limits().claude.unwrap().updated_at, cached_at);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    pub(crate) fn msg(seq: u64, author: Author, text: &str) -> Message {
+        Message { seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false }
+    }
+
+    #[test]
+    pub(crate) fn prompt_lists_authors() {
+        let a = msg(1, Author::User, "сделай тесты");
+        let b = msg(2, Author::Codex, "@claude я беру api.rs");
+        let p = format_prompt(AgentId::Claude, &[&a, &b]);
+        assert!(p.contains("[user]: сделай тесты"));
+        assert!(p.contains("[codex]: @claude я беру api.rs"));
+        assert!(p.ends_with("Ответь как Claude."));
+    }
+
+    #[test]
+    pub(crate) fn custom_instructions_are_included_on_new_and_resumed_turns() {
+        let message = msg(1, Author::User, "Run tests");
+        for agent in AgentId::ALL {
+            for resumed in [false, true] {
+                let prompt = format_turn_prompt(agent, &[&message], "Use concise answers.", resumed, None);
+                assert!(prompt.contains("Use concise answers."));
+                assert!(prompt.contains("[user]: Run tests"));
+            }
+            let prompt = format_turn_prompt(agent, &[&message], "", true, None);
+            assert!(prompt.starts_with("Глобальные инструкции пользователя не заданы."));
+            assert!(system_prompt(agent).contains("mecode-question"));
+            if agent == AgentId::Codex {
+                assert!(prompt.contains("mecode-question"));
+            }
+        }
+    }
+
+    #[test]
+    pub(crate) fn patch_merges_nested_fields_and_old_files_load() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_chrome": true } }))?;
+        let after = hub.patch_preferences(serde_json::json!({ "provider_options": { "codex_disable_fast": true } }))?;
+        assert!(after.provider_options.claude_chrome, "соседнее поле не должно сброситься");
+        assert!(after.provider_options.codex_disable_fast);
+        assert!(hub.patch_preferences(serde_json::json!({ "max_concurrent_agents": 0 })).is_err());
+        assert_eq!(hub.preferences(), after);
+        drop(hub);
+        // Файл от старой версии без provider_options читается со значениями по умолчанию.
+        let path = dir.join("preferences.json");
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        value.as_object_mut().unwrap().remove("provider_options");
+        std::fs::write(&path, serde_json::to_vec(&value)?)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.preferences().provider_options, crate::model::ProviderOptions::default());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn archive_round_trips_and_survives_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Архивный", &workspace)?;
+        assert!(!room.archived);
+        assert!(hub.set_archived(&room.id, true)?.archived);
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(hub.room(&room.id)?.room.archived);
+        assert!(!hub.set_archived(&room.id, false)?.archived);
+        assert!(hub.set_archived("нет-такого", true).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn global_preferences_migrate_and_persist_defaults_for_new_rooms() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config { max_agent_hops: 7, ..Config::default() };
+        config.codex.model = "legacy-model".into();
+        let hub = Hub::new(config.clone(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let original = hub.create_room("Original", &workspace)?;
+        assert_eq!(hub.preferences().max_agent_hops, 7);
+        assert_eq!(original.agents[&AgentId::Codex].model, "legacy-model");
+        let mut prefs = hub.preferences();
+        prefs.default_target = Target::Claude;
+        prefs.custom_instructions = "Соблюдай стиль проекта.".into();
+        prefs.agent_defaults.codex.model = "new-model".into();
+        hub.set_preferences(prefs.clone())?;
+        prefs.max_concurrent_agents = Some(2);
+        hub.set_preferences(prefs.clone())?;
+        let invalid = Preferences { max_concurrent_agents: Some(0), ..prefs.clone() };
+        assert!(hub.set_preferences(invalid).is_err());
+        assert_eq!(hub.preferences(), prefs);
+        drop(hub);
+        let hub = Hub::new(config, &dir)?;
+        let next = hub.create_room("New", &workspace)?;
+        assert_eq!(hub.preferences(), prefs);
+        assert_eq!(next.default_target, Target::Claude);
+        assert_eq!(next.agents[&AgentId::Codex].model, "new-model");
+        assert_eq!(hub.room(&original.id)?.room.agents[&AgentId::Codex].model, "legacy-model");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn environment_variables_apply_by_project_and_validate() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.set_env_var(None, "SHARED", Some("global".into()))?;
+        hub.set_env_var(Some("D:/Work/App"), "SHARED", Some("project".into()))?;
+        hub.set_env_var(Some("D:/Work/App"), "ONLY_APP", Some("1".into()))?;
+        let env = hub.preferences().environment;
+        let app = env.for_workspace(std::path::Path::new("d:/work/app/sub"));
+        assert!(app.contains(&("SHARED".into(), "project".into())));
+        assert!(app.contains(&("ONLY_APP".into(), "1".into())));
+        let other = env.for_workspace(std::path::Path::new("D:/Work/Other"));
+        assert_eq!(other, vec![("SHARED".to_string(), "global".to_string())]);
+        assert!(hub.set_env_var(None, "bad name", Some("x".into())).is_err());
+        assert!(!hub.preferences().environment.global.contains_key("bad name"));
+        hub.set_env_var(Some("D:/Work/App"), "ONLY_APP", None)?;
+        hub.set_env_var(Some("D:/Work/App"), "SHARED", None)?;
+        assert!(hub.preferences().environment.projects.is_empty());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn interrupted_turn_is_reported_or_resumed_after_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config.clone(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Прерван", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            st.room.in_flight = vec![AgentId::Claude];
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        // Без включённого возобновления: только сообщение о прерывании, очередь пуста.
+        let hub = Hub::new(config.clone(), &dir)?;
+        hub.recover_interrupted();
+        let state = hub.room(&room.id)?;
+        assert!(state.room.in_flight.is_empty());
+        assert!(state.queued.is_empty() && state.busy.is_empty());
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("прерван")));
+        // С включённым возобновлением агент снова ставится в очередь.
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&room.id).unwrap().room.in_flight = vec![AgentId::Claude];
+        }
+        let mut prefs = hub.preferences();
+        prefs.resume_interrupted = true;
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        hub.recover_interrupted();
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("Продолжи")));
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn retention_archives_idle_and_deletes_old_archived_rooms() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let idle = hub.create_room("Старый", &workspace)?;
+        let fresh = hub.create_room("Свежий", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&idle.id).unwrap().room.created = Utc::now() - chrono::Duration::days(100);
+        }
+        // Правила выключены: ничего не происходит.
+        hub.apply_retention();
+        assert!(!hub.room(&idle.id)?.room.archived);
+        hub.patch_preferences(serde_json::json!({ "retention": { "archive_after_days": 30, "delete_archived_after_days": 10 } }))?;
+        hub.apply_retention();
+        assert!(hub.room(&idle.id)?.room.archived, "давно неактивный чат архивируется");
+        assert!(!hub.room(&fresh.id)?.room.archived);
+        assert!(hub.room(&idle.id)?.room.archived_at.is_some());
+        // Через 11 дней после архивации чат удаляется.
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&idle.id).unwrap().room.archived_at = Some(Utc::now() - chrono::Duration::days(11));
+        }
+        hub.apply_retention();
+        assert!(hub.room(&idle.id).is_err(), "давно архивный чат удалён");
+        assert!(hub.room(&fresh.id).is_ok());
+        assert!(hub.patch_preferences(serde_json::json!({ "retention": { "archive_after_days": 0 } })).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabled_agent_gets_no_turns_and_cannot_disable_everyone() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        hub.patch_preferences(serde_json::json!({ "disabled_agents": ["codex"] }))?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Отключён", &workspace)?;
+        hub.send(&room.id, "привет обоим", SendOptions::default())?;
+        let state = hub.room(&room.id)?;
+        assert!(state.busy.contains(&AgentId::Claude));
+        assert!(state.queued.is_empty(), "Codex отключён и не встаёт в очередь");
+        // Упоминание только отключённого агента: ходов нет, пользователь получает пояснение.
+        hub.send(&room.id, "@codex ты тут?", SendOptions::default())?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("отключён")));
+        assert!(hub.patch_preferences(serde_json::json!({ "disabled_agents": ["claude", "codex"] })).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn acp_agent_answers_in_chat_only_when_configured() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let script = dir.join("acp_mock.py");
+        std::fs::write(
+            &script,
+            r#"
+import json, sys
+def send(o): sys.stdout.write(json.dumps(o) + chr(10)); sys.stdout.flush()
+for raw in sys.stdin:
+    m = json.loads(raw); i = m.get("id"); meth = m.get("method")
+    if meth == "initialize":
+        send({"jsonrpc":"2.0","id":i,"result":{"protocolVersion":1}})
+    elif meth == "session/new":
+        send({"jsonrpc":"2.0","id":i,"result":{"sessionId":"s-test"}})
+    elif meth == "session/prompt":
+        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ACP на связи"}}}})
+        send({"jsonrpc":"2.0","id":i,"result":{"stopReason":"end_turn"}})
+"#,
+        )?;
+        let workspace = dir.to_string_lossy().into_owned();
+
+        // Без настроенной программы ACP-агент не получает ходов.
+        let hub = Hub::new(Config::default(), &dir.join("unconfigured"))?;
+        let room = hub.create_room("ACP", &workspace)?;
+        hub.send(&room.id, "@acp привет", SendOptions::default())?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.text.contains("отключён")));
+        assert!(hub.room(&room.id)?.busy.is_empty());
+        // Настройки из интерфейса включают агента без config.json.
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        hub.patch_preferences(serde_json::json!({ "acp_agent": { "bin": python, "args": ["-X", "utf8", "-I", script.to_string_lossy()] } }))?;
+        assert!(!hub.disabled_agents(&hub.preferences()).contains(&AgentId::Acp));
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_agent": { "bin": "bad
+name" } })).is_err());
+        drop(hub);
+
+        let mut config = Config::default();
+        config.acp.bin = python.into();
+        config.acp.extra_args = vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()];
+        let hub = Hub::new(config, &dir.join("configured"))?;
+        let room = hub.create_room("ACP", &workspace)?;
+        hub.send(&room.id, "@acp привет", SendOptions::default())?;
+        let mut answered = false;
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let messages = hub.messages(&room.id)?;
+            if messages.iter().any(|m| m.author == Author::Acp && m.text == "ACP на связи") {
+                answered = true;
+                break;
+            }
+            if messages.iter().any(|m| m.kind == MessageKind::Error && m.text.contains("не удалось запустить")) {
+                // Python не установлен: проверка невозможна на этой машине.
+                answered = true;
+                break;
+            }
+        }
+        assert!(answered, "ACP-агент не ответил в чат: {:?}", hub.messages(&room.id)?.iter().map(|m| (m.author, m.kind, m.text.clone())).collect::<Vec<_>>());
+        assert_eq!(hub.room(&room.id)?.room.sessions.get(&AgentId::Acp).map(String::as_str), Some("s-test"));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn named_acp_profiles_keep_independent_turns_and_sessions() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-profiles-{}", uuid::Uuid::new_v4()));
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("ACP", &dir.to_string_lossy())?;
+        let script = dir.join("profile.py");
+        std::fs::write(&script, r#"
+import json, sys, time
+from pathlib import Path
+name = sys.argv[1]
+session = "session-" + name
+resumed = False
+def send(**msg):
+    print(json.dumps({"jsonrpc": "2.0", **msg}), flush=True)
+for raw in sys.stdin:
+    m = json.loads(raw)
+    method = m["method"]
+    if method == "session/cancel":
+        continue
+    i = m["id"]
+    if method == "initialize":
+        send(id=i, result={"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}}})
+    elif method == "session/new":
+        send(id=i, result={"sessionId": session})
+    elif method == "session/resume":
+        assert m["params"]["sessionId"] == session
+        resumed = True
+        send(id=i, result={})
+    elif method == "session/prompt":
+        if not resumed:
+            Path(name + ".ready").touch()
+            if name == "left":
+                assert json.loads(sys.stdin.readline())["method"] == "session/cancel"
+                send(id=i, result={"stopReason": "cancelled"})
+                continue
+            while not Path("release").exists():
+                time.sleep(0.01)
+        text = name + (" resumed" if resumed else " answered")
+        send(method="session/update", params={"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}})
+        send(id=i, result={"stopReason": "end_turn"})
+"#)?;
+        // Сохраняем профиль приложения в виде, который понимала версия с одним ACP.
+        let mut legacy = serde_json::to_value(hub.preferences())?;
+        legacy.as_object_mut().unwrap().remove("acp_profiles");
+        drop(hub);
+        std::fs::write(dir.join("preferences.json"), serde_json::to_vec(&legacy)?)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(hub.preferences().acp_profiles.entries.is_empty());
+        assert!(hub.room(&room.id)?.room.agents.contains_key(&AgentId::Acp));
+        let left = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let right = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let launch = |name| serde_json::json!({
+            "name": name, "alias": name,
+            "launch": { "bin": python, "args": ["-X", "utf8", "-I", script.to_string_lossy(), name] }
+        });
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): launch("left"), right.name(): launch("right"),
+        } } }))?;
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): { "alias": "right" }
+        } } })).is_err());
+        assert!(hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": {
+            left.name(): { "launch": { "bin": "other" } }
+        } } })).is_err());
+        hub.send(&room.id, "@left @right work", SendOptions::default())?;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !dir.join("left.ready").is_file() || !dir.join("right.ready").is_file() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await.context("оба агента должны получить промпт")?;
+        hub.stop_agent(&room.id, left)?;
+        let wait_for = |hub: Arc<Hub>, busy: Vec<AgentId>| {
+            let id = room.id.clone();
+            async move {
+                tokio::time::timeout(Duration::from_secs(8), async {
+                    while hub.room(&id)?.busy != busy {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    Ok::<_, anyhow::Error>(())
+                }).await?
+            }
+        };
+        wait_for(hub.clone(), vec![right]).await?;
+        std::fs::write(dir.join("release"), "")?;
+        wait_for(hub.clone(), vec![]).await?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.author == right.into() && m.text == "right answered"));
+        drop(hub);
+
+        let hub = Hub::new(Config::default(), &dir)?;
+        hub.send(&room.id, "@left @right continue", SendOptions::default())?;
+        wait_for(hub.clone(), vec![]).await?;
+        let saved = hub.room(&room.id)?.room;
+        assert_eq!(saved.sessions[&left], "session-left");
+        assert_eq!(saved.sessions[&right], "session-right");
+        let messages = hub.messages(&room.id)?;
+        assert!(messages.iter().any(|m| m.author == left.into() && m.text == "left resumed"));
+        assert!(messages.iter().any(|m| m.author == right.into() && m.text == "right resumed"));
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": { left.name(): { "archived": true } } } }))?;
+        hub.send(&room.id, "@left ignored", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.is_empty());
+        assert!(!hub.messages(&room.id)?.iter().any(|m| m.kind == MessageKind::Error));
+        assert_eq!(hub.preferences().acp_profiles.get(left).unwrap().name, "left");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn project_context_merges_by_folder_and_builds_prompt() {
+        use crate::model::{MemoryNote, ProjectContext};
+        let mut map = std::collections::BTreeMap::new();
+        map.insert(
+            "D:\\Work".to_string(),
+            ProjectContext {
+                instructions: "Пиши тесты".into(),
+                folders: vec!["D:\\Shared".into()],
+                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into(), author: String::new(), source_seq: None, updated: None }],
+            github_read: false,
+            },
+        );
+        map.insert(
+            "d:/work/app".to_string(),
+            ProjectContext { instructions: "Только Rust".into(), folders: vec!["D:\\Shared".into()], memory: vec![], github_read: true },
+        );
+        let inside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Work\\app\\src"));
+        assert_eq!(inside.instructions, "Пиши тесты\n\nТолько Rust");
+        assert_eq!(inside.folders, ["D:\\Shared"], "папки не дублируются");
+        assert!(inside.github_read, "разрешение GitHub наследуется вложенной папкой");
+        assert_eq!(inside.memory.len(), 1);
+        let outside = ProjectContext::merged_for(&map, std::path::Path::new("D:\\Workshop"));
+        assert_eq!(outside, ProjectContext::default(), "соседняя папка с похожим именем не подходит");
+        let prompt = inside.prompt();
+        assert!(prompt.contains("Project instructions") && prompt.contains("- Сборка: cargo build") && prompt.contains("D:\\Shared"));
+        assert!(ProjectContext::default().prompt().is_empty());
+    }
+
+    #[test]
+    pub(crate) fn project_context_is_validated_and_persisted() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let patch = serde_json::json!({ "project_context": { "D:/p": {
+            "instructions": "Правила", "folders": ["D:/docs"], "memory": [{ "id": "1", "text": "Факт" }] } } });
+        let hub = std::sync::Arc::new(hub);
+        hub.patch_preferences(patch)?;
+        assert_eq!(hub.preferences().project_context["D:/p"].memory[0].text, "Факт");
+        assert!(hub.patch_preferences(serde_json::json!({ "project_context": { "D:/p": { "memory": [{ "id": "", "text": "x" }] } } })).is_err());
+        assert!(hub.patch_preferences(serde_json::json!({ "project_context": { "D:/p": { "folders": ["a\nb"] } } })).is_err());
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(hub.preferences().project_context["D:/p"].instructions, "Правила");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_moves_to_another_project_folder() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        std::fs::create_dir_all(&one)?;
+        std::fs::create_dir_all(&two)?;
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Перенос", &one.to_string_lossy())?;
+        hub.set_agent_session_for_test(&room.id, AgentId::Claude, "old");
+        let moved = hub.set_room_workspace(&room.id, two.clone())?;
+        assert_eq!(moved.workspace, two.canonicalize()?);
+        assert!(!moved.sessions.contains_key(&AgentId::Claude), "сессия Claude привязана к папке");
+        assert_eq!(hub.room(&room.id)?.room.workspace, moved.workspace);
+        assert!(hub.set_room_workspace(&room.id, dir.join("нет-такой")).is_err());
+        // Во время хода переносить нельзя.
+        hub.send(&room.id, "привет", SendOptions::default())?;
+        assert!(hub.set_room_workspace(&room.id, one.clone()).is_err());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn room_view_reports_last_activity_without_context_boundaries() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir.join("data"))?;
+        let work = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Активность", &work)?;
+        assert!(hub.room(&room.id)?.last_activity.is_none(), "новый чат без сообщений");
+        let chat_at = Utc::now() - chrono::Duration::minutes(5);
+        let activity_at = chat_at + chrono::Duration::minutes(1);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, Message { seq: 1, author: Author::User, kind: MessageKind::Chat, text: "привет".into(), ts: chat_at, attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 2, author: Author::Claude, kind: MessageKind::Activity, text: "Bash: cargo build".into(), ts: activity_at, attachments: Vec::new(), plan: false });
+            // Границы очистки и сжатия свежее разговора, но активностью не считаются.
+            hub.push_message(st, Message { seq: 3, author: Author::System, kind: MessageKind::Clear, text: String::new(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 4, author: Author::System, kind: MessageKind::Compact, text: "сводка".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+        }
+        assert_eq!(hub.room(&room.id)?.last_activity, Some(activity_at));
+        assert_eq!(hub.list_rooms()[0].last_activity, Some(activity_at), "список комнат отдаёт активность");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recent_prompts_are_newest_first_unique_and_user_only() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let work = dir.to_string_lossy().into_owned();
+        let one = hub.create_room("Первый", &work)?;
+        let two = hub.create_room("Второй", &work)?;
+        hub.send(&one.id, "сделай тесты", SendOptions::default())?;
+        hub.send(&two.id, "объясни ошибку", SendOptions::default())?;
+        hub.send(&one.id, "сделай тесты", SendOptions::default())?;
+        let recent = hub.recent_user_prompts(10);
+        let texts: Vec<_> = recent.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts, ["сделай тесты", "объясни ошибку"], "повтор схлопнут, новые первыми");
+        assert_eq!(hub.recent_user_prompts(1).len(), 1);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disabling_agent_drops_its_waiting_turns() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очередь", &workspace)?;
+        hub.send(&room.id, "обоим", SendOptions::default())?;
+        assert_eq!(hub.room(&room.id)?.queued, [AgentId::Codex]);
+        hub.patch_preferences(serde_json::json!({ "disabled_agents": ["codex"] }))?;
+        assert!(hub.room(&room.id)?.queued.is_empty(), "ход отключённого агента убран из очереди");
+        assert_eq!(hub.concurrency().queued, 0);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn second_hub_on_same_data_dir_is_refused() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let first = Hub::new(Config::default(), &dir)?;
+        let second = Hub::new(Config::default(), &dir);
+        assert!(second.is_err(), "второй экземпляр не должен получить те же чаты");
+        assert!(format!("{:#}", second.err().unwrap()).contains("уже запущен"));
+        drop(first);
+        // После закрытия первого экземпляра папку можно открыть снова.
+        let again = Hub::new(Config::default(), &dir)?;
+        drop(again);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn environment_paths_ignore_windows_verbatim_prefix_and_slashes() {
+        let mut env = crate::model::EnvironmentVars::default();
+        env.projects.insert("D:\\Work\\App\\".into(), [("KEY".to_string(), "v".to_string())].into());
+        let found = env.for_workspace(std::path::Path::new("\\\\?\\D:\\work\\app\\sub"));
+        assert_eq!(found, vec![("KEY".to_string(), "v".to_string())]);
+        assert!(env.for_workspace(std::path::Path::new("D:/Work/Application")).is_empty(), "соседняя папка не совпадает");
+    }
+
+    #[tokio::test]
+    async fn clear_context_resets_sessions_and_hides_history_from_agents() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очистка", &workspace)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.context.insert(AgentId::Claude, ContextUsage { used: 500, window: Some(1000) });
+        }
+        let cleared = hub.clear_context(&room.id)?;
+        assert!(cleared.sessions.is_empty() && cleared.context.is_empty());
+        let marker = hub.messages(&room.id)?.into_iter().find(|m| m.kind == MessageKind::Clear).expect("есть граница");
+        assert_eq!(cleared.cursors[&AgentId::Claude], marker.seq);
+        assert_eq!(cleared.cursors[&AgentId::Codex], marker.seq);
+        // Граница не считается репликой, на которую отвечают агенты.
+        hub.send(&room.id, "@claude новая задача", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        assert!(hub.clear_context(&room.id).is_err(), "во время хода очищать контекст нельзя");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn compact_saves_summary_and_survives_reload() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "Сделай звуковой движок в crates/mecode-core/src/hub.rs"));
+            hub.push_message(st, message(2, Author::Claude, "Готово, редактировал crates/mecode-core/src/hub.rs и crates/mecode-core/src/model.rs"));
+            hub.push_message(st, message(3, Author::User, "Проверь ещё desktop/ui/app.js"));
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.cursors.insert(AgentId::Claude, 3);
+        }
+        let preview = hub.preview_summary(&room.id)?;
+        assert!(preview.contains("Задачи пользователя"), "нет задач: {preview}");
+        assert!(preview.contains("hub.rs"), "файлы не найдены: {preview}");
+        assert!(preview.contains("Незавершённое"), "последний запрос не отмечен: {preview}");
+        let compacted = hub.compact(&room.id, &preview)?;
+        hub.messages(&room.id)?.into_iter().find(|m| m.kind == MessageKind::Compact).expect("есть граница сжатия");
+        assert_eq!(compacted.compact.as_ref().expect("сводка сохранена").seq_end, 3);
+        assert!(compacted.sessions.is_empty(), "сессии должны пересоздаваться");
+        assert_eq!(compacted.cursors[&AgentId::Claude], 3);
+        assert_eq!(compacted.cursors[&AgentId::Codex], 3);
+        assert_eq!(hub.messages(&room.id)?.into_iter().filter(|m| m.kind == MessageKind::Chat).count(), 3, "история сохранена для чтения");
+        // Граница переживает перезапуск: следующий ход начнётся со сводки.
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let reloaded = hub.room(&room.id)?.room;
+        assert_eq!(reloaded.compact.map(|c| c.seq_end), Some(3), "граница сводки сохранена");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn long_dialogue_compaction_measures_tokens_and_keeps_files() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Длинный диалог", &workspace)?;
+        let filler = "Подробности хода: проверял поведение, менял код, запускал тесты и записывал вывод. ".repeat(6);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            for index in 0..30u64 {
+                let user = format!(
+                    "Шаг {index}: доработай crates/mecode-core/src/hub.rs, решение — хранить версии в папке данных"
+                );
+                hub.push_message(st, Message { seq: index * 2 + 1, author: Author::User, kind: MessageKind::Chat, text: user, ts: Utc::now(), attachments: Vec::new(), plan: false });
+                hub.push_message(st, Message { seq: index * 2 + 2, author: Author::Claude, kind: MessageKind::Chat, text: filler.clone(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            }
+            hub.push_message(st, Message { seq: 61, author: Author::User, kind: MessageKind::Chat, text: "Незавершённая задача: проверь desktop/ui/app.js перед релизом".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            st.room.sessions.insert(AgentId::Claude, "old-session".into());
+            st.room.cursors.insert(AgentId::Claude, 61);
+        }
+        let (before, messages): (u64, usize) = {
+            let rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get(&room.id).unwrap();
+            let count = st.messages.iter().filter(|m| m.kind == MessageKind::Chat).count();
+            (st.messages.iter().filter(|m| m.kind == MessageKind::Chat).map(|m| crate::tokens::estimate_tokens(&m.text)).sum(), count)
+        };
+        let preview = hub.preview_summary(&room.id)?;
+        let after = crate::tokens::estimate_tokens(&preview);
+        assert!(preview.contains("hub.rs"), "файлы потеряны: {preview}");
+        assert!(preview.contains("app.js"), "последняя задача потеряна: {preview}");
+        assert!(after * 5 < before, "сводка должна быть заметно короче: {before} → {after}");
+        eprintln!("длинный диалог: {messages} сообщений, {before} → {after} токенов ({}%)", after * 100 / before.max(1));
+        let compacted = hub.compact(&room.id, &preview)?;
+        assert!(compacted.compact.is_some());
+        assert!(compacted.sessions.is_empty(), "сессии пересоздаются");
+        assert_eq!(compacted.cursors[&AgentId::Claude], 61, "курсор на последнем сообщении до служебного");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn compact_keeps_messages_after_preview_boundary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "Первый вопрос про hub.rs"));
+            hub.push_message(st, message(2, Author::Claude, "Ответ: правим hub.rs"));
+        }
+        let (preview, up_to) = hub.preview_summary_at(&room.id)?;
+        assert_eq!(up_to, 2);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(3, Author::User, "Сообщение пришло после предпросмотра"));
+        }
+        let compacted = hub.compact_at(&room.id, &preview, up_to)?;
+        assert_eq!(compacted.compact.as_ref().expect("сводка").seq_end, up_to, "граница остаётся на предпросмотре");
+        assert_eq!(compacted.cursors[&AgentId::Claude], 2, "позднее сообщение остаётся непрочитанным");
+        assert_eq!(hub.messages(&room.id)?.iter().filter(|m| m.kind == MessageKind::Chat).count(), 3);
+        let (next, next_up_to) = hub.preview_summary_at(&room.id)?;
+        assert_eq!(next_up_to, 3);
+        assert!(next.contains("после предпросмотра"), "второй предпросмотр видит позднее сообщение: {next}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn compact_rejects_empty_summary_and_working_agents() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Отмена", &workspace)?;
+        assert!(hub.compact(&room.id, "  ").is_err(), "пустая сводка");
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "отклонённое сжатие не меняет сессию");
+        hub.send(&room.id, "@claude задача", SendOptions::default())?;
+        assert!(hub.room(&room.id)?.busy.contains(&AgentId::Claude));
+        assert!(hub.compact(&room.id, "сводка").is_err(), "во время хода сжимать контекст нельзя");
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "отклонённое сжатие не меняет сессию");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_keeps_the_triggering_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Авто-сжатие", &workspace)?;
+        // Низкий бюджет: авто-сжатие срабатывает прямо перед первым ходом.
+        hub.patch_preferences(serde_json::json!({
+            "context_compaction": { "safety_gate": true, "auto_percent": 10, "assume_window": 1000 }
+        }))?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        let filler = "история разговора про сборку и деплой ".repeat(30);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "первый запрос"));
+            hub.push_message(st, message(2, Author::Claude, &filler));
+            hub.push_message(st, message(3, Author::User, "неотвеченное сообщение про задачу"));
+            st.room.cursors.insert(AgentId::Claude, 2);
+        }
+        let preferences = hub.preferences();
+        let mut rooms = hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).unwrap();
+        let started = hub.start_turn(st, AgentId::Claude, &preferences, &[]);
+        drop(rooms);
+        // Авто-сжатие не должно съедать неотвеченное сообщение: ход обязан начаться.
+        assert!(started, "ход не начался: авто-сжатие увело курсор за сообщение пользователя");
+        let view = hub.room(&room.id)?;
+        assert!(view.room.compact.is_some(), "авто-сжатие должно сработать по бюджету");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn automatic_compaction_preserves_queued_agent_unread_messages() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Очередь", &dir.to_string_lossy())?;
+        hub.patch_preferences(serde_json::json!({"context_compaction": {"safety_gate": true, "auto_percent": 10, "assume_window": 1000}}))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "Решение принято".into()));
+            hub.push_message(st, message(3, Author::User, "@all выполните новую задачу целиком".into()));
+            st.room.cursors.insert(AgentId::Claude, 2);
+            st.room.cursors.insert(AgentId::Codex, 2);
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[AgentId::Codex]);
+            assert!(st.room.compact.is_some(), "сжатие должно сработать");
+            assert_eq!(st.room.cursors[&AgentId::Claude], 2);
+            assert_eq!(st.room.cursors[&AgentId::Codex], 2);
+            let summary = &st.room.compact.as_ref().unwrap().summary;
+            assert!(!summary.contains("выполните новую задачу"), "непрочитанная задача не должна заменяться сводкой");
+            for agent in [AgentId::Claude, AgentId::Codex] {
+                assert!(st.messages.iter().any(|m| m.seq > st.room.cursors[&agent] && m.text.contains("выполните новую задачу целиком")));
+            }
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.cursors[&AgentId::Codex], 2, "ожидающий курсор сохраняется после перезапуска");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_compaction_disabled_without_safety_gate() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Безопасность", &dir.to_string_lossy())?;
+        // auto_percent задан, но safety_gate выключен — авто-сжатие не должно сработать.
+        hub.patch_preferences(serde_json::json!({"context_compaction": {"auto_percent": 10, "assume_window": 1000}}))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "решение".into()));
+            st.room.cursors.insert(AgentId::Claude, 1);
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[]);
+            assert!(st.room.compact.is_none(), "авто-сжатие должно быть отключено без safety_gate");
+        }
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn token_comparison_splits_journal_of_room_by_compaction() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Замеры", &dir.to_string_lossy())?;
+        let other = hub.create_room("Другой", &dir.to_string_lossy())?;
+        let entry = |room_id: &str, prompt: u64, after: bool| crate::tokens::TokenUsage {
+            ts: Utc::now(),
+            room_id: room_id.into(),
+            agent: AgentId::Claude,
+            prompt_tokens: prompt,
+            response_tokens: 10,
+            context_used: None,
+            window: None,
+            after_compaction: after,
+        };
+        let path = dir.join("tokens.jsonl");
+        for usage in [entry(&room.id, 900, false), entry(&room.id, 100, true), entry(&other.id, 5000, false)] {
+            crate::tokens::append_usage(&path, &usage);
+        }
+        let comparison = hub.token_comparison(Some(&room.id));
+        assert_eq!(comparison.before.turns, 1, "чужая комната не попадает в сравнение");
+        assert_eq!(comparison.before.average_prompt_tokens(), 900);
+        assert_eq!(comparison.after.average_prompt_tokens(), 100);
+        assert_eq!(hub.token_usage(Some(&room.id), 10).len(), 2);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn queued_agent_survives_restart_after_compaction_and_gets_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config.clone(), &dir)?;
+        let room = hub.create_room("Перезапуск", &dir.to_string_lossy())?;
+        hub.patch_preferences(serde_json::json!({
+            "context_compaction": {"safety_gate": true, "auto_percent": 10, "assume_window": 1000},
+            "resume_interrupted": true,
+            "max_concurrent_agents": 1
+        }))?;
+        let message = |seq, author, text: String| Message {
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // Создаём историю, при которой сработает авто-сжатие.
+            hub.push_message(st, message(1, Author::User, "обсуждение проекта ".repeat(100)));
+            hub.push_message(st, message(2, Author::Claude, "Решение принято".into()));
+            hub.push_message(st, message(3, Author::User, "@all продолжайте работу".into()));
+            st.room.cursors.insert(AgentId::Claude, 2);
+            st.room.cursors.insert(AgentId::Codex, 2);
+            // Сжимаем контекст для Claude, Codex в ожидании — его курсор должен сохраниться.
+            hub.maybe_auto_compact(st, AgentId::Claude, &hub.preferences(), &[AgentId::Codex]);
+            assert!(st.room.compact.is_some(), "сжатие должно сработать");
+            // Эмулируем прерванную сессию: Claude был in_flight, Codex ждала очереди.
+            st.room.in_flight = vec![AgentId::Claude];
+            st.room.queued = vec![AgentId::Codex];
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+        // Перезапуск: оба агента должны получить ход.
+        let hub = Hub::new(config, &dir)?;
+        hub.recover_interrupted();
+        // Даём время на запуск упавших процессов (бинарь отсутствует).
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let view = hub.room(&room.id).unwrap();
+                if view.busy.is_empty() && view.queued.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }).await?;
+        let msgs = hub.messages(&room.id)?;
+        assert!(msgs.iter().any(|m| m.author == Author::Claude && m.kind == MessageKind::Error), "Claude должен был попытаться выполнить ход");
+        assert!(msgs.iter().any(|m| m.author == Author::Codex && m.kind == MessageKind::Error), "Codex должна была получить ход после восстановления очереди");
+        // Курсоры обоих агентов должны остаться после сжатия.
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.cursors[&AgentId::Claude], 2, "курсор Claude сохраняется");
+        assert_eq!(view.room.cursors[&AgentId::Codex], 2, "курсор Codex сохраняется после сжатия и перезапуска");
+        assert!(view.room.compact.is_some(), "сжатие сохраняется");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_compaction_keeps_earlier_summary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Повторное сжатие", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "настрой деплой через scripts/deploy.sh"));
+        }
+        hub.compact(&room.id, "Решение: деплой настроен через scripts/deploy.sh")?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // seq 2 занят границей первого сжатия.
+            hub.push_message(st, message(3, Author::User, "добавь тесты в tests/smoke.rs"));
+        }
+        let compacted = hub.compact(&room.id, "Дальше: тесты в tests/smoke.rs")?;
+        let summary = &compacted.compact.as_ref().expect("сводка действует").summary;
+        assert!(summary.contains("deploy.sh"), "прежняя сводка потеряна: {summary}");
+        assert!(summary.contains("smoke.rs"), "новая часть потеряна: {summary}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn clear_context_drops_saved_summary() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Очистка", &workspace)?;
+        let message = |seq: u64, author: Author, text: &str| Message {
+            seq,
+            author,
+            kind: MessageKind::Chat,
+            text: text.into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            hub.push_message(st, message(1, Author::User, "пароль лежит в secret.toml"));
+        }
+        hub.compact(&room.id, "Сводка: секреты в secret.toml")?;
+        hub.clear_context(&room.id)?;
+        assert!(hub.room(&room.id)?.room.compact.is_none(), "очистка должна отменять действующую сводку");
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            // seq 2 и 3 заняты границей сжатия и очистки.
+            hub.push_message(st, message(4, Author::User, "новая задача про README.md"));
+        }
+        let preview = hub.preview_summary(&room.id)?;
+        assert!(preview.contains("README.md"), "новое сообщение не попало в сводку: {preview}");
+        assert!(!preview.contains("secret.toml"), "история до очистки вернулась в сводку: {preview}");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn summary_merge_keeps_both_parts_and_caps_the_length() {
+        let merged = merge_summaries("решение по config.toml", "новая работа по build.sh");
+        assert!(merged.contains("config.toml") && merged.contains("build.sh"), "{merged}");
+        assert!(merge_summaries("", "единственная сводка") == "единственная сводка");
+        // Переполнение обрезает начало прежней сводки, новая часть сохраняется целиком.
+        let long = "старое ".repeat(6_000);
+        let merged = merge_summaries(&long, "новое решение по build.sh");
+        assert!(merged.chars().count() <= 20_000, "слишком длинная сводка: {}", merged.chars().count());
+        assert!(merged.contains("build.sh"), "новая часть должна сохраняться: {merged}");
+        assert!(merged.starts_with("Сводка предыдущего сжатия"), "{merged}");
+    }
+
+    #[test]
+    pub(crate) fn turn_after_compact_starts_from_summary() -> anyhow::Result<()> {
+        let fresh = [Message {
+            seq: 2,
+            author: Author::User,
+            kind: MessageKind::Chat,
+            text: "новая задача".into(),
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        }];
+        let prompt = format_turn_prompt(
+            AgentId::Claude,
+            &[&fresh[0]],
+            "",
+            false,
+            Some("Решение: использовать crates/mecode-core/src/store.rs"),
+        );
+        assert!(prompt.contains("Решение: использовать crates/mecode-core/src/store.rs"), "нет сводки: {prompt}");
+        assert!(prompt.contains("новая задача"), "нет свежих сообщений: {prompt}");
+        // Продолжающая сессия CLI не дублирует сводку.
+        let prompt = format_turn_prompt(AgentId::Claude, &[&fresh[0]], "", true, None);
+        assert!(!prompt.contains("Сводка предыдущего обсуждения"), "лишняя сводка: {prompt}");
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn summary_keeps_tasks_files_and_open_work() {
+        let messages = vec![
+            Message {
+                seq: 1,
+                author: Author::User,
+                kind: MessageKind::Chat,
+                text: "Перенеси логику в src/lib.rs".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+            Message {
+                seq: 2,
+                author: Author::Claude,
+                kind: MessageKind::Chat,
+                text: "Готово: изменил src/lib.rs и tests/smoke.rs".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+            Message {
+                seq: 3,
+                author: Author::User,
+                kind: MessageKind::Chat,
+                text: "А что с README.md?".into(),
+                ts: Utc::now(),
+                attachments: Vec::new(),
+                plan: false,
+            },
+        ];
+        let refs: Vec<&Message> = messages.iter().collect();
+        let summary = build_summary(&refs);
+        assert!(summary.contains("Задачи пользователя"), "{summary}");
+        assert!(summary.contains("src/lib.rs"), "{summary}");
+        assert!(summary.contains("tests/smoke.rs"), "{summary}");
+        assert!(summary.contains("README.md"), "{summary}");
+        assert!(summary.contains("Незавершённое"), "{summary}");
+    }
+
+    #[tokio::test]
+    async fn steer_replaces_only_targeted_agents_waiting_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Steer", &workspace)?;
+        hub.send(&room.id, "первое", SendOptions::default())?;
+        assert_eq!(hub.room(&room.id)?.queued, [AgentId::Codex]);
+        hub.send(&room.id, "@codex поменяй задачу", SendOptions { steer: true, ..SendOptions::default() })?;
+        let state = hub.room(&room.id)?;
+        assert_eq!(state.queued, [AgentId::Codex], "ход Codex заменён, а не продублирован");
+        assert_eq!(hub.concurrency().queued, 1);
+        assert!(state.busy.contains(&AgentId::Claude), "Claude не должен быть остановлен");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_cli_launch_keeps_message_for_next_turn() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let room = hub.create_room("Сбой", &workspace)?;
+        hub.send(&room.id, "@claude сделай задачу", SendOptions::default())?;
+        for _ in 0..100 {
+            if hub.room(&room.id)?.busy.is_empty() && hub.room(&room.id)?.queued.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let state = hub.room(&room.id)?;
+        assert!(state.busy.is_empty());
+        let cursor = state.room.cursors.get(&AgentId::Claude).copied().unwrap_or(0);
+        assert_eq!(cursor, 0, "курсор не должен уйти за сообщение, которое агент не получил");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn global_limit_queues_turns_across_rooms_and_stop_removes_waiters() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        // Несуществующий путь исключает реальные запросы даже при установленном провайдере.
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        let hub = Hub::new(config, &dir)?;
+        let mut prefs = hub.preferences();
+        prefs.max_concurrent_agents = Some(1);
+        hub.set_preferences(prefs)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let first = hub.create_room("First", &workspace)?;
+        let second = hub.create_room("Second", &workspace)?;
+        let mut events = hub.subscribe();
+        hub.send(&first.id, "first", SendOptions::default())?;
+        hub.send(&second.id, "second", SendOptions::default())?;
+        hub.send(&second.id, "second again", SendOptions::default())?;
+        assert_eq!(hub.concurrency().running, 1);
+        assert_eq!(hub.concurrency().queued, 3);
+        assert_eq!(hub.room(&first.id)?.queued, [AgentId::Codex]);
+        assert_eq!(hub.room(&second.id)?.queued, [AgentId::Claude, AgentId::Codex]);
+        hub.stop(&second.id)?;
+        assert_eq!(hub.concurrency().queued, 1);
+        assert!(hub.room(&second.id)?.queued.is_empty());
+
+        let mut statuses = Vec::new();
+        let mut cancelled = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while statuses.len() < 4 {
+                match events.recv().await? {
+                    Event::AgentStatus { room_id, agent, busy } => {
+                        assert_eq!(room_id, first.id);
+                        statuses.push((agent, busy));
+                    }
+                    Event::AgentQueued { room_id, agent, queued: false } if room_id == second.id => {
+                        cancelled.push(agent);
+                    }
+                    _ => {}
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        assert_eq!(statuses, [(AgentId::Claude, true), (AgentId::Claude, false), (AgentId::Codex, true), (AgentId::Codex, false)]);
+        assert_eq!(cancelled, [AgentId::Claude, AgentId::Codex]);
+        assert_eq!(hub.concurrency().running, 0);
+        assert_eq!(hub.concurrency().queued, 0);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn auto_title_uses_first_message_without_changing_manual_titles() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let mut config = Config::default();
+        config.claude.bin = dir.join("not-an-agent").to_string_lossy().into_owned();
+        let hub = Hub::new(config, &dir)?;
+        let workspace = dir.to_string_lossy().into_owned();
+        let generated = hub.create_room("", &workspace)?;
+        let manual = hub.create_room("", &workspace)?;
+        hub.rename(&manual.id, "Вручную")?;
+        let mut prefs = hub.preferences();
+        prefs.auto_title_rooms = true;
+        hub.set_preferences(prefs)?;
+        hub.send(&generated.id, "@CLAUDE, Исправь   сборку\nПодробности", SendOptions::default())?;
+        hub.send(&generated.id, "@claude Другая задача", SendOptions::default())?;
+        hub.send(&manual.id, "@claude Исправь сборку", SendOptions::default())?;
+        assert_eq!(hub.room(&generated.id)?.room.title, "Исправь сборку");
+        assert_eq!(hub.room(&manual.id)?.room.title, "Вручную");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while hub.concurrency().running != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await?;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    pub(crate) fn creates_room_and_persists() {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Hub::new(Config::default(), &dir).unwrap();
+        let room = hub.create_room("", dir.to_str().unwrap()).unwrap();
+        hub.set_target(&room.id, Target::Codex).unwrap();
+        hub.rename(&room.id, "Мой чат").unwrap();
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir).unwrap();
+        let rooms = hub.list_rooms();
+        assert_eq!(rooms.len(), 1);
+        assert_eq!(rooms[0].room.default_target, Target::Codex);
+        assert_eq!(rooms[0].room.title, "Мой чат");
+
+        let att = hub.add_attachment(&room.id, "..\\..\\x/../ev il?.PNG", b"img").unwrap();
+        assert_eq!(att.name, "ev il_.PNG");
+        assert!(att.is_image);
+        assert!(att.path.starts_with(std::path::absolute(dir.join("rooms").join(&room.id)).unwrap()));
+        assert!(hub.add_attachment(&room.id, "a.txt", b"").is_err());
+
+        let p = hub.save_prompt(SavedPrompt { id: String::new(), title: String::new(), text: "Проверь тесты".into() }).unwrap();
+        assert_eq!(p.title, "Проверь тесты");
+        hub.save_prompt(SavedPrompt { title: "T".into(), ..p.clone() }).unwrap();
+        assert_eq!(hub.prompts().len(), 1);
+        assert_eq!(hub.prompts()[0].title, "T");
+        hub.delete_prompt(&p.id).unwrap();
+        assert!(hub.prompts().is_empty());
+
+        hub.delete(&room.id).unwrap();
+        assert!(hub.list_rooms().is_empty());
+        assert!(!dir.join("rooms").join(&room.id).exists());
+        assert!(hub.delete("../x").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    pub(crate) fn missing_agents(dir: &std::path::Path) -> Config {
+        let mut config = Config::default();
+        let missing = dir.join("not-an-agent").to_string_lossy().into_owned();
+        config.claude.bin = missing.clone();
+        config.codex.bin = missing;
+        config
+    }
+
+    /// Ждёт, пока все ходы комнаты закончатся (или истечёт срок).
+    async fn settle(hub: &Arc<Hub>, room_id: &str) {
+        let deadline = std::time::Instant::now();
+        while deadline.elapsed() < std::time::Duration::from_secs(10) {
+            let view = hub.room(room_id).unwrap();
+            if view.busy.is_empty() && view.queued.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("ходы комнаты не завершились");
+    }
+
+    #[test]
+    pub(crate) fn provider_error_without_text_marks_run_failed() {
+        use crate::runs::RunStatus;
+        assert_eq!(Hub::turn_status(false, &None, &None), RunStatus::Ok, "обычный ход");
+        assert_eq!(
+            Hub::turn_status(false, &None, &Some("401 Unauthorized".into())),
+            RunStatus::Failed,
+            "ошибка провайдера без ответа — сбойный ход"
+        );
+        assert_eq!(Hub::turn_status(false, &Some("упал".into()), &None), RunStatus::Failed);
+        assert_eq!(
+            Hub::turn_status(true, &Some("упал".into()), &Some("401".into())),
+            RunStatus::Canceled,
+            "отмена важнее сбоя"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_run_is_journalled_and_retry_links_to_it() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(missing_agents(&dir), &dir)?;
+        let room = hub.create_room("Журнал", &dir.to_string_lossy())?;
+        hub.send(&room.id, "Сделай шаг", SendOptions::default())?;
+        settle(&hub, &room.id).await;
+
+        // Сообщение без упоминаний уходит всем включённым агентам: запись на каждый ход.
+        let runs = hub.runs(Some(&room.id), 10);
+        assert_eq!(runs.len(), 2, "оба хода попали в журнал: {runs:?}");
+        let failed = runs.iter().find(|run| run.agent == AgentId::Claude).expect("запуск Claude");
+        assert_eq!(failed.status, crate::runs::RunStatus::Failed);
+        assert!(failed.error.is_some(), "у сбойного запуска есть причина");
+        assert_eq!(failed.last_seq, 1);
+        assert!(failed.duration_ms.is_some());
+        assert!(failed.response_seq.is_none(), "ответа не было");
+
+        hub.retry_run(&failed.id)?;
+        settle(&hub, &room.id).await;
+        let runs = hub.runs(Some(&room.id), 10);
+        assert_eq!(runs.len(), 3, "повтор добавил новый запуск");
+        let retried = runs.iter().find(|run| run.retry_of.as_deref() == Some(failed.id.as_str()));
+        assert!(retried.is_some(), "новый запуск ссылается на исходный: {runs:?}");
+
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn branch_copies_history_to_the_message_and_starts_fresh_sessions() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Ветка", &dir.to_string_lossy())?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            let message = |seq, author, text: &str| Message {
+                seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false,
+            };
+            hub.push_message(st, message(1, Author::User, "первый шаг"));
+            hub.push_message(st, message(2, Author::Claude, "ответ"));
+            hub.push_message(st, message(3, Author::User, "позже"));
+            // У исходного чата есть продолжение сессии: ветка его не наследует.
+            st.room.sessions.insert(AgentId::Claude, "session-1".into());
+            st.room.cursors.insert(AgentId::Claude, 3);
+            hub.store.save_room(&st.room)?;
+        }
+        let branch = hub.branch(&room.id, 2, None)?;
+        assert_eq!(branch.parent_id.as_deref(), Some(room.id.as_str()));
+        assert_eq!(branch.branch.as_ref().map(|origin| (origin.room.as_str(), origin.seq)), Some((room.id.as_str(), 2)));
+        assert!(branch.title.ends_with("(ветка)"), "название ветки: {}", branch.title);
+        assert!(branch.sessions.is_empty(), "ветка начинает новые сессии");
+        assert!(branch.cursors.is_empty(), "агенты получают скопированную историю в первом ходе");
+
+        let messages = hub.messages(&branch.id)?;
+        assert_eq!(messages.len(), 2, "копия истории до выбранного сообщения");
+        assert_eq!(messages[1].text, "ответ");
+        drop(hub);
+
+        // История ветки независима: новое сообщение продолжает её, исходный чат не меняется.
+        let hub = Hub::new(Config::default(), &dir)?;
+        let view = hub.room(&room.id)?;
+        assert_eq!(view.room.branch, None);
+        let mut rooms = hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&branch.id).unwrap();
+        hub.push(st, Author::User, MessageKind::Chat, "дальше".into());
+        assert_eq!(st.messages.last().unwrap().seq, 3);
+        drop(rooms);
+        assert_eq!(hub.messages(&room.id)?.len(), 3, "исходный чат не изменился");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn abandoned_run_marked_interrupted_after_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let record = crate::runs::RunRecord {
+            id: "run-1".into(),
+            room_id: "room".into(),
+            agent: AgentId::Claude,
+            created: Utc::now(),
+            finished: None,
+            status: crate::runs::RunStatus::Running,
+            prompt_seq: 1,
+            last_seq: 2,
+            retry_of: None,
+            branch: None,
+            error: None,
+            duration_ms: None,
+            first_text_ms: None,
+            activities: Vec::new(),
+            response_seq: None,
+        };
+        crate::runs::append(&dir.join("runs.jsonl"), &record);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let runs = hub.runs(None, 10);
+        assert_eq!(runs[0].status, crate::runs::RunStatus::Interrupted, "оборванный запуск помечен");
+        assert!(runs[0].finished.is_some());
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn due_automation_sends_prompt_and_skips_missed_without_catch_up() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(missing_agents(&dir), &dir)?;
+        let room = hub.create_room("Расписание", &dir.to_string_lossy())?;
+        let draft = |catch_up: bool| crate::automations::AutomationDraft {
+            id: None,
+            title: "Сводка".into(),
+            room_id: room.id.clone(),
+            prompt: "Сделай сводку".into(),
+            schedule: crate::automations::Schedule::Interval { minutes: 60 },
+            enabled: true,
+            weekdays: vec![],
+            utc_offset_minutes: Some(180),
+            catch_up,
+        };
+        let regular = hub.save_automation(draft(false))?;
+        let missed = hub.save_automation(draft(false))?;
+        // Первое: срок наступил только что. Второе: простой на три часа при интервале в час.
+        let started = Utc::now();
+        {
+            let mut store = hub.automations.list()?;
+            let now = Utc::now();
+            for entry in store.iter_mut() {
+                entry.schedule_since = Some(if entry.id == regular.id { now - chrono::TimeDelta::minutes(61) } else { now - chrono::TimeDelta::hours(3) });
+            }
+            // Хранилище пишется целиком: сохраняем отметки через публичный API.
+            std::fs::write(dir.join("automations.json"), serde_json::to_vec(&store)?)?;
+        }
+        hub.run_due_automations(started)?;
+        let after = hub.automations()?;
+        let regular = after.iter().find(|entry| entry.id == regular.id).unwrap();
+        assert_eq!(regular.last_status.as_deref(), Some("Промпт отправлен"));
+        let missed = after.iter().find(|entry| entry.id == missed.id).unwrap();
+        assert!(
+            missed.last_status.as_deref().is_some_and(|status| status.contains("Пропущено")),
+            "пропуск без догона отмечается: {:?}",
+            missed.last_status
+        );
+
+        settle(&hub, &room.id).await;
+        // С догоном тот же пропуск выполняется.
+        let catch_up = hub.save_automation(crate::automations::AutomationDraft {
+            id: Some(missed.id.clone()),
+            title: "Сводка".into(),
+            room_id: room.id.clone(),
+            prompt: "Сделай сводку".into(),
+            schedule: crate::automations::Schedule::Interval { minutes: 60 },
+            enabled: true,
+            weekdays: vec![],
+            utc_offset_minutes: Some(180),
+            catch_up: true,
+        })?;
+        {
+            let mut store = hub.automations.list()?;
+            for entry in store.iter_mut().filter(|entry| entry.id == catch_up.id) {
+                entry.schedule_since = Some(Utc::now() - chrono::TimeDelta::hours(3));
+                entry.last_run = None;
+            }
+            std::fs::write(dir.join("automations.json"), serde_json::to_vec(&store)?)?;
+        }
+        hub.run_due_automations(started)?;
+        let retried = hub.automations()?.into_iter().find(|entry| entry.id == catch_up.id).unwrap();
+        assert_eq!(retried.last_status.as_deref(), Some("Промпт отправлен"));
+
+        settle(&hub, &room.id).await;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }

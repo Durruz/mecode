@@ -1,0 +1,733 @@
+//! Оркестратор общего чата.
+//!
+//! Как это работает:
+//! - У каждого агента своя сессия CLI. В каждый ход он получает только те сообщения чата,
+//!   которых ещё не видел (курсор `room.cursors`), с подписью автора: `[user]`, `[codex]`…
+//! - Сообщение пользователя будит агентов по @упоминанию, иначе — по `default_target` комнаты.
+//! - Ответ агента с `@другой` будит другого агента. Цепочка без участия пользователя
+//!   ограничена `max_agent_hops`, чтобы агенты не переписывались бесконечно.
+//! - Если агент занят, новые сообщения для него копятся, и он отвечает сразу после текущего хода.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::agents::info::ModelInfo;
+use crate::agents::{self, Adapter, AgentEvent, Capabilities, TurnSpec};
+use crate::config::Config;
+use crate::model::{
+    AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Permission, Room, SavedPrompt, Target,
+};
+use crate::preferences::Preferences;
+use crate::router;
+use crate::store::Store;
+
+/// Комната для списка в интерфейсе: данные + кто сейчас работает.
+#[derive(Clone, Debug, Serialize)]
+pub struct RoomView {
+    #[serde(flatten)]
+    pub room: Room,
+    pub busy: Vec<AgentId>,
+    pub queued: Vec<AgentId>,
+    pub project_permissions: BTreeMap<AgentId, Permission>,
+    /// Время последнего содержательного сообщения: по нему список сортируется «по активности».
+    /// Границы очистки и сжатия контекста активностью не считаются.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity: Option<chrono::DateTime<Utc>>,
+}
+
+pub(crate) struct RoomState {
+    room: Room,
+    messages: Vec<Message>,
+    running: HashMap<AgentId, CancellationToken>,
+    /// Сколько раз подряд агенты разбудили друг друга после последнего сообщения пользователя.
+    hops: u32,
+    /// Загруженные, но ещё не отправленные вложения.
+    uploads: HashMap<String, Attachment>,
+    workflow_turn: Option<WorkflowSignals>,
+    /// ID выполняющегося запуска по агенту: журнал связывает старт и завершение.
+    run_ids: HashMap<AgentId, String>,
+    /// Повтор, ожидающий очереди: агент → запуск, который повторяют.
+    retry: HashMap<AgentId, String>,
+}
+
+pub struct WorkflowTurn {
+    pub started: oneshot::Receiver<()>,
+    pub outcome: oneshot::Receiver<WorkflowOutcome>,
+}
+
+pub enum WorkflowOutcome {
+    Completed,
+    Failed(String),
+    Canceled,
+}
+
+struct WorkflowSignals {
+    started: Option<oneshot::Sender<()>>,
+    outcome: oneshot::Sender<WorkflowOutcome>,
+    failure: Option<String>,
+}
+
+impl RoomState {
+    fn next_seq(&self) -> u64 {
+        self.messages.last().map_or(1, |m| m.seq + 1)
+    }
+
+    fn view(&self, turns: &TurnQueue, preferences: &Preferences) -> RoomView {
+        let mut busy: Vec<AgentId> = self.running.keys().copied().collect();
+        busy.sort_by_key(|a| a.name());
+        let queued = turns.waiting.iter()
+            .filter_map(|(id, agent)| (id == &self.room.id).then_some(*agent))
+            .collect();
+        let project_permissions = preferences.project_permissions(&self.room.workspace);
+        let last_activity = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| !matches!(message.kind, MessageKind::Clear | MessageKind::Compact))
+            .map(|message| message.ts);
+        RoomView { room: self.room.clone(), busy, queued, project_permissions, last_activity }
+    }
+}
+
+/// Список моделей обоих агентов (для `GET /api/models`).
+#[derive(Clone, Debug, Serialize)]
+pub struct Models {
+    pub claude: Vec<ModelInfo>,
+    pub codex: Vec<ModelInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProviderInfo {
+    pub id: AgentId,
+    pub name: String,
+    pub alias: String,
+    pub enabled: bool,
+    pub adapter: Adapter,
+    pub capabilities: Capabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visible_models: Option<Vec<String>>,
+}
+
+/// Последние известные лимиты подписок.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AllLimits {
+    pub claude: Option<Limits>,
+    pub codex: Option<Limits>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LimitsRefresh {
+    #[serde(flatten)]
+    pub limits: AllLimits,
+    pub failed: Vec<AgentId>,
+}
+
+#[derive(Deserialize)]
+pub struct HandoffModel {
+    pub agent: AgentId,
+    pub model: String,
+    pub effort: String,
+    pub fast: bool,
+}
+
+/// Недавний запрос пользователя для диалога «Промпты».
+#[derive(Clone, Debug, Serialize)]
+pub struct RecentPrompt {
+    pub text: String,
+    pub room_title: String,
+    pub ts: chrono::DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ConcurrencyStatus {
+    pub running: usize,
+    pub queued: usize,
+}
+
+#[derive(Serialize)]
+pub struct MessageMatch {
+    pub room_id: String,
+    pub room_title: String,
+    pub seq: u64,
+    pub author: Author,
+    pub ts: chrono::DateTime<Utc>,
+    pub excerpt: String,
+}
+
+#[derive(Default)]
+pub(crate) struct TurnQueue {
+    running: usize,
+    waiting: VecDeque<(String, AgentId)>,
+}
+
+impl TurnQueue {
+    fn cancel_waiting(&mut self, room_id: &str) -> Vec<AgentId> {
+        let mut cancelled = Vec::new();
+        self.waiting.retain(|(id, agent)| {
+            if id == room_id {
+                cancelled.push(*agent);
+                false
+            } else {
+                true
+            }
+        });
+        cancelled
+    }
+}
+
+/// Сколько держать в памяти список моделей Codex.
+const MODELS_TTL: Duration = Duration::from_secs(600);
+const LIMITS_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+
+pub struct Hub {
+    cfg: Config,
+    preferences: Mutex<Preferences>,
+    data_dir: PathBuf,
+    store: Store,
+    rooms: Mutex<HashMap<String, RoomState>>,
+    // Когда нужны оба замка, сперва берём rooms, затем turns.
+    turns: Mutex<TurnQueue>,
+    limits: Mutex<AllLimits>,
+    claude_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
+    codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
+    codex_servers: agents::codex_server::Pool,
+    models: tokio::sync::Mutex<Option<(Instant, Models)>>,
+    tx: broadcast::Sender<Event>,
+    prompts_lock: Mutex<()>,
+    /// Действующие запуски Code Mode: ID → отмена дерева процессов.
+    code_runs: Mutex<HashMap<String, CancellationToken>>,
+    /// Журнал вызовов Code Mode: сохранённые записи и выполняющиеся сейчас.
+    code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
+    /// Журнал запусков агентов: последние записи по всем чатам.
+    runs: Mutex<Vec<crate::runs::RunRecord>>,
+    /// Расписания и планировщик: работают, пока запущен процесс Mecode.
+    automations: crate::automations::AutomationStore,
+    /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
+    _data_lock: std::fs::File,
+}
+
+impl Hub {
+    pub fn new(cfg: Config, data_dir: &Path) -> anyhow::Result<Arc<Self>> {
+        let store = Store::new(data_dir)?;
+        let data_lock = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(data_dir.join("mecode.lock"))
+            .context("не удалось открыть файл блокировки данных")?;
+        if let Err(error) = data_lock.try_lock() {
+            match error {
+                std::fs::TryLockError::WouldBlock => {
+                    bail!("Mecode уже запущен с этой папкой данных ({}). Закройте другой экземпляр.", data_dir.display())
+                }
+                std::fs::TryLockError::Error(error) => return Err(error).context("не удалось заблокировать папку данных"),
+            }
+        }
+        let preferences = Preferences::load(data_dir, &cfg)?;
+        let mut rooms = HashMap::new();
+        for (mut room, messages) in store.load_rooms()? {
+            // Чаты из старых версий: дописываем настройки агентов по умолчанию.
+            for a in AgentId::ALL {
+                room.agents.entry(a).or_insert_with(|| preferences.agent_defaults.get(a).clone());
+            }
+            rooms.insert(
+                room.id.clone(),
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new() },
+            );
+        }
+        let limits = std::fs::read_to_string(data_dir.join("limits.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let (tx, _) = broadcast::channel(1024);
+        let mut code_records: Vec<crate::code_mode::CodeRunRecord> = std::fs::read_to_string(data_dir.join("code-runs.jsonl"))
+            .ok()
+            .map(|text| text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect())
+            .unwrap_or_default();
+        // Запуски, пережившие закрытие приложения, помечаются оборванными.
+        let mut runs: Vec<crate::runs::RunRecord> = crate::runs::read(&data_dir.join("runs.jsonl"), None, 500);
+        for run in runs.iter_mut().filter(|run| !run.status.is_terminal()) {
+            run.status = crate::runs::RunStatus::Interrupted;
+            run.finished = Some(Utc::now());
+            crate::runs::append(&data_dir.join("runs.jsonl"), run);
+        }
+        // В памяти держим только свежие записи журнала.
+        let extra = code_records.len().saturating_sub(200);
+        code_records.drain(..extra);
+        Ok(Arc::new(Self {
+            cfg,
+            preferences: Mutex::new(preferences),
+            data_dir: data_dir.to_path_buf(),
+            store,
+            rooms: Mutex::new(rooms),
+            turns: Mutex::new(TurnQueue::default()),
+            limits: Mutex::new(limits),
+            claude_refresh: tokio::sync::Mutex::new(None),
+            codex_refresh: tokio::sync::Mutex::new(None),
+            codex_servers: agents::codex_server::Pool::default(),
+            models: tokio::sync::Mutex::new(None),
+            prompts_lock: Mutex::new(()),
+            code_runs: Mutex::new(HashMap::new()),
+            code_records: Mutex::new(code_records),
+            runs: Mutex::new(runs),
+            automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
+            tx,
+            _data_lock: data_lock,
+        }))
+    }
+
+    /// Разбирает ходы, оборванные закрытием приложения: либо продолжает их, либо только сообщает о сбое.
+    pub fn recover_interrupted(self: &Arc<Self>) {
+        let resume = self.preferences().resume_interrupted;
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        let preferences = self.preferences();
+        for st in rooms.values_mut() {
+            if !st.running.is_empty() {
+                continue;
+            }
+            let has_pending = !st.room.in_flight.is_empty() || !st.room.queued.is_empty();
+            if !has_pending {
+                continue;
+            }
+            let agents: Vec<AgentId> = std::mem::take(&mut st.room.in_flight).into_iter()
+                .filter(|&agent| self.agent_enabled(&preferences, agent)).collect();
+            if st.room.workflow || (agents.is_empty() && st.room.queued.is_empty()) {
+                let _ = self.store.save_room(&st.room);
+                continue;
+            }
+            // Re-queue agents that were persisted as queued (not yet started).
+            // Do NOT clear room.queued here — dispatch_turns will remove agents
+            // as they start. Keeping them persisted lets a second restart recover
+            // anyone still waiting after the first dispatch.
+            for &agent in st.room.queued.iter().filter(|&&a| self.agent_enabled(&preferences, a)) {
+                self.queue_turn(&mut turns, &st.room.id, agent);
+            }
+            let _ = self.store.save_room(&st.room);
+            if !agents.is_empty() {
+                let names = agents.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ");
+                if resume {
+                    self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
+                    st.hops = 0;
+                    for agent in agents {
+                        self.queue_turn(&mut turns, &st.room.id, agent);
+                    }
+                } else {
+                    self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
+                }
+            }
+        }
+        self.dispatch_turns(&mut rooms, &mut turns);
+    }
+
+    /// Архивирует давно неактивные чаты и удаляет давно архивные, если это включено в настройках.
+    /// Решение и действие выполняются под одним замком комнат, чтобы не удалить чат, в котором
+    /// только что появилась работа.
+    pub fn apply_retention(self: &Arc<Self>) {
+        let rules = self.preferences().retention;
+        if rules.archive_after_days.is_none() && rules.delete_archived_after_days.is_none() {
+            return;
+        }
+        let now = Utc::now();
+        let mut rooms = self.rooms.lock().unwrap();
+        let waiting: Vec<String> = self.turns.lock().unwrap().waiting.iter().map(|(id, _)| id.clone()).collect();
+        let mut remove = Vec::new();
+        for (id, st) in rooms.iter_mut() {
+            if st.room.workflow
+                || !st.running.is_empty()
+                || st.workflow_turn.is_some()
+                || !st.room.in_flight.is_empty()
+                || !st.room.queued.is_empty()
+                || waiting.contains(id)
+            {
+                continue;
+            }
+            let last = st.messages.last().map_or(st.room.created, |m| m.ts);
+            if st.room.archived {
+                match (rules.delete_archived_after_days, st.room.archived_at) {
+                    (Some(days), Some(at)) if last <= at && now - at > chrono::Duration::days(i64::from(days)) => remove.push(id.clone()),
+                    // Чат заархивирован до появления отметки времени: начинаем отсчёт с этого момента.
+                    (Some(_), None) => {
+                        st.room.archived_at = Some(now);
+                        let _ = self.store.save_room(&st.room);
+                    }
+                    _ => {}
+                }
+            } else if let Some(days) = rules.archive_after_days
+                && now - last > chrono::Duration::days(i64::from(days))
+            {
+                st.room.archived = true;
+                st.room.archived_at = Some(now);
+                if self.store.save_room(&st.room).is_ok() {
+                    self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
+                }
+            }
+        }
+        for id in remove {
+            if let Some(st) = rooms.remove(&id) {
+                self.cancel_waiting(&id);
+                if self.store.delete_room(&st.room.id).is_ok() {
+                    crate::artifacts::remove(self, &st.room.id);
+                    crate::checkpoints::remove(self, &st.room.id);
+                    self.emit(Event::RoomDeleted { room_id: st.room.id });
+                } else {
+                    rooms.insert(id, st);
+                }
+            }
+        }
+    }
+
+    pub async fn retention_loop(self: Arc<Self>) {
+        let mut ticks = tokio::time::interval(Duration::from_secs(3600));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.apply_retention();
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    /// Каталог данных: здесь сервер хранит и службы доступа (например, устройства).
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.preferences.lock().unwrap().clone()
+    }
+
+    pub fn set_preferences(self: &Arc<Self>, preferences: Preferences) -> anyhow::Result<()> {
+        {
+            let mut current = self.preferences.lock().unwrap();
+            preferences.save(&self.data_dir)?;
+            *current = preferences;
+        }
+        // Увеличение лимита позволяет сразу взять ожидающие ходы.
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(())
+    }
+
+    /// Полная замена настроек, при которой переменные среды остаются прежними (их правят отдельно).
+    pub fn replace_preferences_keep_environment(self: &Arc<Self>, mut preferences: Preferences) -> anyhow::Result<Preferences> {
+        {
+            let mut current = self.preferences.lock().unwrap();
+            preferences.environment = current.environment.clone();
+            preferences.acp_profiles = current.acp_profiles.clone();
+            preferences.project_agent_permissions = current.project_agent_permissions.clone();
+            preferences.save(&self.data_dir)?;
+            *current = preferences.clone();
+        }
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(preferences)
+    }
+
+    /// Меняет только переданные поля настроек под одной блокировкой, чтобы параллельные
+    /// сохранения соседних полей не затирали друг друга.
+    pub fn patch_preferences(self: &Arc<Self>, patch: serde_json::Value) -> anyhow::Result<Preferences> {
+        let (next, profiles_changed) = {
+            let mut current = self.preferences.lock().unwrap();
+            let mut value = serde_json::to_value(&*current)?;
+            merge_json(&mut value, patch);
+            let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
+            for (id, profile) in current.acp_profiles.iter() {
+                let updated = next.acp_profiles.get(id).context("архивируйте профиль ACP, чтобы сохранить его имя в истории")?;
+                anyhow::ensure!(updated.launch == profile.launch
+                    && updated.claude_api.as_ref().map(|api| &api.base_url) == profile.claude_api.as_ref().map(|api| &api.base_url),
+                    "для другой программы или URL создайте новый профиль");
+            }
+            next.save(&self.data_dir)?;
+            let profiles_changed = next.acp_profiles != current.acp_profiles || next.disabled_agents != current.disabled_agents
+                || next.acp_agent != current.acp_agent;
+            *current = next.clone();
+            (next, profiles_changed)
+        };
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        if profiles_changed {
+            self.emit(Event::AcpProfilesChanged);
+        }
+        Ok(next)
+    }
+
+    /// Задаёт или удаляет (`value == None`) одну переменную среды: общую или проектную.
+    pub fn set_env_var(&self, project: Option<&str>, name: &str, value: Option<String>) -> anyhow::Result<()> {
+        let mut current = self.preferences.lock().unwrap();
+        let mut next = current.clone();
+        {
+            let vars = match project {
+                Some(path) => next.environment.projects.entry(path.to_string()).or_default(),
+                None => &mut next.environment.global,
+            };
+            match value {
+                Some(value) => {
+                    vars.insert(name.to_string(), value);
+                }
+                None => {
+                    vars.remove(name);
+                }
+            }
+        }
+        next.environment.projects.retain(|_, vars| !vars.is_empty());
+        next.save(&self.data_dir)?;
+        *current = next;
+        Ok(())
+    }
+
+    pub fn concurrency(&self) -> ConcurrencyStatus {
+        let turns = self.turns.lock().unwrap();
+        ConcurrencyStatus { running: turns.running, queued: turns.waiting.len() }
+    }
+
+    pub fn set_project_permission(&self, workspace: &Path, agent: AgentId, maximum: Option<Permission>) -> anyhow::Result<()> {
+        if let Some(maximum) = maximum {
+            anyhow::ensure!(Adapter::from(agent).capabilities().supports_permission(maximum), "режим не поддерживается адаптером");
+        }
+        {
+            let mut current = self.preferences.lock().unwrap();
+            let mut next = current.clone();
+            next.set_project_permission(workspace, agent, maximum)?;
+            next.save(&self.data_dir)?;
+            *current = next;
+        }
+        self.emit(Event::ProjectPermissionsChanged);
+        Ok(())
+    }
+
+    /// Модели Claude (псевдонимы) и Codex (из `codex app-server`, кэш 10 минут).
+    pub async fn models(&self) -> Models {
+        let mut cache = self.models.lock().await;
+        if let Some((at, m)) = cache.as_ref()
+            && at.elapsed() < MODELS_TTL {
+                return m.clone();
+            }
+        let codex = match Adapter::Codex.models(&self.cfg).await {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!("список моделей Codex: {e:#}");
+                Vec::new()
+            }
+        };
+        let m = Models { claude: Adapter::Claude.models(&self.cfg).await.unwrap_or_default(), codex };
+        if !m.codex.is_empty() {
+            *cache = Some((Instant::now(), m.clone()));
+        }
+        m
+    }
+
+    pub fn providers(&self) -> Vec<ProviderInfo> {
+        let preferences = self.preferences();
+        AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id)).map(|id| {
+            let profile = preferences.acp_profiles.get(id);
+            let adapter = Adapter::from(id);
+            let visible_models = profile.and_then(|entry| entry.claude_api.as_ref()).map(|api| api.visible_models());
+            let mut capabilities = adapter.capabilities();
+            capabilities.models |= visible_models.is_some();
+            ProviderInfo {
+                id,
+                name: profile.map_or_else(|| id.display().into(), |entry| entry.name.clone()),
+                alias: profile.map_or_else(|| id.name(), |entry| entry.alias.clone()),
+                enabled: self.agent_enabled(&preferences, id),
+                adapter,
+                capabilities,
+                visible_models,
+            }
+        }).collect()
+    }
+
+    /// Отключённые в настройках агенты и ACP-агент, у которого не задана программа.
+    pub fn disabled_agents(&self, preferences: &Preferences) -> Vec<AgentId> {
+        let mut disabled = preferences.disabled_agents.clone();
+        for agent in std::iter::once(AgentId::Acp).chain(preferences.acp_profiles.iter().map(|(id, _)| id)) {
+            if !self.agent_enabled(preferences, agent) && !disabled.contains(&agent) {
+                disabled.push(agent);
+            }
+        }
+        disabled
+    }
+
+    pub(crate) fn agent_enabled(&self, preferences: &Preferences, agent: AgentId) -> bool {
+        !preferences.disabled_agents.contains(&agent) && match agent {
+            AgentId::Acp => !preferences.acp_agent.bin.trim().is_empty() || !self.cfg.acp.bin.trim().is_empty(),
+            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent).is_some_and(|profile| !profile.archived),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn check_profile(&self, agent: AgentId) -> anyhow::Result<()> {
+        if matches!(agent, AgentId::AcpProfile(_)) {
+            anyhow::ensure!(self.preferences.lock().unwrap().acp_profiles.get(agent).is_some(), "профиль ACP не найден");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn effective_config_for(&self, preferences: &Preferences, agent: AgentId) -> Config {
+        let mut cfg = self.cfg.clone();
+        let launch = match agent {
+            AgentId::Acp if !preferences.acp_agent.bin.trim().is_empty() => Some(&preferences.acp_agent),
+            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent).map(|profile| &profile.launch),
+            _ => None,
+        };
+        if let Some(launch) = launch {
+            cfg.acp.bin = launch.bin.trim().to_string();
+            cfg.acp.extra_args = launch.args.clone();
+        }
+        cfg
+    }
+
+    pub fn limits(&self) -> AllLimits {
+        self.limits.lock().unwrap().clone()
+    }
+
+    fn set_limits(&self, agent: AgentId, l: Limits) {
+        let mut all = self.limits.lock().unwrap();
+        let slot = match agent {
+            AgentId::Claude => &mut all.claude,
+            AgentId::Codex => &mut all.codex,
+            // Протокол ACP не сообщает лимиты подписки.
+            AgentId::Acp | AgentId::AcpProfile(_) => return,
+        };
+        if slot.as_ref().is_some_and(|old| old.updated_at > l.updated_at) {
+            return;
+        }
+        // У Claude план приходит не в каждом событии — сохраняем известный.
+        let plan = l.plan.or_else(|| slot.as_ref().and_then(|old| old.plan.clone()));
+        let account = l.account.or_else(|| slot.as_ref().and_then(|old| old.account.clone()));
+        let limits = Limits { plan, account, error: None, ..l };
+        *slot = Some(limits.clone());
+        if let Ok(s) = serde_json::to_string_pretty(&*all) {
+            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
+        }
+        self.emit(Event::Limits { agent, limits });
+    }
+
+    /// Сохраняет причину неудачного обновления, не трогая прежние данные и время.
+    fn mark_limit_error(&self, agent: AgentId, reason: &str) {
+        let mut all = self.limits.lock().unwrap();
+        let slot = match agent {
+            AgentId::Claude => &mut all.claude,
+            AgentId::Codex => &mut all.codex,
+            AgentId::Acp | AgentId::AcpProfile(_) => return,
+        };
+        let Some(old) = slot.as_ref() else { return };
+        let limits = Limits { error: Some(reason.to_owned()), ..old.clone() };
+        *slot = Some(limits.clone());
+        if let Ok(s) = serde_json::to_string_pretty(&*all) {
+            let _ = std::fs::write(self.data_dir.join("limits.json"), s);
+        }
+        self.emit(Event::Limits { agent, limits });
+    }
+
+    /// Обновляет лимиты. Codex — бесплатно; Claude — только если `claude == true`
+    /// (это крошечный запрос к модели).
+    pub async fn refresh_limits(&self, claude: bool) -> LimitsRefresh {
+        self.refresh_limits_for(claude, true).await
+    }
+
+    /// Обновляет выбранных провайдеров: лишние запросы не тратят квоту.
+    pub async fn refresh_limits_for(&self, claude: bool, codex: bool) -> LimitsRefresh {
+        let requested = Instant::now();
+        let (codex_error, claude_error) = tokio::join!(
+            async {
+                if codex {
+                    self.refresh_provider(AgentId::Codex, requested).await
+                } else {
+                    None
+                }
+            },
+            async {
+                if claude {
+                    self.refresh_provider(AgentId::Claude, requested).await
+                } else {
+                    None
+                }
+            }
+        );
+        let failed = [
+            (AgentId::Claude, claude && claude_error.is_some()),
+            (AgentId::Codex, codex && codex_error.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(agent, failed)| failed.then_some(agent))
+        .collect();
+        LimitsRefresh { limits: self.limits(), failed }
+    }
+
+    pub async fn poll_limits(&self) {
+        let first = tokio::time::Instant::now() + LIMITS_REFRESH_INTERVAL;
+        let mut ticks = tokio::time::interval_at(first, LIMITS_REFRESH_INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            self.refresh_limits(true).await;
+        }
+    }
+
+    async fn refresh_provider(&self, agent: AgentId, requested: Instant) -> Option<String> {
+        let state = match agent {
+            AgentId::Claude => &self.claude_refresh,
+            AgentId::Codex => &self.codex_refresh,
+            AgentId::Acp | AgentId::AcpProfile(_) => return None,
+        };
+        let mut last = state.lock().await;
+        // Запросы, начавшиеся до завершения текущей проверки, получают её результат.
+        if let Some((completed, cached)) = last.as_ref()
+            && *completed >= requested {
+                return cached.clone();
+            }
+        let probe_dir = self.data_dir.join("probe");
+        if agent == AgentId::Claude {
+            let _ = std::fs::create_dir_all(&probe_dir);
+        }
+        let result = Adapter::from(agent).limits(&self.cfg, &probe_dir).await;
+        let error = match result {
+            Ok(limits) => {
+                self.set_limits(agent, limits);
+                None
+            }
+            Err(failure) => {
+                let message = format!("{failure:#}");
+                tracing::warn!("лимиты {}: {message}", agent.name());
+                self.mark_limit_error(agent, &message);
+                Some(message)
+            }
+        };
+        *last = Some((Instant::now(), error.clone()));
+        error
+    }
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.tx.subscribe()
+    }
+
+    pub(crate) fn emit(&self, ev: Event) {
+        let _ = self.tx.send(ev);
+    }
+}
+
+mod compaction;
+mod prompts;
+mod reports;
+mod rooms;
+mod turns;
+
+#[cfg(test)]
+mod tests;
+
+pub use prompts::SendOptions;
+
+pub(crate) use prompts::*;

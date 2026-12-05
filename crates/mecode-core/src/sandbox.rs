@@ -394,7 +394,7 @@ mod windows_impl {
 
     fn wide_env(vars: &[(&str, String)]) -> Vec<u16> {
         let mut sorted = vars.to_vec();
-        sorted.sort_by(|a, b| a.0.to_uppercase().cmp(&b.0.to_uppercase()));
+        sorted.sort_by_key(|a| a.0.to_uppercase());
         let mut block: Vec<u16> = Vec::new();
         for (key, value) in sorted {
             block.extend(format!("{key}={value}").encode_utf16());

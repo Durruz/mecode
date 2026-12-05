@@ -177,6 +177,7 @@ fn lock_artifact(dir: &Path) -> anyhow::Result<File> {
         .create(true)
         .read(true)
         .write(true)
+        .truncate(false)
         .open(dir.join(".lock"))?;
     lock.lock()?;
     Ok(lock)
@@ -216,7 +217,7 @@ impl Hub {
                 Err(error) => tracing::warn!("результат пропущен: {error}"),
             }
         }
-        out.sort_by(|a, b| b.updated.cmp(&a.updated));
+        out.sort_by_key(|a| std::cmp::Reverse(a.updated));
         Ok(out)
     }
 

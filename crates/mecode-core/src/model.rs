@@ -667,7 +667,7 @@ pub enum Event {
     Message { room_id: String, message: Message },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
     AgentQueued { room_id: String, agent: AgentId, queued: bool },
-    RoomUpdated { room: Room },
+    RoomUpdated { room: Box<Room> },
     RoomDeleted { room_id: String },
     /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.
     Delta { room_id: String, agent: AgentId, text: String },

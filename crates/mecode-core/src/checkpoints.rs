@@ -136,14 +136,13 @@ fn safe_inside(root: &Path, relative: &Path) -> Option<PathBuf> {
         if !within(root, &resolved) {
             return None;
         }
-    } else if let Some(parent) = target.parent() {
-        if parent.exists() {
+    } else if let Some(parent) = target.parent()
+        && parent.exists() {
             let resolved = canonical(parent).ok()?;
             if !within(root, &resolved) {
                 return None;
             }
         }
-    }
     Some(target)
 }
 
@@ -176,12 +175,11 @@ fn collect(root: &Path) -> (Vec<SnapshotFile>, usize, usize) {
                 if skip_dir(&name) || name.starts_with('.') {
                     continue;
                 }
-                if let Ok(resolved) = canonical(&entry.path()) {
-                    if !within(&root_canon, &resolved) {
+                if let Ok(resolved) = canonical(&entry.path())
+                    && !within(&root_canon, &resolved) {
                         skipped += 1;
                         continue;
                     }
-                }
                 stack.push(child);
                 continue;
             }
@@ -332,7 +330,7 @@ impl Hub {
                 Err(error) => tracing::warn!("снимок пропущен: {error}"),
             }
         }
-        out.sort_by(|a, b| b.created.cmp(&a.created));
+        out.sort_by_key(|a| std::cmp::Reverse(a.created));
         Ok(out)
     }
 

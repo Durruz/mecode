@@ -1,0 +1,186 @@
+use super::*;
+
+
+pub(crate) fn merge_json(target: &mut serde_json::Value, patch: serde_json::Value) {
+    match (target, patch) {
+        (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
+            for (key, value) in patch {
+                merge_json(target.entry(key).or_insert(serde_json::Value::Null), value);
+            }
+        }
+        (target, patch) => *target = patch,
+    }
+}
+
+pub(crate) fn has_workflow_question(text: &str) -> bool {
+    let text = text.trim_end();
+    let body = text.strip_prefix("```mecode-question")
+        .or_else(|| text.rsplit_once("\n```mecode-question").map(|(_, body)| body));
+    let Some(json) = body.and_then(|body| body.strip_suffix("\n```")) else { return false; };
+    let Some((opening, json)) = json.split_once('\n') else { return false; };
+    if !opening.trim().is_empty() || json.encode_utf16().count() > 2500 {
+        return false;
+    }
+    #[derive(Deserialize)]
+    struct Question {
+        question: String,
+        options: Vec<String>,
+    }
+    serde_json::from_str::<Question>(json).is_ok_and(|question| {
+        !question.question.trim().is_empty()
+            && question.question.encode_utf16().count() <= 600
+            && (2..=4).contains(&question.options.len())
+            && question.options.iter().all(|option| !option.trim().is_empty() && option.encode_utf16().count() <= 240)
+    })
+}
+
+pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
+    let mut s = String::from("Новые сообщения в общем чате Mecode:\n\n");
+    for m in fresh {
+        s.push_str(&format!("[{}]: {}\n", m.author.name(), m.text));
+        if !m.attachments.is_empty() {
+            s.push_str("Вложения (прочитай с диска):\n");
+            for a in &m.attachments {
+                s.push_str(&format!("- {}: {}\n", a.name, a.path.display()));
+            }
+        }
+        s.push('\n');
+    }
+    s.push_str(&format!("Ответь как {}.", agent.display()));
+    s
+}
+
+/// Имена файлов и относительные пути с расширением, встречающиеся в тексте.
+pub(crate) fn extract_files(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.split(|c: char| c.is_whitespace() || c == '`' || c == '"' || c == '\'' || c == '«' || c == '»') {
+        let token = raw.trim_end_matches(['.', ',', ':', ';', ')', '(', ']', '[', '{', '}']);
+        if token.len() < 3 || token.len() > 200 {
+            continue;
+        }
+        let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+        // Файл: имя с точкой и непустым расширением, без вложенных сетевых адресов.
+        let Some((stem, ext)) = name.rsplit_once('.') else { continue };
+        if stem.is_empty()
+            || ext.is_empty()
+            || ext.len() > 10
+            || !ext.chars().all(|c| c.is_ascii_alphanumeric())
+            || !stem.chars().all(|c| c.is_alphanumeric() || "._- ()[]".contains(c))
+        {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == token) {
+            out.push(token.to_string());
+        }
+        if out.len() >= 16 {
+            break;
+        }
+    }
+    out
+}
+
+pub(crate) fn title_from_message(message: &Message) -> Option<String> {
+    let title = message.text.lines().find_map(|line| {
+        let words = line.split_whitespace().skip_while(|word| {
+            matches!(
+                word.trim_end_matches([',', ':', ';']).to_lowercase().as_str(),
+                "@claude" | "@клод" | "@codex" | "@кодекс" | "@all" | "@все" | "@both" | "@оба"
+            )
+        });
+        let title = words.collect::<Vec<_>>().join(" ");
+        (!title.is_empty()).then(|| agents::clip(&title, 72))
+    });
+    title.or_else(|| message.attachments.first().map(|file| agents::clip(&file.name, 72)))
+}
+
+pub(crate) fn format_turn_prompt(
+    agent: AgentId,
+    fresh: &[&Message],
+    instructions: &str,
+    resumed: bool,
+    summary: Option<&str>,
+) -> String {
+    let mut messages = match summary {
+        // Контекст сжат: новая сессия начинается со сводки пройденной части разговора.
+        Some(summary) => format!(
+            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{}",
+            format_prompt(agent, fresh)
+        ),
+        None => format_prompt(agent, fresh),
+    };
+    if resumed && agent == AgentId::Codex {
+        // Codex resume uses the original session system prompt rather than spec.system.
+        messages = format!("{QUESTION_PROTOCOL}\n\n{messages}");
+    }
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        if resumed {
+            format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}")
+        } else {
+            messages
+        }
+    } else {
+        format!(
+            "Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}"
+        )
+    }
+}
+
+/// Параметры сообщения пользователя.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SendOptions {
+    /// `id` вложений, загруженных через `add_attachment`.
+    pub attachments: Vec<String>,
+    pub plan: bool,
+    /// Перенаправить: остановить текущие ходы адресованных агентов и сразу начать с этого сообщения.
+    /// Другие агенты и их очередь не затрагиваются.
+    #[serde(default)]
+    pub steer: bool,
+}
+
+/// История для нового чата: последние реплики, обрезанные по длине.
+pub(crate) fn handoff_transcript(messages: &[Message]) -> String {
+    const MAX_MSG: usize = 1500;
+    const MAX_TOTAL: usize = 30_000;
+    let mut parts: Vec<String> = Vec::new();
+    let mut total = 0;
+    for m in messages.iter().rev().filter(|m| m.kind == MessageKind::Chat) {
+        let line = format!("[{}]: {}", m.author.name(), agents_clip(&m.text, MAX_MSG));
+        total += line.len();
+        if total > MAX_TOTAL {
+            break;
+        }
+        parts.push(line);
+    }
+    parts.reverse();
+    parts.join("\n\n")
+}
+
+pub(crate) fn agents_clip(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.chars().take(max).collect::<String>()) }
+}
+
+pub(crate) const QUESTION_PROTOCOL: &str =
+    "When you genuinely need a user decision, end the response with a separate fenced code block tagged mecode-question. \
+Use valid JSON with a question string and an options array of 2 to 4 distinct option strings. \
+Wait for the user's response before carrying out any option.";
+
+pub(crate) fn system_prompt(agent: AgentId) -> String {
+    let me = agent.display();
+    let other = agent.other().display();
+    let other_tag = agent.other().name();
+    format!(
+        "You are {me}, a coding agent inside Mecode — a shared group chat with a human user and another AI coding agent, {other}. \
+Both of you work in the same project folder.\n\
+- You receive every chat message, prefixed with its author: [user], [{other_tag}], [system].\n\
+- Whatever text you write is posted to the chat for everyone to read. Do not prefix your reply with your own name.\n\
+- To ask {other} something, hand over work or request a review, mention @{other_tag} in your reply. That wakes {other} up. \
+Do not mention @{other_tag} when you need nothing from {other}, otherwise you two loop forever.\n\
+- Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
+- The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\
+- Reply in the language the user writes in.\n\
+- {QUESTION_PROTOCOL}"
+    )
+}

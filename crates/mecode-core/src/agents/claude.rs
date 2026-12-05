@@ -75,11 +75,10 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
         }
         Some("stream_event") => {
             let ev = &v["event"];
-            if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta" {
-                if let Some(t) = ev["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
+            if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta"
+                && let Some(t) = ev["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
                     out.push(AgentEvent::Delta(t.to_string()));
                 }
-            }
         }
         Some("rate_limit_event") => {
             if let Some(l) = parse_limits(&v["rate_limit_info"]) {
