@@ -1,0 +1,754 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Агент, который участвует в чате.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum AgentId {
+    Claude,
+    Codex,
+    /// Внешний агент по Agent Client Protocol; программа задаётся в настройках.
+    Acp,
+    AcpProfile(uuid::Uuid),
+}
+
+impl AgentId {
+    pub const ALL: [AgentId; 3] = [AgentId::Claude, AgentId::Codex, AgentId::Acp];
+
+    pub fn name(self) -> String {
+        match self {
+            AgentId::Claude => "claude".into(),
+            AgentId::Codex => "codex".into(),
+            AgentId::Acp => "acp".into(),
+            AgentId::AcpProfile(id) => format!("acp-{id}"),
+        }
+    }
+
+    pub fn display(self) -> &'static str {
+        match self {
+            AgentId::Claude => "Claude",
+            AgentId::Codex => "Codex",
+            AgentId::Acp | AgentId::AcpProfile(_) => "ACP",
+        }
+    }
+
+    /// Собеседник, которого агент может позвать по умолчанию.
+    pub fn other(self) -> AgentId {
+        match self {
+            AgentId::Claude => AgentId::Codex,
+            AgentId::Codex => AgentId::Claude,
+            AgentId::Acp | AgentId::AcpProfile(_) => AgentId::Claude,
+        }
+    }
+}
+
+impl TryFrom<String> for AgentId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            "acp" => Ok(Self::Acp),
+            _ => value.strip_prefix("acp-")
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .map(Self::AcpProfile)
+                .filter(|id| id.name() == value)
+                .ok_or("неизвестный ID агента"),
+        }
+    }
+}
+
+impl From<AgentId> for String {
+    fn from(agent: AgentId) -> Self {
+        agent.name()
+    }
+}
+
+/// Автор сообщения.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Author {
+    User,
+    Claude,
+    Codex,
+    Acp,
+    AcpProfile(uuid::Uuid),
+    System,
+}
+
+impl Author {
+    pub fn name(self) -> String {
+        match self {
+            Author::User => "user".into(),
+            Author::System => "system".into(),
+            Author::Claude => AgentId::Claude.name(),
+            Author::Codex => AgentId::Codex.name(),
+            Author::Acp => AgentId::Acp.name(),
+            Author::AcpProfile(id) => AgentId::AcpProfile(id).name(),
+        }
+    }
+}
+
+impl TryFrom<String> for Author {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "user" => Ok(Self::User),
+            "system" => Ok(Self::System),
+            _ => AgentId::try_from(value).map(Self::from),
+        }
+    }
+}
+
+impl From<Author> for String {
+    fn from(author: Author) -> Self {
+        author.name()
+    }
+}
+
+impl From<AgentId> for Author {
+    fn from(a: AgentId) -> Self {
+        match a {
+            AgentId::Claude => Author::Claude,
+            AgentId::Codex => Author::Codex,
+            AgentId::Acp => Author::Acp,
+            AgentId::AcpProfile(id) => Author::AcpProfile(id),
+        }
+    }
+}
+
+/// Вид сообщения. Агентам пересылаются только `Chat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MessageKind {
+    /// Обычная реплика в чате.
+    Chat,
+    /// Действие агента: команда, правка файла, вызов инструмента.
+    Activity,
+    /// Ошибка запуска или работы агента.
+    Error,
+    /// Граница очистки контекста: агенты не видят всё, что было раньше.
+    Clear,
+    /// Граница сжатия: сводка сохранена, следующие ходы агенты начинают с неё.
+    Compact,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Message {
+    /// Порядковый номер внутри комнаты, начиная с 1.
+    pub seq: u64,
+    pub author: Author,
+    pub kind: MessageKind,
+    pub text: String,
+    pub ts: DateTime<Utc>,
+    /// Файлы, приложенные пользователем.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// Режим плана: агенты только читают и предлагают план.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
+}
+
+/// Приложенный файл. Хранится в папке данных чата.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    pub is_image: bool,
+}
+
+/// Сводка сжатия контекста: граница по номеру сообщения и выжимка разговора до неё.
+/// Каждый новый ход агента после сжатия начинается с этой сводки.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// Сообщения с `seq <= seq_end` покрыты сводкой и больше не пересылаются агентам.
+    pub seq_end: u64,
+    /// Решения, открытые задачи, важные файлы и условия продолжения разговора.
+    pub summary: String,
+    pub ts: DateTime<Utc>,
+    /// Сжатие запустилось автоматически по бюджету контекста, а не командой пользователя.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// Замер токенов до сжатия (оценка по тексту пройденной части).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_before: Option<u64>,
+    /// Замер токенов после сжатия (оценка по тексту сводки).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_after: Option<u64>,
+    /// Оценка консервативная: точного измерения контекста у провайдера не было.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conservative: bool,
+}
+
+/// Автоматическое сжатие по бюджету контекста.
+///
+/// Сжатие активно только при `safety_gate == true`. Это явный выбор пользователя —
+/// автоматическая замена сообщений сводкой может потерять детали. Новые установки
+/// получают `auto_percent: None`, то есть авто-сжатие выключено.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompactionPolicy {
+    /// Включить авто-сжатие. Ложь по умолчанию — явный opt-in.
+    pub safety_gate: bool,
+    /// Сжимать, когда занято больше этого процента от окна. `None` отключает авто-сжатие.
+    pub auto_percent: Option<u8>,
+    /// Консервативная оценка окна, когда провайдер его не сообщает.
+    pub assume_window: Option<u64>,
+}
+
+impl Default for CompactionPolicy {
+    fn default() -> Self {
+        Self { safety_gate: false, auto_percent: None, assume_window: Some(60_000) }
+    }
+}
+
+impl CompactionPolicy {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if let Some(percent) = self.auto_percent {
+            anyhow::ensure!((10..=95).contains(&percent), "порог авто-сжатия — от 10 до 95 процентов");
+        }
+        if let Some(window) = self.assume_window {
+            anyhow::ensure!((1_000..=2_000_000).contains(&window), "консервативная оценка окна вне диапазона");
+        }
+        Ok(())
+    }
+}
+
+/// Сохранённый промпт.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPrompt {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+}
+
+/// Кому по умолчанию уходит сообщение пользователя без @упоминаний.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(try_from = "String", into = "String")]
+pub enum Target {
+    #[default]
+    All,
+    Claude,
+    Codex,
+    Acp,
+    AcpProfile(uuid::Uuid),
+}
+
+impl Target {
+    pub fn agent(self) -> Option<AgentId> {
+        match self {
+            Self::All => None,
+            Self::Claude => Some(AgentId::Claude),
+            Self::Codex => Some(AgentId::Codex),
+            Self::Acp => Some(AgentId::Acp),
+            Self::AcpProfile(id) => Some(AgentId::AcpProfile(id)),
+        }
+    }
+}
+
+impl From<AgentId> for Target {
+    fn from(agent: AgentId) -> Self {
+        match agent {
+            AgentId::Claude => Self::Claude,
+            AgentId::Codex => Self::Codex,
+            AgentId::Acp => Self::Acp,
+            AgentId::AcpProfile(id) => Self::AcpProfile(id),
+        }
+    }
+}
+
+impl TryFrom<String> for Target {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "all" {
+            return Ok(Self::All);
+        }
+        AgentId::try_from(value).map(Self::from)
+    }
+}
+
+impl From<Target> for String {
+    fn from(target: Target) -> Self {
+        target.agent().map(AgentId::name).unwrap_or_else(|| "all".into())
+    }
+}
+
+/// Что агенту разрешено делать.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    /// Только чтение.
+    Read,
+    /// Правит внутри папки проекта, остальное запрещено.
+    #[default]
+    Edits,
+    /// Та же песочница, запросы за её пределы проверяются автоматически.
+    Auto,
+    /// Без песочницы и подтверждений.
+    Full,
+}
+
+impl Permission {
+    /// Строгость режима: Read < Edits < Auto < Full. Меньше = строже (жёстче).
+    /// Используется, чтобы выбрать самый строгий максимум из совпадающих папок.
+    pub fn strictness(self) -> u8 {
+        match self {
+            Permission::Read => 0,
+            Permission::Edits => 1,
+            Permission::Auto => 2,
+            Permission::Full => 3,
+        }
+    }
+}
+
+/// Настройки агента в конкретном чате.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AgentSettings {
+    /// "" = модель по умолчанию.
+    pub model: String,
+    /// "" = уровень рассуждения по умолчанию.
+    pub effort: String,
+    pub permission: Permission,
+    /// Быстрый режим (сейчас только Codex: service_tier="priority", расходует лимит быстрее).
+    pub fast: bool,
+}
+
+impl AgentSettings {
+    /// Значения попадают в аргументы CLI, поэтому пропускаем только безопасные символы.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let ok = |s: &str, extra: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
+        anyhow::ensure!(self.model.len() <= 100 && ok(&self.model, "._:-[]/"), "недопустимое имя модели");
+        anyhow::ensure!(self.effort.len() <= 20 && ok(&self.effort, "_-"), "недопустимый уровень рассуждения");
+        Ok(())
+    }
+}
+
+/// Заполненность контекста агента в чате.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub window: Option<u64>,
+}
+
+/// Дополнительные параметры запуска CLI-провайдеров (страницы Claude Code и Codex в настройках).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderOptions {
+    /// Отключить автопамять Claude Code.
+    pub claude_disable_memory: bool,
+    /// Скрыть у Claude Code собственные субагенты.
+    pub claude_disable_subagents: bool,
+    /// Скрыть у Claude Code инструмент Workflow.
+    pub claude_disable_workflow: bool,
+    /// Отключить окно контекста в 1M токенов.
+    pub claude_disable_1m: bool,
+    /// Запускать Claude Code с браузерными инструментами Claude in Chrome.
+    pub claude_chrome: bool,
+    /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
+    pub claude_sandbox: bool,
+    /// Включить память Codex (`features.memories`).
+    pub codex_memories: bool,
+    /// Запретить Codex собственные субагенты.
+    pub codex_disable_subagents: bool,
+    /// Не включать быстрый тариф Codex, даже если он сохранён в чате.
+    pub codex_disable_fast: bool,
+}
+
+/// Заметка памяти проекта.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryNote {
+    pub id: String,
+    pub text: String,
+    /// Кто сохранил заметку (`user`, `claude`…). Пусто у заметок старого формата.
+    pub author: String,
+    /// Сообщение чата, из которого сохранена заметка.
+    pub source_seq: Option<u64>,
+    /// Когда заметка обновлялась. Помогает выбирать свежие записи при подборе контекста.
+    pub updated: Option<DateTime<Utc>>,
+}
+
+/// Контекст проекта: инструкции, память и дополнительные папки. Попадает в каждый ход агента.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectContext {
+    pub instructions: String,
+    pub folders: Vec<String>,
+    pub memory: Vec<MemoryNote>,
+    /// Разрешено ли читать открытые задачи GitHub этого проекта. По умолчанию нет.
+    pub github_read: bool,
+}
+
+/// Подбор заметок памяти под запрос хода: сперва релевантные по словам, затем свежие по времени.
+/// Включаются только заметки, влезающие в бюджет символов, — так каждый ход получает
+/// ограниченный набор записей, и пользователь видит, какие именно были подставлены.
+pub fn select_notes(notes: &[MemoryNote], query: &str, budget_chars: usize) -> Vec<MemoryNote> {
+    // Ключевые слова — длиной от 4 символов. Слова из трёх букв («про», «что», «где»)
+    // почти всегда служебные и давали ложную релевантность: запрос без подробностей
+    // выбивал вперёд случайную заметку вместо свежей записи.
+    fn words(text: &str) -> std::collections::HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.chars().count() >= 4)
+            .map(|word| word.to_lowercase())
+            .collect()
+    }
+    let query_words = words(query);
+    let mut scored: Vec<(usize, Option<DateTime<Utc>>, usize, &MemoryNote)> = notes
+        .iter()
+        .enumerate()
+        .map(|(idx, note)| {
+            let overlap = words(&note.text).intersection(&query_words).count();
+            (overlap, note.updated, idx, note)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)).then_with(|| a.2.cmp(&b.2)));
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for (_, _, _, note) in scored {
+        let cost = note.text.trim().len() + 2;
+        if used + cost > budget_chars {
+            continue;
+        }
+        used += cost;
+        out.push(note.clone());
+    }
+    out
+}
+
+fn path_key(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase()
+}
+
+impl ProjectContext {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.instructions.len() <= 8 * 1024, "инструкции проекта больше 8 КиБ");
+        anyhow::ensure!(self.folders.len() <= 16, "не больше 16 дополнительных папок");
+        for folder in &self.folders {
+            anyhow::ensure!(
+                !folder.trim().is_empty() && folder.len() <= 500 && !folder.chars().any(char::is_control),
+                "недопустимая дополнительная папка"
+            );
+        }
+        anyhow::ensure!(self.memory.len() <= 100, "не больше 100 заметок памяти на проект");
+        for note in &self.memory {
+            anyhow::ensure!(
+                !note.id.is_empty() && note.id.len() <= 64 && !note.text.trim().is_empty() && note.text.len() <= 2000,
+                "недопустимая заметка памяти"
+            );
+        }
+        Ok(())
+    }
+
+    /// Контексты проектов, чья папка содержит рабочую папку: внешние раньше вложенных.
+    pub fn merged_for(
+        contexts: &std::collections::BTreeMap<String, ProjectContext>,
+        workspace: &std::path::Path,
+    ) -> ProjectContext {
+        let target = path_key(&workspace.to_string_lossy());
+        let mut matching: Vec<(&String, &ProjectContext)> = contexts
+            .iter()
+            .filter(|(path, _)| {
+                let base = path_key(path);
+                !base.is_empty() && (target == base || target.starts_with(&format!("{base}/")))
+            })
+            .collect();
+        matching.sort_by_key(|(path, _)| path.len());
+        let mut merged = ProjectContext::default();
+        for (_, ctx) in matching {
+            if !ctx.instructions.trim().is_empty() {
+                if !merged.instructions.is_empty() {
+                    merged.instructions.push_str("\n\n");
+                }
+                merged.instructions.push_str(ctx.instructions.trim());
+            }
+            for folder in &ctx.folders {
+                if !merged.folders.contains(folder) {
+                    merged.folders.push(folder.clone());
+                }
+            }
+            merged.memory.extend(ctx.memory.iter().cloned());
+            merged.github_read |= ctx.github_read;
+        }
+        merged
+    }
+
+    /// Текст для системного промпта агента. Заметки памяти включаются целиком.
+    pub fn prompt(&self) -> String {
+        self.prompt_with(&self.memory)
+    }
+
+    /// Текст для системного промпта: только отобранные заметки памяти показаны пользователю как использованные.
+    pub fn prompt_with(&self, notes: &[MemoryNote]) -> String {
+        let mut out = String::new();
+        if !self.instructions.trim().is_empty() {
+            out.push_str("\nProject instructions (set by the user for this project):\n");
+            out.push_str(self.instructions.trim());
+            out.push('\n');
+        }
+        if !notes.is_empty() {
+            out.push_str("\nProject memory (notes the user saved for this project):\n");
+            for note in notes {
+                out.push_str("- ");
+                out.push_str(&note.text.trim().replace('\n', " "));
+                out.push('\n');
+            }
+        }
+        if !self.folders.is_empty() {
+            out.push_str("\nAdditional folders that belong to this project (you may read them):\n");
+            for folder in &self.folders {
+                out.push_str("- ");
+                out.push_str(folder);
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+/// Переменные среды для процессов агентов: общие и для отдельных проектов (по пути рабочей папки).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnvironmentVars {
+    pub global: std::collections::BTreeMap<String, String>,
+    pub projects: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl EnvironmentVars {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let check = |vars: &std::collections::BTreeMap<String, String>| -> anyhow::Result<()> {
+            anyhow::ensure!(vars.len() <= 100, "слишком много переменных");
+            for (name, value) in vars {
+                let mut chars = name.chars();
+                let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+                anyhow::ensure!(
+                    first_ok && name.len() <= 64 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "недопустимое имя переменной «{name}»"
+                );
+                anyhow::ensure!(value.len() <= 4096 && !value.contains('\0'), "значение «{name}» недопустимо");
+            }
+            Ok(())
+        };
+        check(&self.global)?;
+        anyhow::ensure!(self.projects.len() <= 100, "слишком много проектов");
+        for (path, vars) in &self.projects {
+            anyhow::ensure!(!path.trim().is_empty() && path.len() <= 1024, "недопустимый путь проекта");
+            check(vars)?;
+        }
+        Ok(())
+    }
+
+    /// Общие переменные, затем переменные проектов, чья папка содержит рабочую папку (вложенные перекрывают).
+    pub fn for_workspace(&self, workspace: &std::path::Path) -> Vec<(String, String)> {
+        let norm = |p: &str| p.replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase();
+        let target = norm(&workspace.to_string_lossy());
+        let mut merged = self.global.clone();
+        let mut matching: Vec<(&String, &std::collections::BTreeMap<String, String>)> = self
+            .projects
+            .iter()
+            .filter(|(path, _)| {
+                let base = norm(path);
+                target == base || target.starts_with(&format!("{base}/"))
+            })
+            .collect();
+        matching.sort_by_key(|(path, _)| path.len());
+        for (_, vars) in matching {
+            merged.extend(vars.clone());
+        }
+        merged.into_iter().collect()
+    }
+}
+
+/// Автоматическая очистка чатов. `None` отключает правило.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Retention {
+    /// Архивировать чаты без активности столько дней.
+    pub archive_after_days: Option<u32>,
+    /// Безвозвратно удалять архивные чаты через столько дней после архивации.
+    pub delete_archived_after_days: Option<u32>,
+}
+
+/// Окно лимита подписки (5 часов, 7 дней).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LimitWindow {
+    /// "5h" | "7d"
+    pub id: String,
+    pub used_percent: f64,
+    /// Unix-время сброса, секунды.
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    pub plan: Option<String>,
+    /// Причина последнего неудачного обновления; данные остаются прежними.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Почта аккаунта (для подписи в панели лимитов).
+    #[serde(default)]
+    pub account: Option<String>,
+    pub windows: Vec<LimitWindow>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Комната (чат) с рабочей папкой проекта.
+/// Откуда отделена ветка: чат и сообщение, после которого начинается новая история.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchOrigin {
+    pub room: String,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Room {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// Имя выбрано автоматически при создании чата без введённого названия.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_title: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub title_from_first_message: bool,
+    /// Отдельный чат последовательного запуска, где ходы назначает сценарий.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workflow: bool,
+    /// Чат убран из основного списка, но история сохранена.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived: bool,
+    /// Когда чат отправлен в архив (для автоудаления).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<DateTime<Utc>>,
+    /// Агенты, ход которых идёт сейчас. Остаётся непустым, если приложение закрыли посреди хода.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_flight: Vec<AgentId>,
+    /// Агенты, ожидающие хода в этой комнате. Сохраняется для восстановления очереди после перезапуска.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued: Vec<AgentId>,
+    pub workspace: PathBuf,
+    pub created: DateTime<Utc>,
+    #[serde(default)]
+    pub default_target: Target,
+    /// ID сессий CLI, чтобы продолжать разговор, а не начинать заново.
+    #[serde(default)]
+    pub sessions: HashMap<AgentId, String>,
+    /// Последнее сообщение, которое агент уже видел.
+    #[serde(default)]
+    pub cursors: HashMap<AgentId, u64>,
+    /// Модель, рассуждение и разрешения каждого агента.
+    #[serde(default)]
+    pub agents: HashMap<AgentId, AgentSettings>,
+    /// Сколько контекста занято у каждого агента (по последнему ходу).
+    #[serde(default)]
+    pub context: HashMap<AgentId, ContextUsage>,
+    /// Действующая сводка сжатия (граница по номеру сообщения). Переживает перезапуск.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<Compaction>,
+    /// Чат — ветка другого чата от выбранного сообщения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<BranchOrigin>,
+}
+
+/// События для интерфейса (уходят по WebSocket).
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    AcpProfilesChanged,
+    ProjectPermissionsChanged,
+    Message { room_id: String, message: Message },
+    AgentStatus { room_id: String, agent: AgentId, busy: bool },
+    AgentQueued { room_id: String, agent: AgentId, queued: bool },
+    RoomUpdated { room: Box<Room> },
+    RoomDeleted { room_id: String },
+    /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.
+    Delta { room_id: String, agent: AgentId, text: String },
+    Limits { agent: AgentId, limits: Limits },
+    /// Какие заметки памяти проекта подставлены в ход агента.
+    MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String>, notes: Vec<String>, folders: usize, instructions: bool },
+    /// Запуск Code Mode завершён, отменён или завершился ошибкой.
+    CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
+    /// Запуск агента начался, завершился, отменён или оборван.
+    RunUpdated { run: crate::runs::RunRecord },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(id: &str, text: &str, updated: Option<DateTime<Utc>>) -> MemoryNote {
+        MemoryNote { id: id.into(), text: text.into(), author: "user".into(), source_seq: None, updated }
+    }
+
+    #[test]
+    fn select_notes_puts_relevant_notes_first_and_respects_budget() {
+        let notes = vec![
+            note("1", "залогин редиса обсуждали в понедельник, пароль из env", Some(Utc::now())),
+            note("2", "деплой идёт через скрипт scripts/deploy.sh", None),
+            note("3", "совсем про другое: люблю чай", None),
+        ];
+        // Запрос про деплой: релевантная заметка идёт первой.
+        let picked = select_notes(&notes, "как проходит деплой проекта?", 400);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("2"));
+        assert!(picked.iter().any(|note| note.id == "1"), "заметки вне бюджета не выбрасываются, пока есть место");
+        // Бюджет обрывает хвост: при нуле ничего не подставляется.
+        let none = select_notes(&notes, "деплой", 0);
+        assert!(none.is_empty());
+        // Свежие заметки побеждают при равной релевантности.
+        let picked = select_notes(&notes, "что ты знаешь про проект?", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("1"));
+    }
+
+    #[test]
+    fn select_notes_ignores_short_function_words() {
+        let notes = vec![
+            note("1", "залогин редиса обсуждали в понедельник, пароль из env", Some(Utc::now())),
+            note("3", "совсем про другое: люблю чай", None),
+        ];
+        // «про», «что», «ты» — служебные слова: релевантность равна нулю,
+        // и заметки не выбиваются вперёд по ложному совпадению.
+        let picked = select_notes(&notes, "что ты знаешь про проект?", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("1"), "служебные слова не дают релевантности: {:?}", picked.iter().map(|n| &n.id).collect::<Vec<_>>());
+        // Слова из 4+ символов («совсем другое») по-прежнему дают релевантность.
+        let picked = select_notes(&notes, "совсем другое", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("3"), "ключевые слова из 4+ символов должны находиться");
+    }
+
+    #[test]
+    fn prompt_with_lists_only_selected_notes() {
+        let ctx = ProjectContext {
+            instructions: "будь краток".into(),
+            folders: vec![],
+            memory: vec![note("1", "первая заметка", None), note("2", "вторая заметка", None)],
+            github_read: false,
+        };
+        let out = ctx.prompt_with(&[note("1", "первая заметка", None)]);
+        assert!(out.contains("первая заметка"));
+        assert!(!out.contains("вторая заметка"), "неотобранные заметки не показываются агенту");
+        assert!(out.contains("будь краток"));
+    }
+
+    #[test]
+    fn select_notes_prefers_relevant_and_respects_budget() {
+        let notes = vec![
+            MemoryNote { id: "a".into(), text: "релиз собирается командой cargo build --release".into(), author: "user".into(), source_seq: None, updated: None },
+            MemoryNote { id: "b".into(), text: "тесты запускаются через cargo test".into(), author: "user".into(), source_seq: None, updated: None },
+            MemoryNote { id: "c".into(), text: "деплой выполняет бот вручную".into(), author: "user".into(), source_seq: None, updated: None },
+        ];
+        let query = "как запустить тесты cargo test в проекте";
+        let picked = select_notes(&notes, query, 200);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("b"), "самая релевантная первой");
+        let tight = select_notes(&notes, query, 60);
+        assert_eq!(tight.len(), 1, "в бюджет помещается одна заметка: {tight:?}");
+        assert!(tight[0].text.len() + 2 <= 60);
+        assert!(select_notes(&notes, query, 0).is_empty(), "нулевой бюджет ничего не подставляет");
+    }
+}

@@ -1,0 +1,486 @@
+use super::*;
+
+impl Hub {
+    /// Меняет модель, рассуждение и разрешения агента в чате. Действует со следующего хода.
+    pub fn set_agent(&self, room_id: &str, agent: AgentId, settings: AgentSettings) -> anyhow::Result<Room> {
+        self.check_profile(agent)?;
+        settings.validate()?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        let mut room = st.room.clone();
+        room.agents.insert(agent, settings);
+        self.store.save_room(&room)?;
+        st.room = room.clone();
+        self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
+        Ok(room)
+    }
+
+    pub fn list_rooms(&self) -> Vec<RoomView> {
+        let rooms = self.rooms.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        let preferences = self.preferences();
+        let mut out: Vec<RoomView> = rooms.values().map(|st| st.view(&turns, &preferences)).collect();
+        out.sort_by_key(|r| std::cmp::Reverse(r.room.created));
+        out
+    }
+
+    pub fn room(&self, room_id: &str) -> anyhow::Result<RoomView> {
+        let rooms = self.rooms.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns, &self.preferences()))
+    }
+
+    /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
+    pub fn recent_user_prompts(&self, limit: usize) -> Vec<RecentPrompt> {
+        let rooms = self.rooms.lock().unwrap();
+        let mut all: Vec<RecentPrompt> = rooms
+            .values()
+            .flat_map(|state| {
+                state
+                    .messages
+                    .iter()
+                    .filter(|m| m.author == Author::User && m.kind == MessageKind::Chat && !m.text.trim().is_empty())
+                    .map(|m| RecentPrompt { text: m.text.trim().chars().take(4000).collect(), room_title: state.room.title.clone(), ts: m.ts })
+            })
+            .collect();
+        all.sort_by_key(|p| std::cmp::Reverse(p.ts));
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|prompt| seen.insert(prompt.text.clone()));
+        all.truncate(limit);
+        all
+    }
+
+    pub fn messages(&self, room_id: &str) -> anyhow::Result<Vec<Message>> {
+        let rooms = self.rooms.lock().unwrap();
+        Ok(rooms.get(room_id).context("комната не найдена")?.messages.clone())
+    }
+
+    pub fn search_messages(&self, query: &str) -> anyhow::Result<Vec<MessageMatch>> {
+        let query = query.trim();
+        anyhow::ensure!((2..=200).contains(&query.chars().count()), "Введите от 2 до 200 символов");
+        let query = query.to_lowercase();
+        let rooms = self.rooms.lock().unwrap();
+        let mut matches = Vec::new();
+        for state in rooms.values() {
+            let room_matches = state.messages.iter().rev().filter_map(|message| {
+                if message.kind != MessageKind::Chat {
+                    return None;
+                }
+                let (line, around) = message.text.lines().find_map(|line| {
+                    let lowercase = line.to_lowercase();
+                    let offset = lowercase.find(&query)?;
+                    Some((line, lowercase[..offset].chars().count()))
+                })?;
+                let start = around.saturating_sub(45);
+                let mut chars = line.chars().skip(start);
+                let fragment: String = chars.by_ref().take(240).collect();
+                let excerpt = format!("{}{fragment}{}", if start == 0 { "" } else { "…" }, if chars.next().is_some() { "…" } else { "" });
+                Some(MessageMatch {
+                    room_id: state.room.id.clone(),
+                    room_title: state.room.title.clone(),
+                    seq: message.seq,
+                    author: message.author,
+                    ts: message.ts,
+                    excerpt,
+                })
+            }).take(50);
+            matches.extend(room_matches);
+        }
+        matches.sort_unstable_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.seq.cmp(&a.seq)).then_with(|| a.room_id.cmp(&b.room_id)));
+        matches.truncate(50);
+        Ok(matches)
+    }
+
+    pub fn create_room(&self, title: &str, workspace: &str) -> anyhow::Result<Room> {
+        self.insert_room(self.new_room(title, PathBuf::from(workspace.trim()))?)
+    }
+
+    pub fn create_quick_room(&self, workspace: &str, reuse_empty: Option<&str>) -> anyhow::Result<Room> {
+        let workspace = if workspace.trim().is_empty() {
+            let workspace = self.data_dir.join("workspace");
+            std::fs::create_dir_all(&workspace)?;
+            workspace
+        } else {
+            PathBuf::from(workspace.trim())
+        };
+        let mut room = self.new_room("", workspace)?;
+        room.title = "Новый чат".into();
+        room.title_from_first_message = true;
+        if let Some(id) = reuse_empty {
+            let mut rooms = self.rooms.lock().unwrap();
+            if let Some(state) = rooms.get_mut(id)
+                && state.room.title_from_first_message
+                && !state.room.workflow
+                && !state.room.archived
+                && state.messages.is_empty()
+                && state.running.is_empty()
+                && state.room.sessions.is_empty()
+                && state.uploads.is_empty()
+            {
+                let mut updated = state.room.clone();
+                updated.workspace = room.workspace;
+                self.store.save_room(&updated)?;
+                state.room = updated.clone();
+                self.emit(Event::RoomUpdated { room: Box::new(updated.clone()) });
+                return Ok(updated);
+            }
+        }
+        self.insert_room(room)
+    }
+
+    pub fn create_workspace_fork(&self, source_id: &str, workspace: PathBuf) -> anyhow::Result<Room> {
+        let source = self.room(source_id)?.room;
+        let mut room = self.new_room("", workspace)?;
+        room.title = "Новый чат".into();
+        room.title_from_first_message = true;
+        room.parent_id = Some(source.id);
+        room.agents = source.agents;
+        room.default_target = source.default_target;
+        self.insert_room(room)
+    }
+
+    pub fn room_storage_path(&self, room_id: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(!room_id.is_empty() && room_id.bytes().all(|byte| byte.is_ascii_alphanumeric()), "некорректный id чата");
+        self.room(room_id)?;
+        Ok(self.data_dir.join("rooms").join(room_id))
+    }
+
+    pub fn set_room_parent(&self, room_id: &str, parent_id: Option<String>) -> anyhow::Result<Room> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut visited = std::collections::HashSet::new();
+        let mut next = parent_id.as_deref();
+        while let Some(id) = next {
+            anyhow::ensure!(id != room_id && visited.insert(id), "эта связь создаст цикл между чатами");
+            let Some(parent) = rooms.get(id) else {
+                anyhow::ensure!(Some(id) != parent_id.as_deref(), "родительский чат не найден");
+                break;
+            };
+            next = parent.room.parent_id.as_deref();
+        }
+        let state = rooms.get_mut(room_id).context("чат не найден")?;
+        let mut room = state.room.clone();
+        room.parent_id = parent_id;
+        self.store.save_room(&room)?;
+        state.room = room.clone();
+        self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
+        Ok(room)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_agent_session_for_test(&self, room_id: &str, agent: AgentId, session: &str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        if let Some(state) = rooms.get_mut(room_id) {
+            state.room.sessions.insert(agent, session.to_string());
+        }
+    }
+
+    /// Переносит чат в другую папку (проект). Работающий ход или очередь мешают переносу.
+    pub fn set_room_workspace(&self, room_id: &str, workspace: PathBuf) -> anyhow::Result<Room> {
+        anyhow::ensure!(workspace.is_dir(), "папка проекта не найдена");
+        let workspace = workspace.canonicalize().context("не удалось открыть папку проекта")?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        let state = rooms.get_mut(room_id).context("чат не найден")?;
+        anyhow::ensure!(!state.room.workflow, "чат сценария перенести нельзя");
+        anyhow::ensure!(
+            state.running.is_empty() && !turns.waiting.iter().any(|(id, _)| id == room_id),
+            "остановите агентов перед переносом чата"
+        );
+        let mut room = state.room.clone();
+        if room.workspace == workspace {
+            return Ok(room);
+        }
+        room.workspace = workspace;
+        // Сессии Claude Code хранятся по папке: в новом проекте он получит историю чата заново.
+        let keep = |agent: &AgentId| *agent == AgentId::Codex;
+        room.sessions.retain(|agent, _| keep(agent));
+        room.cursors.retain(|agent, _| keep(agent));
+        self.store.save_room(&room)?;
+        state.room = room.clone();
+        self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
+        Ok(room)
+    }
+
+    pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
+        self.check_profile(agent)?;
+        let source = self.room(source_id)?.room;
+        let mut room = self.new_room(title, source.workspace)?;
+        room.parent_id = Some(source.id);
+        room.workflow = true;
+        room.agents = source.agents;
+        room.default_target = agent.into();
+        self.insert_room(room)
+    }
+
+    pub(crate) fn new_room(&self, title: &str, workspace: PathBuf) -> anyhow::Result<Room> {
+        if !workspace.is_dir() {
+            bail!("папка не найдена: {}", workspace.display());
+        }
+        let auto_title = title.trim().is_empty();
+        let title = match title.trim() {
+            "" => workspace.file_name().map_or("Новый чат".into(), |n| n.to_string_lossy().into_owned()),
+            t => t.to_string(),
+        };
+        let preferences = self.preferences();
+        Ok(Room {
+            id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
+            title,
+            parent_id: None,
+            auto_title,
+            title_from_first_message: false,
+            archived: false,
+            archived_at: None,
+            in_flight: Vec::new(),
+            queued: Vec::new(),
+            workflow: false,
+            workspace,
+            created: Utc::now(),
+            default_target: preferences.default_target,
+            sessions: HashMap::new(),
+            cursors: HashMap::new(),
+            agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
+                .map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
+            context: HashMap::new(),
+            compact: None,
+            branch: None,
+        })
+    }
+
+    pub(crate) fn insert_room(&self, room: Room) -> anyhow::Result<Room> {
+        self.store.save_room(&room)?;
+        let state = RoomState {
+            room: room.clone(),
+            messages: Vec::new(),
+            running: HashMap::new(),
+            hops: 0,
+            uploads: HashMap::new(),
+            workflow_turn: None,
+            run_ids: HashMap::new(),
+            retry: HashMap::new(),
+        };
+        self.rooms.lock().unwrap().insert(room.id.clone(), state);
+        self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
+        Ok(room)
+    }
+
+    pub fn set_target(&self, room_id: &str, target: Target) -> anyhow::Result<()> {
+        if let Some(agent) = target.agent() {
+            self.check_profile(agent)?;
+        }
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        st.room.default_target = target;
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
+        Ok(())
+    }
+
+    pub fn rename(&self, room_id: &str, title: &str) -> anyhow::Result<Room> {
+        let title = title.trim();
+        if title.is_empty() {
+            bail!("пустое название");
+        }
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        st.room.title = title.to_string();
+        st.room.auto_title = false;
+        st.room.title_from_first_message = false;
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
+        Ok(st.room.clone())
+    }
+
+    /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
+    pub fn set_archived(&self, room_id: &str, archived: bool) -> anyhow::Result<Room> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        st.room.archived = archived;
+        st.room.archived_at = archived.then(Utc::now);
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
+        Ok(st.room.clone())
+    }
+
+    /// Удаляет комнату и её историю. Работающие агенты останавливаются.
+    pub fn delete(&self, room_id: &str) -> anyhow::Result<()> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut st = rooms.remove(room_id).context("комната не найдена")?;
+        self.cancel_waiting(room_id);
+        if let Some(signals) = st.workflow_turn.take() {
+            let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+        }
+        for token in st.running.values() {
+            token.cancel();
+        }
+        drop(rooms);
+        self.store.delete_room(&st.room.id)?;
+        crate::artifacts::remove(self, &st.room.id);
+        crate::checkpoints::remove(self, &st.room.id);
+        self.emit(Event::RoomDeleted { room_id: st.room.id });
+        Ok(())
+    }
+
+    /// Сохраняет приложенный файл. Он уйдёт агентам с ближайшим сообщением, где указан его `id`.
+    pub fn add_attachment(&self, room_id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<Attachment> {
+        const MAX: usize = 25 * 1024 * 1024;
+        anyhow::ensure!(!bytes.is_empty(), "пустой файл");
+        anyhow::ensure!(bytes.len() <= MAX, "файл больше 25 МБ");
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "вложения в чате запуска недоступны");
+        let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+        let att = self.store.save_attachment(room_id, &id, name, bytes)?;
+        st.uploads.insert(id, att.clone());
+        Ok(att)
+    }
+
+    pub(crate) fn maybe_title_room(&self, st: &mut RoomState, message: &Message) {
+        if !st.room.auto_title
+            || (!st.room.title_from_first_message && !self.preferences.lock().unwrap().auto_title_rooms)
+            || st.messages.iter().any(|previous| previous.author == Author::User)
+        {
+            return;
+        }
+        let Some(title) = title_from_message(message) else { return };
+        let mut room = st.room.clone();
+        room.title = title;
+        room.auto_title = false;
+        room.title_from_first_message = false;
+        if let Err(error) = self.store.save_room(&room) {
+            tracing::warn!("не удалось сохранить автоматический заголовок: {error}");
+            return;
+        }
+        st.room = room.clone();
+        self.emit(Event::RoomUpdated { room: Box::new(room) });
+    }
+
+    pub(crate) fn push(&self, st: &mut RoomState, author: Author, kind: MessageKind, text: String) -> Message {
+        let msg = Message {
+            seq: st.next_seq(),
+            author,
+            kind,
+            text,
+            ts: Utc::now(),
+            attachments: Vec::new(),
+            plan: false,
+        };
+        self.push_message(st, msg.clone());
+        msg
+    }
+
+    pub(crate) fn push_message(&self, st: &mut RoomState, msg: Message) {
+        if let Err(e) = self.store.append_message(&st.room.id, &msg) {
+            tracing::error!("не удалось сохранить сообщение: {e}");
+        }
+        self.record_message(st, msg);
+    }
+
+    pub(crate) fn record_message(&self, st: &mut RoomState, msg: Message) {
+        st.messages.push(msg.clone());
+        self.emit(Event::Message { room_id: st.room.id.clone(), message: msg });
+    }
+
+    /// Новый чат в той же папке, куда переносится история текущего (как «Hand off to new thread»).
+    /// Агенты начинают новые сессии и получают историю первым сообщением.
+    pub fn handoff(&self, room_id: &str, title: &str, model: Option<HandoffModel>) -> anyhow::Result<Room> {
+        let (workspace, old_title, mut agents, transcript) = {
+            let rooms = self.rooms.lock().unwrap();
+            let st = rooms.get(room_id).context("комната не найдена")?;
+            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), handoff_transcript(&st.messages))
+        };
+        let title = if title.trim().is_empty() { format!("{old_title} (продолжение)") } else { title.to_string() };
+        let mut room = self.new_room(&title, workspace)?;
+        room.parent_id = Some(room_id.to_owned());
+        if let Some(selection) = model {
+            self.check_profile(selection.agent)?;
+            let settings = agents.entry(selection.agent).or_insert_with(|| self.preferences().agent_defaults.get(selection.agent).clone());
+            settings.model = selection.model;
+            settings.effort = selection.effort;
+            settings.fast = selection.fast;
+            settings.validate()?;
+            room.default_target = selection.agent.into();
+        }
+        room.agents = agents;
+        let room = self.insert_room(room)?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).context("комната не найдена")?;
+        if !transcript.is_empty() {
+            self.push(
+                st,
+                Author::System,
+                MessageKind::Chat,
+                format!("Продолжение чата «{old_title}». Краткая история:\n\n{transcript}"),
+            );
+        }
+        Ok(st.room.clone())
+    }
+
+    pub fn prompts(&self) -> Vec<SavedPrompt> {
+        self.load_prompts()
+    }
+
+    pub(crate) fn load_prompts(&self) -> Vec<SavedPrompt> {
+        std::fs::read_to_string(self.data_dir.join("prompts.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    /// Создаёт (пустой `id`) или обновляет сохранённый промпт.
+    pub fn save_prompt(&self, mut p: SavedPrompt) -> anyhow::Result<SavedPrompt> {
+        anyhow::ensure!(!p.text.trim().is_empty(), "пустой промпт");
+        let _guard = self.prompts_lock.lock().unwrap();
+        let mut all = self.load_prompts();
+        if p.title.trim().is_empty() {
+            p.title = p.text.trim().chars().take(40).collect();
+        }
+        match all.iter_mut().find(|x| !p.id.is_empty() && x.id == p.id) {
+            Some(x) => *x = p.clone(),
+            None => {
+                p.id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+                all.push(p.clone());
+            }
+        }
+        std::fs::write(self.data_dir.join("prompts.json"), serde_json::to_string_pretty(&all)?)?;
+        Ok(p)
+    }
+
+    pub fn delete_prompt(&self, id: &str) -> anyhow::Result<()> {
+        let _guard = self.prompts_lock.lock().unwrap();
+        let mut all = self.load_prompts();
+        let before = all.len();
+        all.retain(|p| p.id != id);
+        anyhow::ensure!(all.len() < before, "промпт не найден");
+        std::fs::write(self.data_dir.join("prompts.json"), serde_json::to_string_pretty(&all)?)?;
+        Ok(())
+    }
+
+    /// Ветка от сообщения: новый чат с копией истории до `seq` и без сессий агентов.
+    /// Агенты получают скопированную историю в первом же ходе.
+    pub fn branch(&self, room_id: &str, seq: u64, title: Option<String>) -> anyhow::Result<Room> {
+        let (workspace, origin_title, agents, messages) = {
+            let rooms = self.rooms.lock().unwrap();
+            let st = rooms.get(room_id).context("комната не найдена")?;
+            let last = st.messages.last().map_or(0, |message| message.seq);
+            anyhow::ensure!(seq > 0 && seq <= last, "сообщение для ветки не найдено");
+            let messages: Vec<Message> = st.messages.iter().filter(|message| message.seq <= seq).cloned().collect();
+            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), messages)
+        };
+        let title = title.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| format!("{origin_title} (ветка)"));
+        let mut room = self.new_room(&title, workspace)?;
+        room.parent_id = Some(room_id.to_string());
+        room.branch = Some(crate::model::BranchOrigin { room: room_id.to_string(), seq });
+        room.agents = agents;
+        room.auto_title = false;
+        room.title_from_first_message = false;
+        let room = self.insert_room(room)?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).context("комната не найдена")?;
+        for message in messages {
+            self.push_message(st, message);
+        }
+        st.room.cursors.clear();
+        let _ = self.store.save_room(&st.room);
+        Ok(st.room.clone())
+    }
+}

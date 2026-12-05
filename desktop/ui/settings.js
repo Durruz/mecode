@@ -1,0 +1,1317 @@
+"use strict";
+
+const settingsPreferences = {
+  branchPrefix: "mecode/",
+  theme: "graphite",
+  textSize: "normal",
+  sendKey: "enter",
+  shortcuts: true,
+  showActivity: true,
+  selfHostUrl: "",
+  colorMode: "system",
+  palette: "default",
+  navigateOnCreate: true,
+  rewriteLocalhost: true,
+  streamerMode: false,
+  faviconColor: "default",
+  fadeInactive: true,
+  keyHints: true,
+  allowFast: true,
+  archiveConfirm: true,
+  copyOnSelect: true,
+  terminalFontSize: 13,
+  notifyLevel: "off",
+  showBeforeClear: false,
+  summarizeShell: true,
+  commandDescriptions: true,
+  shortcutMap: {},
+  followup: "queue",
+  collapseClaude: true,
+  collapseCodex: true
+};
+let settingsPage = "general";
+let settingsRevision = 0;
+const workflowRunsByRoom = new Map();
+const workflowStepLabels = {
+  queued: "ожидает", running: "выполняется", completed: "готово", failed: "сбой", canceled: "отменён"
+};
+const workflowLabels = {
+  queued: "В очереди", running: "Выполняется", completed: "Завершён", failed: "Ошибка", canceled: "Отменён"
+};
+
+const settingsSections = [
+  ["general", "Общие", "General Основные", renderGeneralSettings],
+  ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
+  ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
+  ["appearance", "Оформление", "Appearance внешний вид палитра тема шрифт", renderAppearanceSettings],
+  ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
+  ["browser", "Браузер", "Browser ссылки localhost", renderBrowserSettings],
+  ["files", "Файлы", "Files папки", renderWorkspaceFiles],
+  ["projects", "Проекты", "Projects", renderProjects],
+  ["automations", "Автоматизации", "Automations расписание запуск промптов", renderAutomationsSettings],
+  ["machines", "Компьютеры", "Machines машины компьютер Keep Awake", renderMachineSettings],
+  ["remote", "Мобильные устройства", "bb connect Mobile подключение мобильный доступ сервер HTTPS телефон", renderRemoteSettings],
+  ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
+  ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
+  ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
+  ["marketplaces", "Каталоги плагинов", "Plugin marketplaces каталоги расширений", (page) => renderExtensionsSettings(page, true)],
+  ["experiments", "Эксперименты", "Experiments", renderExperimentalSettings],
+  ["community", "Сообщество", "Community issues", renderCommunitySettings],
+  ["guide", "Справка Mecode", "BB guide", renderGuideSettings, true],
+  ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
+  ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
+  ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
+  ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
+  ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
+  ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
+  ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],
+  ["concurrency", "Параллельность", "Concurrency limit", renderConcurrencySettings, true],
+  ["instructions", "Инструкции агентам", "Custom instructions", renderInstructionSettings, true],
+  ["git", "Git", "ветка изменения", renderGitSettings, true],
+  ["pull-requests", "Запросы на слияние", "GitHub PR Status", renderPullRequestSettings, true],
+  ["usage", "Лимиты провайдеров", "Provider usage расход", renderUsageSettings, true],
+  ["provider-retry", "Повтор запуска провайдера", "Provider retry", renderRetrySettings, true],
+  ["memory", "Память", "Memory заметки", (page) => renderLibrarySettings(page, "memory"), true],
+  ["workflows", "Рабочие процессы", "Workflows шаблоны", (page) => renderLibrarySettings(page, "workflow"), true]
+];
+
+const settingsGroups = [
+  ["Приложение", [
+    "general", "providers", "ai-services", "appearance", "keyboard", "browser", "files", "projects",
+    "machines", "remote", "environment", "updates", "extensions", "marketplaces", "experiments", "community",
+  ]],
+  ["Агенты и доступ", ["agents", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Рабочее пространство", ["git", "pull-requests", "memory", "storage", "automations", "workflows"]],
+  ["Дополнительно", ["notifications", "guide"]],
+];
+
+function applySettingsPreferences() {
+  document.documentElement.dataset.theme = settingsPreferences.theme;
+  document.documentElement.dataset.textSize = settingsPreferences.textSize;
+  document.documentElement.dataset.showActivity = String(settingsPreferences.showActivity);
+  $("composer-key-hint").textContent = settingsPreferences.sendKey === "enter"
+    ? "Shift + Enter · новая строка"
+    : "Ctrl + Enter · отправить";
+  applyBbPreferences();
+  if (typeof refreshTerminalAppearance === "function") refreshTerminalAppearance();
+}
+
+function setDesktopPreference(key, value) {
+  settingsPreferences[key] = value;
+  localStorage.setItem("mecode.desktop.preferences", JSON.stringify(settingsPreferences));
+  applySettingsPreferences();
+}
+
+function initializeSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("mecode.desktop.preferences") || "{}");
+    if (typeof saved.branchPrefix === "string") settingsPreferences.branchPrefix = saved.branchPrefix;
+    for (const key of ["shortcuts", "showActivity", "navigateOnCreate", "rewriteLocalhost", "streamerMode", "fadeInactive", "keyHints", "allowFast", "archiveConfirm", "copyOnSelect", "showBeforeClear", "summarizeShell", "commandDescriptions", "collapseClaude", "collapseCodex"]) {
+      if (typeof saved[key] === "boolean") settingsPreferences[key] = saved[key];
+    }
+    if (["graphite", "slate", "warm"].includes(saved.theme)) settingsPreferences.theme = saved.theme;
+    if (saved.shortcutMap && typeof saved.shortcutMap === "object" && !Array.isArray(saved.shortcutMap)) {
+      for (const [id, combo] of Object.entries(saved.shortcutMap)) {
+        if (bbShortcutDefs.some((def) => def.id === id) && typeof combo === "string" && combo.length <= 40) settingsPreferences.shortcutMap[id] = combo;
+      }
+    }
+    if (["off", "input", "all"].includes(saved.notifyLevel)) settingsPreferences.notifyLevel = saved.notifyLevel;
+    if (Number.isInteger(saved.terminalFontSize) && saved.terminalFontSize >= 10 && saved.terminalFontSize <= 24) settingsPreferences.terminalFontSize = saved.terminalFontSize;
+    if (["queue", "steer"].includes(saved.followup)) settingsPreferences.followup = saved.followup;
+    if (["system", "light", "dark"].includes(saved.colorMode)) settingsPreferences.colorMode = saved.colorMode;
+    if (bbPalettes.some(([key]) => key === saved.palette)) settingsPreferences.palette = saved.palette;
+    if (saved.faviconColor in bbFaviconColors) settingsPreferences.faviconColor = saved.faviconColor;
+    if (["normal", "large"].includes(saved.textSize)) settingsPreferences.textSize = saved.textSize;
+    if (["enter", "ctrl-enter"].includes(saved.sendKey)) settingsPreferences.sendKey = saved.sendKey;
+    if (typeof saved.selfHostUrl === "string") settingsPreferences.selfHostUrl = selfHostOrigin(saved.selfHostUrl);
+  } catch {
+    // The default values also cover an unreadable preference record.
+  }
+  applySettingsPreferences();
+  $("settings-toggle").addEventListener("click", () => openSettings());
+  $("sidebar-settings-toggle")?.addEventListener("click", () => openSettings());
+  $("settings-close").addEventListener("click", () => $("settings-dialog").close());
+  $("settings-dialog").addEventListener("close", () => bbCapture?.());
+  $("settings-search").addEventListener("input", renderSettingsNavigation);
+  $("settings-search").addEventListener("keydown", (event) => {
+    const first = $("settings-nav").querySelector(".settings-nav-item");
+    if (!first) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      first.focus();
+    } else if (event.key === "Enter" && event.currentTarget.value.trim()) {
+      event.preventDefault();
+      first.click();
+      $("settings-page-title").focus();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (!settingsPreferences.shortcuts || event.defaultPrevented) return;
+    const action = bbShortcutAction(event);
+    // Внутри терминала сочетания приложения не перехватываем, кроме открытия терминала и настроек.
+    if (event.target.closest?.(".terminal-host") && !["openTerminal", "settings"].includes(action)) return;
+    if (action) bbRunShortcut(action, event);
+  });
+}
+
+function openSettings(section = settingsPage) {
+  $("settings-search").value = "";
+  renderSettingsNavigation();
+  $("settings-dialog").showModal();
+  $("settings-search").focus();
+  void openSettingsSection(section);
+}
+
+function renderSettingsNavigation() {
+  const nav = $("settings-nav");
+  const query = $("settings-search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
+  const terms = query.split(/\s+/);
+  nav.replaceChildren();
+  const sections = settingsSections.filter(([, label, keywords]) => {
+    const text = `${label} ${keywords}`.toLocaleLowerCase().replaceAll("ё", "е");
+    return terms.every((term) => text.includes(term));
+  });
+  const appendSection = (parent, [id, label]) => {
+    const button = settingsButton(label, () => void openSettingsSection(id), "settings-nav-item");
+    button.dataset.section = id;
+    if (id === settingsPage) button.setAttribute("aria-current", "page");
+    parent.append(button);
+  };
+  if (query) {
+    for (const section of sections) appendSection(nav, section);
+  } else {
+    const remaining = new Map(sections.map((section) => [section[0], section]));
+    for (const [label, ids] of settingsGroups) {
+      const group = node("div", "settings-nav-group");
+      group.append(node("p", "settings-nav-label", label));
+      for (const id of ids) {
+        const section = remaining.get(id);
+        if (!section) continue;
+        appendSection(group, section);
+        remaining.delete(id);
+      }
+      if (group.childElementCount > 1) nav.append(group);
+    }
+    for (const section of remaining.values()) appendSection(nav, section);
+  }
+  if (!nav.childElementCount) {
+    const empty = node("p", "settings-empty", "Разделы не найдены");
+    empty.setAttribute("role", "status");
+    nav.append(empty);
+  }
+}
+
+async function openSettingsSection(id) {
+  const section = settingsSections.find(([key]) => key === id);
+  const revision = ++settingsRevision;
+  settingsPage = id;
+  for (const button of $("settings-nav").querySelectorAll("button")) {
+    if (button.dataset.section === id) {
+      button.setAttribute("aria-current", "page");
+      button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else button.removeAttribute("aria-current");
+  }
+  const group = settingsGroups.find(([, ids]) => ids.includes(id));
+  $("settings-page-group").textContent = group?.[0] ?? "";
+  $("settings-page-title").textContent = section[1];
+  $("settings-page-description").hidden = id !== "general";
+  $("settings-content").closest(".settings-main").scrollTop = 0;
+  showError("settings-error", null);
+  const content = node("div");
+  $("settings-content").replaceChildren(content);
+  try {
+    await section[3](content);
+  } catch (error) {
+    if (revision === settingsRevision) showError("settings-error", error);
+  }
+}
+
+function settingsButton(label, handler, style = "icon-button") {
+  const button = node("button", style, label);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function settingsField(label, input) {
+  const wrapper = node("label");
+  wrapper.append(node("span", "", label), input);
+  return wrapper;
+}
+
+function settingsSelect(options, value) {
+  const control = node("select");
+  for (const [key, label] of options) addOption(control, key, label);
+  control.value = value;
+  return control;
+}
+
+function settingsCheck(page, label, checked, change) {
+  const input = node("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.addEventListener("change", () => change(input.checked));
+  const wrapper = node("label", "settings-check");
+  wrapper.append(input, node("span", "", label));
+  page.append(wrapper);
+}
+
+function settingsForm(page, fields, action, submit) {
+  const form = node("form", "settings-fields");
+  const button = node("button", "send", action);
+  const status = node("div", "settings-status");
+  status.setAttribute("role", "status");
+  form.append(...fields, status, button);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    status.textContent = "";
+    showError("settings-error", null);
+    try {
+      if (await submit() !== false) status.textContent = "Сохранено";
+    } catch (error) {
+      if (form.isConnected) showError("settings-error", error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  page.append(form);
+}
+
+function settingInvoke(command, args) {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) throw new Error("Раздел доступен в приложении Mecode");
+  return invoke(command, args);
+}
+
+function isActiveWorkflow(run) {
+  return run?.status === "queued" || run?.status === "running";
+}
+
+async function loadWorkflowRuns() {
+  const runs = await settingInvoke("list_workflow_runs");
+  workflowRunsByRoom.clear();
+  for (const run of runs) workflowRunsByRoom.set(run.room_id, run);
+  if (rooms.get(activeId)?.workflow) renderControls();
+  return runs;
+}
+
+function saveCoreSettings(changes) {
+  return request("/api/settings", "PATCH", changes);
+}
+
+const settingsTargets = [["all", "Всем"], ["claude", "Claude"], ["codex", "Codex"]];
+
+async function renderAiSettings(page) {
+  const config = await request("/api/settings");
+  const autoTitle = node("input");
+  autoTitle.type = "checkbox";
+  autoTitle.checked = config.auto_title_rooms;
+  autoTitle.className = "bb-switch";
+  autoTitle.setAttribute("role", "switch");
+  autoTitle.setAttribute("aria-label", "Заполнять заголовки других чатов без названия");
+  settingsForm(page, [
+    bbCard("Заголовки чатов",
+      bbRow("Источник заголовка", "MeCode формирует заголовок локально из первого сообщения.", null),
+      bbRow("Заполнять заголовки других чатов без названия", "Для чатов, созданных кнопкой «Новый чат», заголовок из первого сообщения включён автоматически.", autoTitle)),
+  ], "Сохранить", () => saveCoreSettings({ auto_title_rooms: autoTitle.checked }));
+}
+
+async function renderProviderSettings(page) {
+  const [config, status, catalog] = await Promise.all([request("/api/settings"), request("/api/health"), loadModels()]);
+  page.append(providerListCard(config, status));
+  page.append(bbCard("Общие",
+    await bbFastToggle(),
+    bbToggle("collapseClaude", "Сворачивать завершённые ходы Claude", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны."),
+    bbToggle("collapseCodex", "Сворачивать завершённые ходы Codex", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны.")));
+  for (const agent of agents) {
+    const saved = { ...config.agent_defaults[agent] };
+    const options = [["", "По умолчанию"], ...(catalog[agent] || []).filter((model) => model.id).map((model) => [model.id, model.name || model.id])];
+    if (saved.model && !options.some(([id]) => id === saved.model)) options.push([saved.model, saved.model]);
+    const model = settingsSelect(options, saved.model);
+    const permission = settingsSelect(Object.entries(permissions).filter(([key]) => key !== "full" || saved.permission === "full").map(([key, value]) => [key, value[0]]), saved.permission);
+    model.className = permission.className = "bb-select";
+    model.setAttribute("aria-label", `Модель ${names[agent]}`);
+    permission.setAttribute("aria-label", `Разрешения ${names[agent]}`);
+    const save = async () => {
+      model.disabled = permission.disabled = true;
+      try {
+        const changed = saved.model !== model.value;
+        const next = {
+          ...saved,
+          model: model.value,
+          permission: permission.value,
+          effort: changed ? "" : saved.effort,
+          fast: !changed && saved.fast
+        };
+        await saveCoreSettings({ agent_defaults: { [agent]: next } });
+        Object.assign(saved, next);
+        showError("settings-error", null);
+      } catch (error) {
+        model.value = saved.model;
+        permission.value = saved.permission;
+        showError("settings-error", error);
+      } finally {
+        model.disabled = permission.disabled = false;
+      }
+    };
+    model.addEventListener("change", save);
+    permission.addEventListener("change", save);
+    page.append(bbCard(names[agent],
+      bbRow("Состояние", status[agent] || "CLI недоступен", null),
+      bbRow("Модель для новых чатов", "Используется, пока в чате не выбрана другая.", model),
+      bbRow("Разрешения для новых чатов", "Режим доступа агента в новых чатах.", permission)));
+  }
+}
+
+function renderBrowserSettings(page) {
+  const form = node("form", "settings-fields");
+  form.noValidate = true;
+  const address = node("input");
+  address.type = "url";
+  address.required = true;
+  address.placeholder = "https://example.com";
+  const actions = node("div", "settings-row");
+  const preview = node("button", "bb-button", "Открыть в панели чата");
+  preview.type = "submit";
+  preview.disabled = !activeId;
+  const external = node("button", "bb-button", "Открыть в системном браузере");
+  external.type = "submit";
+  actions.append(external, preview);
+  form.append(settingsField("Адрес страницы", address), actions);
+  if (!activeId) form.append(node("small", "settings-note", "Для просмотра в боковой панели сначала откройте чат."));
+  address.addEventListener("input", () => address.setCustomValidity(""));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    let url;
+    try { url = new URL(address.value); } catch { /* Пустой или некорректный адрес. */ }
+    if (!url || address.validity.typeMismatch || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      address.setCustomValidity("Введите адрес HTTP или HTTPS без логина и пароля.");
+      address.reportValidity();
+      return;
+    }
+    if (event.submitter === preview && activeId) {
+      openInViewer(url.href);
+      $("settings-dialog").close();
+    } else {
+      void openMecodeUrl(url.href);
+    }
+  });
+  page.append(
+    bbCard("Ссылки из чата",
+      bbToggle("rewriteLocalhost", "Переписывать ссылки localhost", "Подставлять адрес, по которому открыт MeCode, в ссылки на локальный сервер.")),
+    node("h4", "", "Открыть страницу"),
+    form);
+}
+
+function selfHostOrigin(value) {
+  if (!value.trim()) return "";
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("Введите HTTPS-адрес сервера без пути, параметров и учётных данных.");
+  }
+  return url.origin;
+}
+
+function renderRemoteSettings(page) {
+  const address = node("input");
+  address.type = "url";
+  address.value = settingsPreferences.selfHostUrl;
+  address.placeholder = "https://mecode.example.com";
+  const open = settingsButton("Открыть сервер", () => void openMecodeUrl(settingsPreferences.selfHostUrl));
+  open.disabled = !settingsPreferences.selfHostUrl;
+  page.append(node("p", "", "Укажите HTTPS-адрес своего сервера Mecode. Этот же адрес открывается в браузере телефона. Вход проверяет прокси вашего сервера."));
+  settingsForm(page, [settingsField("Адрес сервера", address)], "Сохранить", () => {
+    const origin = selfHostOrigin(address.value);
+    setDesktopPreference("selfHostUrl", origin);
+    address.value = origin;
+    open.disabled = !origin;
+  });
+  page.append(open);
+  renderDeviceSettings(page);
+}
+
+// Привязанные устройства: телефоны и другие браузеры с доступом к чатам.
+function renderDeviceSettings(page) {
+  const section = projectSection("Устройства", "Телефон или другой браузер получает доступ к чатам по одноразовому коду. Отзыв немедленно закрывает доступ.");
+  const codeBox = node("p", "settings-code");
+  const list = node("div", "settings-list");
+  const fail = (error) => showError("settings-error", error);
+  const reload = async () => {
+    try {
+      const result = await request("/api/devices");
+      const devices = result.devices || [];
+      list.replaceChildren();
+      if (!devices.length) list.append(node("p", "settings-empty", "Привязанных устройств нет."));
+      for (const device of devices) {
+        const row = node("div", "settings-row");
+        const time = (value) => value ? new Date(value * 1000).toLocaleString() : "ни разу";
+        row.append(node("span", "", `${device.name}${device.revoked ? " · отозвано" : ""} · привязано ${time(device.created_at)} · последний вход: ${time(device.last_seen_at)}`));
+        if (!device.revoked) {
+          row.append(settingsButton("Отозвать", async () => {
+            if (!window.confirm(`Отозвать доступ устройства «${device.name}»?`)) return;
+            try {
+              await request(`/api/devices/${encodeURIComponent(device.id)}`, "DELETE");
+              showError("settings-error", null);
+              await reload();
+            } catch (error) { fail(error); }
+          }));
+        }
+        list.append(row);
+      }
+    } catch (error) { fail(error); }
+  };
+  section.append(
+    settingsButton("Выдать код привязки", async () => {
+      try {
+        const result = await request("/api/devices/pairing-codes", "POST");
+        codeBox.textContent = `Код: ${result.code} · действует ${Math.round(result.ttl_sec / 60)} мин. Введите его в веб-чате на новом устройстве.`;
+        showError("settings-error", null);
+      } catch (error) { fail(error); }
+    }),
+    codeBox,
+    list,
+  );
+  page.append(section);
+  void reload();
+}
+
+async function openMecodeUrl(url) {
+  showError("settings-error", null);
+  try {
+    await settingInvoke("settings_open_url", { url });
+  } catch (error) {
+    showError("settings-error", error);
+  }
+}
+
+async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error)) {
+  const roomId = activeId;
+  if (!roomId) {
+    page.append(
+      node("p", "", "Откройте чат с рабочей папкой, чтобы просмотреть её файлы."),
+      settingsButton("Перейти к проектам", () => void openSettingsSection("projects"), "bb-button"),
+    );
+    return;
+  }
+  const listing = await settingInvoke("workspace_list", { roomId, directory });
+  if (!page.isConnected || activeId !== roomId) return;
+  const openFolder = (path) => {
+    if (activeId === roomId) void renderWorkspaceFiles(page, path, reportError).catch(reportError);
+  };
+  reportError(null);
+  page.replaceChildren();
+  page.append(node("p", "settings-code", listing.directory || rooms.get(roomId).workspace));
+  const list = node("ul", "settings-list");
+  if (listing.directory) {
+    const parts = listing.directory.split(/[\\/]/);
+    parts.pop();
+    page.append(settingsButton("↑ Уровнем выше", () => openFolder(parts.join("/"))));
+  }
+  for (const entry of listing.entries) {
+    const item = node("li");
+    if (entry.kind === "directory") {
+      item.append(settingsButton(entry.name + "/", () => openFolder(entry.path), "icon-button settings-item"));
+    } else if (entry.kind === "file") {
+      const detail = Number.isFinite(entry.size) ? " · " + fileSize(entry.size) : "";
+      item.append(settingsButton(entry.name + detail, async () => {
+        try {
+          if (activeId !== roomId) return;
+          const file = await settingInvoke("workspace_read_text", { roomId, path: entry.path });
+          if (!page.isConnected || activeId !== roomId) return;
+          const back = settingsButton("← В список файлов", () => openFolder(listing.directory));
+          page.replaceChildren(back, node("h4", "", file.path), node("pre", "settings-code", file.text));
+          reportError(null);
+        } catch (error) {
+          if (page.isConnected) reportError(error);
+        }
+      }, "icon-button settings-item"));
+    } else {
+      item.textContent = entry.name + " · ссылка";
+    }
+    list.append(item);
+  }
+  page.append(list);
+  if (listing.truncated) page.append(node("p", "settings-empty", "Показана часть файлов в этой папке."));
+}
+
+async function pickProjectFolder(title) {
+  const open = window.__TAURI__?.dialog?.open;
+  if (!open) throw new Error("Выбор папки доступен в приложении Mecode");
+  const folder = await open({ directory: true, multiple: false, title });
+  return typeof folder === "string" ? folder : null;
+}
+
+function projectSection(title, hint) {
+  const section = node("section", "project-section");
+  section.append(node("h5", "", title));
+  if (hint) section.append(node("small", "", hint));
+  return section;
+}
+
+async function renderProjects(page) {
+  const [config, projects, providers] = await Promise.all([
+    request("/api/settings"), settingInvoke("projects_list"), request("/api/providers")
+  ]);
+  let projectRules = config.project_agent_permissions || {};
+  const contexts = config.project_context || {};
+  const reload = async () => {
+    page.replaceChildren();
+    await renderProjects(page);
+    void refreshProjects();
+  };
+  const fail = (error) => showError("settings-error", error);
+  const saveContext = async (project, context) => {
+    await saveCoreSettings({ project_context: { [project.workspace]: context } });
+    contexts[project.workspace] = context;
+  };
+  const contextOf = (project) => {
+    const current = contexts[project.workspace] || {};
+    return { ...current, instructions: current.instructions || "", folders: [...(current.folders || [])], memory: [...(current.memory || [])], github_read: Boolean(current.github_read) };
+  };
+
+  const top = node("div", "settings-row");
+  top.append(settingsButton("＋ Добавить проект", async () => {
+    try {
+      const folder = await pickProjectFolder("Выберите папку проекта");
+      if (!folder) return;
+      await settingInvoke("projects_register", { workspace: folder, name: null });
+      showError("settings-error", null);
+      await reload();
+    } catch (error) { fail(error); }
+  }));
+  page.append(top);
+  if (!projects.length) page.append(node("p", "settings-empty", "Проектов пока нет. Добавьте папку, чтобы собрать чаты, память и контекст в одном месте."));
+
+  for (const project of projects) {
+    const card = node("details", "project-card");
+    card.open = projectToOpen != null && workspaceKey(projectToOpen) === workspaceKey(project.workspace);
+    card.append(node("summary", "", `${project.name} · чатов: ${project.room_ids.length}`));
+    card.append(node("small", "settings-code", project.workspace));
+
+    const actions = node("div", "settings-row");
+    if (project.available && connected) actions.append(settingsButton("Новый чат", () => { $("settings-dialog").close(); void createQuickChat(project.workspace); }));
+    const name = node("input", "bb-input");
+    name.type = "text";
+    name.value = project.name;
+    name.maxLength = 120;
+    name.setAttribute("aria-label", "Название проекта");
+    actions.append(name, settingsButton("Переименовать", async () => {
+      try {
+        await settingInvoke("projects_rename", { projectId: project.id, name: name.value });
+        await reload();
+      } catch (error) { fail(error); }
+    }), settingsButton("Убрать из списка", async () => {
+      if (!window.confirm(`Убрать проект «${project.name}» из списка? Чаты и файлы останутся.`)) return;
+      try {
+        await settingInvoke("projects_remove", { projectId: project.id });
+        await reload();
+      } catch (error) { fail(error); }
+    }));
+    card.append(actions);
+
+    const chats = node("div", "settings-row");
+    for (const id of project.room_ids) {
+      const room = rooms.get(id);
+      if (room) chats.append(settingsButton(room.title, () => { $("settings-dialog").close(); selectRoom(id); }));
+    }
+    if (chats.childElementCount) card.append(projectSection("Чаты"), chats);
+
+    const policy = projectSection("Разрешения агентов", "Предел действует со следующего хода в этой папке и её подпапках. Из нескольких правил применяется самое строгое.");
+    const matchPath = (path) => /Windows/.test(navigator.userAgent) ? workspaceKey(path) : path.replace(/\/+$/, "");
+    const rulesAt = () => Object.entries(projectRules)
+      .find(([path]) => matchPath(path) === matchPath(project.workspace))?.[1] || {};
+    for (const provider of providers) {
+      if (!provider.enabled && !rulesAt()[provider.id]) continue;
+      const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
+        mode, provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
+      ])];
+      const select = settingsSelect(options, rulesAt()[provider.id] || "");
+      select.setAttribute("aria-label", `Предел разрешений · ${provider.name}`);
+      select.addEventListener("change", async () => {
+        select.disabled = true;
+        try {
+          const result = await request("/api/settings/project-permission", "PUT", {
+            workspace: project.workspace, agent: provider.id, maximum: select.value || null
+          });
+          projectRules = result.project_agent_permissions;
+          showError("settings-error", null);
+        } catch (error) {
+          fail(error);
+        } finally {
+          select.value = rulesAt()[provider.id] || "";
+          select.disabled = false;
+        }
+      });
+      policy.append(bbRow(provider.name, provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
+    }
+    card.append(policy);
+
+    // Инструкции
+    const instr = projectSection("Инструкции проекта", "Добавляются к каждому ходу агентов в этом проекте.");
+    const text = node("textarea", "commit-message");
+    text.rows = 4;
+    text.maxLength = 8192;
+    text.value = contextOf(project).instructions;
+    text.setAttribute("aria-label", "Инструкции проекта");
+    const status = node("small", "settings-status");
+    status.setAttribute("role", "status");
+    instr.append(text, settingsButton("Сохранить", async () => {
+      try {
+        const context = contextOf(project);
+        context.instructions = text.value;
+        await saveContext(project, context);
+        status.textContent = "Сохранено";
+      } catch (error) { fail(error); }
+    }), status);
+    card.append(instr);
+
+    // Память
+    const memory = projectSection("Память проекта", "Короткие факты, которые агенты должны помнить в этом проекте.");
+    const notes = node("ul", "settings-list");
+    const drawNotes = () => {
+      notes.replaceChildren();
+      for (const note of contextOf(project).memory) {
+        const item = node("li");
+        item.append(node("span", "", note.text), settingsButton("✕", async () => {
+          try {
+            const context = contextOf(project);
+            context.memory = context.memory.filter((entry) => entry.id !== note.id);
+            await saveContext(project, context);
+            drawNotes();
+          } catch (error) { fail(error); }
+        }, "icon-button review-tool"));
+        item.lastElementChild.setAttribute("aria-label", "Удалить заметку");
+        notes.append(item);
+      }
+      if (!notes.childElementCount) notes.append(node("li", "settings-empty", "Заметок нет."));
+    };
+    drawNotes();
+    const noteInput = node("input", "bb-input");
+    noteInput.type = "text";
+    noteInput.maxLength = 2000;
+    noteInput.placeholder = "Например: сборка запускается через cargo build";
+    noteInput.setAttribute("aria-label", "Новая заметка");
+    const addNote = async () => {
+      const value = noteInput.value.trim();
+      if (!value) return;
+      try {
+        const context = contextOf(project);
+        context.memory.push({ id: crypto.randomUUID(), text: value });
+        await saveContext(project, context);
+        noteInput.value = "";
+        drawNotes();
+      } catch (error) { fail(error); }
+    };
+    noteInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); void addNote(); } });
+    memory.append(notes, noteInput, settingsButton("Добавить заметку", () => void addNote()));
+    const budgetRow = node("div", "settings-row");
+    const budget = node("input", "bb-input");
+    budget.type = "number";
+    budget.min = "0";
+    budget.max = "100000";
+    budget.step = "200";
+    budget.value = String(config.memory_budget_chars || 0);
+    budget.setAttribute("aria-label", "Бюджет заметок памяти на ход");
+    budget.title = "Сколько символов заметок подставлять в один ход. 0 — значение по умолчанию (2000).";
+    budget.addEventListener("change", async () => {
+      const value = Math.max(0, Math.min(100000, Number(budget.value) || 0));
+      budget.value = String(value);
+      try {
+        await saveCoreSettings({ memory_budget_chars: value });
+        config.memory_budget_chars = value;
+      } catch (error) { fail(error); }
+    });
+    budgetRow.append(node("span", "", "Бюджет заметок на ход, символов (0 — 2000)"), budget);
+    memory.append(budgetRow);
+    card.append(memory);
+    const github = node("div", "settings-row");
+    const githubToggle = document.createElement("input");
+    githubToggle.type = "checkbox";
+    githubToggle.className = "bb-check";
+    githubToggle.checked = Boolean(contextOf(project).github_read);
+    githubToggle.setAttribute("aria-label", "Разрешить чтение задач GitHub");
+    githubToggle.addEventListener("change", async () => {
+      try {
+        await saveContext(project, { ...contextOf(project), github_read: githubToggle.checked });
+        showError("settings-error", null);
+      } catch (error) {
+        githubToggle.checked = !githubToggle.checked;
+        fail(error);
+      }
+    });
+    const githubLabel = node("label", "settings-hint", "");
+    githubLabel.append(githubToggle, document.createTextNode(" Чтение открытых задач GitHub: только просмотр, без записи. В api.github.com уходят адрес репозитория и название проекта; вход не используется, закрытые репозитории недоступны"));
+    const githubList = node("div", "settings-hint", "");
+    github.append(githubLabel, settingsButton("Показать задачи", async () => {
+      if (!githubToggle.checked) {
+        fail(new Error("Сначала включите чтение задач GitHub"));
+        return;
+      }
+      try {
+        const issues = await settingInvoke("github_issues", { workspace: project.workspace });
+        githubList.replaceChildren();
+        if (!issues.length) githubList.append(node("p", "", "Открытых задач нет"));
+        for (const issue of issues) {
+          const link = node("a", "settings-link", `#${issue.number} ${issue.title}`);
+          link.href = issue.url;
+          link.target = "_blank";
+          link.rel = "noreferrer";
+          githubList.append(link);
+        }
+        showError("settings-error", null);
+      } catch (error) { fail(error); }
+    }), githubList);
+    card.append(projectSection("GitHub"), github);
+
+    // Дополнительные папки
+    const folders = projectSection("Дополнительные папки", "Агенты смогут читать их вместе с папкой проекта.");
+    const folderList = node("ul", "settings-list");
+    const drawFolders = () => {
+      folderList.replaceChildren();
+      for (const folder of contextOf(project).folders) {
+        const item = node("li");
+        item.append(node("span", "settings-code", folder), settingsButton("✕", async () => {
+          try {
+            const context = contextOf(project);
+            context.folders = context.folders.filter((entry) => entry !== folder);
+            await saveContext(project, context);
+            drawFolders();
+          } catch (error) { fail(error); }
+        }, "icon-button review-tool"));
+        item.lastElementChild.setAttribute("aria-label", "Убрать папку");
+        folderList.append(item);
+      }
+      if (!folderList.childElementCount) folderList.append(node("li", "settings-empty", "Дополнительных папок нет."));
+    };
+    drawFolders();
+    folders.append(folderList, settingsButton("＋ Добавить папку", async () => {
+      try {
+        const folder = await pickProjectFolder("Выберите дополнительную папку");
+        if (!folder) return;
+        const context = contextOf(project);
+        if (!context.folders.includes(folder)) context.folders.push(folder);
+        await saveContext(project, context);
+        drawFolders();
+      } catch (error) { fail(error); }
+    }));
+    card.append(folders);
+    page.append(card);
+  }
+  projectToOpen = null;
+}
+
+async function renderMachineSettings(page) {
+  const machine = await settingInvoke("workspace_machine");
+  page.append(node("h4", "", machine.name), node("p", "", `${machine.os} · ${machine.arch} · ${machine.logical_cpus} логических процессоров`));
+  if (machine.keep_awake_supported) {
+    settingsCheck(page, "Не переводить компьютер в сон, пока открыт Mecode", machine.keep_awake, async (enabled) => {
+      try {
+        await settingInvoke("workspace_set_keep_awake", { enabled });
+        if (page.isConnected) showError("settings-error", null);
+      } catch (error) {
+        page.querySelector('input[type="checkbox"]').checked = !enabled;
+        if (page.isConnected) showError("settings-error", error);
+      }
+    });
+  }
+}
+
+async function renderEnvironmentSettings(page) {
+  const [config, variables, projects] = await Promise.all([
+    request("/api/settings"),
+    settingInvoke("settings_environment").catch(() => []),
+    settingInvoke("projects_list").catch(() => [])
+  ]);
+  let environment = config.environment || { global: {}, projects: {} };
+  const scope = node("select", "bb-select");
+  addOption(scope, "", "Все проекты");
+  for (const project of projects) addOption(scope, project.workspace, project.name);
+  const body = node("div");
+
+  const change = async (project, name, value) => {
+    const result = await request("/api/settings/environment", "PUT", { project: project || null, name, value });
+    environment = result.environment;
+    draw();
+  };
+
+  function draw() {
+    const project = scope.value;
+    const current = project ? environment.projects?.[project] || {} : environment.global || {};
+    const rows = Object.keys(current).sort().map((name) => {
+      const remove = settingsButton("Удалить", async () => {
+        try {
+          await change(project, name, null);
+          showError("settings-error", null);
+        } catch (error) {
+          showError("settings-error", error);
+        }
+      }, "bb-button");
+      const row = bbRow(name, "Значение скрыто", remove);
+      row.querySelector("strong").classList.add("settings-code");
+      return row;
+    });
+    const nameInput = node("input", "bb-input");
+    nameInput.placeholder = "KEY";
+    nameInput.setAttribute("aria-label", "Имя переменной");
+    nameInput.autocomplete = "off";
+    const valueInput = node("input", "bb-input");
+    valueInput.type = "password";
+    valueInput.placeholder = "значение";
+    valueInput.setAttribute("aria-label", "Значение переменной");
+    valueInput.autocomplete = "off";
+    const add = settingsButton("Добавить", async () => {
+      const name = nameInput.value.trim();
+      if (!name) return;
+      add.disabled = true;
+      try {
+        await change(project, name, valueInput.value);
+        showError("settings-error", null);
+      } catch (error) {
+        showError("settings-error", error);
+        add.disabled = false;
+      }
+    }, "bb-button");
+    const form = node("div", "bb-env-form");
+    form.append(nameInput, valueInput, add);
+    const addRow = bbRow("Новая переменная", "Значение сохраняется на этом компьютере и в интерфейсе не показывается.", form);
+    body.replaceChildren(bbCard(project ? "Переменные проекта" : "Общие переменные", ...rows, addRow));
+  }
+
+  scope.addEventListener("change", draw);
+  page.append(
+    node("p", "settings-note", "Общие переменные доступны процессам агентов во всех чатах. Переменные проекта перекрывают общие для чатов в его папке."),
+    bbCard(null, bbRow("Показывать переменные для", null, scope)),
+    body);
+  draw();
+  const known = node("ul", "settings-list");
+  for (const entry of variables) known.append(node("li", "settings-code", `${entry.name} · ${entry.present ? "доступна процессу" : "не задана"}`));
+  if (variables.length) page.append(node("h4", "", "Среда приложения"), known);
+}
+
+async function renderUpdatesSettings(page) {
+  const version = await settingInvoke("settings_version");
+  page.append(node("p", "", "Установлена версия " + version), settingsButton("Релизы Mecode на GitHub", () => void openMecodeUrl("https://github.com/Durruz/mecode/releases")));
+}
+
+async function renderExtensionsSettings(page, catalogPage) {
+  const list = node("ul", "settings-list");
+  let snapshot = await settingInvoke("extensions_list");
+  const run = async (button, command, args) => {
+    button.disabled = true;
+    try {
+      snapshot = await settingInvoke(command, args);
+      if (page.isConnected) showError("settings-error", null);
+      draw();
+    } catch (error) {
+      if (page.isConnected) showError("settings-error", error);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  function describe(plugin) {
+    const item = node("li");
+    item.append(node("strong", "", `${plugin.name} · ${plugin.version}`));
+    if (plugin.description) item.append(node("p", "", plugin.description));
+    return item;
+  }
+  function draw() {
+    list.replaceChildren();
+    if (catalogPage) {
+      for (const catalog of snapshot.catalogs) {
+        const group = node("li");
+        group.append(node("h4", "", catalog.name));
+        const plugins = node("ul", "settings-list");
+        for (const plugin of catalog.plugins) {
+          const item = describe(plugin);
+          const installed = snapshot.installed.find((entry) => entry.plugin.id === plugin.id);
+          const install = settingsButton(installed ? "Обновить" : "Установить", () => {
+            void run(install, "extensions_install", { catalogId: catalog.id, pluginId: plugin.id });
+          });
+          install.disabled = installed?.plugin.version === plugin.version || (installed && installed.catalog_id !== catalog.id);
+          item.append(install);
+          plugins.append(item);
+        }
+        group.append(plugins);
+        list.append(group);
+      }
+      if (!snapshot.catalogs.length) list.append(node("li", "settings-empty", "Каталогов пока нет."));
+      return;
+    }
+    for (const entry of snapshot.installed) {
+      const { plugin, enabled } = entry;
+      const item = describe(plugin);
+      const toggle = settingsButton(enabled ? "Отключить" : "Включить", () => {
+        void run(toggle, "extensions_set_enabled", { pluginId: plugin.id, enabled: !enabled });
+      });
+      item.append(toggle);
+      if (enabled) {
+        const prompts = node("ul", "settings-list");
+        for (const prompt of plugin.prompts) {
+          const row = node("li");
+          const use = settingsButton(prompt.title + " → В поле чата", () => {
+            $("settings-dialog").close();
+            draft.value = [draft.value, prompt.text].filter(Boolean).join("\n\n");
+            draft.dispatchEvent(new Event("input", { bubbles: true }));
+            draft.focus();
+          });
+          use.disabled = !activeId || rooms.get(activeId)?.workflow;
+          row.append(use);
+          prompts.append(row);
+        }
+        item.append(prompts);
+      }
+      list.append(item);
+    }
+    if (!snapshot.installed.length) {
+      const empty = node("li", "settings-empty", "Плагинов пока нет. ");
+      empty.append(settingsButton("Открыть каталог", () => void openSettingsSection("marketplaces")));
+      list.append(empty);
+    }
+  }
+  if (catalogPage) {
+    const importButton = settingsButton("Импортировать JSON-каталог", async () => {
+      try {
+        const path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: "Каталог Mecode", extensions: ["json"] }] });
+        if (typeof path === "string") await run(importButton, "extensions_import_catalog", { path });
+      } catch (error) {
+        if (page.isConnected) showError("settings-error", error);
+      }
+    });
+    page.append(importButton);
+  }
+  page.append(list);
+  draw();
+}
+
+function renderCommunitySettings(page) {
+  page.append(settingsButton("Предложить улучшение или сообщить об ошибке", () => void openMecodeUrl("https://github.com/Durruz/mecode/issues")));
+}
+
+function renderGuideSettings(page) {
+  page.append(
+    node("p", "", "Создайте чат и укажите рабочую папку. Переключатель над полем ввода задаёт адресата. Упоминания @claude, @codex и @all имеют приоритет."),
+    node("p", "", "Модели, рассуждение и разрешения задаются в каждом чате. Общие настройки провайдеров действуют на новые чаты."),
+    node("p", "", "Кнопка «В новый чат» переносит сводку истории в той же папке.")
+  );
+}
+
+function renderQuestionSettings(page) {
+  page.append(node("p", "", "Когда агент предлагает варианты ответа, Mecode показывает их кнопками под вопросом. Выбранный вариант попадёт в поле ввода. Его можно отредактировать перед отправкой."));
+}
+
+async function renderConcurrencySettings(page) {
+  const [config, activity] = await Promise.all([request("/api/settings"), request("/api/settings/concurrency")]);
+  page.append(node("p", "", `Работают: ${activity.running} · в очереди: ${activity.queued}`));
+  const limit = node("input");
+  limit.type = "number";
+  limit.min = "1";
+  limit.max = "64";
+  limit.value = config.max_concurrent_agents ?? "";
+  limit.placeholder = "Без ограничения";
+  settingsForm(page, [settingsField("Одновременные запуски агентов", limit)], "Сохранить", () =>
+    saveCoreSettings({ max_concurrent_agents: limit.value ? Number(limit.value) : null })
+  );
+}
+
+async function renderInstructionSettings(page) {
+  const config = await request("/api/settings");
+  const editor = node("textarea");
+  editor.value = config.custom_instructions;
+  editor.maxLength = 12000;
+  settingsForm(page, [settingsField("Общие инструкции для Claude и Codex", editor)], "Сохранить", () => saveCoreSettings({ custom_instructions: editor.value }));
+}
+
+async function renderRetrySettings(page) {
+  const config = await request("/api/settings");
+  const retries = node("input");
+  retries.type = "number";
+  retries.required = true;
+  retries.min = "0";
+  retries.max = "3";
+  retries.value = config.provider_start_retries ?? 0;
+  page.append(node("p", "", "Число попыток при временной ошибке запуска CLI. Если процесс уже запустился, Mecode оставит ошибку в чате."));
+  settingsForm(page, [settingsField("Повторные попытки", retries)], "Сохранить", () => saveCoreSettings({ provider_start_retries: Number(retries.value) }));
+}
+
+async function renderGitSettings(page) {
+  const prefix = node("input");
+  prefix.value = settingsPreferences.branchPrefix;
+  prefix.placeholder = "Без префикса";
+  page.append(node("p", "", "Префикс добавляется к имени новой ветки чата. Например, feature/ или fix-."));
+  settingsForm(page, [settingsField("Префикс новой ветки", prefix)], "Сохранить", async () => {
+    const value = prefix.value;
+    await settingInvoke("workspace_validate_branch_prefix", { prefix: value });
+    setDesktopPreference("branchPrefix", value);
+  });
+  if (!activeId) {
+    page.append(node("p", "", "Выберите чат с рабочей папкой."));
+    return;
+  }
+  const status = await settingInvoke("workspace_git_status", { roomId: activeId });
+  if (!status.available) {
+    page.append(node("p", "", status.message || "Git недоступен"));
+    return;
+  }
+  page.append(node("p", "settings-code", status.repository), node("p", "", `${status.branch || "Detached HEAD"} · ↑ ${status.ahead} ↓ ${status.behind}`));
+  const list = node("ul", "settings-list");
+  for (const change of status.changes) {
+    const item = node("li", "settings-code");
+    item.append(settingsButton(`${change.status} ${change.path}`, async () => {
+      try {
+        const diff = await settingInvoke("workspace_git_diff", { roomId: activeId, path: change.path });
+        if (!page.isConnected) return;
+        page.replaceChildren(settingsButton("← К изменениям", () => {
+          page.replaceChildren();
+          void renderGitSettings(page).catch((error) => showError("settings-error", error));
+        }), node("h4", "", diff.path));
+        if (diff.message) page.append(node("p", "", diff.message));
+        if (diff.staged) page.append(node("h4", "", "В индексе"), node("pre", "settings-code", diff.staged));
+        if (diff.unstaged) page.append(node("h4", "", "В рабочей копии"), node("pre", "settings-code", diff.unstaged));
+      } catch (error) {
+        if (page.isConnected) showError("settings-error", error);
+      }
+    }, "icon-button settings-item"));
+    list.append(item);
+  }
+  page.append(status.changes.length ? list : node("p", "settings-empty", "Рабочая копия чистая"));
+  if (status.truncated) page.append(node("p", "settings-empty", "Показана часть изменений."));
+}
+
+async function renderPullRequestSettings(page) {
+  if (!activeId) {
+    page.append(node("p", "", "Выберите чат с рабочей папкой."));
+    return;
+  }
+  const note = node("p");
+  const button = settingsButton("Проверить PR текущей ветки", async () => {
+    button.disabled = true;
+    try {
+      const status = await settingInvoke("workspace_pr_status", { roomId: activeId });
+      const pr = status.pull_request;
+      note.replaceChildren();
+      if (pr) {
+        note.append(node("span", "", `#${pr.number} ${pr.title} · ${pr.is_draft ? "Черновик" : pr.state} `),
+          settingsButton("Открыть PR", () => void openMecodeUrl(pr.url)));
+      } else note.textContent = status.message || "Для этой ветки нет PR";
+    } catch (error) {
+      if (page.isConnected) showError("settings-error", error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  page.append(button, note);
+}
+
+function renderUsageSettings(page) {
+  page.append(settingsButton("Показать лимиты слева", () => {
+    $("settings-dialog").close();
+    $("open-limits").click();
+  }));
+}
+
+async function renderLibrarySettings(page, kind) {
+  const search = node("input");
+  search.type = "search";
+  const list = node("ul", "settings-list");
+  const title = node("input");
+  title.required = true;
+  title.maxLength = 120;
+  const editor = node("textarea");
+  editor.required = true;
+  editor.maxLength = 32000;
+  const clear = settingsButton("Новая запись", () => edit(null));
+  let record = null;
+  let currentFilter = 0;
+
+  function edit(entry) {
+    record = entry;
+    title.value = entry?.title || "";
+    editor.value = entry?.text || "";
+    title.focus();
+  }
+
+  async function refresh() {
+    const revision = ++currentFilter;
+    const results = await settingInvoke("list_library", { kind, query: search.value });
+    if (revision !== currentFilter) return;
+    list.replaceChildren();
+    for (const entry of results) {
+      const item = node("li");
+      const row = node("div", "settings-row");
+      row.append(settingsButton(entry.title, () => edit(entry)));
+      if (kind === "workflow") {
+        const use = settingsButton("В поле чата", () => {
+          $("settings-dialog").close();
+          draft.value = [draft.value, entry.text].filter(Boolean).join("\n\n");
+          draft.dispatchEvent(new Event("input", { bubbles: true }));
+          draft.focus();
+        });
+        use.disabled = !activeId || rooms.get(activeId)?.workflow;
+        row.append(use);
+        const target = settingsSelect(settingsTargets.slice(1), "claude");
+        target.setAttribute("aria-label", "Агент для процесса");
+        const run = settingsButton("Запустить", async () => {
+          const roomId = activeId;
+          if (!roomId || !window.confirm(`Запустить «${entry.title}» в отдельном чате с ${names[target.value]}?`)) return;
+          run.disabled = true;
+          try {
+            const process = await settingInvoke("start_workflow", { workflowId: entry.id, roomId, target: target.value });
+            workflowRunsByRoom.set(process.room_id, process);
+            await renderWorkflowRuns(runList);
+          } catch (error) {
+            if (page.isConnected) showError("settings-error", error);
+          } finally {
+            run.disabled = false;
+          }
+        });
+        run.disabled = !activeId || rooms.get(activeId)?.workflow;
+        row.append(target, run);
+      } else {
+        const insert = settingsButton("В поле чата", () => {
+          $("settings-dialog").close();
+          draft.value = [draft.value, entry.text].filter(Boolean).join("\n\n");
+          draft.dispatchEvent(new Event("input", { bubbles: true }));
+          draft.focus();
+        });
+        insert.disabled = !activeId || rooms.get(activeId)?.workflow;
+        row.append(insert);
+      }
+      row.append(settingsButton("Удалить", async () => {
+        if (!window.confirm(`Удалить запись «${entry.title}»?`)) return;
+        try {
+          await settingInvoke("delete_library_entry", { id: entry.id });
+          if (record?.id === entry.id) edit(null);
+          await refresh();
+        } catch (error) {
+          if (page.isConnected) showError("settings-error", error);
+        }
+      }));
+      item.append(row);
+      list.append(item);
+    }
+    if (!results.length) list.append(node("li", "settings-empty", "Записей не найдено"));
+  }
+
+  search.addEventListener("input", () => void refresh().catch((error) => {
+    if (page.isConnected) showError("settings-error", error);
+  }));
+  if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому."));
+  page.append(settingsField("Поиск по названию и тексту", search), list, clear);
+  settingsForm(page, [settingsField("Название", title), settingsField("Текст", editor)], "Сохранить", async () => {
+    record = await settingInvoke("save_library_entry", { entry: { id: record?.id, kind, title: title.value, text: editor.value } });
+    await refresh();
+  });
+  const runList = node("ul", "settings-list");
+  if (kind === "workflow") {
+    const refreshRuns = settingsButton("Обновить", () => void renderWorkflowRuns(runList).catch((error) => {
+      if (page.isConnected) showError("settings-error", error);
+    }));
+    page.append(node("h4", "", "История запусков"), refreshRuns, runList);
+    await renderWorkflowRuns(runList);
+  }
+  await refresh();
+}
+
+async function renderWorkflowRuns(list) {
+  const runs = await loadWorkflowRuns();
+  list.replaceChildren();
+  for (const run of runs) {
+    const item = node("li");
+    item.append(node("strong", "", run.title),
+      node("p", "", `${workflowLabels[run.status]} · ${run.completed_steps}/${run.total_steps} · ${names[run.target]}`));
+    if (run.steps?.length) {
+      const steps = node("ol", "workflow-steps");
+      for (const step of run.steps) {
+        const line = node("li", `workflow-step ${step.status}`, `Шаг ${step.index + 1}: ${workflowStepLabels[step.status] || step.status}`);
+        if (step.error) line.title = step.error;
+        steps.append(line);
+      }
+      item.append(steps);
+    }
+    if (run.error) item.append(node("p", "inline-error", run.error));
+    const actions = node("div", "settings-row");
+    if (rooms.has(run.room_id)) actions.append(settingsButton("Открыть чат", () => {
+      $("settings-dialog").close();
+      selectRoom(run.room_id);
+    }));
+    if (run.status === "failed" || run.status === "canceled") actions.append(settingsButton("Продолжить", async () => {
+      const answer = window.prompt(`С какого шага продолжить? Выполнено ${run.completed_steps} из ${run.total_steps}.`, String(Math.min(run.total_steps, run.completed_steps + 1)));
+      if (answer === null) return;
+      const step = Number(answer);
+      if (!Number.isInteger(step) || step < 1 || step > run.total_steps) {
+        showError("settings-error", new Error(`Шаг должен быть от 1 до ${run.total_steps}`));
+        return;
+      }
+      try {
+        await settingInvoke("resume_workflow", { runId: run.id, fromStep: step - 1 });
+        await renderWorkflowRuns(list);
+      } catch (error) {
+        if (list.isConnected) showError("settings-error", error);
+      }
+    }));
+    if (isActiveWorkflow(run)) actions.append(settingsButton("Остановить", async () => {
+      try {
+        await settingInvoke("cancel_workflow", { runId: run.id });
+        await renderWorkflowRuns(list);
+      } catch (error) {
+        if (list.isConnected) showError("settings-error", error);
+      }
+    }));
+    item.append(actions);
+    list.append(item);
+  }
+  if (!runs.length) list.append(node("li", "settings-empty", "Запусков пока нет"));
+}
+
+function providerListCard(config, status) {
+  const rows = agents.map((agent) => {
+    const row = node("div", "bb-provider");
+    row.append(providerIcon(agent));
+    const text = node("div", "bb-row-text");
+    text.append(node("strong", "", names[agent]), node("small", "", status[agent] || "CLI недоступен"));
+    row.append(text);
+    const disabled = (config.disabled_agents || []).includes(agent);
+    const isDefault = config.default_target === agent;
+    const controls = node("div", "bb-shortcut-actions");
+    if (!disabled) {
+      controls.append(isDefault
+        ? node("span", "bb-badge", "По умолчанию")
+        : settingsButton("Сделать по умолчанию", async () => {
+          try {
+            await saveCoreSettings({ default_target: agent });
+            void openSettingsSection("providers");
+          } catch (error) {
+            showError("settings-error", error);
+          }
+        }, "bb-button"));
+    }
+    const toggle = node("input");
+    toggle.type = "checkbox";
+    toggle.className = "bb-switch";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-label", `${names[agent]} включён`);
+    toggle.checked = !disabled;
+    toggle.addEventListener("change", async () => {
+      const others = (config.disabled_agents || []).filter((item) => item !== agent);
+      const next = toggle.checked ? others : [...others, agent];
+      const change = { disabled_agents: next };
+      if (!toggle.checked && config.default_target === agent) change.default_target = agents.find((item) => item !== agent);
+      try {
+        const saved = await saveCoreSettings(change);
+        applyDisabledAgents(saved.disabled_agents);
+        void openSettingsSection("providers");
+      } catch (error) {
+        toggle.checked = !toggle.checked;
+        showError("settings-error", error);
+      }
+    });
+    controls.append(toggle);
+    const wrapper = node("div", "bb-row");
+    wrapper.append(row, controls);
+    return wrapper;
+  });
+  const card = bbCard("Провайдеры", ...rows);
+  card.insertBefore(node("p", "settings-note", "Включайте и выключайте агентов. Отключённый агент не получает сообщений и скрыт в выборе адресата. Агента по умолчанию получает новый чат."), card.querySelector(".bb-card-body"));
+  return card;
+}

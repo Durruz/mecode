@@ -1,0 +1,197 @@
+# Mecode API (контракт ядра для интерфейса)
+
+Сервер: `cargo run -p mecode-server` → `http://127.0.0.1:7878` (порт в `%APPDATA%\mecode\config.json`).
+Слушает только 127.0.0.1. Запросы с чужим `Origin` получают 403. Разрешены: тот же хост,
+`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`.
+Для веб-чата за HTTPS-прокси задайте `--public-origin` и используйте WSS по публичному адресу. [Настройка прокси](SELF-HOST.md).
+
+## Модель
+
+```ts
+type AcpProfileId = `acp-${string}`; // после acp- идёт UUID в каноническом формате
+type AgentId = "claude" | "codex" | "acp" | AcpProfileId;
+type Author  = "user" | AgentId | "system";
+type Kind    = "chat" | "activity" | "error" | "clear";  // clear = граница контекста
+type Target  = "all" | AgentId;
+
+interface Message { seq: number; author: Author; kind: Kind; text: string; ts: string /* ISO */;
+                    attachments?: Attachment[]; plan?: true }
+interface Attachment { id: string; name: string; path: string; size: number; is_image: boolean }
+interface SavedPrompt { id: string; title: string; text: string }
+interface Room {
+  id: string; title: string; workspace: string; created: string;
+  default_target: Target;
+  parent_id?: string; auto_title?: true; title_from_first_message?: true;
+  workflow?: true; archived?: true; archived_at?: string; in_flight?: AgentId[];
+  agents: Partial<Record<AgentId, AgentSettings>>;
+  context: Partial<Record<AgentId, ContextUsage>>;
+  sessions: Partial<Record<AgentId, string>>;  // служебное
+  cursors:  Partial<Record<AgentId, number>>;  // служебное
+}
+interface RoomView extends Room { busy: AgentId[]; queued: AgentId[] }
+type Permission = "read" | "edits" | "auto" | "full";
+interface AgentSettings { model: string /* "" = по умолчанию */; effort: string /* "" = по умолчанию */;
+                          permission: Permission; fast: boolean /* только если ModelInfo.fast */ }
+interface ContextUsage { used: number; window: number | null }
+
+interface ModelInfo { id: string /* "" = по умолчанию */; name: string; description: string;
+                      efforts: string[]; default_effort: string | null; is_default: boolean;
+                      fast: boolean /* есть Fast mode: у Codex да, у Claude нет (CLI не даёт в режиме -p) */ }
+interface Limits { plan: string | null; account: string | null;
+                   windows: { id: "5h" | "7d"; used_percent: number; resets_at: number | null /* unix сек */ }[];
+                   updated_at: string }
+```
+
+### Что значат разрешения
+
+| permission | Claude Code | Codex |
+|---|---|---|
+| `read` | `dontAsk`: читает, всё остальное молча отклоняется | песочница `read-only` |
+| `edits` | `acceptEdits`: правки файлов в папке проекта принимаются, команды и файлы вне папки отклоняются. Песочницы ОС нет | песочница ОС `workspace-write`: запись только в папку проекта |
+| `auto` | `auto`: решения принимает классификатор Claude Code, может выйти за папку | `workspace-write` + автопроверка запросов (`approvals_reviewer=auto_review`) |
+| `full` | `bypassPermissions`: без ограничений | без песочницы и подтверждений |
+
+Параметр сообщения `plan: true` устанавливает разрешение `read` на один ход. Для Claude настройка `claude_sandbox` дополнительно включает песочницу Bash в режимах `edits` и `auto` на поддерживаемых платформах. ACP запускается с правами пользователя ОС. В режиме `read` клиент выбирает отказ, в остальных режимах предпочитает разовое разрешение, затем постоянное. Без подходящего варианта запрос отменяется.
+
+## REST (JSON, `Content-Type: application/json`)
+
+| Метод | Путь | Тело | Ответ |
+|---|---|---|---|
+| GET | `/api/health` | — | `{ok, claude: string\|null, codex: string\|null}` — версии CLI, `null` = не найден |
+| GET | `/api/rooms` | — | `RoomView[]` (новые сверху) |
+| POST | `/api/rooms` | `{title?, workspace?, quick?, reuse_empty?}` | `Room`. Для обычного чата укажите существующую папку. При `quick: true` пустой путь выбирает папку по умолчанию, а `reuse_empty` может содержать ID пустого чата для переиспользования |
+| GET | `/api/rooms/{id}` | — | `RoomView` |
+| PATCH | `/api/rooms/{id}` | `{title}` | `Room` — переименование |
+| DELETE | `/api/rooms/{id}` | — | `{ok}` — удаляет чат и историю безвозвратно, агенты останавливаются. В UI спрашивать подтверждение |
+| GET | `/api/rooms/{id}/messages` | — | `Message[]` |
+| GET | `/api/search/messages?q=…` | — | До 50 совпадений в репликах всех чатов, включая архивные, новые сверху. Поиск построчный, без учёта регистра. Запрос от 2 до 200 символов без пробелов по краям. Поля результата — `room_id, room_title, seq, author, ts, excerpt` |
+| POST | `/api/rooms/{id}/messages` | `{text?, attachments?: string[], plan?: boolean, steer?: boolean}` | `Message`. Передайте текст или ID загруженных файлов. При `steer: true` ядро прерывает текущие и заменяет ожидающие ходы адресатов |
+| PUT | `/api/rooms/{id}/archive` | `{archived: boolean}` | `Room`. Значение `false` возвращает чат из архива |
+| PUT | `/api/rooms/{id}/parent` | `{parent_id: string или null}` | `Room`. ID связывает чат с родительским, `null` снимает связь. Циклическую ссылку сервер отклоняет |
+| POST | `/api/rooms/{id}/clear-context` | — | `Room`. Сохраняет историю, добавляет сообщение `clear` и сбрасывает сессии. Доступно в обычном чате после завершения или остановки всех ходов, включая очередь |
+| POST | `/api/rooms/{id}/attachments?name=<имя>` | сырые байты файла, до 25 МиБ | `Attachment`. Передайте ID вложения в сообщении. Путь к файлу попадает в промпт, картинки Codex получает через `-i` |
+| GET | `/api/rooms/{id}/file?path=…` | — | Байты файла, поддерживается `Range`. Относительный путь считается от рабочей папки. Разрешены файлы рабочей папки, каталога данных этого чата и дополнительных папок проекта. Чувствительные имена блокируются |
+| POST | `/api/rooms/{id}/handoff` | `{title?, model?: {agent, model, effort, fast}}` или без тела | `Room`. Создаёт дочерний чат в той же папке с новыми сессиями и выдержкой из истории. По умолчанию наследует настройки агентов |
+| GET | `/api/prompts` | — | `SavedPrompt[]` |
+| GET | `/api/prompts/history` | — | До 40 уникальных недавних запросов пользователя из всех чатов, новые сверху. Поля — `text, room_title, ts` |
+| POST | `/api/prompts` | `{id?, title?, text}` | `SavedPrompt` — без id создаёт, с id обновляет; пустой title = начало текста |
+| DELETE | `/api/prompts/{id}` | — | `{ok}` |
+| POST | `/api/rooms/{id}/stop` | — | `{ok}` — остановить всех агентов комнаты |
+| POST | `/api/rooms/{id}/agents/{agent}/stop` | — | `{ok}` — остановить ход и снять ожидающие ходы выбранного агента |
+| PUT | `/api/rooms/{id}/target` | `{target}` | `{ok}` |
+| PUT | `/api/rooms/{id}/agents/{agent}` | `AgentSettings` | `Room`. Адресат задаётся значением `AgentId`. Настройки действуют со следующего хода |
+| GET | `/api/models` | — | `{claude: ModelInfo[], codex: ModelInfo[]}`. У Claude список встроен в ядро, у Codex запрашивается через `codex app-server` |
+| GET | `/api/acp-profiles` | — | `{profiles: {id, name, alias, enabled}[], disabled_agents: AgentId[]}`. Включает данные архивных профилей для подписей в истории |
+| GET | `/api/limits` | — | `{claude: Limits\|null, codex: Limits\|null}` — последние известные, хранятся между запусками |
+| POST | `/api/limits/refresh` | — | `{claude, codex, failed: AgentId[]}`. При сбое возвращает последние известные лимиты, указывает провайдера в `failed` и сохраняет причину в `limits.*.error`, не меняя `updated_at`. `?claude=false` — только Codex, `?codex=false` — только Claude |
+| GET | `/api/tokens?room_id=…&limit=…` | — | `{entries: TokenUsage[], comparison: {before, after}}` — журнал расхода токенов, новые сверху, и сравнение ходов до и после сжатия. `limit` — 1…1000, по умолчанию 100. `comparison` считается по всему журналу чата: `turns, prompt_tokens, response_tokens, average_prompt_tokens`. Оценка — около трёх символов на токен, `context_used` и `window` приходят от провайдера |
+| GET | `/api/automations` | — | `Automation[]` — расписания ядра: `id, title, room_id, prompt, schedule, weekdays, utc_offset_minutes?, catch_up, enabled, last_run?, last_status?, schedule_since?` |
+| PUT | `/api/automations` | `{id?, title, room_id, prompt, schedule, weekdays?, utc_offset_minutes?, catch_up?, enabled?}` | `Automation` после сохранения. Интервал — 5…10080 минут, ежедневное время `ЧЧ:ММ`, дни недели 1…7 (пусто — каждый день). Изменение расписания начинает отсчёт заново |
+| DELETE | `/api/automations/{id}` | — | `{ok: true}` |
+| POST | `/api/automations/{id}/run` | — | `Automation` — запуск немедленно, не дожидаясь срока |
+| GET | `/api/rooms/{id}/runs?limit=…` | — | `RunRecord[]`, новые первыми. Поля: `id, room_id, agent, created, finished?, status, prompt_seq, last_seq, retry_of?, branch?, error?, duration_ms?, first_text_ms?, activities?, response_seq?`. Статусы — `running, ok, failed, canceled, interrupted`. `first_text_ms` — время от старта хода до первого текста или действия агента; у хода без ответа не заполнено. `activities` — до пяти последних команд и инструментов хода |
+| GET | `/api/rooms/{id}/artifacts` | — | `Artifact[]`, новые сверху. Поля: `id, room_id, title, kind` (`md` или `csv`), `created, updated, versions[{version, created, file, bytes}], exported_to?` |
+| POST | `/api/rooms/{id}/artifacts` | `{title, kind, text}` | `Artifact` с версией `v1`. Название до 120 символов, текст до 2 МиБ, пустой текст отклоняется |
+| POST | `/api/rooms/{id}/artifacts/{artifact}/versions` | `{text}` | `Artifact` с добавленной версией |
+| GET | `/api/rooms/{id}/artifacts/{artifact}/versions/{n}` | — | `{version, text}` — сохранённый текст версии |
+| POST | `/api/rooms/{id}/artifacts/{artifact}/export` | `{version?, replace?}` | `{path}` — выбранная (по умолчанию последняя) версия записана в `results/` рабочей папки; при `replace: false` подбирается свободное имя (`Отчёт (1).md`), при `true` файл заменяется явно; `path` относительный |
+| GET | `/api/rooms/{id}/checkpoints` | — | `Checkpoint[]`, новые сверху; снимки другой рабочей папки не показываются. Поля: `id, room_id, created, workspace, files[{path, bytes, modified_ms, sha256}], skipped, excluded_secrets` |
+| POST | `/api/rooms/{id}/checkpoints` | — | `Checkpoint` — снимок файлов рабочей папки: до 400 файлов, каждый до 1 МиБ, всего до 20 МиБ; `.git`, `node_modules`, `target`, `dist` и подобные каталоги пропускаются; символические ссылки и junction не читаются, секреты (`.env*`, ключи, `.ssh`, `.aws`) исключаются и считаются в `excluded_secrets` |
+| GET | `/api/rooms/{id}/checkpoints/{checkpoint}/preview?path=…` | — | `{path, status, snapshot_bytes, current_bytes, snapshot_text, current_text, truncated}`. `status` — `same`, `changed` или `missing`; читается не больше 64 КиБ, тексты обрезаны до 4000 символов; секреты не показываются |
+| POST | `/api/rooms/{id}/checkpoints/{checkpoint}/restore` | `{paths: string[]}` | `{restored, unchanged, skipped[{path, reason}], failed[{path, reason}], backup?}` — сравнение по sha256: совпавшие файлы попадают в `unchanged`; изменённые без хода агента после снимка и во время хода пропускаются; сбой одного файла не останавливает остальные и попадает в `failed`; перед перезаписью текущие версии копируются в `backup/` с уникальным именем, запись идёт через временный файл, восстановленным файлам возвращается время снимка |
+| POST | `/api/rooms/{id}/branch` | `{seq, title?}` | `Room` — новый чат с копией истории до сообщения `seq`, без сессий агентов и курсоров. Ссылка на исходный чат — `parent_id`, происхождение — `branch: {room, seq}` |
+| POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
+| POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |
+| POST | `/api/rooms/{id}/code/cancel` | — | `{canceled: bool}` — отмена действующего вызова; завершается дерево процессов |
+| GET | `/api/rooms/{id}/code-runs?limit=…` | — | `CodeRunRecord[]` — журнал вызовов чата, новые первыми, `limit` 1…200 |
+| GET | `/api/skills?room=…` | — | Массив объектов `{name, description, source}`, где источник — `claude`, `codex` или `project`. ID чата нужен для включения навыков его проекта |
+| GET | `/api/settings` | — | `Preferences`. В словарях переменных среды значения заменены пустыми строками |
+| PUT | `/api/settings` | `Preferences` | Заменяет общие настройки, сохраняя переменные среды. Возвращает `Preferences` |
+| PATCH | `/api/settings` | Изменяемые поля `Preferences` | Объединяет вложенные поля, сохраняет переменные среды и возвращает `Preferences`. Например, `{"acp_agent":{"bin":"opencode","args":["acp"]}}` |
+| PUT | `/api/settings/environment` | `{project?, name, value?}` | `Preferences`. Без пути `project` меняется общая переменная. Отсутствие `value` или значение `null` удаляет её |
+| GET | `/api/settings/concurrency` | — | `{running: number, queued: number}` — число активных и ожидающих ходов во всех чатах |
+| GET | `/api/push/key` | — | `{public_key: string}`. Открытый ключ VAPID в Base64URL без заполнения |
+| PUT | `/api/push/subscriptions` | `{endpoint: string}` | HTTP 204 после добавления адреса подписки или при повторной регистрации того же адреса |
+| DELETE | `/api/push/subscriptions` | `{endpoint: string}` | HTTP 204 после снятия подписки, в том числе если её уже нет |
+| GET | `/api/mcp/servers` | — | `McpServerView[]` — реестр MCP-серверов целиком, включая отключённые (`disabled: true`). Поля — `id, name, command, args, env, disabled?` |
+| PUT | `/api/mcp/servers/{id}` | `{name, command, args, env, disabled?}` | `McpServerView[]` после сохранения. ID — латинские буквы и цифры, до 64 символов |
+| DELETE | `/api/mcp/servers/{id}` | — | `McpServerView[]` после удаления |
+| GET | `/api/devices` | — | `{devices: {id, name, created_at, last_seen_at, revoked}[]}` — привязанные устройства |
+| POST | `/api/devices/pairing-codes` | — | `{code, ttl_sec}` — одноразовый код привязки. Действует 5 минут, не более 8 активных одновременно |
+| POST | `/api/devices/pair` | `{code, name?}` | `{id, name, token}` и `Set-Cookie: mecode_device=…` на год. Код одноразовый; на сервере хранится только SHA-256 токена |
+| DELETE | `/api/devices/{id}` | — | `{ok}` — отзыв доступа: сессия устройства перестаёт действовать немедленно |
+
+Ошибки операций ядра возвращаются как HTTP 400 с JSON `{error: string}`. У файлового маршрута ответы 403 и 404 текстовые. Поля `Preferences` и их значения по умолчанию описаны в [структуре настроек ядра](../crates/mecode-core/src/preferences.rs).
+
+Доступ через HTTPS-прокси: данные и команды требуют входа владельца (заголовок `X-Mecode-Authenticated`, который выставляет прокси) или cookie привязанного устройства. Без входа отдаются только оболочка интерфейса (`/`, `/notifications.js`, `/mecode.webmanifest`, `/mecode.png`) и обмен кодом привязки (`/api/devices/pair`); данные комнат ими недоступны. Устройство не управляет списком устройств: выдача кодов и отзыв — только владелец.
+
+Именованные профили ACP хранятся в `acp_profiles` с версией схемы `1`. При создании клиент генерирует UUID и отправляет PATCH в `/api/settings`.
+
+```json
+{
+  "acp_profiles": {
+    "entries": {
+      "acp-12345678-1234-4234-8234-123456789abc": {
+        "name": "OpenCode",
+        "alias": "opencode",
+        "launch": { "bin": "opencode", "args": ["acp"] }
+      }
+    }
+  }
+}
+```
+
+Для архивации передайте `"archived": true` в записи профиля. Профиль останется доступен для подписей к старым сообщениям. Для изменения программы или аргументов создайте новый профиль, поскольку сессии принадлежат конкретной команде запуска. Полная замена настроек сохраняет реестр, который меняется через PATCH. Событие `acp_profiles_changed` сообщает клиенту, что нужно перечитать список.
+
+Маршруты Web Push доступны при запуске самостоятельного сервера с `--public-origin` и `MECODE_WEB_PUSH_KEY_FILE`. Сервер принимает HTTPS-адреса поддерживаемых служб доставки и посылает пустой сигнал о новом ответе агента. Текст уведомления формирует браузер. [Настройка Web Push](SELF-HOST.md#уведомления-при-закрытой-вкладке)
+
+Ядро отправляет событие `limits` при получении новых данных о лимитах. Десктоп дополнительно запрашивает лимиты каждые 15 минут. Данные об использовании контекста приходят в `room_updated`.
+
+### Веб-поиск и извлечение источников
+
+| Метод | Путь | Тело | Ответ |
+| --- | --- | --- | --- |
+| POST | `/api/research/search` | `{query: string, limit?: number}` | `Source[]`. Запрос до 300 символов, по умолчанию пять результатов, максимум восемь |
+| POST | `/api/research/fetch` | `{url: string}` | `{source: Source, text: string, truncated: boolean}`. Поддерживаются публичные HTML и текстовые страницы |
+| POST | `/api/research/message` | `{question: string, urls: string[]}` | `{text: string}`. Принимает от одного до пяти адресов. Ошибки отдельных страниц добавляются в черновик, если удалось прочитать хотя бы один источник |
+
+`Source` содержит `title`, `url`, `snippet`, `fetched_at`. Черновик вставляется в композер. Отправка агенту идёт через обычный маршрут сообщений. Сервер сохраняет метаданные открытых источников в `research.jsonl`.
+
+## События: WebSocket `ws://127.0.0.1:7878/api/events`
+
+Один сокет на все комнаты, JSON по одному событию в сообщении:
+
+```ts
+{ type: "message",      room_id: string, message: Message }
+{ type: "agent_status", room_id: string, agent: AgentId, busy: boolean }
+{ type: "agent_queued", room_id: string, agent: AgentId, queued: boolean }
+{ type: "room_updated", room: Room }
+{ type: "room_deleted", room_id: string }
+{ type: "delta",        room_id: string, agent: AgentId, text: string }
+{ type: "limits",       agent: AgentId, limits: Limits }
+{ type: "memory_used",  room_id: string, agent: AgentId, note_ids: string[], notes: string[], folders: number, instructions: boolean }
+{ type: "resync" }   // клиент отстал — перечитать комнаты/сообщения через REST
+```
+
+`delta` — текст, который агент печатает прямо сейчас, **накопленный целиком** (заменять, а не дописывать).
+Показывать «печатает…»-пузырём; убирать, когда пришёл `message` с `kind: "chat"` от этого агента
+или `agent_status` с `busy: false`. Claude и ACP передают текст по мере генерации, адаптер Codex публикует готовые реплики.
+
+Своё отправленное сообщение тоже приходит событием `message`: рисовать по событию, не по ответу POST,
+иначе будет дубль. При обрыве — переподключиться и перечитать `/api/rooms/{id}/messages`.
+
+## Правила маршрутизации (для подсказок в UI)
+
+- `@claude`, `@codex` и `@acp` выбирают конкретных агентов. `@all`, `@both`, `@все` и `@оба` выбирают всех включённых. Для Claude и Codex также действуют `@клод` и `@кодекс`. Без упоминаний используется `default_target` комнаты.
+- Агент упоминает `@другого` → тот просыпается и видит реплику. Подряд без пользователя — не больше
+  `max_agent_hops` (по умолчанию 8), потом системное сообщение о паузе.
+- Агенты видят только `kind: "chat"`. `activity` и `error` — только для человека.
+
+## Встраивание в Tauri
+
+```rust
+let hub = mecode_core::Hub::new(cfg, &data_dir)?;
+let (addr, _server) = mecode_server::serve(hub, 0).await?;  // 0 = свободный порт; addr отдать во фронтенд
+```
+
+В CSP окна нужно разрешить `connect-src http://127.0.0.1:* ws://127.0.0.1:*`.

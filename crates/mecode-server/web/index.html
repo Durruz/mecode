@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/mecode.webmanifest">
+<link rel="apple-touch-icon" href="/mecode.png">
+<title>Mecode</title>
+<style>
+:root{--bg:#1b1a19;--panel:#242321;--line:#34322f;--text:#e9e5df;--muted:#9a948b;--user:#e8b096;--claude:#d97757;--codex:#7aa2f7;--acp:#7bc4a0;--err:#f7768e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;display:flex;height:100vh}
+aside{width:260px;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}.room{padding:8px;border-radius:6px;cursor:pointer}.room.active{background:var(--panel)}
+#history-search{display:grid;gap:6px}
+#history-results{display:grid;gap:4px}
+.history-match{text-align:left;overflow-wrap:anywhere}
+.history-match span{display:block;color:var(--muted)}
+#history-status:empty{display:none}
+#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:900px}.m .who{font-weight:600;font-size:12px}.m .t{white-space:pre-wrap;word-wrap:break-word}
+.m:focus{outline:2px solid var(--codex);outline-offset:3px;border-radius:3px}
+.user .who{color:var(--user)}.claude .who{color:var(--claude)}.codex .who{color:var(--codex)}.acp .who,.acp-profile .who{color:var(--acp)}.system .who{color:var(--muted)}
+.activity{color:var(--muted);font:12px ui-monospace,monospace}.error .t{color:var(--err)}
+footer{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(--muted);font-size:12px;padding:0 16px 6px}
+#agent-stops:not([hidden]){display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;padding:0 10px 6px}
+#target{min-width:0;max-width:14rem}
+@media(max-width:650px){
+  body{flex-direction:column;height:100dvh}
+  aside{width:100%;max-height:25dvh;border-right:0;border-bottom:1px solid var(--line);padding:8px}
+  main{min-height:0}
+  #rooms{display:flex;gap:3px;overflow:auto;min-height:32px}
+  .room{white-space:nowrap}
+  #health{display:none}
+  footer{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
+  textarea{grid-column:1/-1;grid-row:1}
+}
+#pair{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;z-index:10}
+#pair[hidden]{display:none}
+#pair h2{margin:0}#pair p{max-width:26rem;color:var(--muted);text-align:center}
+#pair input{width:min(20rem,80vw)}
+#pair-status{color:var(--err);min-height:1.2em}
+</style>
+</head>
+<body>
+<aside>
+  <b>Mecode</b>
+  <input id="ws" placeholder="Папка проекта, напр. D:\proj">
+  <button id="new">+ Новый чат</button>
+  <button id="notify" type="button" hidden></button>
+  <div id="rooms"></div>
+  <div id="history-search" role="search" aria-label="История сообщений">
+    <input id="history-query" type="search" maxlength="400" aria-label="Поиск по сообщениям" placeholder="Поиск по сообщениям" aria-controls="history-results">
+    <div id="history-status" role="status"></div>
+    <div id="history-results"></div>
+  </div>
+  <div id="health" style="color:var(--muted);font-size:12px;margin-top:auto"></div>
+</aside>
+<main>
+  <div id="log"></div>
+  <div id="status"></div>
+  <div id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
+  <footer>
+    <select id="target" aria-label="Адресат"><option value="all">Всем</option></select>
+    <textarea id="text" placeholder="Сообщение… Enter — отправить, Shift+Enter — перенос"></textarea>
+    <button id="send">Отправить</button><button id="stop">Стоп</button>
+  </footer>
+</main>
+<div id="pair" hidden role="dialog" aria-label="Привязка устройства">
+  <h2>Привязка устройства</h2>
+  <p>Этот браузер ещё не привязан к Mecode. Откройте на компьютере «Настройки → Подключение и мобильный доступ», нажмите «Выдать код привязки» и введите код здесь.</p>
+  <input id="pair-name" placeholder="Название устройства (например, Телефон)" maxlength="64">
+  <input id="pair-code" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
+  <button id="pair-go">Привязать</button>
+  <div id="pair-status" role="status"></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);let rooms=[],cur=null;
+const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});if(r.status===204)return null;const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(j&&j.error||'Ошибка '+r.status);e.status=r.status;throw e}return j};
+const names={user:'Вы',claude:'Claude',codex:'Codex',acp:'ACP',system:'Система'};
+let profiles = [];
+let disabledAgents = [];
+
+async function loadAcpProfiles() {
+  const result = await api('/api/acp-profiles');
+  profiles = result.profiles;
+  disabledAgents = result.disabled_agents;
+  for (const profile of profiles) names[profile.id] = profile.name;
+  drawTargets();
+}
+
+function drawTargets() {
+  const target = $('#target');
+  const current = cur?.default_target || 'all';
+  target.replaceChildren(new Option('Всем', 'all'));
+  for (const id of ['claude', 'codex', 'acp', ...profiles.map(profile => profile.id)]) {
+    const disabled = disabledAgents.includes(id);
+    if (disabled && id !== current) continue;
+    const option = new Option(disabled ? `${names[id]} (отключён)` : names[id], id);
+    option.disabled = disabled;
+    target.add(option);
+  }
+  target.value = current;
+}
+const notificationButton = $('#notify');
+const notificationsSupported = 'Notification' in window && 'serviceWorker' in navigator;
+let notificationsEnabled = localStorage.getItem('mecode.web.notifications') === 'true';
+let pushActive = false;
+async function pushKey() {
+  if (!('PushManager' in window)) return null;
+  const response = await fetch('/api/push/key');
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('Не удалось подключить Web Push.');
+  return (await response.json()).public_key;
+}
+async function changePush(worker, key, enabled) {
+  if (!worker?.pushManager) return false;
+  let subscription = await worker.pushManager.getSubscription();
+  if (enabled) {
+    if (!key) return false;
+    const publicKey = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    if (subscription) {
+      const previousKey = new Uint8Array(subscription.options.applicationServerKey);
+      if (previousKey.length !== publicKey.length || !previousKey.every((byte, index) => byte === publicKey[index])) {
+        await changePush(worker, key, false);
+        subscription = null;
+      }
+    }
+    subscription ||= await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKey });
+    try {
+      await api('/api/push/subscriptions', { method: 'PUT', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+    } catch (error) {
+      await subscription.unsubscribe().catch(() => {});
+      throw error;
+    }
+    return true;
+  }
+  if (subscription) {
+    if (key) await api('/api/push/subscriptions', { method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+    await subscription.unsubscribe();
+  }
+  return false;
+}
+function renderNotifications() {
+  if (!notificationsSupported) return;
+  const active = notificationsEnabled && Notification.permission === 'granted';
+  notificationButton.hidden = false;
+  notificationButton.textContent = active ? 'Отключить уведомления' : 'Включить уведомления';
+  notificationButton.setAttribute('aria-pressed', String(active));
+}
+notificationButton.onclick = async () => {
+  notificationButton.disabled = true;
+  try {
+    if (notificationsEnabled && Notification.permission === 'granted') {
+      pushActive = await changePush(await navigator.serviceWorker.getRegistration('/'), await pushKey(), false);
+      notificationsEnabled = false;
+    } else {
+      if (await Notification.requestPermission() !== 'granted') {
+        $('#status').textContent = 'Браузер не предоставил разрешение на уведомления.';
+        return;
+      }
+      await navigator.serviceWorker.register('/notifications.js');
+      pushActive = await changePush(await navigator.serviceWorker.ready, await pushKey(), true);
+      notificationsEnabled = true;
+    }
+    localStorage.setItem('mecode.web.notifications', String(notificationsEnabled));
+  } catch (error) {
+    $('#status').textContent = error.message || 'Уведомления в этом браузере недоступны.';
+  } finally {
+    notificationButton.disabled = false;
+    renderNotifications();
+  }
+};
+async function notifyAboutReply(agent) {
+  if (!notificationsSupported || !notificationsEnabled || pushActive || Notification.permission !== 'granted' || !document.hidden) return;
+  if (agent === 'user' || agent === 'system') return;
+  try {
+    const worker = await navigator.serviceWorker.getRegistration('/');
+    await worker?.showNotification('Mecode', { body: `${names[agent] || 'Агент'} ответил в чате.`, tag: `mecode-${agent}` });
+  } catch {
+    // Notifications are optional; browser permission can change while the page is open.
+  }
+}
+renderNotifications();
+if (notificationsSupported && notificationsEnabled && Notification.permission === 'granted') {
+  notificationButton.disabled = true;
+  void (async () => {
+    const worker = await navigator.serviceWorker.getRegistration('/');
+    pushActive = await changePush(worker, await pushKey(), true);
+  })().catch(() => {}).finally(() => { notificationButton.disabled = false; });
+}
+const historyQuery = $('#history-query');
+const historyResults = $('#history-results');
+const historyStatus = $('#history-status');
+let searchDelay, searchRequest, openingRoom;
+const renderedMessages = new Set();
+
+historyQuery.addEventListener('input', () => {
+  clearTimeout(searchDelay);
+  searchRequest?.abort();
+  historyResults.replaceChildren();
+  const query = historyQuery.value.trim();
+  const length = Array.from(query).length;
+  historyStatus.textContent = '';
+  if (!length) return;
+  if (length < 2 || length > 200) {
+    historyStatus.textContent = 'Введите от 2 до 200 символов.';
+    return;
+  }
+  const controller = new AbortController();
+  searchRequest = controller;
+  historyStatus.textContent = 'Поиск…';
+  searchDelay = setTimeout(async () => {
+    try {
+      const matches = await api('/api/search/messages?' + new URLSearchParams({ q: query }), {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      historyStatus.textContent = matches.length ? '' : 'Сообщения не найдены.';
+      for (const match of matches) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'history-match';
+        const label = document.createElement('strong');
+        label.textContent = `${match.room_title} · ${names[match.author]}`;
+        const excerpt = document.createElement('span');
+        excerpt.textContent = match.excerpt;
+        button.append(label, excerpt);
+        button.onclick = () => open(match.room_id, match.seq);
+        historyResults.append(button);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) historyStatus.textContent = error.message;
+    }
+  }, 200);
+});
+
+function render(message) {
+  if (renderedMessages.has(message.seq)) return;
+  renderedMessages.add(message.seq);
+  const item = document.createElement('div');
+  item.className = `m ${message.author.startsWith('acp-') ? 'acp-profile' : message.author} ${message.kind}`;
+  item.dataset.seq = message.seq;
+  if (message.kind === 'activity') {
+    item.textContent = `${names[message.author] || message.author} · ${message.text}`;
+  } else {
+    item.innerHTML = '<div class="who"></div><div class="t"></div>';
+    item.querySelector('.who').textContent = names[message.author] || message.author;
+    item.querySelector('.t').textContent = message.text;
+  }
+  const log = $('#log');
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+  log.append(item);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+function drawRooms(){$('#rooms').innerHTML='';for(const r of rooms){if(r.archived)continue;const d=document.createElement('button');d.type='button';d.className='room'+(cur&&r.id===cur.id?' active':'');d.textContent=r.title+(r.busy?.length?' ●':'');d.title=r.workspace;d.onclick=()=>open(r.id);$('#rooms').appendChild(d)}}
+let agentStopsSignature = '';
+function drawStatus() {
+  const room = rooms.find(item => item.id === cur?.id);
+  const busy = room?.busy || [];
+  const queued = (room?.queued || []).filter(id => !busy.includes(id));
+  $('#status').textContent = [
+    ...busy.map(id => `${names[id] || id} работает…`),
+    ...queued.map(id => `${names[id] || id} в очереди`)
+  ].join(' · ');
+  const active = [...busy, ...queued];
+  const signature = JSON.stringify([room?.id, active.map(id => [id, names[id]])]);
+  if (signature === agentStopsSignature) return;
+  agentStopsSignature = signature;
+  const group = $('#agent-stops');
+  group.hidden = active.length < 2;
+  group.replaceChildren();
+  if (group.hidden) return;
+  for (const id of active) {
+    const button = document.createElement('button');
+    button.textContent = `Стоп · ${names[id] || id}`;
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await api(`/api/rooms/${room.id}/agents/${encodeURIComponent(id)}/stop`, { method: 'POST' });
+      } catch (error) {
+        showStatusError(error);
+        button.disabled = false;
+      }
+    };
+    group.append(button);
+  }
+}
+async function loadRooms(){
+  rooms = await api('/api/rooms');
+  if (cur) cur = rooms.find(room => room.id === cur.id) || cur;
+  drawRooms();
+  drawStatus();
+  drawTargets();
+}
+async function open(id, seq) {
+  const navigation = { id, messages: new Map() };
+  openingRoom = navigation;
+  try {
+    const room = rooms.find(r => r.id === id) || await api(`/api/rooms/${id}`);
+    const messages = await api(`/api/rooms/${id}/messages`);
+    if (openingRoom !== navigation) return;
+    cur = rooms.find(r => r.id === id) || room;
+    drawTargets();
+    const log = $('#log');
+    log.replaceChildren();
+    renderedMessages.clear();
+    messages.forEach(render);
+    [...navigation.messages.values()].sort((a, b) => a.seq - b.seq).forEach(render);
+    drawRooms();
+    drawStatus();
+    if (seq === undefined) {
+      log.scrollTop = log.scrollHeight;
+      return;
+    }
+    const selected = log.querySelector(`[data-seq="${Number(seq)}"]`);
+    if (!selected) return;
+    selected.tabIndex = -1;
+    selected.focus({ preventScroll: true });
+    selected.scrollIntoView({ block: 'center' });
+  } catch (error) {
+    if (openingRoom === navigation) $('#status').textContent = error.message;
+  } finally {
+    if (openingRoom === navigation) openingRoom = null;
+  }
+}
+$('#new').onclick=async()=>{try{const r=await api('/api/rooms',{method:'POST',body:JSON.stringify({workspace:$('#ws').value})});await loadRooms();open(r.id)}catch(e){alert(e.message)}};
+let sending = false;
+async function send() {
+  const input = $('#text');
+  const draft = input.value;
+  const text = draft.trim();
+  const roomId = cur?.id;
+  if (sending || !text || !roomId) return;
+  sending = true;
+  $('#send').disabled = true;
+  try {
+    await api(`/api/rooms/${roomId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+    if (cur?.id === roomId && input.value === draft) input.value = '';
+  } catch (error) {
+    showStatusError(error);
+  } finally {
+    sending = false;
+    $('#send').disabled = false;
+  }
+}
+$('#send').onclick=send;$('#text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
+$('#stop').onclick=()=>cur&&api(`/api/rooms/${cur.id}/stop`,{method:'POST'});
+$('#target').onchange = async () => {
+  const room = cur;
+  if (!room) return;
+  const target = $('#target').value;
+  try {
+    await api(`/api/rooms/${room.id}/target`, { method: 'PUT', body: JSON.stringify({ target }) });
+    room.default_target = target;
+  } catch (error) {
+    if (cur === room) drawTargets();
+    showStatusError(error);
+  }
+};
+function applyEvent(ev){
+  if (ev.type === 'acp_profiles_changed') {
+    void loadAcpProfiles().then(() => cur && open(cur.id)).catch(showStatusError);
+    return;
+  }
+  if(ev.type==='delta'){if(cur&&ev.room_id===cur.id){let d=document.getElementById('typing-'+ev.agent);if(!d){d=document.createElement('div');d.id='typing-'+ev.agent;d.className='m '+ev.agent;d.innerHTML='<div class="who"></div><div class="t"></div>';d.querySelector('.who').textContent=names[ev.agent]+' печатает…';$('#log').appendChild(d)}d.querySelector('.t').textContent=ev.text;$('#log').scrollTop=$('#log').scrollHeight}return}
+  if(cur?.id===ev.room_id&&(ev.type==='message'||(ev.type==='agent_status'&&!ev.busy))){const a=ev.message?.author||ev.agent;if(ev.type!=='message'||ev.message.kind==='chat')document.getElementById('typing-'+a)?.remove()}
+  if(ev.type==='room_deleted'){if(openingRoom?.id===ev.room_id)openingRoom=null;if(cur&&cur.id===ev.room_id){cur=null;$('#log').innerHTML=''}loadRooms().catch(showStatusError);return}
+  if(ev.type==='message'&&ev.message.kind==='chat')void notifyAboutReply(ev.message.author);
+  if(ev.type==='message'&&openingRoom?.id===ev.room_id)openingRoom.messages.set(ev.message.seq,ev.message);
+  if(ev.type==='message'&&cur&&ev.room_id===cur.id)render(ev.message);
+  else if(ev.type==='agent_status'){const r=rooms.find(x=>x.id===ev.room_id);if(r){r.busy=(r.busy||[]).filter(a=>a!==ev.agent);if(ev.busy)r.busy.push(ev.agent)}drawRooms();drawStatus()}
+  else if (ev.type === 'agent_queued') {
+    const room = rooms.find(item => item.id === ev.room_id);
+    if (room) {
+      const queued = new Set(room.queued);
+      if (ev.queued) queued.add(ev.agent);
+      else queued.delete(ev.agent);
+      room.queued = [...queued];
+      drawStatus();
+    }
+  }
+  else if(ev.type==='room_updated')loadRooms().catch(showStatusError);
+}
+function showStatusError(error) { $('#status').textContent = error.message; }
+function showPairing() {
+  if (!$('#pair').hidden) return;
+  $('#status').textContent = '';
+  $('#pair').hidden = false;
+}
+$('#pair-go').onclick = async () => {
+  const code = $('#pair-code').value.trim();
+  const name = $('#pair-name').value.trim();
+  const status = $('#pair-status');
+  if (!code) { status.textContent = 'Введите код привязки.'; return; }
+  $('#pair-go').disabled = true;
+  status.textContent = '';
+  try {
+    await api('/api/devices/pair', { method: 'POST', body: JSON.stringify({ code, name }) });
+    location.reload();
+  } catch (error) {
+    status.textContent = error.message;
+    $('#pair-go').disabled = false;
+  }
+};
+function connect() {
+  if (!$('#pair').hidden) return;
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${scheme}//${location.host}/api/events`);
+  let pending = null;
+  async function sync() {
+    if (pending) return;
+    pending = [];
+    try {
+      const [snapshot] = await Promise.all([api('/api/rooms'), loadAcpProfiles()]);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      rooms = snapshot;
+      if (cur && !rooms.some(room => room.id === cur.id)) {
+        cur = null;
+        $('#log').replaceChildren();
+        renderedMessages.clear();
+      }
+      drawRooms();
+      drawStatus();
+      const selected = cur || rooms.find(room => !room.archived);
+      if (!openingRoom && selected) await open(selected.id);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const queued = pending;
+      pending = null;
+      for (const ev of queued) if (ev.type !== 'resync') applyEvent(ev);
+      if (queued.some(ev => ev.type === 'resync')) void sync();
+    } catch (error) {
+      showStatusError(error);
+      if (error.status === 403) showPairing();
+      ws.close();
+    }
+  }
+  ws.onopen = () => void sync();
+  ws.onmessage = ({ data }) => {
+    const ev = JSON.parse(data);
+    if (pending) pending.push(ev);
+    else if (ev.type === 'resync') void sync();
+    else applyEvent(ev);
+  };
+  ws.onclose = () => {
+    for (const draft of $('#log').querySelectorAll('[id^="typing-"]')) draft.remove();
+    setTimeout(connect, 1000);
+  };
+}
+api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`).catch(error=>{if(error.status===403)showPairing();else showStatusError(error)});
+connect();
+</script>
+</body>
+</html>

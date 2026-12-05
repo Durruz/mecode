@@ -1,0 +1,39 @@
+{
+  "productName": "Mecode",
+  "version": "0.1.8",
+  "identifier": "dev.mecode.desktop",
+  "build": { "frontendDist": "./ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Mecode",
+        "create": false,
+        "width": 1440,
+        "height": 900,
+        "minWidth": 640,
+        "minHeight": 540
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: http://127.0.0.1:* https:; media-src 'self' http://127.0.0.1:* https:; frame-src http://127.0.0.1:* https:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/mecode.ico", "icons/mecode.png"],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "minimumWebview2Version": "111.0.1661.34",
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/mecode.ico",
+        "languages": ["Russian", "English"],
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Mecode",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
+  }
+}

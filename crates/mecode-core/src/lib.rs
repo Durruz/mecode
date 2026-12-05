@@ -1,0 +1,26 @@
+//! Ядро Mecode: общий чат, в котором пользователь, Claude и Codex видят сообщения друг друга.
+
+pub mod agents;
+pub mod artifacts;
+pub mod automations;
+pub mod checkpoints;
+pub mod code_mode;
+pub mod config;
+pub mod github;
+pub mod hub;
+pub mod mcp;
+pub mod model;
+pub mod preferences;
+pub mod research;
+pub mod router;
+pub mod runs;
+pub mod sandbox;
+pub mod store;
+pub mod tokens;
+
+pub use config::Config;
+pub use hub::Hub;
+pub use model::{
+    AgentId, AgentSettings, Attachment, Author, SavedPrompt, ContextUsage, Event, LimitWindow, Limits, Message, MessageKind, Permission, Room,
+    Target,
+};
