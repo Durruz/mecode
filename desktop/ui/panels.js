@@ -4,16 +4,21 @@
   if (!shell) return;
   const KEY = "mecode.panelWidths";
   const limits = {
-    sidebar: { min: 180, max: 480, def: 244, prop: "--sidebar-user" },
-    inspector: { min: 260, max: 900, def: 320, prop: "--inspector-user" },
+    sidebar: { min: 180, max: 480, prop: "--sidebar-user" },
+    inspector: { min: 260, max: 900, prop: "--inspector-user" },
   };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* нет доступа */ }
 
   const clamp = (name, value) => {
     const { min, max } = limits[name];
-    const free = window.innerWidth - 420; // место под чат
-    return Math.round(Math.min(Math.max(value, min), Math.max(min, Math.min(max, free))));
+    return Math.round(Math.min(Math.max(value, min), max));
+  };
+  const clampResize = (name, value) => {
+    const other = name === "sidebar" ? "inspector" : "sidebar";
+    const chatMin = parseFloat(getComputedStyle(shell).getPropertyValue("--chat-min-width"));
+    const available = shell.clientWidth - chatMin - current(other);
+    return Math.min(clamp(name, value), Math.floor(available));
   };
   const apply = (name, value) => shell.style.setProperty(limits[name].prop, `${value}px`);
   const persist = () => {
@@ -23,7 +28,7 @@
 
   function current(name) {
     const el = document.getElementById(name);
-    return el.getBoundingClientRect().width || limits[name].def;
+    return el.getBoundingClientRect().width;
   }
 
   for (const handle of document.querySelectorAll(".panel-resizer")) {
@@ -37,7 +42,7 @@
       shell.classList.remove("panels-ready", "inspector-wide");
       shell.classList.add("is-resizing");
       const move = (e) => {
-        const width = clamp(name, startWidth + sign * (e.clientX - startX));
+        const width = clampResize(name, startWidth + sign * (e.clientX - startX));
         saved[name] = width;
         apply(name, width);
       };
@@ -62,7 +67,9 @@
       const step = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
       if (!step) return;
       event.preventDefault();
-      const width = clamp(name, current(name) + (name === "sidebar" ? step : -step));
+      const startWidth = current(name);
+      if (name === "inspector") shell.classList.remove("inspector-wide");
+      const width = clampResize(name, startWidth + (name === "sidebar" ? step : -step));
       saved[name] = width;
       apply(name, width);
       persist();

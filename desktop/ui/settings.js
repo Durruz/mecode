@@ -40,21 +40,21 @@ const workflowLabels = {
 };
 
 const settingsSections = [
-  ["general", "Основные", "General", renderGeneralSettings],
+  ["general", "Общие", "General Основные", renderGeneralSettings],
   ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
   ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
-  ["appearance", "Внешний вид", "Appearance палитра тема шрифт", renderAppearanceSettings],
+  ["appearance", "Оформление", "Appearance внешний вид палитра тема шрифт", renderAppearanceSettings],
   ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
-  ["browser", "Браузер", "Browser ссылки", renderBrowserSettings],
+  ["browser", "Браузер", "Browser ссылки localhost", renderBrowserSettings],
   ["files", "Файлы", "Files папки", renderWorkspaceFiles],
   ["projects", "Проекты", "Projects", renderProjects],
   ["automations", "Автоматизации", "Automations расписание запуск промптов", renderAutomationsSettings],
-  ["machines", "Машины", "Machines Keep Awake", renderMachineSettings],
-  ["remote", "Подключение и мобильный доступ", "bb connect Mobile сервер HTTPS", renderRemoteSettings],
-  ["environment", "Переменные среды", "Environment variables", renderEnvironmentSettings],
+  ["machines", "Компьютеры", "Machines машины компьютер Keep Awake", renderMachineSettings],
+  ["remote", "Мобильные устройства", "bb connect Mobile подключение мобильный доступ сервер HTTPS телефон", renderRemoteSettings],
+  ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
-  ["extensions", "Расширения", "Installed plugins установленные", (page) => renderExtensionsSettings(page, false)],
-  ["marketplaces", "Каталоги расширений", "Plugin marketplaces каталог", (page) => renderExtensionsSettings(page, true)],
+  ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
+  ["marketplaces", "Каталоги плагинов", "Plugin marketplaces каталоги расширений", (page) => renderExtensionsSettings(page, true)],
   ["experiments", "Эксперименты", "Experiments", renderExperimentalSettings],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
   ["guide", "Справка Mecode", "BB guide", renderGuideSettings, true],
@@ -76,11 +76,13 @@ const settingsSections = [
 ];
 
 const settingsGroups = [
-  ["Приложение", ["general", "appearance", "keyboard", "notifications", "updates", "guide"]],
-  ["Модели и агенты", ["agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
-  ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
-  ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
-  ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
+  ["Приложение", [
+    "general", "providers", "ai-services", "appearance", "keyboard", "browser", "files", "projects",
+    "machines", "remote", "environment", "updates", "extensions", "marketplaces", "experiments", "community",
+  ]],
+  ["Агенты и доступ", ["agents", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Рабочее пространство", ["git", "pull-requests", "memory", "storage", "automations", "workflows"]],
+  ["Дополнительно", ["notifications", "guide"]],
 ];
 
 function applySettingsPreferences() {
@@ -128,10 +130,21 @@ function initializeSettings() {
   applySettingsPreferences();
   $("settings-toggle").addEventListener("click", () => openSettings());
   $("sidebar-settings-toggle")?.addEventListener("click", () => openSettings());
-  $("nav-projects")?.addEventListener("click", () => openSettings("projects"));
   $("settings-close").addEventListener("click", () => $("settings-dialog").close());
   $("settings-dialog").addEventListener("close", () => bbCapture?.());
   $("settings-search").addEventListener("input", renderSettingsNavigation);
+  $("settings-search").addEventListener("keydown", (event) => {
+    const first = $("settings-nav").querySelector(".settings-nav-item");
+    if (!first) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      first.focus();
+    } else if (event.key === "Enter" && event.currentTarget.value.trim()) {
+      event.preventDefault();
+      first.click();
+      $("settings-page-title").focus();
+    }
+  });
   document.addEventListener("keydown", (event) => {
     if (!settingsPreferences.shortcuts || event.defaultPrevented) return;
     const action = bbShortcutAction(event);
@@ -151,10 +164,13 @@ function openSettings(section = settingsPage) {
 
 function renderSettingsNavigation() {
   const nav = $("settings-nav");
-  const query = $("settings-search").value.trim().toLocaleLowerCase();
+  const query = $("settings-search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
+  const terms = query.split(/\s+/);
   nav.replaceChildren();
-  const sections = settingsSections.filter(([, label, keywords]) =>
-    !query || `${label} ${keywords}`.toLocaleLowerCase().includes(query));
+  const sections = settingsSections.filter(([, label, keywords]) => {
+    const text = `${label} ${keywords}`.toLocaleLowerCase().replaceAll("ё", "е");
+    return terms.every((term) => text.includes(term));
+  });
   const appendSection = (parent, [id, label]) => {
     const button = settingsButton(label, () => void openSettingsSection(id), "settings-nav-item");
     button.dataset.section = id;
@@ -178,7 +194,11 @@ function renderSettingsNavigation() {
     }
     for (const section of remaining.values()) appendSection(nav, section);
   }
-  if (!nav.childElementCount) nav.append(node("p", "settings-empty", "Разделы не найдены"));
+  if (!nav.childElementCount) {
+    const empty = node("p", "settings-empty", "Разделы не найдены");
+    empty.setAttribute("role", "status");
+    nav.append(empty);
+  }
 }
 
 async function openSettingsSection(id) {
@@ -186,11 +206,16 @@ async function openSettingsSection(id) {
   const revision = ++settingsRevision;
   settingsPage = id;
   for (const button of $("settings-nav").querySelectorAll("button")) {
-    if (button.dataset.section === id) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+    if (button.dataset.section === id) {
+      button.setAttribute("aria-current", "page");
+      button.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else button.removeAttribute("aria-current");
   }
+  const group = settingsGroups.find(([, ids]) => ids.includes(id));
+  $("settings-page-group").textContent = group?.[0] ?? "";
   $("settings-page-title").textContent = section[1];
-  $("settings-content").parentElement.scrollTop = 0;
+  $("settings-page-description").hidden = id !== "general";
+  $("settings-content").closest(".settings-main").scrollTop = 0;
   showError("settings-error", null);
   const content = node("div");
   $("settings-content").replaceChildren(content);
@@ -282,10 +307,14 @@ async function renderAiSettings(page) {
   const autoTitle = node("input");
   autoTitle.type = "checkbox";
   autoTitle.checked = config.auto_title_rooms;
-  const field = node("label", "settings-check");
-  field.append(autoTitle, node("span", "", "Подставлять заголовок и в остальных чатах без названия"));
-  page.append(node("p", "", "Кнопка «Новый чат» включает заголовок из первого сообщения. Mecode формирует его локально."));
-  settingsForm(page, [field], "Сохранить", () => saveCoreSettings({ auto_title_rooms: autoTitle.checked }));
+  autoTitle.className = "bb-switch";
+  autoTitle.setAttribute("role", "switch");
+  autoTitle.setAttribute("aria-label", "Заполнять заголовки других чатов без названия");
+  settingsForm(page, [
+    bbCard("Заголовки чатов",
+      bbRow("Источник заголовка", "MeCode формирует заголовок локально из первого сообщения.", null),
+      bbRow("Заполнять заголовки других чатов без названия", "Для чатов, созданных кнопкой «Новый чат», заголовок из первого сообщения включён автоматически.", autoTitle)),
+  ], "Сохранить", () => saveCoreSettings({ auto_title_rooms: autoTitle.checked }));
 }
 
 async function renderProviderSettings(page) {
@@ -337,16 +366,42 @@ async function renderProviderSettings(page) {
 
 function renderBrowserSettings(page) {
   const form = node("form", "settings-fields");
+  form.noValidate = true;
   const address = node("input");
   address.type = "url";
   address.required = true;
   address.placeholder = "https://example.com";
-  form.append(settingsField("Адрес страницы", address), node("button", "send", "Открыть в браузере"));
+  const actions = node("div", "settings-row");
+  const preview = node("button", "bb-button", "Открыть в панели чата");
+  preview.type = "submit";
+  preview.disabled = !activeId;
+  const external = node("button", "bb-button", "Открыть в системном браузере");
+  external.type = "submit";
+  actions.append(external, preview);
+  form.append(settingsField("Адрес страницы", address), actions);
+  if (!activeId) form.append(node("small", "settings-note", "Для просмотра в боковой панели сначала откройте чат."));
+  address.addEventListener("input", () => address.setCustomValidity(""));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void openMecodeUrl(address.value);
+    let url;
+    try { url = new URL(address.value); } catch { /* Пустой или некорректный адрес. */ }
+    if (!url || address.validity.typeMismatch || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+      address.setCustomValidity("Введите адрес HTTP или HTTPS без логина и пароля.");
+      address.reportValidity();
+      return;
+    }
+    if (event.submitter === preview && activeId) {
+      openInViewer(url.href);
+      $("settings-dialog").close();
+    } else {
+      void openMecodeUrl(url.href);
+    }
   });
-  page.append(form);
+  page.append(
+    bbCard("Ссылки из чата",
+      bbToggle("rewriteLocalhost", "Переписывать ссылки localhost", "Подставлять адрес, по которому открыт MeCode, в ссылки на локальный сервер.")),
+    node("h4", "", "Открыть страницу"),
+    form);
 }
 
 function selfHostOrigin(value) {
@@ -433,7 +488,10 @@ async function openMecodeUrl(url) {
 async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error)) {
   const roomId = activeId;
   if (!roomId) {
-    page.append(node("p", "", "Выберите чат с рабочей папкой."));
+    page.append(
+      node("p", "", "Откройте чат с рабочей папкой, чтобы просмотреть её файлы."),
+      settingsButton("Перейти к проектам", () => void openSettingsSection("projects"), "bb-button"),
+    );
     return;
   }
   const listing = await settingInvoke("workspace_list", { roomId, directory });

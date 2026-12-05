@@ -41,7 +41,8 @@ function viewerTitle(target) {
   if (isWebUrl(target)) {
     const url = new URL(target);
     const last = url.pathname.split("/").filter(Boolean).at(-1);
-    return last && viewerKind(target) !== "web" ? decodeURIComponent(last) : url.host;
+    if (!last || viewerKind(target) === "web") return url.host;
+    try { return decodeURIComponent(last); } catch { return last; }
   }
   return viewerPathOf(target).split(/[\\/]/).filter(Boolean).at(-1) || "Файл";
 }

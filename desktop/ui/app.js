@@ -206,6 +206,7 @@ const date = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", year
 let activeId = null;
 let homeTarget = "all";
 let defaultWorkspace = localStorage.getItem("mecode.default-workspace") || "";
+let newChatWorkspace = null;
 let creatingRoom = false;
 let choosingWorkspace = false;
 let desiredRoom = window.MECODE_OPEN_ROOM || localStorage.getItem("mecode.room");
@@ -902,7 +903,6 @@ function summarizeCommand(line) {
 }
 
 let projectViews = [];
-const collapsedProjects = new Set(JSON.parse(localStorage.getItem("mecode.collapsed-projects") || "[]"));
 
 function workspaceKey(path) {
   return String(path || "").replace(/^\\\\\?\\/, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -913,16 +913,19 @@ function workspaceName(path) {
 }
 
 async function refreshProjects() {
-  try {
-    projectViews = await window.__TAURI__.core.invoke("projects_list");
-  } catch {
+  if (projectsOpen) paintProjects();
+  if (window.__TAURI__?.core?.invoke) {
+    try {
+      projectViews = await window.__TAURI__.core.invoke("projects_list");
+    } catch {
+      projectViews = [];
+    }
+  } else {
     projectViews = [];
   }
   renderRooms();
-}
-
-function saveCollapsedProjects() {
-  try { localStorage.setItem("mecode.collapsed-projects", JSON.stringify([...collapsedProjects])); } catch { /* без хранилища */ }
+  renderProjectContext();
+  if (projectsOpen) paintProjects();
 }
 
 async function moveRoomToProject(roomId, workspace) {
@@ -930,114 +933,334 @@ async function moveRoomToProject(roomId, workspace) {
   if (!room || workspaceKey(room.workspace) === workspaceKey(workspace)) return;
   try {
     await window.__TAURI__.core.invoke("projects_move_room", { roomId, workspace });
-    showError("inline-error", null);
+    showError(projectsOpen ? "projects-error" : "inline-error", null);
     await refreshProjects();
   } catch (error) {
-    showError("inline-error", error);
+    showError(projectsOpen ? "projects-error" : "inline-error", error);
   }
 }
 
-function projectGroups(sortedRooms, query) {
-  const groups = new Map();
-  const add = (key, workspace, name, project) => {
-    if (!groups.has(key)) groups.set(key, { key, workspace, name, project, rooms: [] });
-    return groups.get(key);
-  };
-  for (const project of projectViews) add(workspaceKey(project.workspace), project.workspace, project.name, project);
-  for (const room of sortedRooms) {
-    const key = workspaceKey(room.workspace);
-    add(key, room.workspace, workspaceName(room.workspace), null).rooms.push(room);
+const pinnedRooms = new Set(loadPinnedRooms());
+
+function loadPinnedRooms() {
+  try {
+    const stored = JSON.parse(localStorage.getItem("mecode.pinned-rooms") || "[]");
+    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
   }
-  const list = [...groups.values()];
-  // Пустые проекты видны, пока нет поиска.
-  return list.filter((group) => group.rooms.length || (!showArchive && !query && group.project)).sort((a, b) => a.name.localeCompare(b.name, "ru"));
 }
 
-function renderRoomButton(room, focusId) {
+function savePinnedRooms() {
+  try { localStorage.setItem("mecode.pinned-rooms", JSON.stringify([...pinnedRooms])); } catch { /* без хранилища */ }
+}
+
+function togglePinnedRoom(id) {
+  if (pinnedRooms.has(id)) pinnedRooms.delete(id);
+  else pinnedRooms.add(id);
+  savePinnedRooms();
+  renderRooms();
+  // Строка переезжает между разделами; возвращаем фокус на ту же кнопку закрепления.
+  const pin = [...$("room-list").querySelectorAll(".room-pin")].find((button) => button.dataset.room === id);
+  pin?.focus();
+}
+
+let roomSort = localStorage.getItem("mecode.room-sort") === "created" ? "created" : "activity";
+
+function roomActivityAt(room) {
+  const value = Date.parse(room.last_activity || "");
+  return Number.isFinite(value) ? value : Date.parse(room.created) || 0;
+}
+
+function roomCreatedAt(room) {
+  return Date.parse(room.created) || 0;
+}
+
+function sortRooms(list) {
+  const stamp = roomSort === "created" ? roomCreatedAt : roomActivityAt;
+  return [...list].sort((a, b) => stamp(b) - stamp(a) || String(b.created).localeCompare(String(a.created)));
+}
+
+function renderRoomSort() {
+  const button = $("room-sort");
+  if (!button) return;
+  const created = roomSort === "created";
+  button.textContent = created ? "По созданию" : "По активности";
+  button.title = created
+    ? "Порядок: по дате создания. Нажмите, чтобы сортировать по последней активности."
+    : "Порядок: по последней активности. Нажмите, чтобы сортировать по дате создания.";
+  button.setAttribute("aria-label", button.title);
+}
+
+const PIN_ICON = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 11V4h6v7l3 2.2V15H6v-1.8L9 11z"/></svg>';
+const ROOM_LINK_PROTOCOL = "dev.mecode.desktop";
+
+function roomReadApi() {
+  return typeof roomReadState !== "undefined" ? roomReadState : null;
+}
+
+function roomIsUnread(room) {
+  try {
+    return Boolean(roomReadApi()?.isUnread?.(room));
+  } catch {
+    return false;
+  }
+}
+
+function markRoomRead(room) {
+  if (!room) return;
+  try {
+    roomReadApi()?.markRead?.(room);
+  } catch { /* состояние прочтения не критично для чата */ }
+}
+
+function roomDeepLink(id) {
+  if (!window.__TAURI__ || !/^[0-9a-f]{12}$/i.test(id)) return null;
+  return `${ROOM_LINK_PROTOCOL}://chat/${id}`;
+}
+
+function focusRoomAction(id, selector = ".room-more") {
+  queueMicrotask(() => {
+    const list = $("room-list");
+    const target = [...list.querySelectorAll(selector)].find((element) => element.dataset.room === id);
+    target?.focus();
+  });
+}
+
+function focusAfterRoomChange(id) {
+  queueMicrotask(() => {
+    const list = $("room-list");
+    const target = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === id)
+      || list.querySelector(".room-button")
+      || $("room-search");
+    target?.focus();
+  });
+}
+
+const roomMenu = node("div", "room-menu");
+roomMenu.id = "room-menu";
+roomMenu.hidden = true;
+roomMenu.setAttribute("role", "menu");
+document.body.append(roomMenu);
+let roomMenuTarget = null;
+let roomMenuTrigger = null;
+
+function addRoomMenuItem(label, action, { danger = false, disabled = false } = {}) {
+  const item = node("button", `room-menu-item${danger ? " danger" : ""}`, label);
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.tabIndex = -1;
+  item.disabled = disabled;
+  item.addEventListener("click", action);
+  roomMenu.append(item);
+  return item;
+}
+
+function closeRoomMenu({ restoreFocus = true } = {}) {
+  if (roomMenu.hidden) return;
+  const trigger = roomMenuTrigger;
+  const hadFocus = roomMenu.contains(document.activeElement);
+  roomMenu.hidden = true;
+  roomMenu.replaceChildren();
+  roomMenuTarget = null;
+  roomMenuTrigger = null;
+  if (trigger?.isConnected) {
+    trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus();
+  } else if (restoreFocus && hadFocus) {
+    focusAfterRoomChange(null);
+  }
+}
+
+function placeRoomMenu(trigger, point) {
+  roomMenu.style.left = "0px";
+  roomMenu.style.top = "0px";
+  const box = roomMenu.getBoundingClientRect();
+  const margin = 8;
+  let left = point ? point.x : trigger.getBoundingClientRect().right - box.width;
+  let top = point ? point.y : trigger.getBoundingClientRect().bottom + 4;
+  left = Math.min(Math.max(margin, left), window.innerWidth - box.width - margin);
+  if (top + box.height > window.innerHeight - margin) {
+    const anchor = point ? point.y : trigger.getBoundingClientRect().top;
+    top = Math.max(margin, anchor - box.height - 4);
+  }
+  top = Math.max(margin, Math.min(top, window.innerHeight - box.height - margin));
+  roomMenu.style.left = `${Math.round(left)}px`;
+  roomMenu.style.top = `${Math.round(top)}px`;
+}
+
+function openRoomMenu(roomId, { trigger, point = null } = {}) {
+  const room = rooms.get(roomId);
+  if (!room) return;
+  closeRoomMenu({ restoreFocus: false });
+  roomMenuTarget = roomId;
+  roomMenuTrigger = trigger || null;
+  roomMenu.setAttribute("aria-label", `Действия с чатом «${room.title}»`);
+  const title = node("div", "room-menu-title", room.title);
+  title.title = room.title;
+  roomMenu.append(title);
+
+  const pinned = pinnedRooms.has(roomId);
+  addRoomMenuItem(pinned ? "Открепить" : "Закрепить", () => {
+    closeRoomMenu({ restoreFocus: false });
+    togglePinnedRoom(roomId);
+  });
+
+  const read = roomReadApi();
+  if (read?.markRead && read?.markUnread) {
+    const unread = roomIsUnread(room);
+    addRoomMenuItem(unread ? "Отметить прочитанным" : "Отметить непрочитанным", () => {
+      try {
+        if (unread) read.markRead(room);
+        else read.markUnread(room);
+      } catch (error) {
+        showError("inline-error", error);
+      }
+      closeRoomMenu({ restoreFocus: false });
+      renderRooms();
+      focusRoomAction(roomId);
+    });
+  }
+
+  addRoomMenuItem("Переименовать", () => {
+    closeRoomMenu({ restoreFocus: false });
+    openRoomDialog("rename", roomId, trigger);
+  });
+
+  addRoomMenuItem(room.archived ? "Вернуть из архива" : "Архивировать", async () => {
+    closeRoomMenu({ restoreFocus: false });
+    await setRoomArchived(roomId, !room.archived);
+    focusAfterRoomChange(roomId);
+  });
+
+  const link = roomDeepLink(roomId);
+  if (link && navigator.clipboard?.writeText) {
+    let copyItem = null;
+    copyItem = addRoomMenuItem("Копировать ссылку", async () => {
+      try {
+        await navigator.clipboard.writeText(link);
+        copyItem.textContent = "Ссылка скопирована";
+        copyItem.disabled = true;
+        setTimeout(() => { if (roomMenuTarget === roomId) closeRoomMenu(); }, 900);
+      } catch {
+        copyItem.textContent = "Не удалось скопировать";
+      }
+    });
+  }
+
+  addRoomMenuItem("Новый чат в этой папке", () => {
+    closeRoomMenu({ restoreFocus: false });
+    if (activeId) drafts.set(activeId, draft.value);
+    void createQuickChat(room.workspace);
+  }, { disabled: !connected || creatingRoom || !room.workspace });
+
+  roomMenu.append(node("div", "room-menu-sep"));
+  addRoomMenuItem("Удалить чат", () => {
+    closeRoomMenu({ restoreFocus: false });
+    openRoomDialog("delete", roomId, trigger);
+  }, { danger: true });
+
+  roomMenu.hidden = false;
+  if (trigger) trigger.setAttribute("aria-expanded", "true");
+  placeRoomMenu(trigger || roomMenu, point);
+  roomMenu.querySelector('[role="menuitem"]')?.focus();
+}
+
+roomMenu.addEventListener("keydown", (event) => {
+  const items = [...roomMenu.querySelectorAll('[role="menuitem"]:not([disabled])')];
+  const current = items.indexOf(document.activeElement);
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    items[(current + step + items.length) % items.length]?.focus();
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault();
+    items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeRoomMenu();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    closeRoomMenu();
+  }
+});
+
+document.addEventListener("pointerdown", (event) => {
+  if (roomMenu.hidden || roomMenu.contains(event.target)) return;
+  if (event.target.closest?.(".room-more")) return;
+  closeRoomMenu({ restoreFocus: false });
+});
+document.addEventListener("scroll", () => closeRoomMenu({ restoreFocus: false }), true);
+window.addEventListener("resize", () => closeRoomMenu({ restoreFocus: false }));
+
+function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
+  const row = node("div", "room-row");
+  const unread = roomIsUnread(room);
+  row.classList.toggle("unread", unread);
   const button = node("button", "room-button");
   button.type = "button";
   button.dataset.room = room.id;
   button.title = room.title;
+  button.setAttribute("aria-label", unread ? `${room.title}, есть непрочитанные сообщения` : room.title);
   button.draggable = Boolean(window.__TAURI__?.core?.invoke);
   button.setAttribute("aria-current", String(room.id === activeId));
   button.append(node("span", "chat-icon"), node("span", "room-name", room.title));
   if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
+  if (unread) {
+    const dot = node("span", "room-unread-dot");
+    dot.setAttribute("aria-hidden", "true");
+    dot.title = "Непрочитанные сообщения";
+    button.append(dot);
+  }
   button.addEventListener("dragstart", (event) => {
     event.dataTransfer.setData("text/mecode-room", room.id);
     event.dataTransfer.effectAllowed = "move";
     button.classList.add("dragging");
   });
   button.addEventListener("dragend", () => button.classList.remove("dragging"));
-  if (focusId === room.id) queueMicrotask(() => button.focus());
-  return button;
-}
-
-function renderProjectGroup(group, focusId) {
-  const section = node("section", "project-group");
-  section.dataset.workspace = group.workspace;
-  const collapsed = collapsedProjects.has(group.key);
-  const head = node("div", "project-head");
-  const toggle = node("button", "project-toggle");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.title = group.workspace;
-  const folder = node("span", "folder-icon");
-  folder.setAttribute("aria-hidden", "true");
-  toggle.append(node("span", "project-caret", collapsed ? "▸" : "▾"), folder, node("span", "project-group-name", group.name), node("span", "project-count", String(group.rooms.length)));
-  toggle.addEventListener("click", () => {
-    if (collapsedProjects.has(group.key)) collapsedProjects.delete(group.key);
-    else collapsedProjects.add(group.key);
-    saveCollapsedProjects();
-    renderRooms();
+  const pinned = pinnedRooms.has(room.id);
+  const pin = node("button", "room-pin");
+  pin.type = "button";
+  pin.dataset.room = room.id;
+  pin.setAttribute("aria-pressed", String(pinned));
+  pin.title = pinned ? "Открепить чат" : "Закрепить чат";
+  pin.setAttribute("aria-label", `${pin.title}: ${room.title}`);
+  pin.innerHTML = PIN_ICON;
+  pin.addEventListener("click", () => togglePinnedRoom(room.id));
+  const more = node("button", "room-more", "···");
+  more.type = "button";
+  more.dataset.room = room.id;
+  more.title = "Действия с чатом";
+  more.setAttribute("aria-label", `Действия с чатом «${room.title}»`);
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-controls", "room-menu");
+  more.setAttribute("aria-expanded", String(roomMenuTarget === room.id && !roomMenu.hidden));
+  more.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (roomMenuTarget === room.id && !roomMenu.hidden) closeRoomMenu();
+    else openRoomMenu(room.id, { trigger: more });
   });
-  const add = node("button", "project-action", "＋");
-  add.type = "button";
-  add.title = "Новый чат в этом проекте";
-  add.setAttribute("aria-label", `Новый чат в проекте ${group.name}`);
-  add.addEventListener("click", () => void createQuickChat(group.workspace));
-  const settings = node("button", "project-action", group.project ? "⚙" : "◎");
-  settings.type = "button";
-  settings.title = group.project ? "Настройки проекта: память, папки, инструкции" : "Сделать проектом";
-  settings.setAttribute("aria-label", settings.title);
-  settings.addEventListener("click", async () => {
-    try {
-      if (!group.project) {
-        await window.__TAURI__.core.invoke("projects_register", { workspace: group.workspace, name: null });
-        await refreshProjects();
-      }
-      projectToOpen = group.workspace;
-      openSettings("projects");
-    } catch (error) {
-      showError("inline-error", error);
-    }
-  });
-  head.append(toggle, add, settings);
-  section.append(head);
-  if (!collapsed) {
-    const body = node("div", "project-rooms");
-    for (const room of group.rooms) body.append(renderRoomButton(room, focusId));
-    if (!group.rooms.length) body.append(node("p", "rooms-empty", "Чатов нет. Перетащите чат сюда."));
-    section.append(body);
-  }
-  section.addEventListener("dragover", (event) => {
-    if (!event.dataTransfer.types.includes("text/mecode-room")) return;
+  row.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    section.classList.add("drop-over");
+    openRoomMenu(room.id, { trigger: more, point: { x: event.clientX, y: event.clientY } });
   });
-  section.addEventListener("dragleave", (event) => {
-    if (!section.contains(event.relatedTarget)) section.classList.remove("drop-over");
-  });
-  section.addEventListener("drop", (event) => {
-    event.preventDefault();
-    section.classList.remove("drop-over");
-    const id = event.dataTransfer.getData("text/mecode-room");
-    if (id) void moveRoomToProject(id, group.workspace);
-  });
-  return section;
+  row.append(button, pin, more);
+  if (focusPinId === room.id) queueMicrotask(() => pin.focus());
+  else if (focusMoreId === room.id) queueMicrotask(() => more.focus());
+  else if (focusId === room.id) queueMicrotask(() => button.focus());
+  return row;
 }
 
 let projectToOpen = null;
+
+function hasRoomDraft(id) {
+  return Boolean(drafts.get(id)?.trim() || pendingFiles.get(id)?.length);
+}
+
+function isListedRoom(room) {
+  return Boolean(room.last_activity || room.busy?.length || room.queued?.length || room.workflow || hasRoomDraft(room.id));
+}
 
 function renderRooms() {
   const list = $("room-list");
@@ -1045,16 +1268,334 @@ function renderRooms() {
     renderMessageMatches(list);
     return;
   }
-  const focusId = list.contains(document.activeElement) ? document.activeElement.dataset.room : null;
+  const focusElement = list.contains(document.activeElement) ? document.activeElement : null;
+  const focusId = focusElement?.dataset.room || null;
+  const focusPinId = focusElement?.classList.contains("room-pin") ? focusId : null;
+  const focusMoreId = focusElement?.classList.contains("room-more") ? focusId : null;
   const query = $("room-search").value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  const sorted = [...rooms.values()]
+  const sorted = sortRooms([...rooms.values()]
+    .filter(isListedRoom)
     .filter((room) => Boolean(room.archived) === showArchive)
-    .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query))
-    .sort((a, b) => b.created.localeCompare(a.created));
-  if (query && !sorted.length) list.append(node("p", "rooms-empty", "Чаты не найдены"));
-  for (const group of projectGroups(sorted, query)) list.append(renderProjectGroup(group, focusId));
+    .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
+  if (!sorted.length) list.append(node("p", "rooms-empty", query ? "Чаты не найдены" : showArchive ? "Архив пуст" : "Чатов пока нет"));
+  const pinned = sorted.filter((room) => pinnedRooms.has(room.id));
+  const rest = sorted.filter((room) => !pinnedRooms.has(room.id));
+  if (pinned.length) {
+    list.append(node("p", "room-group-title", "Закреплённые"));
+    for (const room of pinned) list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  }
+  if (pinned.length && rest.length) list.append(node("p", "room-group-title", "Все чаты"));
+  for (const room of rest) list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  if (!roomMenu.hidden && roomMenuTarget) {
+    roomMenuTrigger = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === roomMenuTarget) || null;
+    roomMenuTrigger?.setAttribute("aria-expanded", "true");
+  }
+  renderRoomSort();
 }
+
+let projectsOpen = false;
+let projectDialogFiles = [];
+
+function setProjectsView(open) {
+  projectsOpen = open;
+  document.body.classList.toggle("projects-open", open);
+  const view = $("projects-view");
+  if (view) view.hidden = !open;
+  $("nav-projects").setAttribute("aria-pressed", String(open));
+  if (open) {
+    if (typeof closeComposerPopover === "function") closeComposerPopover(true);
+    if (window.__TAURI__?.core?.invoke) void refreshProjects();
+    else paintProjects();
+  }
+}
+
+function paintProjects() {
+  const list = $("projects-list");
+  if (!list) return;
+  list.replaceChildren();
+  showError("projects-error", null);
+  if (!window.__TAURI__?.core?.invoke) {
+    list.append(node("p", "projects-empty", "Проекты доступны в приложении Mecode."));
+    return;
+  }
+  if (!projectViews.length) {
+    const empty = node("div", "projects-empty");
+    empty.append(
+      node("p", "", "Проектов пока нет."),
+      node("small", "", "Создайте проект: выберите существующую папку или оставьте поле пустым — Mecode подготовит отдельную папку.")
+    );
+    const create = node("button", "send", "＋ Создать проект");
+    create.type = "button";
+    create.addEventListener("click", openProjectDialog);
+    empty.append(create);
+    list.append(empty);
+    return;
+  }
+  for (const project of projectViews) list.append(renderProjectCard(project));
+}
+
+function chatCountLabel(count) {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "чат";
+  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) return "чата";
+  return "чатов";
+}
+
+// Чаты проекта считаем по текущему списку комнат, а не по room_ids из projects_list:
+// новый чат появляется сразу, без переподключения WebSocket.
+function projectRooms(project) {
+  const key = workspaceKey(project.workspace);
+  return sortRooms([...rooms.values()].filter((room) => isListedRoom(room) && workspaceKey(room.workspace) === key));
+}
+
+function renderProjectCard(project) {
+  const projectChats = projectRooms(project);
+  const card = node("article", "projects-card");
+  card.dataset.project = project.id;
+  const head = node("div", "projects-card-head");
+  head.append(node("h3", "", project.name));
+  head.append(node("span", "projects-count", `${projectChats.length} ${chatCountLabel(projectChats.length)}`));
+  card.append(head);
+  if (project.description) card.append(node("p", "projects-description", project.description));
+  card.append(node("p", "projects-path", project.workspace));
+  if (!project.available) card.append(node("p", "projects-note", "Папка недоступна: чаты откроются, когда папка вернётся."));
+  if (project.context_files?.length) {
+    const files = node("div", "projects-files");
+    files.append(node("span", "projects-files-title", "Контекст:"));
+    for (const file of project.context_files) {
+      const chip = node("span", "projects-file", workspaceName(file));
+      chip.title = file;
+      files.append(chip);
+    }
+    card.append(files);
+  }
+  const chats = node("div", "projects-chats");
+  for (const room of projectChats) {
+    const open = node("button", "projects-chat");
+    open.type = "button";
+    open.append(node("span", "chat-icon"), node("span", "room-name", room.title));
+    open.addEventListener("click", () => selectRoom(room.id));
+    chats.append(open);
+  }
+  if (chats.childElementCount) card.append(chats);
+  const actions = node("div", "projects-actions");
+  const create = node("button", "projects-action", "＋ Новый чат");
+  create.type = "button";
+  create.disabled = !connected || !project.available;
+  create.addEventListener("click", async () => {
+    const id = await createQuickChat(project.workspace);
+    if (!id) return;
+    paintProjects();
+    renderRooms();
+  });
+  const settings = node("button", "projects-action", "Настройки");
+  settings.type = "button";
+  settings.addEventListener("click", () => {
+    projectToOpen = project.workspace;
+    openSettings("projects");
+  });
+  actions.append(create, settings);
+  if (project.context_files?.length) {
+    const attach = node("button", "projects-action", "Приложить контекст");
+    attach.type = "button";
+    attach.addEventListener("click", () => void attachProjectContext(project));
+    actions.append(attach);
+  }
+  card.append(actions);
+  card.addEventListener("dragover", (event) => {
+    if (!event.dataTransfer.types.includes("text/mecode-room")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    card.classList.add("drop-over");
+  });
+  card.addEventListener("dragleave", (event) => {
+    if (!card.contains(event.relatedTarget)) card.classList.remove("drop-over");
+  });
+  card.addEventListener("drop", (event) => {
+    event.preventDefault();
+    card.classList.remove("drop-over");
+    const id = event.dataTransfer.getData("text/mecode-room");
+    if (id) void moveRoomToProject(id, project.workspace);
+  });
+  return card;
+}
+
+function projectForWorkspace(workspace) {
+  const key = workspaceKey(workspace);
+  return projectViews.find((project) => workspaceKey(project.workspace) === key) || null;
+}
+
+function renderProjectContext() {
+  const button = $("attach-project-context");
+  if (!button) return;
+  const project = projectForWorkspace(rooms.get(activeId)?.workspace);
+  button.hidden = !project?.context_files?.length;
+  button.title = project?.context_files?.length
+    ? `Приложить файлы контекста проекта «${project.name}»`
+    : "У этого чата нет проекта с файлами контекста";
+}
+
+const attachmentMimes = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  bmp: "image/bmp", svg: "image/svg+xml", avif: "image/avif", ico: "image/x-icon",
+  pdf: "application/pdf", txt: "text/plain", md: "text/markdown", json: "application/json",
+  csv: "text/csv", html: "text/html", htm: "text/html", xml: "application/xml", yml: "text/yaml",
+  yaml: "text/yaml", log: "text/plain"
+};
+
+function attachmentMime(name) {
+  const dot = String(name).lastIndexOf(".");
+  const ext = dot > 0 ? String(name).slice(dot + 1).toLowerCase() : "";
+  return attachmentMimes[ext] || "application/octet-stream";
+}
+
+async function attachProjectContext(project) {
+  if (!project?.context_files?.length || !window.__TAURI__?.core?.invoke) return;
+  let target = rooms.get(activeId);
+  if (!target || workspaceKey(target.workspace) !== workspaceKey(project.workspace)) {
+    const id = await createQuickChat(project.workspace);
+    target = rooms.get(id);
+    if (!target) return;
+  }
+  const files = pendingFiles.get(target.id) || [];
+  // Дедупликация по полному пути: файлы с одинаковыми именами из разных папок — разные вложения.
+  const attached = new Set(files.map((entry) => entry.sourcePath && workspaceKey(entry.sourcePath)).filter(Boolean));
+  for (let index = 0; index < project.context_files.length; index++) {
+    const path = project.context_files[index];
+    const key = workspaceKey(path);
+    if (attached.has(key)) continue;
+    const name = workspaceName(path);
+    try {
+      const buffer = await window.__TAURI__.core.invoke("projects_context_file", { projectId: project.id, index });
+      const type = attachmentMime(name);
+      const blob = new Blob([new Uint8Array(buffer)], { type });
+      if (blob.size > fileLimit) {
+        showError("inline-error", `Файл контекста больше 25 МиБ: ${name}`);
+        continue;
+      }
+      files.push({ file: new File([blob], name, { type }), sourcePath: path });
+      attached.add(key);
+    } catch (error) {
+      showError("inline-error", error);
+    }
+  }
+  pendingFiles.set(target.id, files);
+  setProjectsView(false);
+  if (activeId !== target.id) selectRoom(target.id);
+  else {
+    renderDraftFiles();
+    renderControls();
+  }
+  if (typeof closeComposerPopover === "function") closeComposerPopover(true);
+  draft.focus();
+}
+
+function openProjectDialog() {
+  projectDialogFiles = [];
+  $("project-form").reset();
+  $("project-form-workspace").value = "";
+  showError("project-form-error", null);
+  drawProjectDialogFiles();
+  $("project-dialog").showModal();
+  $("project-form-name").focus();
+}
+
+function drawProjectDialogFiles() {
+  const list = $("project-form-files");
+  list.replaceChildren();
+  for (const path of projectDialogFiles) {
+    const chip = node("span", "project-form-file");
+    const name = node("span", "", workspaceName(path));
+    name.title = path;
+    const remove = node("button", "", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Убрать ${workspaceName(path)}`);
+    remove.addEventListener("click", () => {
+      const index = projectDialogFiles.indexOf(path);
+      if (index >= 0) projectDialogFiles.splice(index, 1);
+      drawProjectDialogFiles();
+    });
+    chip.append(name, remove);
+    list.append(chip);
+  }
+  if (!projectDialogFiles.length) list.append(node("small", "", "Файлы не выбраны."));
+}
+
+$("nav-projects").addEventListener("click", () => setProjectsView(!projectsOpen));
+$("projects-close").addEventListener("click", () => {
+  setProjectsView(false);
+  $("nav-projects").focus();
+});
+$("projects-create").addEventListener("click", openProjectDialog);
+$("room-sort").addEventListener("click", () => {
+  roomSort = roomSort === "activity" ? "created" : "activity";
+  try { localStorage.setItem("mecode.room-sort", roomSort); } catch { /* без хранилища */ }
+  renderRooms();
+});
+$("close-project-dialog").addEventListener("click", () => $("project-dialog").close());
+$("project-form-cancel").addEventListener("click", () => $("project-dialog").close());
+$("project-form-pick-workspace").addEventListener("click", async () => {
+  const open = window.__TAURI__?.dialog?.open;
+  if (!open) return;
+  const folder = await open({ directory: true, multiple: false, title: "Выберите папку проекта" });
+  if (typeof folder === "string") $("project-form-workspace").value = folder;
+});
+$("project-form-pick-files").addEventListener("click", async () => {
+  const open = window.__TAURI__?.dialog?.open;
+  if (!open) return;
+  const picked = await open({ multiple: true, title: "Файлы контекста проекта" });
+  const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+  const known = new Set(projectDialogFiles.map(workspaceKey));
+  for (const path of paths) {
+    const key = workspaceKey(path);
+    if (known.has(key)) continue;
+    known.add(key);
+    projectDialogFiles.push(path);
+  }
+  if (projectDialogFiles.length > 8) {
+    projectDialogFiles = projectDialogFiles.slice(0, 8);
+    showError("project-form-error", "Можно выбрать до 8 файлов контекста");
+  }
+  drawProjectDialogFiles();
+});
+$("project-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = $("project-form-name").value.trim();
+  if (!name) {
+    showError("project-form-error", "Укажите название проекта");
+    $("project-form-name").focus();
+    return;
+  }
+  const button = $("project-form-submit");
+  button.disabled = true;
+  showError("project-form-error", null);
+  try {
+    projectViews = await window.__TAURI__.core.invoke("projects_register", {
+      workspace: $("project-form-workspace").value.trim() || null,
+      name,
+      description: $("project-form-description").value.trim() || null,
+      contextFiles: [...projectDialogFiles]
+    });
+    $("project-dialog").close();
+    if (!projectsOpen) setProjectsView(true);
+    else paintProjects();
+    renderRooms();
+    renderProjectContext();
+  } catch (error) {
+    showError("project-form-error", error);
+  } finally {
+    button.disabled = false;
+  }
+});
+$("attach-project-context").addEventListener("click", () => void attachProjectContext(projectForWorkspace(rooms.get(activeId)?.workspace)));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && projectsOpen && !document.querySelector("dialog[open]")) {
+    setProjectsView(false);
+    $("nav-projects").focus();
+  }
+});
 
 function renderMessageMatches(list) {
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
@@ -1102,7 +1643,7 @@ function scheduleMessageSearch() {
 function renderControls() {
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
-  const workspace = room?.workspace || defaultWorkspace;
+  const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
   const title = room?.title || "Чаты проекта";
   $("room-title").textContent = title;
   $("room-actions").hidden = !room;
@@ -1131,6 +1672,7 @@ function renderControls() {
   }
   $("send").disabled = targetDisabled || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
+  renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
   $("queue-status").textContent = [
     ...(room?.busy || []).map((agent) => `${names[agent]} работает…`),
@@ -1412,9 +1954,11 @@ async function loadHistory(id, scrollToEnd = false) {
 }
 
 function selectRoom(id, { load = true } = {}) {
+  if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
   setLaunchMenu(false);
   activeId = id;
+  markRoomRead(rooms.get(id));
   const target = rooms.get(id)?.default_target;
   if (messageAgents.includes(target)) composerAgent = target;
   else if (!agents.includes(composerAgent)) composerAgent = agents[0];
@@ -1437,6 +1981,9 @@ function selectRoom(id, { load = true } = {}) {
 
 function forgetRoom(id) {
   if (typeof closeTerminalFor === "function") closeTerminalFor(id);
+  try {
+    roomReadApi()?.forget?.(id);
+  } catch { /* состояние прочтения не критично */ }
   rooms.delete(id);
   history.delete(id);
   streams.delete(id);
@@ -1444,8 +1991,10 @@ function forgetRoom(id) {
   drafts.delete(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
-  if (activeId === id) selectRoom([...rooms.values()].find((item) => Boolean(item.archived) === showArchive)?.id || null);
+  if (pinnedRooms.delete(id)) savePinnedRooms();
+  if (activeId === id) selectRoom([...rooms.values()].find((item) => isListedRoom(item) && Boolean(item.archived) === showArchive)?.id || null);
   else renderRooms();
+  if (projectsOpen) paintProjects();
 }
 
 function applyEvent(event) {
@@ -1468,17 +2017,15 @@ function applyEvent(event) {
       busy: previous?.busy || [],
       queued: previous?.queued || [],
       memory: previous?.memory || {},
-      project_permissions: event.room.project_permissions || (sameWorkspace ? previous.project_permissions : {})
+      project_permissions: event.room.project_permissions || (sameWorkspace ? previous.project_permissions : {}),
+      last_activity: event.room.last_activity || previous?.last_activity || null
     });
     if (!sameWorkspace) {
       void refreshProjectPermissions(event.room.id).catch(() => {});
     }
-    if (!activeId) selectRoom(event.room.id);
-    else {
-      renderRooms();
-      renderControls();
-      if (event.room.id === activeId) renderContext();
-    }
+    renderRooms();
+    renderControls();
+    if (event.room.id === activeId) renderContext();
   } else if (event.type === "limits" && agents.includes(event.agent)) {
     if (event.limits) mergeQuotas({ [event.agent]: event.limits });
   } else if (event.type === "room_deleted") {
@@ -1532,6 +2079,14 @@ function applyEvent(event) {
     }
   } else if (event.type === "message" && room) {
     const message = event.message;
+    if (message.kind !== "clear" && message.kind !== "compact") {
+      const at = Date.parse(message.ts) || 0;
+      if (at > (Date.parse(room.last_activity || "") || 0)) room.last_activity = message.ts;
+      try {
+        roomReadApi()?.noteActivity?.(room, id === activeId);
+      } catch { /* состояние прочтения не критично */ }
+      if (roomSort === "activity" || id !== activeId) renderRooms();
+    }
     const isReply = message.kind === "chat" || message.kind === "error";
     if (isReply) streams.get(id)?.delete(message.author);
     if (messageAgents.includes(message.author)) {
@@ -1580,10 +2135,19 @@ function connect() {
       if (socket.readyState !== WebSocket.OPEN) return;
       rooms.clear();
       for (const room of snapshot) rooms.set(room.id, room);
+      // Первый снимок задаёт стартовое состояние прочтения: неизвестные чаты считаются прочитанными.
+      if (typeof roomReadState !== "undefined") {
+        for (const room of snapshot) {
+          try { roomReadState.isUnread(room); } catch { /* состояние не критично */ }
+        }
+      }
       const id = rooms.has(desiredRoom) ? desiredRoom
-        : rooms.has(activeId) ? activeId : (rooms.keys().next().value || null);
+        : rooms.has(activeId) ? activeId
+        : newChatWorkspace !== null || hasRoomDraft(null) ? null
+        : ([...rooms.values()].find(isListedRoom)?.id || null);
       desiredRoom = null;
       if (id !== activeId) selectRoom(id, { load: false });
+      markRoomRead(rooms.get(id));
       streams.clear();
       if (id) await loadHistory(id, true);
       if (socket.readyState !== WebSocket.OPEN) return;
@@ -1767,7 +2331,7 @@ composer.addEventListener("submit", async (event) => {
     return;
   }
   const raw = draft.value;
-  const id = activeId || await createQuickChat(defaultWorkspace, null, { fromComposer: true });
+  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
   if (!id) return;
   const files = pendingFiles.get(id) || [];
   const plan = plannedRooms.has(id);
@@ -1837,6 +2401,12 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         drafts.set(room.id, drafts.get(null));
         drafts.delete(null);
       }
+      if (pendingFiles.has(null)) {
+        pendingFiles.set(room.id, pendingFiles.get(null));
+        pendingFiles.delete(null);
+      }
+      if (plannedRooms.delete(null)) plannedRooms.add(room.id);
+      newChatWorkspace = null;
     }
     applyEvent({ type: "room_updated", room });
     if ((activeId === origin || activeId === room.id) && (fromComposer || settingsPreferences.navigateOnCreate)) {
@@ -1868,7 +2438,7 @@ async function chooseWorkspace() {
   choosingWorkspace = true;
   renderControls();
   try {
-    const current = rooms.get(origin)?.workspace || defaultWorkspace;
+    const current = rooms.get(origin)?.workspace || newChatWorkspace || defaultWorkspace;
     const folder = await window.__TAURI__.dialog.open({
       directory: true,
       multiple: false,
@@ -1877,6 +2447,7 @@ async function chooseWorkspace() {
     });
     if (typeof folder !== "string" || activeId !== origin) return;
     if (!origin || folder === rooms.get(origin)?.workspace) {
+      if (!origin) newChatWorkspace = folder;
       defaultWorkspace = folder;
       localStorage.setItem("mecode.default-workspace", folder);
     } else {
@@ -1890,13 +2461,13 @@ async function chooseWorkspace() {
   }
 }
 
-function openRoomDialog(mode) {
-  const room = rooms.get(activeId);
+function openRoomDialog(mode, roomId = activeId, trigger = $("room-actions-toggle")) {
+  const room = rooms.get(roomId);
   if (!room) return;
   const deleting = mode === "delete";
   const titleInput = roomForm.elements.title;
   roomAction = { mode, id: room.id };
-  dialogTrigger = $("room-actions-toggle");
+  dialogTrigger = trigger;
   setRoomMenu(false);
   roomForm.reset();
   titleInput.value = room.title;
@@ -1913,7 +2484,15 @@ function openRoomDialog(mode) {
   else titleInput.focus();
 }
 
-$("new-room").addEventListener("click", () => void createQuickChat());
+function openNewChatDraft() {
+  if ($("new-room").disabled) return;
+  if (!hasRoomDraft(null)) newChatWorkspace = rooms.get(activeId)?.workspace || newChatWorkspace || defaultWorkspace;
+  selectRoom(null, { load: false });
+  setDrawer($("sidebar"), false);
+  draft.focus();
+}
+
+$("new-room").addEventListener("click", openNewChatDraft);
 $("change-workspace").addEventListener("click", () => void chooseWorkspace());
 $("rename-room").addEventListener("click", () => openRoomDialog("rename"));
 $("delete-room").addEventListener("click", () => openRoomDialog("delete"));
@@ -2398,15 +2977,14 @@ $("archive-toggle").addEventListener("click", () => {
   showArchive = !showArchive;
   $("archive-toggle").setAttribute("aria-pressed", String(showArchive));
   $("archive-toggle").title = showArchive ? "Вернуться к чатам" : "Показать архив";
-  const heading = document.querySelector(".sidebar-section-title");
-  heading.textContent = showArchive ? "Архив чатов" : "Чаты проекта";
+  const heading = $("rooms-title");
+  if (heading) heading.textContent = showArchive ? "Архив чатов" : "Чаты";
+  setProjectsView(false);
   renderRooms();
 });
-$("archive-room").addEventListener("click", async () => {
-  const id = activeId;
+async function setRoomArchived(id, archiving) {
   const room = rooms.get(id);
   if (!room) return;
-  const archiving = !room.archived;
   const children = [...rooms.values()].filter((item) => item.parent_id === id && !item.archived);
   if (archiving && settingsPreferences.archiveConfirm && children.length
     && !window.confirm(`В чате есть неархивные дочерние чаты (${children.length}). Архивировать «${room.title}»?`)) return;
@@ -2420,10 +2998,16 @@ $("archive-room").addEventListener("click", async () => {
   } catch (error) {
     showError("inline-error", error);
   }
+}
+
+$("archive-room").addEventListener("click", () => {
+  const room = rooms.get(activeId);
+  if (room) void setRoomArchived(room.id, !room.archived);
 });
 $("cancel-room").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   if (dialogTrigger?.getClientRects().length) dialogTrigger.focus();
+  else if (roomAction && rooms.has(roomAction.id)) focusAfterRoomChange(roomAction.id);
   else if ($("new-room").getClientRects().length) $("new-room").focus();
 });
 dialog.addEventListener("cancel", (event) => {

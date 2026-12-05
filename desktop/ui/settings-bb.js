@@ -72,8 +72,6 @@ function renderGeneralSettings(page) {
       bbCard("Терминал",
         bbToggle("copyOnSelect", "Копировать при выделении", "Выделенный в терминале текст сразу копируется в буфер обмена. На остальной интерфейс не влияет."),
         bbSelect("terminalFontSize", "Размер шрифта терминала", "Размер символов во встроенном терминале.", [12, 13, 14, 15, 16, 18].map((size) => [String(size), `${size} px`]))),
-      bbCard("Ссылки",
-        bbToggle("rewriteLocalhost", "Переписывать ссылки localhost", "Ссылки http://localhost:3000/ заменяются адресом, по которому открыт Mecode. Внешние ссылки открываются в браузере системы.")),
       bbCard("Приватность",
         bbToggle("streamerMode", "Режим стримера", "Скрывает почту аккаунтов в лимитах, чтобы её не было видно при показе экрана.", applyStreamerMode)));
   });
@@ -90,7 +88,9 @@ async function renderCoreGeneral(page) {
   if (config.default_target === "acp" || config.acp_agent?.bin) targets.push(["acp", "ACP"]);
   const target = settingsSelect(targets, config.default_target);
   target.className = "bb-select";
+  target.setAttribute("aria-label", "Адресат в новом чате");
   const hops = node("input", "bb-input");
+  hops.setAttribute("aria-label", "Ответы агентов друг другу");
   hops.type = "number";
   hops.min = "0";
   hops.max = "256";
@@ -732,19 +732,18 @@ function bbOpenSettingsPage(id) {
 }
 
 function bbStepSettingsPage(direction) {
-  const ids = settingsSections.map(([key]) => key);
+  const ids = settingsGroups.flatMap(([, sections]) => sections);
   const current = ids.indexOf(settingsPage);
   bbOpenSettingsPage(ids[(current + direction + ids.length) % ids.length]);
 }
 
 const bbSettingsPages = [
-  ["general", "Основные", "1"], ["providers", "Провайдеры", "2"], ["appearance", "Внешний вид", "3"],
-  ["keyboard", "Клавиатура", "4"], ["environment", "Переменные среды", "5"], ["storage", "Хранилище и очистка", "6"],
-  ["claude-code", "Провайдер Claude Code", "7"], ["codex-provider", "Провайдер Codex", "8"], ["experiments", "Эксперименты", "9"]
+  "general", "providers", "appearance", "keyboard", "environment", "storage",
+  "claude-code", "codex-provider", "experiments",
 ];
 
 const bbShortcutDefs = [
-  { id: "newChat", group: 0, label: "Новый чат", desc: "Создать чат в текущей папке.", combo: "Ctrl+N", run: () => void createQuickChat() },
+  { id: "newChat", group: 0, label: "Новый чат", desc: "Открыть черновик нового чата.", combo: "Ctrl+N", run: () => openNewChatDraft() },
   { id: "search", group: 0, label: "Поиск чатов", desc: "Перейти к поиску в списке чатов.", combo: "Ctrl+K", run: () => {
     setPanelVisibility($("sidebar"), true, $("navigation-toggle"));
     $("room-search").focus();
@@ -778,8 +777,14 @@ const bbShortcutDefs = [
   { id: "providerPrev", group: 2, label: "Предыдущий провайдер", desc: "Выбрать предыдущего провайдера в поле ввода.", combo: "Alt+Shift+P", run: () => bbCycleProvider(-1) },
   { id: "effortNext", group: 2, label: "Больше рассуждения", desc: "Следующий уровень рассуждения, по кругу.", combo: "Alt+T", run: () => void bbCycleAgentSettings("effort", 1) },
   { id: "effortPrev", group: 2, label: "Меньше рассуждения", desc: "Предыдущий уровень рассуждения, по кругу.", combo: "Alt+Shift+T", run: () => void bbCycleAgentSettings("effort", -1) },
-  ...bbSettingsPages.map(([page, title, digit]) => ({
-    id: `settingsPage-${page}`, group: 3, label: `Настройки: ${title}`, desc: `Открыть раздел «${title}» напрямую.`, combo: `Ctrl+Alt+${digit}`, run: () => bbOpenSettingsPage(page), allowInModal: true
+  ...bbSettingsPages.map((page, index) => ({
+    id: `settingsPage-${page}`,
+    group: 3,
+    get label() { return `Настройки: ${settingsSections.find(([id]) => id === page)[1]}`; },
+    get desc() { return `Открыть раздел «${settingsSections.find(([id]) => id === page)[1]}» напрямую.`; },
+    combo: `Ctrl+Alt+${index + 1}`,
+    run: () => bbOpenSettingsPage(page),
+    allowInModal: true,
   })),
   { id: "settingsNext", group: 3, label: "Следующий раздел настроек", desc: "Перейти к следующему разделу настроек, по кругу.", combo: "Ctrl+Alt+]", run: () => bbStepSettingsPage(1), allowInModal: true },
   { id: "settingsPrev", group: 3, label: "Предыдущий раздел настроек", desc: "Перейти к предыдущему разделу настроек, по кругу.", combo: "Ctrl+Alt+[", run: () => bbStepSettingsPage(-1), allowInModal: true },

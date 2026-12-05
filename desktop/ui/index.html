@@ -19,6 +19,7 @@
   <script src="viewer.js" defer></script>
   <script src="workspace.js" defer></script>
   <script src="panels.js" defer></script>
+  <script src="room-read.js" defer></script>
   <script src="app.js" defer></script>
   <script src="artifacts.js" defer></script>
   <script src="checkpoints.js" defer></script>
@@ -51,7 +52,10 @@
           <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false"><span class="sidebar-nav-icon history-icon" aria-hidden="true"></span> Архив</button>
         </nav>
         <div class="sidebar-section">
-          <div class="sidebar-section-title">Чаты проекта</div>
+          <div class="sidebar-section-head">
+            <span class="sidebar-section-title" id="rooms-title">Чаты</span>
+            <button type="button" class="room-sort" id="room-sort" title="Порядок: по последней активности">По активности</button>
+          </div>
           <div class="sidebar-search">
             <input type="search" class="room-search" id="room-search" aria-label="Поиск чатов" placeholder="Поиск чатов…" autocomplete="off" maxlength="200">
             <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false" aria-label="Искать в сообщениях" title="Искать в сообщениях"><span class="chat-icon" aria-hidden="true"></span></button>
@@ -114,6 +118,23 @@
         </div>
       </header>
 
+      <section id="projects-view" class="projects-view" hidden aria-labelledby="projects-view-title">
+        <header class="projects-view-head">
+          <div class="heading-group">
+            <h2 id="projects-view-title">Проекты</h2>
+            <p class="projects-view-hint">Папка, чаты, память и файлы контекста в одном месте.</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="icon-button" id="projects-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
+            <button type="button" class="new-room projects-create" id="projects-create">＋ Создать проект</button>
+          </div>
+        </header>
+        <div class="projects-scroll">
+          <div class="projects-grid" id="projects-list"></div>
+          <p class="inline-error" id="projects-error" role="alert" hidden></p>
+        </div>
+      </section>
+
       <div class="conversation-body">
         <div class="feed-scroll" id="feed-scroll">
           <div class="feed" id="feed" role="log" aria-label="История чата" aria-live="polite"></div>
@@ -162,6 +183,7 @@
           <input type="file" id="attachments-picker" multiple hidden>
           <section class="composer-popover tools-popover" id="composer-tools-panel" aria-label="Инструменты сообщения" hidden>
             <button type="button" id="attach-files"><i aria-hidden="true">↗</i> Прикрепить файлы</button>
+            <button type="button" id="attach-project-context" hidden><i aria-hidden="true">◎</i> Контекст проекта</button>
             <button type="button" id="open-skills"><i aria-hidden="true">◇</i> Навыки…</button>
             <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
             <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
@@ -297,7 +319,7 @@
     <label>Программа <textarea id="code-program" rows="8" maxlength="20000" spellcheck="false" placeholder="files = list_files('.', '*.md')&#10;result = len(files)"></textarea></label>
     <div class="code-actions">
       <button type="button" id="code-run" class="send">Выполнить</button>
-      <button type="button" id="code-cancel" hidden>Остановить</button>
+      <button type="button" id="code-cancel" class="icon-button" hidden>Остановить</button>
     </div>
     <p class="inline-error" id="code-error" role="alert" hidden></p>
     <pre class="code-output" id="code-output" hidden></pre>
@@ -394,22 +416,57 @@
     </form>
     <p class="inline-error" id="prompt-error" role="alert" hidden></p>
   </dialog>
+  <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+    <div class="dialog-header">
+      <h2 id="project-dialog-title">Новый проект</h2>
+      <button class="icon-button" id="close-project-dialog" type="button" aria-label="Закрыть создание проекта">×</button>
+    </div>
+    <form id="project-form">
+      <div class="project-form-fields">
+        <label>Название <input id="project-form-name" maxlength="120" placeholder="Например: Сайт клиента"></label>
+        <label>Описание <textarea id="project-form-description" rows="2" maxlength="500" placeholder="Необязательно: что это за проект"></textarea></label>
+        <label>Рабочая папка <span class="project-form-hint">Необязательно. Без папки проект получит свою пустую папку в данных Mecode.</span></label>
+        <div class="project-form-row">
+          <input id="project-form-workspace" readonly placeholder="Своя папка проекта">
+          <button type="button" class="icon-button" id="project-form-pick-workspace">Выбрать…</button>
+        </div>
+        <label>Файлы контекста <span class="project-form-hint">Необязательно, до 8 файлов. Их можно приложить к сообщению в любом чате проекта.</span></label>
+        <div id="project-form-files" class="project-form-files"></div>
+        <div class="project-form-row">
+          <button type="button" class="icon-button" id="project-form-pick-files">Добавить файлы…</button>
+        </div>
+      </div>
+      <p class="inline-error" id="project-form-error" role="alert" hidden></p>
+      <div class="project-form-actions">
+        <button type="button" class="stats-tab" id="project-form-cancel">Отмена</button>
+        <button type="submit" class="send" id="project-form-submit">Создать проект</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
-    <header class="settings-header">
-      <h2 id="settings-title">Настройки</h2>
-      <button type="button" id="settings-close" class="icon-button" aria-label="Закрыть настройки">×</button>
-    </header>
     <div class="settings-layout">
       <aside class="settings-sidebar">
-        <input id="settings-search" type="search" aria-label="Поиск разделов" placeholder="Поиск разделов…" autocomplete="off">
+        <header class="settings-header">
+          <h2 id="settings-title">Настройки</h2>
+          <div class="settings-search-field">
+            <input id="settings-search" type="search" aria-label="Поиск разделов" placeholder="Поиск разделов…" autocomplete="off">
+          </div>
+        </header>
         <nav id="settings-nav" aria-label="Разделы настроек"></nav>
       </aside>
       <section class="settings-main" aria-labelledby="settings-page-title">
-        <h3 id="settings-page-title"></h3>
-        <div id="settings-content"></div>
-        <p class="inline-error" id="settings-error" role="alert" hidden></p>
+        <div class="settings-page">
+          <header class="settings-page-header">
+            <p id="settings-page-group"></p>
+            <h3 id="settings-page-title" tabindex="-1"></h3>
+            <p id="settings-page-description" hidden>Параметры новых чатов, работы агентов и терминала.</p>
+          </header>
+          <div id="settings-content"></div>
+          <p class="inline-error" id="settings-error" role="alert" hidden></p>
+        </div>
       </section>
     </div>
+    <button type="button" id="settings-close" class="icon-button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
   </dialog>
 </body>
 </html>
