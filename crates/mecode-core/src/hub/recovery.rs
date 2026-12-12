@@ -40,12 +40,30 @@ fn decode(bytes: &[u8]) -> anyhow::Result<Transcript> {
     );
     Ok(data)
 }
+fn attachment(encoded: &str, size: u64) -> anyhow::Result<Vec<u8>> {
+    ensure!(
+        (1..=25 * 1024 * 1024).contains(&size),
+        "Неверный размер файла"
+    );
+    let content = STANDARD.decode(encoded)?;
+    ensure!(content.len() as u64 == size, "Неверный размер файла");
+    Ok(content)
+}
 impl Hub {
+    /// Check the entire transcript without registering rooms or writing attachments.
+    pub fn verify_transcript(bytes: &[u8]) -> anyhow::Result<()> {
+        let data = decode(bytes)?;
+        let entries = data.messages.iter().flat_map(|m| &m.attachments);
+        for (a, encoded) in entries.zip(data.files) {
+            attachment(&encoded, a.size)?;
+        }
+        Ok(())
+    }
     pub fn transcript(&self, id: &str) -> anyhow::Result<Vec<u8>> {
         let (title, mut messages) = {
             let rooms = self.rooms.lock().unwrap();
             let st = rooms.get(id).context("Нет чата")?;
-            let snapshot=st.messages.read();
+            let snapshot = st.messages.read();
             ensure!(
                 snapshot.len() <= 100000
                     && snapshot.iter().map(|m| m.text.len()).sum::<usize>() <= MAX,
@@ -111,13 +129,7 @@ impl Hub {
             for (i, m) in messages.iter_mut().enumerate() {
                 m.seq = i as u64 + 1;
                 for a in &mut m.attachments {
-                    let content = STANDARD.decode(files.next().context("Нет файла")?)?;
-                    ensure!(
-                        !content.is_empty()
-                            && content.len() <= 25 * 1024 * 1024
-                            && content.len() as u64 == a.size,
-                        "Неверный размер файла"
-                    );
+                    let content = attachment(&files.next().context("Нет файла")?, a.size)?;
                     *a = self.store.save_attachment(
                         &room.id,
                         &Uuid::new_v4().simple().to_string()[..12],
@@ -140,7 +152,7 @@ impl Hub {
             room.id.clone(),
             RoomState {
                 room: room.clone(),
-                messages:messages.into(),
+                messages: messages.into(),
                 running: HashMap::new(),
                 hops: 0,
                 uploads: HashMap::new(),
@@ -180,6 +192,14 @@ mod tests {
                 plan: false,
             });
         let mut bytes = hub.transcript(&r.id)?;
+        Hub::verify_transcript(&bytes)?;
+        let mut bad = decode(&bytes)?;
+        bad.files[0] = STANDARD.encode(b"shortened");
+        let body = serde_json::to_vec(&bad)?;
+        let mut corrupted = format!("MECODE-V1 {}\n", digest(&body)).into_bytes();
+        corrupted.extend(body);
+        assert!(Hub::verify_transcript(&corrupted).is_err());
+        assert_eq!(hub.list_rooms().len(), 1);
         let copy = hub.restore_transcript(&bytes)?;
         assert_ne!(copy.id, r.id);
         assert!(copy.sessions.is_empty());

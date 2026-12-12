@@ -1,4 +1,5 @@
 mod transfer;
+mod verify;
 use crate::{configs, ui_config::UiConfigStore};
 use mecode_core::{portable::digest, Hub};
 use serde_json::{json, Value};
@@ -139,6 +140,9 @@ fn checked(path: &str) -> Result<PathBuf, String> {
 fn perform(hub: &Hub, action: &str, arg: &str, id: &str) -> Result<Value, String> {
     let _lock = LOCK.lock().map_err(|_| "Сервис копирования недоступен")?;
     let dir = root(hub);
+    if action == "verify" {
+        return verify::scan(&dir).map_err(|e| e.to_string());
+    }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let flag = dir.join("enabled");
     match action {

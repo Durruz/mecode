@@ -70,6 +70,23 @@ function showProjectOmissions(report,result){
   const extra=result.skipped-result.omissions.length;
   if(extra>0)report.append(node('p','settings-note',`Ещё ${extra} не показано. Список ограничен первыми 100 записями.`));
 }
+function showBackupCheck(status,report,result){
+  const {checked,failed,issues}=result;
+  report.replaceChildren();
+  report.hidden=!failed;
+  report.open=!!failed;
+  status.textContent=checked ? `Проверено копий: ${checked}. Исправных: ${checked-failed}. Ошибок: ${failed}.` : 'Сохранённых копий чатов и настроек пока нет.';
+  if(!failed)return;
+  report.append(node('summary','',`Проблемные копии: ${failed}`));
+  const list=node('ul','');
+  for(const {file,error} of issues){
+    const item=node('li','');
+    item.append(node('bdi','',file),node('span','settings-note',` — ${error}`));
+    list.append(item);
+  }
+  report.append(list);
+  if(failed>issues.length)report.append(node('p','settings-note',`Показаны первые ${issues.length} ошибок.`));
+}
 function recoveryPanel(page){
   const status=configsStatus(),details=node('div','configs-preview');
   const auto=configsCheck('При запуске и затем каждый час, пока Mecode открыт',false);
@@ -105,13 +122,19 @@ function recoveryPanel(page){
     try{await settingInvoke('projects_register',{workspace:r.workspace,name:null});await refreshProjects();}
     catch{status.textContent+=' · Добавьте папку в список проектов вручную.';}
   });
-  controls.append(backup,save,load,button('Обновить диагностику',async()=>draw(await invoke('status'))));
+  const checkReport=node('details','project-omissions');checkReport.hidden=true;
+  const verify=button('Проверить копии',async()=>{
+    status.textContent='Проверяю чаты, вложения и настройки…';
+    showBackupCheck(status,checkReport,await invoke('verify'));
+  });
+  controls.append(backup,verify,save,load,button('Обновить диагностику',async()=>draw(await invoke('status'))));
   const projectTools=node('div','panel-tools');projectTools.style.flexWrap='wrap';projectTools.append(pack,unpack);
-  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,copies,recover,details,node('p','settings-note','Перенос проекта · до 128 МиБ. Включает файлы и все чаты из папки активного чата. Ссылки, .git, зависимости и часть секретных файлов пропускаются. Архив не шифруется и может содержать секреты. Импортируйте только доверенные проекты.'),projectTools,report);
+  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,checkReport,copies,recover,details,node('p','settings-note','Перенос проекта · до 128 МиБ. Включает файлы и все чаты из папки активного чата. Ссылки, .git, зависимости и часть секретных файлов пропускаются. Архив не шифруется и может содержать секреты. Импортируйте только доверенные проекты.'),projectTools,report);
   page.append(card);
   let busy=false;
   async function execute(fn){
     if(busy)return;busy=true;status.textContent='';showProjectOmissions(report,null);
+    checkReport.hidden=true;checkReport.replaceChildren();
     const inputs=[...card.querySelectorAll('button,input,select')];inputs.forEach(el=>el.disabled=true);
     try{await fn();}catch(e){status.textContent=String(e?.message||e);}
     finally{busy=false;inputs.forEach(el=>el.disabled=false);recover.disabled=!copies.value;}

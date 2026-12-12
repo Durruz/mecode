@@ -67,3 +67,19 @@ test('Отчёт экспорта показывает относительны�
   assert.equal(report.hidden,true);
   assert.equal(report.children.length,0);
 });
+
+test('Проверка копий различает ошибку, исправный архив и отсутствие снимков',()=>{
+  const ctx=historyContext();
+  ctx.node=(tag,cls,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
+  const report=ctx.node('details'),status={};
+  report.replaceChildren=function(){this.children=[];};
+  ctx.showBackupCheck(status,report,{checked:3,failed:1,issues:[{file:'r/chat.mchat',error:'SHA-256'}]});
+  assert.match(status.textContent,/Исправных: 2/);
+  assert.equal(report.children[1].children[0].children[0].text,'r/chat.mchat');
+  assert.equal(report.open,true);
+  ctx.showBackupCheck(status,report,{checked:2,failed:0,issues:[]});
+  assert.equal(report.hidden,true);assert.equal(report.children.length,0);
+  assert.match(status.textContent,/Ошибок: 0/);
+  ctx.showBackupCheck(status,report,{checked:0,failed:0,issues:[]});
+  assert.match(status.textContent,/пока нет/);
+});
