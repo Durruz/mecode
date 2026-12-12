@@ -507,19 +507,15 @@ function toggleStartStats(open) {
   $('feed-scroll').scrollTop = 0;
   feed.querySelector('.stats-back')?.focus();
 }
-const quickPrompts = {
-  explain: 'Объясни, как работает этот код: ',
-  plan: 'Составь пошаговый план для задачи: ',
-  fix: 'Помоги разобраться с ошибкой: ',
-};
-document.querySelector('.quick-start').addEventListener('click', event => {
-  const key = event.target.closest('[data-quick]')?.dataset.quick;
-  if (key === 'stats') return toggleStartStats(true);
-  if (!quickPrompts[key] || draft.disabled) return;
-  draft.value = quickPrompts[key] + draft.value;
-  draft.dispatchEvent(new Event('input', {bubbles:true}));
-  draft.focus();
-});
+function updateResumeChat() {
+  const button = $('resume-chat');
+  const recent = [...rooms.values()].filter(room => room.id !== activeId && !room.archived && isListedRoom(room))
+    .reduce((latest, room) => !latest || roomActivityAt(room) > roomActivityAt(latest) ? room : latest, null);
+  button.hidden = !recent;
+  button.querySelector('strong').textContent = recent?.title || '';
+  button.onclick = recent ? () => selectRoom(recent.id) : null;
+}
+document.querySelector('[data-quick=stats]').onclick = () => toggleStartStats(true);
 function renderStartScreen() {
   const loading = activeId && historySync === activeId;
   if (loading) {
@@ -531,8 +527,9 @@ function renderStartScreen() {
 
   const screen = node("div", "start-screen");
 
-  screen.append(node("h2", "start-title", "С чего начнём?"));
   if (!showStartStats) {
+    screen.classList.add("home-idle");
+    updateResumeChat();
     feed.append(screen);
     return;
   }
@@ -1346,6 +1343,7 @@ function isListedRoom(room) {
 }
 
 function renderRooms() {
+  if (feed.querySelector(".home-idle")) updateResumeChat();
   const list = $("room-list");
   if (searchingMessages) {
     renderMessageMatches(list);
