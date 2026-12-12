@@ -222,7 +222,7 @@ let health = null;
 let connected = false;
 let connectedOnce = false;
 let historySync = null;
-let panel = "activity";
+let panel = savedDesign()==='studio'?'changes':'activity';
 let mentionIndex = 0;
 let options = [];
 let roomAction = null;
@@ -1371,6 +1371,7 @@ function isListedRoom(room) {
 }
 
 function renderRooms() {
+  updatePaperTabs();
   if (feed.querySelector(".home-idle")) updateResumeChat();
   const list = $("room-list");
   if (searchingMessages) {
@@ -2283,6 +2284,8 @@ function forgetRoom(id) {
     roomReadApi()?.forget?.(id);
   } catch { /* состояние прочтения не критично */ }
   rooms.delete(id);
+  paperIds=paperIds.filter(key=>key!==id);
+  localStorage.setItem("mecode.paper.tabs",JSON.stringify(paperIds));
   history.delete(id);
   streams.delete(id);
   turnInfo.delete(id);
@@ -3385,8 +3388,8 @@ function addOption(select, value, label) {
 
 function syncPanelLayout(drawer) {
   const { narrow, toggle } = panelLayouts[drawer.id];
-  const saved = localStorage.getItem(`mecode.panel.${drawer.id}`);
-  const collapsed = !narrow.matches && (saved ?? (drawer.id === "inspector" ? "closed" : "open")) === "closed";
+  const saved = localStorage.getItem(layoutKey(drawer.id));
+  const collapsed = !narrow.matches && (saved ?? panelDefault(drawer.id)) === "closed";
   const open = narrow.matches ? drawer.classList.contains("is-open") : !collapsed;
   const containsFocus = drawer.contains(document.activeElement);
   document.querySelector(".shell").classList.toggle(`hide-${drawer.id}`, collapsed);
@@ -3426,7 +3429,7 @@ function setPanelVisibility(drawer, open, trigger) {
     setDrawer(drawer, open, trigger);
     return;
   }
-  localStorage.setItem(`mecode.panel.${drawer.id}`, open ? "open" : "closed");
+  localStorage.setItem(layoutKey(drawer.id), open ? "open" : "closed");
   syncPanelLayout(drawer);
 }
 
@@ -3549,6 +3552,7 @@ document.addEventListener("click", (event) => {
 
 initializeComposer();
 initializeSettings();
+initWorkDesigns();
 initializeWorkspaceUi();
 $("limits-tabs").addEventListener("click", (event) => {
   const tab = event.target.closest("[data-filter]");

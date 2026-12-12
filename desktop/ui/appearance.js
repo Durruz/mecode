@@ -86,14 +86,14 @@ function applyUiConfig(config) {
       if (typeof panels[id] !== "boolean") continue;
       const firstApply = uiConfigPanelState === null;
       if (firstApply) {
-        if (localStorage.getItem(`mecode.panel.${id}`) !== null) continue;
+        if (savedDesign() !== "classic" || localStorage.getItem(layoutKey(id)) !== null) continue;
       } else if (panels[id] === uiConfigPanelState[id]) {
         continue;
       }
       setPanelVisibility($(id), panels[id], $(id === "sidebar" ? "navigation-toggle" : "inspector-toggle"));
     }
     uiConfigPanelState = { sidebar: panels.sidebar, inspector: panels.inspector };
-    if (!uiConfigStartPanelDone && config.panels?.start_panel && typeof selectPanel === "function") {
+    if (savedDesign() === "classic" && !uiConfigStartPanelDone && config.panels?.start_panel && typeof selectPanel === "function") {
       uiConfigStartPanelDone = true;
       selectPanel(config.panels.start_panel);
     }

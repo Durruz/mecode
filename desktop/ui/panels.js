@@ -30,6 +30,7 @@
   // Развёрнутая панель контекста задаёт желаемую ширину сама, но подчиняется тому же пределу.
   const preferred = (name) => {
     if (name === "inspector" && shell.classList.contains("inspector-wide")) return Math.min(window.innerWidth * 0.48, 640);
+    if(name==='inspector' && document.documentElement.dataset.design==='studio' && !px(getComputedStyle(shell).getPropertyValue('--inspector-user'))) return Math.min(640,Math.round(shell.clientWidth*.41));
     return preference(name);
   };
 

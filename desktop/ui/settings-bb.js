@@ -121,6 +121,7 @@ async function renderCoreGeneral(page) {
 }
 
 function renderAppearanceSettings(page) {
+  page.append(designPicker());
   page.append(
     bbCard("Внешний вид",
       bbSelect("colorMode", "Тема", "Системная, светлая или тёмная.", [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]),
@@ -200,10 +201,12 @@ function applyFavicon() {
 }
 
 function applyColorMode() {
-  const mode = settingsPreferences.colorMode;
+  const design=savedDesign();
+  document.documentElement.dataset.design=design;
+  const mode = design==='classic'?settingsPreferences.colorMode:design==='paper'?'light':'dark';
   const light = mode === "light" || (mode === "system" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
   document.documentElement.dataset.mode = light ? "light" : "dark";
-  document.documentElement.dataset.palette = settingsPreferences.palette;
+  document.documentElement.dataset.palette = design==='classic'?settingsPreferences.palette:'default';
   document.documentElement.style.colorScheme = light ? "light" : "dark";
   applyFavicon();
 }
