@@ -368,28 +368,233 @@ async function renderAcpSettings(page) {
 
 function claudeApiModelList() {
   const list = node("fieldset", "claude-api-model-list");
-  list.append(node("legend", "", "Модели в чате"));
   const entries = new Map();
-  const update = (catalog, hidden = []) => {
+  const paint = (models, hidden = []) => {
     entries.clear();
     list.replaceChildren(node("legend", "", "Модели в чате"));
-    for (const id of new Set(catalog.filter(Boolean))) {
+    for (const item of models) {
+      const id = typeof item === "string" ? item : item && item.id;
+      if (!id || entries.has(id)) continue;
+      const chat = typeof item === "string" || item.chat !== false;
       const box = node("input");
       box.type = "checkbox";
       box.checked = !hidden.includes(id);
       const label = node("label", "settings-check");
       label.append(box, node("span", "", id));
-      entries.set(id, box);
+      if (!chat) label.title = "Провайдер помечает модель как несовместимую с чатом";
+      entries.set(id, { box, chat });
       list.append(label);
     }
     list.hidden = !entries.size;
   };
-  update([]);
+  paint([]);
   return {
-    list, update,
+    list,
+    update: paint,
     catalog: () => [...entries.keys()],
-    hidden: () => [...entries].filter(([, box]) => !box.checked).map(([id]) => id),
+    visible: () => [...entries].filter(([, entry]) => entry.box.checked).map(([id]) => id),
+    hidden: () => [...entries].filter(([, entry]) => !entry.box.checked).map(([id]) => id),
+    firstSuitable: () => [...entries].find(([, entry]) => entry.chat)?.[0] || "",
   };
+}
+
+function claudeApiModelControl() {
+  const input = node("input", "bb-input");
+  input.type = "text";
+  input.placeholder = "ID модели";
+  input.setAttribute("aria-label", "ID модели по умолчанию");
+  const select = node("select", "bb-input");
+  select.setAttribute("aria-label", "Модель по умолчанию из каталога");
+  const wrap = node("div", "claude-api-model-control");
+  wrap.append(select, input);
+  const options = (ids) => {
+    select.replaceChildren();
+    const empty = node("option", "", "Выберите из каталога");
+    empty.value = "";
+    select.append(empty);
+    for (const id of ids) {
+      const option = node("option", "", id);
+      option.value = id;
+      select.append(option);
+    }
+    const current = input.value.trim();
+    select.value = ids.includes(current) ? current : "";
+  };
+  select.addEventListener("change", () => {
+    if (select.value) input.value = select.value;
+  });
+  options([]);
+  return { wrap, input, options };
+}
+
+function claudeApiInput(label, value, placeholder, type = "text") {
+  const input = node("input", "bb-input");
+  input.type = type;
+  input.value = value;
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", label);
+  return input;
+}
+
+function claudeApiStatus() {
+  const status = node("p", "muted");
+  status.setAttribute("role", "status");
+  return status;
+}
+
+function claudeApiDocsHint(url) {
+  let host = "";
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return ""; }
+  if (host === "ccode.si" || host.endsWith(".ccode.si")) {
+    return "CCode: для формата Anthropic базовый URL — https://api.ccode.si, каталог — GET /v1/models, чат — POST /v1/messages. Ключ передаётся в заголовке Authorization (Bearer или x-api-key). Free-тариф работает только в приложении CCode: внешним инструментам нужен Starter или Pro (403 plan_required).";
+  }
+  return "";
+}
+
+function claudeApiAliasHint(name, url) {
+  const translit = {
+    а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i",
+    й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t",
+    у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+    э: "e", ю: "yu", я: "ya"
+  };
+  const normalize = (text) => [...String(text || "").toLowerCase()]
+    .map((char) => /[a-z0-9]/.test(char) ? char : (translit[char] ?? (/\s|[-_.\\/]/.test(char) ? "_" : "")))
+    .join("").replace(/_+/g, "_").replace(/^[^a-z]+/, "").slice(0, 28).replace(/_+$/, "");
+  let base = normalize(name);
+  if (!base) {
+    try {
+      base = normalize(new URL(url).hostname.split(".").find((part) => !["api", "www"].includes(part)) || "");
+    } catch {
+      base = "";
+    }
+  }
+  return base || "agent";
+}
+
+function claudeApiForm(initial, action, submit) {
+  const models = claudeApiModelList();
+  models.update(initial.catalog || [], initial.hidden || []);
+  const name = claudeApiInput("Имя провайдера", initial.name || "", "Например, CCode");
+  const alias = claudeApiInput("Упоминание агента", initial.alias || "", "ccode");
+  alias.pattern = "[a-z][a-z0-9_]{0,31}";
+  const baseUrl = claudeApiInput("Базовый URL", initial.base_url || "", "https://api.ccode.si", "url");
+  const key = claudeApiInput("API-ключ", "", initial.id ? "Оставьте пустым, если ключ не меняется" : "Ключ для заголовка Authorization (Bearer)", "password");
+  key.autocomplete = "off";
+  const model = claudeApiModelControl();
+  model.input.value = initial.model || "";
+  model.options(models.catalog());
+  const catalogStatus = claudeApiStatus();
+  const chatStatus = claudeApiStatus();
+  const docsHint = node("p", "muted", claudeApiDocsHint(initial.base_url || ""));
+  docsHint.hidden = !docsHint.textContent;
+  const urlNote = node("p", "muted", "Адрес изменился: введите ключ для нового адреса. Старый ключ туда не отправляется; ID профиля и история MeCode сохраняются, а сессия Claude Code начнётся с нового адреса.");
+  urlNote.hidden = true;
+
+  const normalized = (url) => String(url || "").trim().replace(/\/+$/, "");
+  const payload = () => {
+    const catalog = models.catalog();
+    let modelId = model.input.value.trim();
+    if (models.hidden().includes(modelId)) modelId = models.visible()[0] || "";
+    return {
+      base_url: normalized(baseUrl.value),
+      model: modelId,
+      catalog,
+      hidden: models.hidden().filter((id) => catalog.includes(id)),
+    };
+  };
+  const urlChanged = () => normalized(baseUrl.value) !== normalized(initial.base_url);
+  const showHelp = (message) => {
+    const hint = claudeApiDocsHint(payload().base_url);
+    if (!hint || message.includes("https://api.ccode.si")) return message;
+    return `${message} ${hint}`;
+  };
+  const discover = async () => {
+    catalogStatus.textContent = "Загружаем каталог…";
+    const url = payload().base_url;
+    const credential = key.value.trim();
+    if (!credential && !initial.id) throw new Error("Сначала введите API-ключ: без него провайдер не отдаёт каталог.");
+    if (!credential && urlChanged()) throw new Error("Для нового адреса введите ключ, чтобы загрузить каталог.");
+    const entries = credential
+      ? await settingInvoke("claude_api_models", { baseUrl: url, key: credential })
+      : await settingInvoke("claude_api_profile_models", { id: initial.id });
+    if (url !== payload().base_url) return;
+    const ids = entries.map((entry) => entry.id);
+    models.update(entries, models.hidden().filter((id) => ids.includes(id)));
+    model.options(models.catalog());
+    const current = model.input.value.trim();
+    if (!current) model.input.value = models.firstSuitable() || ids[0] || "";
+    catalogStatus.textContent = ids.length
+      ? `Каталог: ${ids.length} моделей. По умолчанию выбрана первая совместимая — её можно сменить.`
+      : "Каталог пуст. Введите ID модели вручную: сохранение и проверка чата доступны и без каталога.";
+    if (!ids.length) catalogStatus.textContent = showHelp(catalogStatus.textContent);
+  };
+  const loadModels = settingsButton("Загрузить модели", async () => {
+    loadModels.disabled = true;
+    catalogStatus.textContent = "";
+    chatStatus.textContent = "";
+    try {
+      await discover();
+    } catch (error) {
+      catalogStatus.textContent = showHelp(error.message || String(error));
+    } finally {
+      loadModels.disabled = false;
+    }
+  });
+  const check = settingsButton("Проверить чат", async () => {
+    check.disabled = true;
+    chatStatus.textContent = "";
+    try {
+      const data = payload();
+      if (!data.model) throw new Error("Сначала выберите модель или введите её ID.");
+      if (!key.value.trim()) throw new Error("Для проверки чата введите API-ключ.");
+      await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
+      chatStatus.textContent = "Модель ответила на тестовый запрос.";
+    } catch (error) {
+      chatStatus.textContent = showHelp(error.message || String(error));
+    } finally {
+      check.disabled = false;
+    }
+  });
+
+  let discoverTimer = 0;
+  const scheduleDiscover = () => {
+    clearTimeout(discoverTimer);
+    urlNote.hidden = !initial.id || !urlChanged();
+    docsHint.textContent = claudeApiDocsHint(baseUrl.value);
+    docsHint.hidden = !docsHint.textContent;
+    if (!alias.value.trim()) alias.placeholder = `Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
+    if (key.value.trim().length < 8 || !baseUrl.value.trim()) return;
+    discoverTimer = setTimeout(async () => {
+      try {
+        await discover();
+      } catch (error) {
+        catalogStatus.textContent = showHelp(error.message || String(error));
+      }
+    }, 700);
+  };
+  key.addEventListener("input", scheduleDiscover);
+  baseUrl.addEventListener("input", scheduleDiscover);
+  name.addEventListener("input", () => {
+    if (!alias.value.trim()) alias.placeholder = `Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
+  });
+
+  const card = bbCard(initial.id ? (initial.name || "Claude Code со своим API") : "Claude Code со своим API");
+  if (initial.id) {
+    card.append(bbRow("ID профиля", "История MeCode остаётся привязанной к этому профилю при смене адреса.", node("code", "", initial.id)));
+  }
+  settingsForm(card, [
+    bbRow("Базовый URL", "Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si.", baseUrl),
+    bbRow(initial.id ? "Новый API-ключ" : "API-ключ", "Хранится в Windows Credential Manager и не показывается.", key),
+    bbRow("Модель по умолчанию", "Список каталога или ручной ID. Первая совместимая выбирается автоматически.", model.wrap),
+    bbRow("Имя провайдера", "Отображается в чате. Можно изменить.", name),
+    bbRow("Упоминание", "Для @упоминания: строчные латинские буквы, цифры и подчёркивания. Пусто — сгенерируем из имени или домена и проверим конфликты.", alias),
+    loadModels, models.list, check, docsHint, urlNote, catalogStatus, chatStatus,
+  ], action, submit);
+  if (initial.catalog && initial.catalog.length) {
+    catalogStatus.textContent = `Сохранённый каталог: ${models.catalog().length} моделей. «Загрузить модели» обновит список.`;
+  }
+  return { card, models, payload, discover, name, alias, key, baseUrl, catalogStatus, chatStatus, urlNote };
 }
 
 async function renderClaudeApiSettings(page) {
@@ -397,48 +602,31 @@ async function renderClaudeApiSettings(page) {
   for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
     if (!profile.claude_api) continue;
     const api = profile.claude_api;
-    const models = claudeApiModelList();
-    models.update([api.model, ...(api.catalog || [])], api.hidden || []);
-    const providerName = node("input", "bb-input");
-    providerName.value = providerInfo.get(id)?.name || profile.name;
-    providerName.required = true;
-    providerName.setAttribute("aria-label", "Имя провайдера");
-    const saveProfile = (patch) => saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
-    const saveCatalog = () => saveProfile({
-      claude_api: { catalog: models.catalog(), hidden: models.hidden() },
-    });
-    const card = bbCard(providerName.value,
-      bbRow("Упоминание", "", node("code", "", `@${profile.alias}`)),
-      bbRow("URL", "", node("code", "", api.base_url)));
-    const refresh = settingsButton("Обновить каталог", async () => {
-      refresh.disabled = true;
-      showError("settings-error", null);
-      try {
-        const catalog = await settingInvoke("claude_api_profile_models", { id });
-        models.update([api.model, ...catalog], models.hidden());
-        await saveCatalog();
-        refresh.textContent = "Каталог обновлён";
-      } catch (error) {
-        if (card.isConnected) showError("settings-error", error);
-      } finally {
-        refresh.disabled = false;
+    const ui = claudeApiForm({
+      id,
+      name: profile.name,
+      alias: profile.alias,
+      base_url: api.base_url,
+      model: api.model,
+      catalog: [api.model, ...(api.catalog || [])].filter(Boolean),
+      hidden: api.hidden || [],
+    }, "Сохранить профиль", async () => {
+      const data = ui.payload();
+      if (!data.model) throw new Error("Выберите модель из каталога или введите ID.");
+      if (!ui.urlNote.hidden && !ui.key.value.trim()) {
+        throw new Error("Для нового адреса введите ключ: старый ключ на новый адрес не отправляется.");
       }
-    });
-    settingsForm(card, [bbRow("Имя провайдера", "Отображается в чате.", providerName)], "Сохранить имя", async () => {
-      await saveProfile({ name: providerName.value.trim() });
+      await settingInvoke("claude_api_profile_update", {
+        id,
+        api: data,
+        name: ui.name.value.trim(),
+        alias: ui.alias.value.trim(),
+        key: ui.key.value.trim() || null,
+      });
+      ui.key.value = "";
       await openSettingsSection("agents");
     });
-    settingsForm(card, [models.list, refresh], "Сохранить видимость", saveCatalog);
-    const newKey = node("input", "bb-input");
-    newKey.type = "password";
-    newKey.required = true;
-    newKey.setAttribute("aria-label", "Новый API-ключ");
-    newKey.autocomplete = "off";
-    settingsForm(card, [bbRow("Новый API-ключ", "", newKey)], "Обновить ключ", async () => {
-      await settingInvoke("claude_api_replace_key", { id, key: newKey.value.trim() });
-      newKey.value = "";
-    });
-    card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+    ui.card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
       try {
         await saveCoreSettings({ acp_profiles: { entries: { [id]: { archived: !profile.archived } } } });
         await openSettingsSection("agents");
@@ -446,99 +634,32 @@ async function renderClaudeApiSettings(page) {
         showError("settings-error", error);
       }
     }));
-    page.append(card);
+    page.append(ui.card);
   }
 
-  const field = (label, placeholder, type = "text") => {
-    const input = node("input", "bb-input");
-    input.type = type;
-    input.placeholder = placeholder;
-    input.required = true;
-    input.setAttribute("aria-label", label);
-    return input;
-  };
-  const baseUrl = field("Базовый URL", "https://api.example.com", "url");
-  const key = field("API-ключ", "", "password");
-  key.autocomplete = "off";
-  const model = field("ID модели", "Введите ID или загрузите список");
-  const name = field("Имя провайдера", "Например, Entrim");
-  const alias = field("Упоминание агента", "Например, deepseek");
-  name.required = false;
-  alias.required = false;
-  model.required = false;
-  alias.pattern = "[a-z][a-z0-9_]{0,31}";
-  const models = claudeApiModelList();
-  let catalogLoaded = false;
-  const status = node("p", "muted");
-  status.setAttribute("role", "status");
-  const api = () => {
-    const catalog = models.catalog();
-    const hidden = models.hidden();
-    return {
-      base_url: baseUrl.value.trim().replace(/\/+$/, ""),
-      model: model.value.trim() || catalog.find((id) => !hidden.includes(id)) || "",
-      catalog, hidden,
-    };
-  };
-  const checkButton = (label, action) => {
-    const button = settingsButton(label, async () => {
-      button.disabled = true;
-      status.textContent = "";
+  const create = claudeApiForm({ catalog: [], hidden: [] }, "Добавить агента", async () => {
+    if (!create.payload().catalog.length) {
       try {
-        await action();
+        await create.discover();
       } catch (error) {
-        status.textContent = error.message || String(error);
-      } finally {
-        button.disabled = false;
+        if (!create.payload().model) throw error;
       }
+    }
+    const data = create.payload();
+    if (!data.model) {
+      create.catalogStatus.textContent = "Каталог недоступен. Введите ID модели вручную.";
+      throw new Error("Каталог недоступен. Введите ID модели вручную.");
+    }
+    await settingInvoke("claude_api_save", {
+      api: data,
+      key: create.key.value.trim(),
+      name: create.name.value.trim(),
+      alias: create.alias.value.trim(),
     });
-    return button;
-  };
-  const discover = async () => {
-    const url = api().base_url;
-    const credential = key.value.trim();
-    const ids = await settingInvoke("claude_api_models", { baseUrl: url, key: credential });
-    if (url !== api().base_url || credential !== key.value.trim()) return;
-    models.update(ids, models.hidden());
-    catalogLoaded = true;
-    status.textContent = ids.length ? "Снимите отметки с моделей, которые хотите скрыть." : "Каталог пуст. Введите ID модели вручную.";
-  };
-  const loadModels = checkButton("Загрузить модели", discover);
-  for (const input of [baseUrl, key]) input.addEventListener("input", () => {
-    catalogLoaded = false;
-    models.update([]);
-    status.textContent = "";
-  });
-  const check = checkButton("Проверить подключение", async () => {
-    await settingInvoke("claude_api_check", { api: api(), key: key.value.trim() });
-    status.textContent = "Модель ответила на тестовый запрос.";
-  });
-  const card = bbCard("Claude Code со своим API");
-  settingsForm(card, [
-    bbRow("Базовый URL", "Адрес шлюза с поддержкой Anthropic Messages.", baseUrl),
-    bbRow("API-ключ", "Ключ для заголовка Authorization: Bearer.", key),
-    bbRow("ID модели по умолчанию", "Можно указать вручную. Иначе используется первая видимая модель.", model),
-    bbRow("Имя провайдера", "Если оставить пустым, используем имя по адресу API.", name),
-    bbRow("Упоминание", "Можно оставить пустым. Для своего упоминания используйте строчные латинские буквы, цифры и подчёркивания.", alias),
-    loadModels, models.list, check, status,
-  ], "Добавить агента", async () => {
-    if (!catalogLoaded) {
-      try {
-        await discover();
-      } catch (error) {
-        if (!model.value.trim()) throw error;
-      }
-      if (models.catalog().length > 1) return false;
-    }
-    if (!api().model) {
-      model.focus();
-      throw new Error("Отметьте хотя бы одну модель или укажите её ID.");
-    }
-    await settingInvoke("claude_api_save", { api: api(), key: key.value.trim(), name: name.value.trim(), alias: alias.value.trim() });
-    key.value = "";
+    create.key.value = "";
     await openSettingsSection("agents");
   });
-  page.append(card);
+  page.append(create.card);
 }
 
 // Реестр MCP-серверов: внешние инструменты для ACP-агентов.

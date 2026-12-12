@@ -1,4 +1,4 @@
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -14,6 +14,13 @@ pub enum LimitsKind {
     /// `GET /user/balance`: баланс аккаунта, не квота.
     DeepSeek,
     Other,
+}
+
+/// Модель из каталога провайдера. `chat` = её можно вызвать через Anthropic Messages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogModel {
+    pub id: String,
+    pub chat: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +99,7 @@ impl ClaudeApi {
             ensure!(matches!(adapter.trim(), "openrouter" | "deepseek" | "entrim" | "none"),
                 "Неизвестный адаптер лимитов: {adapter}");
         }
-        ensure!(Self::valid_model(&self.model), "Укажите ID модели");
+        ensure!(Self::valid_model(&self.model), "Укажите ID модели или загрузите каталог");
         ensure!(self.catalog.len() <= 5000 && self.catalog.iter().all(|model| Self::valid_model(model)),
             "Каталог содержит недопустимые ID моделей");
         ensure!(self.hidden.len() <= 5000 && self.hidden.iter().all(|model| self.catalog.contains(model) || model == &self.model),
@@ -109,7 +116,7 @@ impl ClaudeApi {
         let hidden: std::collections::HashSet<_> = self.hidden.iter().map(String::as_str).collect();
         let mut seen = std::collections::HashSet::new();
         std::iter::once(&self.model).chain(&self.catalog)
-            .filter(|model| !hidden.contains(model.as_str()) && seen.insert(model.as_str()))
+            .filter(|model| Self::valid_model(model) && !hidden.contains(model.as_str()) && seen.insert(model.as_str()))
             .cloned().collect()
     }
 
@@ -139,10 +146,26 @@ impl ClaudeApi {
         Ok(if versioned { &base[..base.len() - "/v1".len()] } else { base }.to_owned())
     }
 
+    /// Адрес шлюза без завершающего `/v1`: по нему сравниваются профили
+    /// и привязывается ключ. `https://api.ccode.si` и `.../v1` — один адрес.
+    pub fn normalized_base(&self) -> anyhow::Result<String> {
+        self.gateway_base()
+    }
+
+    /// ID моделей в порядке каталога. Сначала идут модели, совместимые с чатом,
+    /// поэтому первая видимая модель — безопасный выбор по умолчанию.
     pub async fn models(&self, key: &str) -> anyhow::Result<Vec<String>> {
+        Ok(self.catalog(key).await?.into_iter().map(|model| model.id).collect())
+    }
+
+    /// Каталог `GET /v1/models`. Поддерживает формы Anthropic/OpenAI (`data`),
+    /// `models`, плоский массив и строки вместо объектов: провайдеры расходятся
+    /// в форме, а не в адресе. Ошибки HTTP объясняются отдельно от ошибок чата.
+    pub async fn catalog(&self, key: &str) -> anyhow::Result<Vec<CatalogModel>> {
         let client = Self::client(key)?;
         let url = self.route("models")?;
-        let mut models = std::collections::BTreeSet::new();
+        let mut entries: Vec<CatalogModel> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let mut cursors = std::collections::HashSet::new();
         let mut after = None;
         loop {
@@ -151,31 +174,55 @@ impl ClaudeApi {
                 request = request.query(&[("after_id", cursor)]);
             }
             let response = request.send().await.context("Не удалось связаться с API")?;
-            ensure!(response.status().is_success(), "Каталог моделей вернул HTTP {}. Можно ввести ID модели вручную.", response.status().as_u16());
-            let payload: serde_json::Value = response.json().await.context("API вернул неверный каталог моделей")?;
-            let data = payload["data"].as_array().context("В ответе API отсутствует каталог моделей")?;
-            models.extend(data.iter().filter_map(|entry| entry["id"].as_str()).filter(|id| Self::valid_model(id)).map(str::to_owned));
-            ensure!(models.len() <= 5000, "Каталог превышает 5000 моделей");
-            if payload["has_more"] != true {
-                return Ok(models.into_iter().collect());
+            let status = response.status().as_u16();
+            let body = response.text().await.context("API вернул неверный каталог моделей")?;
+            let payload: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            if !(200..=299).contains(&status) {
+                bail!("{}", catalog_error(status, &payload, &url));
             }
-            let cursor = payload["last_id"].as_str().filter(|id| !id.is_empty()).context("В каталоге отсутствует ID следующей страницы")?;
+            if payload.is_null() {
+                bail!("API вернул неверный каталог моделей: ожидался JSON");
+            }
+            for model in parse_catalog(&payload)
+                .context("API вернул ответ без каталога моделей: ожидается data, models или массив")?
+            {
+                if seen.insert(model.id.clone()) {
+                    entries.push(model);
+                }
+            }
+            ensure!(entries.len() <= 5000, "Каталог превышает 5000 моделей");
+            if payload["has_more"] != true {
+                break;
+            }
+            let cursor = payload["last_id"].as_str().filter(|id| !id.is_empty())
+                .context("В каталоге отсутствует ID следующей страницы")?;
             ensure!(cursors.len() < 100 && cursors.insert(cursor.to_owned()), "API не завершил загрузку каталога");
             after = Some(cursor.to_owned());
         }
+        // Совместимые с чатом модели — первыми, порядок провайдера внутри групп сохраняется.
+        let (mut chat, other): (Vec<_>, Vec<_>) = entries.into_iter().partition(|model| model.chat);
+        chat.extend(other);
+        Ok(chat)
     }
 
     pub async fn check(&self, key: &str) -> anyhow::Result<()> {
         self.validate()?;
-        let response = Self::client(key)?.post(self.route("messages")?)
+        let model = self.selected_model("");
+        let url = self.route("messages")?;
+        let response = Self::client(key)?.post(&url)
             .bearer_auth(key).header("anthropic-version", "2023-06-01")
             .json(&serde_json::json!({
-                "model": self.selected_model(""), "max_tokens": 16,
+                "model": model, "max_tokens": 16,
                 "messages": [{"role": "user", "content": "Reply OK."}]
             }))
             .send().await.context("Не удалось связаться с API")?;
-        ensure!(response.status().is_success(), "API модели вернул HTTP {}. Проверьте URL, ключ и ID модели.", response.status().as_u16());
-        let payload: serde_json::Value = response.json().await.context("API вернул неверный ответ")?;
+        let status = response.status().as_u16();
+        let body = response.text().await.context("API вернул неверный ответ")?;
+        if !(200..=299).contains(&status) {
+            let payload: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
+            bail!("{}", chat_error(status, &payload, &model, &url));
+        }
+        let payload: serde_json::Value = serde_json::from_str(&body).context("API вернул неверный ответ")?;
         ensure!(payload["type"] == "message" && payload["content"].is_array(),
             "API должен поддерживать Anthropic Messages");
         Ok(())
@@ -319,10 +366,25 @@ impl ClaudeApi {
     }
 
     #[cfg(windows)]
-    fn credential_target(&self, id: AgentId) -> anyhow::Result<Vec<u16>> {
+    fn credential_target_for(endpoint: &str, id: AgentId) -> Vec<u16> {
         use sha2::{Digest, Sha256};
-        let hash = Sha256::digest(self.endpoint()?.as_str().as_bytes());
-        Ok(format!("Mecode/ClaudeApi/{}/{hash:x}", id.name()).encode_utf16().chain([0]).collect())
+        let hash = Sha256::digest(endpoint.as_bytes());
+        format!("Mecode/ClaudeApi/{}/{hash:x}", id.name()).encode_utf16().chain([0]).collect()
+    }
+
+    /// Ключ привязан к адресу шлюза, а не к форме записи `/v1`:
+    /// `https://api.ccode.si` и `https://api.ccode.si/v1` — один и тот же провайдер.
+    #[cfg(windows)]
+    fn credential_target(&self, id: AgentId) -> anyhow::Result<Vec<u16>> {
+        Ok(Self::credential_target_for(&self.gateway_base()?, id))
+    }
+
+    /// Ключ старых версий хранился под точной строкой URL (с `/v1`).
+    #[cfg(windows)]
+    fn legacy_credential_target(&self, id: AgentId) -> anyhow::Result<Option<Vec<u16>>> {
+        let exact = self.endpoint()?.as_str().to_owned();
+        let gateway = self.gateway_base()?;
+        Ok((exact != gateway).then(|| Self::credential_target_for(&exact, id)))
     }
 
     #[cfg(windows)]
@@ -343,9 +405,8 @@ impl ClaudeApi {
     }
 
     #[cfg(windows)]
-    pub fn load_key(&self, id: AgentId) -> anyhow::Result<String> {
+    fn read_key(target: &[u16]) -> anyhow::Result<String> {
         use windows_sys::Win32::Security::Credentials::*;
-        let target = self.credential_target(id)?;
         let mut credential = std::ptr::null_mut();
         ensure!(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0,
             "API-ключ не найден. Добавьте его в настройках агентов.");
@@ -364,11 +425,28 @@ impl ClaudeApi {
         Ok(key)
     }
 
+    #[cfg(windows)]
+    pub fn load_key(&self, id: AgentId) -> anyhow::Result<String> {
+        let target = self.credential_target(id)?;
+        match Self::read_key(&target) {
+            Ok(key) => Ok(key),
+            Err(error) => match self.legacy_credential_target(id)? {
+                Some(legacy) => Self::read_key(&legacy).map_err(|_| error),
+                None => Err(error),
+            },
+        }
+    }
+
     pub fn discard_new_key(&self, _id: AgentId) {
         #[cfg(windows)]
-        if let Ok(target) = self.credential_target(_id) {
+        {
             use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
-            unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+            if let Ok(target) = self.credential_target(_id) {
+                unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+            }
+            if let Ok(Some(target)) = self.legacy_credential_target(_id) {
+                unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
+            }
         }
     }
 
@@ -378,10 +456,168 @@ impl ClaudeApi {
     }
 
     #[cfg(not(windows))]
-    pub fn load_key(&self, _id: AgentId) -> anyhow::Result<String> {
-        anyhow::bail!("Хранилище ключей доступно в Windows")
+        pub fn load_key(&self, _id: AgentId) -> anyhow::Result<String> {
+            anyhow::bail!("Хранилище ключей доступно в Windows")
+        }
     }
-}
+
+    fn parse_catalog(payload: &serde_json::Value) -> Option<Vec<CatalogModel>> {
+        let items = payload.as_array()
+            .or_else(|| payload["data"].as_array())
+            .or_else(|| payload["models"].as_array())
+            .or_else(|| payload["result"].as_array())?;
+        Some(items.iter().filter_map(parse_model).collect())
+    }
+
+    fn parse_model(item: &serde_json::Value) -> Option<CatalogModel> {
+        let id = item.as_str().map(str::to_owned).or_else(|| {
+            ["id", "name", "model"].iter().find_map(|key| item[*key].as_str()).map(str::to_owned)
+        })?;
+        if !ClaudeApi::valid_model(&id) {
+            return None;
+        }
+        let mut kind = ["type", "object", "kind", "category"].iter()
+            .filter_map(|key| item[*key].as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        kind.push(' ');
+        kind.push_str(&item["modalities"].to_string());
+        let embedding_only = item["capabilities"]["embeddings"].as_bool() == Some(true)
+            && item["capabilities"]["chat"].as_bool() != Some(true);
+        Some(CatalogModel { chat: !embedding_only && !looks_non_chat(&id, &kind), id })
+    }
+
+    /// Модели, которые заведомо не отвечают в формате Anthropic Messages.
+    /// Проверяем только явные признаки, чтобы не спрятать обычную модель.
+    fn looks_non_chat(id: &str, kind: &str) -> bool {
+        let text = format!("{id} {kind}").to_ascii_lowercase();
+        [
+            "embedding", "embed-", "-embed", "ocr", "rerank", "moderation",
+            "whisper", "text-to-speech", "speech-to-text",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
+    }
+
+    fn error_code(payload: &serde_json::Value) -> &str {
+        payload["error"]["code"].as_str().or_else(|| payload["error"]["type"].as_str()).unwrap_or("")
+    }
+
+    fn status_suffix(payload: &serde_json::Value) -> String {
+        let code = error_code(payload);
+        if code.is_empty() { String::new() } else { format!(", {code}") }
+    }
+
+    /// Ошибка каталога: отдельно от ошибки чата, без ключа и тела ответа.
+    fn catalog_error(status: u16, payload: &serde_json::Value, url: &str) -> String {
+        let mut message = match status {
+            401 | 403 => format!(
+                "Каталог моделей: провайдер отклонил ключ или тариф (HTTP {status}{}).",
+                status_suffix(payload)
+            ),
+            404 => format!(
+                "Каталог моделей не найден: GET {url} вернул HTTP 404. Проверьте базовый URL и путь /v1/models."
+            ),
+            429 => "Каталог моделей: провайдер ограничил частоту запросов (HTTP 429). Повторите позже.".to_owned(),
+            _ => format!("Каталог моделей вернул HTTP {status}{}.", status_suffix(payload)),
+        };
+        if url.contains("ccode.si") {
+            message.push_str(
+                " CCode: для формата Anthropic базовый URL — https://api.ccode.si, каталог — https://api.ccode.si/v1/models; \
+                 ключ Free-тарифа работает только в приложении CCode, внешним инструментам нужен Starter или Pro."
+            );
+        } else {
+            message.push_str(" Можно ввести ID модели вручную.");
+        }
+        message
+    }
+
+    /// Ошибка тестового запроса чата: 404 здесь чаще всего `model_not_found`,
+    /// а не неверный путь, поэтому объясняем это отдельно от ошибки каталога.
+    fn chat_error(status: u16, payload: &serde_json::Value, model: &str, url: &str) -> String {
+        let code = error_code(payload);
+        match (status, code) {
+            (404, "model_not_found") => format!(
+                "Модель «{model}» не найдена у провайдера (HTTP 404, model_not_found). \
+                 Выберите ID из каталога GET /models или проверьте, что модель доступна на вашем тарифе."
+            ),
+            (403, "plan_required") => format!(
+                "Провайдер требует платный тариф для внешних инструментов (HTTP 403, plan_required). \
+                 У CCode Free-тариф работает только в приложении CCode; нужен Starter или Pro."
+            ),
+            (403, "model_not_allowed") => format!(
+                "Модель «{model}» недоступна на вашем тарифе (HTTP 403, model_not_allowed). Выберите другую модель из каталога."
+            ),
+            (401 | 403, _) => format!(
+                "Провайдер отклонил ключ или запретил запрос (HTTP {status}{}). Проверьте ключ, тариф и доступ к модели.",
+                status_suffix(payload)
+            ),
+            (404, _) => format!(
+                "Провайдер ответил HTTP 404 на POST {url} для модели «{model}». Обычно это model_not_found: \
+                 выберите ID из каталога GET /models. Если и каталог отвечает 404, проверьте базовый URL — \
+                 для CCode (Anthropic) это https://api.ccode.si."
+            ),
+            _ => format!("API модели вернул HTTP {status}{}. Проверьте URL, ключ и ID модели.", status_suffix(payload)),
+        }
+    }
+
+    /// Подсказка для @упоминания: имя (с транслитерацией) или домен, без конфликтов
+    /// с занятыми и служебными псевдонимами.
+    pub fn suggest_alias(name: &str, base_url: &str, taken: &[&str]) -> String {
+        let from_name = alias_base(name);
+        let base = if from_name.is_empty() { domain_alias(base_url) } else { from_name };
+        let reserved = |alias: &str| matches!(alias, "claude" | "codex" | "acp" | "all" | "both" | "user" | "system");
+        let free = |alias: &str| !reserved(alias) && !taken.contains(&alias);
+        if free(&base) {
+            return base;
+        }
+        for number in 2..=9 {
+            let candidate = format!("{}_{number}", &base[..base.len().min(28)]);
+            if free(&candidate) {
+                return candidate;
+            }
+        }
+        let suffix = &uuid::Uuid::new_v4().simple().to_string()[..4];
+        format!("{}_{suffix}", &base[..base.len().min(26)])
+    }
+
+    fn alias_base(name: &str) -> String {
+        let mut alias = String::new();
+        for c in name.to_lowercase().chars() {
+            let mapped = if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                c.to_string()
+            } else if let Some(text) = translit(c) {
+                text.to_owned()
+            } else if c.is_whitespace() || matches!(c, '-' | '_' | '.' | '/' | '\\') {
+                "_".to_owned()
+            } else {
+                String::new()
+            };
+            alias.push_str(&mapped);
+        }
+        let alias = alias.trim_matches('_');
+        let start = alias.find(|c: char| c.is_ascii_lowercase()).unwrap_or(alias.len());
+        alias[start..].chars().take(28).collect::<String>().trim_end_matches('_').to_owned()
+    }
+
+    fn domain_alias(base_url: &str) -> String {
+        let Ok(url) = Url::parse(base_url) else { return "agent".into() };
+        let Some(host) = url.host_str() else { return "agent".into() };
+        let label = host.split('.').find(|label| !matches!(*label, "api" | "www") && !label.is_empty()).unwrap_or("agent");
+        let label = alias_base(label);
+        if label.is_empty() { "agent".into() } else { label }
+    }
+
+    fn translit(c: char) -> Option<&'static str> {
+        Some(match c {
+            'а' => "a", 'б' => "b", 'в' => "v", 'г' => "g", 'д' => "d", 'е' => "e", 'ё' => "e",
+            'ж' => "zh", 'з' => "z", 'и' => "i", 'й' => "i", 'к' => "k", 'л' => "l", 'м' => "m",
+            'н' => "n", 'о' => "o", 'п' => "p", 'р' => "r", 'с' => "s", 'т' => "t", 'у' => "u",
+            'ф' => "f", 'х' => "h", 'ц' => "ts", 'ч' => "ch", 'ш' => "sh", 'щ' => "sch",
+            'ъ' | 'ь' => "", 'ы' => "y", 'э' => "e", 'ю' => "yu", 'я' => "ya",
+            _ => return None,
+        })
+    }
 
 #[cfg(test)]
 mod tests {
@@ -505,5 +741,196 @@ mod tests {
         assert_eq!(balance.granted, 10.25);
         assert_eq!(balance.topped_up, 100.0);
         assert!(ClaudeApi::parse_deepseek_balance(&serde_json::json!({ "balance_infos": [] })).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn changing_the_endpoint_never_returns_the_old_key() -> anyhow::Result<()> {
+        let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let old = ClaudeApi { base_url: "https://old.example.test".into(), model: "test-model".into(), ..Default::default() };
+        let new = ClaudeApi { base_url: "https://new.example.test".into(), model: "test-model".into(), ..Default::default() };
+        old.store_key(id, "old-credential")?;
+        new.store_key(id, "new-credential")?;
+        // Ключи привязаны к адресу: новый адрес получает только новый ключ,
+        // а старый до явной миграции продолжает работать на прежнем.
+        assert_eq!(new.load_key(id)?, "new-credential");
+        assert_eq!(old.load_key(id)?, "old-credential");
+        old.discard_new_key(id);
+        assert_eq!(new.load_key(id)?, "new-credential");
+        assert!(old.load_key(id).is_err());
+        new.discard_new_key(id);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn plain_and_versioned_base_urls_share_one_credential() -> anyhow::Result<()> {
+        let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let plain = ClaudeApi { base_url: "https://creds.example.test".into(), model: "m".into(), ..Default::default() };
+        let versioned = ClaudeApi { base_url: "https://creds.example.test/v1".into(), model: "m".into(), ..Default::default() };
+        plain.store_key(id, "shared-credential")?;
+        assert_eq!(versioned.load_key(id)?, "shared-credential");
+        versioned.discard_new_key(id);
+        assert!(plain.load_key(id).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn alias_is_suggested_from_name_or_domain_and_avoids_conflicts() {
+        assert_eq!(suggest_alias("CCode", "https://api.ccode.si", &[]), "ccode");
+        assert_eq!(suggest_alias("CCode", "https://api.ccode.si", &["ccode"]), "ccode_2");
+        assert_eq!(suggest_alias("Claude", "https://api.ccode.si", &[]), "claude_2");
+        assert_eq!(suggest_alias("Мой шлюз", "https://api.example.com", &[]), "moi_shlyuz");
+        assert_eq!(suggest_alias("123", "https://api.ccode.si", &[]), "ccode");
+        assert_eq!(suggest_alias("", "https://api.example.com", &[]), "example");
+    }
+
+    struct MockServer {
+        base: String,
+        requests: tokio::task::JoinHandle<Vec<String>>,
+    }
+
+    /// Мини-сервер на TcpListener: отвечает по очереди и запоминает сырые запросы,
+    /// чтобы проверять точный путь, заголовки и ID модели в теле.
+    async fn mock_server(responses: Vec<(u16, &'static str)>) -> MockServer {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let Ok((mut socket, _)) = listener.accept().await else { break };
+                let mut data = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&chunk[..n]);
+                    let Some(head) = data.windows(4).position(|window| window == b"\r\n\r\n") else { continue };
+                    let headers = String::from_utf8_lossy(&data[..head]).to_ascii_lowercase();
+                    let length = headers.lines()
+                        .find_map(|line| line.trim().strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if data.len() >= head + 4 + length {
+                        break;
+                    }
+                    if headers.starts_with("get ") {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&data).into_owned());
+                let reason = match status {
+                    200 => "OK", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", _ => "Error",
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(body.as_bytes()).await;
+                let _ = socket.flush().await;
+            }
+            requests
+        });
+        MockServer { base: format!("http://127.0.0.1:{port}"), requests }
+    }
+
+    #[tokio::test]
+    async fn catalog_accepts_documented_shapes_and_puts_chat_models_first() {
+        let server = mock_server(vec![(
+            200,
+            r#"{"data":[{"id":"text-embedding-3","type":"embedding"},{"id":"chat-a","type":"model"},{"id":"chat-b","object":"model"}]}"#,
+        )])
+        .await;
+        let api = ClaudeApi { base_url: server.base.clone(), ..Default::default() };
+        let catalog = api.catalog("test-key").await.unwrap();
+        let requests = server.requests.await.unwrap();
+        assert!(requests[0].starts_with("GET /v1/models "), "{}", requests[0]);
+        assert_eq!(
+            catalog.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
+            ["chat-a", "chat-b", "text-embedding-3"]
+        );
+        assert_eq!(catalog.iter().map(|model| model.chat).collect::<Vec<_>>(), [true, true, false]);
+    }
+
+    #[tokio::test]
+    async fn catalog_accepts_a_plain_array_and_a_models_key() {
+        let server = mock_server(vec![
+            (200, r#"[{"name":"one"},{"name":"two"}]"#),
+            (200, r#"{"models":["three",{"id":"four"}]}"#),
+        ])
+        .await;
+        let api = ClaudeApi { base_url: server.base.clone(), ..Default::default() };
+        assert_eq!(api.catalog("test-key").await.unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["one", "two"]);
+        assert_eq!(api.catalog("test-key").await.unwrap().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["three", "four"]);
+        server.requests.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_catalog_is_an_empty_list_not_a_parse_error() {
+        let server = mock_server(vec![(200, r#"{"data":[]}"#)]).await;
+        let api = ClaudeApi { base_url: server.base.clone(), ..Default::default() };
+        assert!(api.catalog("test-key").await.unwrap().is_empty());
+        server.requests.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn catalog_without_a_models_collection_is_reported_as_unsupported() {
+        let server = mock_server(vec![(200, r#"{"ok":true}"#)]).await;
+        let api = ClaudeApi { base_url: server.base.clone(), ..Default::default() };
+        let error = api.catalog("test-key").await.unwrap_err().to_string();
+        assert!(error.contains("без каталога моделей"), "{error}");
+        server.requests.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn catalog_http_errors_are_distinct_and_never_echo_the_key() {
+        let server = mock_server(vec![
+            (404, r#"{"error":{"code":"not_found"}}"#),
+            (401, r#"{"error":{"type":"invalid_api_key"}}"#),
+        ])
+        .await;
+        let api = ClaudeApi { base_url: server.base.clone(), ..Default::default() };
+        let missing = api.catalog("secret-key-value").await.unwrap_err().to_string();
+        let denied = api.catalog("secret-key-value").await.unwrap_err().to_string();
+        assert!(missing.contains("404") && missing.contains("/v1/models"), "{missing}");
+        assert!(denied.contains("401") && denied.contains("invalid_api_key"), "{denied}");
+        assert!(!missing.contains("secret-key-value") && !denied.contains("secret-key-value"));
+        server.requests.await.unwrap();
+    }
+
+    #[test]
+    fn ccode_catalog_error_names_the_documented_base_url_and_plan() {
+        let message = catalog_error(404, &serde_json::json!({}), "https://api.ccode.si/v1/models");
+        assert!(message.contains("https://api.ccode.si"), "{message}");
+        assert!(message.contains("Starter") && message.contains("Pro"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn check_sends_the_selected_default_model_and_explains_404() {
+        let server = mock_server(vec![
+            (200, r#"{"type":"message","content":[]}"#),
+            (200, r#"{"type":"message","content":[]}"#),
+            (404, r#"{"type":"error","error":{"type":"not_found_error"}}"#),
+        ])
+        .await;
+        let mut api = ClaudeApi {
+            base_url: server.base.clone(),
+            model: "chat-b".into(),
+            catalog: vec!["chat-a".into(), "chat-b".into()],
+            ..Default::default()
+        };
+        api.check("test-key").await.unwrap();
+        api.model = "chat-a".into();
+        api.check("test-key").await.unwrap();
+        let missing = api.check("test-key").await.unwrap_err().to_string();
+        assert!(missing.contains("404") && missing.contains("model_not_found"), "{missing}");
+        let requests = server.requests.await.unwrap();
+        assert!(requests[0].starts_with("POST /v1/messages "), "{}", requests[0]);
+        assert!(requests[0].contains("\"model\":\"chat-b\""), "{}", requests[0]);
+        assert!(requests[1].contains("\"model\":\"chat-a\""), "{}", requests[1]);
     }
 }

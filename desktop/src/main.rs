@@ -102,6 +102,7 @@ fn main() {
             settings::claude_api_profile_models,
             settings::claude_api_check,
             settings::claude_api_save,
+            settings::claude_api_profile_update,
             settings::claude_api_replace_key,
             workspace::workspace_projects,
             workspace::workspace_list,
