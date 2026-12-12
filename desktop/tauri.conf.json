@@ -1,6 +1,6 @@
 {
   "productName": "Mecode",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "identifier": "dev.mecode.desktop",
   "build": { "frontendDist": "./ui" },
   "app": {
@@ -22,7 +22,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/mecode.ico", "icons/mecode.png"],
+    "icon": ["icons/mecode.ico", "ui/mecode-mark.png"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "minimumWebview2Version": "111.0.1661.34",

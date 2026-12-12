@@ -258,7 +258,7 @@ async fn web_manifest() -> impl IntoResponse {
 async fn web_icon() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "image/png")],
-        include_bytes!("../../../desktop/icons/mecode.png").as_slice(),
+        include_bytes!("../../../desktop/ui/mecode-mark.png").as_slice(),
     )
 }
 

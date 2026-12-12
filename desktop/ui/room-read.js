@@ -134,7 +134,7 @@
       save();
       return true;
     }
-    if (at <= value.read) return false;
+    if (value.unread || at <= value.read) return false;
     state.set(id, { read: value.read, unread: true, manual: value.manual });
     save();
     return true;
