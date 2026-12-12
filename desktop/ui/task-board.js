@@ -10,8 +10,9 @@ function boardItems(items, stage, query) {
     .sort((a,b) => Number(a.stage==='done')-Number(b.stage==='done') || (a.date || '9999').localeCompare(b.date || '9999'));
 }
 function renderTaskBoard(room) {
-  const card = bbCard('План рабочей папки');
+  const card = bbCard(shortWorkspace(room.workspace));
   card.classList.add('plan-board');
+  card.title = room.workspace || '';
   const key = boardStorageKey(room);
   let items;
   try {
@@ -68,12 +69,15 @@ function renderTaskBoard(room) {
     list.replaceChildren();
     const done = items.filter(t=>t.stage==='done').length;
     summary.textContent=`Готово ${done} из ${items.length} · хранится на этом устройстве`;
+    tools.hidden = !items.length;
+    progress.hidden = !items.length;
+    summary.hidden = !items.length;
     progress.max=items.length || 1;
     progress.value=done;
     const today = new Date();
     today.setHours(0,0,0,0);
     const visible = boardItems(items,filter.value,query.value);
-    if (!visible.length) list.append(node('p','metric-sub',items.length?'Нет совпадений':'Добавьте задачу без создания ветки Git.'));
+    if (!visible.length) list.append(node('p','metric-sub',items.length?'Нет совпадений':'План хранится на этом устройстве.'));
     for (const task of visible) {
       const row=node('article',`task-card plan-${task.stage}`);
       row.append(node('strong','',task.title));

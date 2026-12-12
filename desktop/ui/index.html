@@ -269,24 +269,22 @@
 
     <aside class="inspector" id="inspector" aria-label="Контекст задачи">
       <div class="inspector-header">
-        <h2>Контекст</h2>
+        <h2 id="tool-title">Контекст</h2>
         <button class="icon-button panel-close" type="button" aria-label="Закрыть контекст">×</button>
       </div>
       <div class="inspector-body">
         <div class="workspace-toolbar" role="group" aria-label="Рабочая область">
-          <button type="button" class="icon-button" data-panel="workspace" aria-pressed="false" aria-label="Сведения о чате" title="Сведения о чате">ⓘ</button>
-          <button type="button" class="icon-button" data-panel="changes" aria-pressed="false" aria-label="Изменения Git" title="Изменения Git">±</button>
-          <button type="button" class="icon-button" data-panel="files" aria-pressed="false" aria-label="Открыть файлы" title="Открыть файлы">＋</button>
-          <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал">&gt;_</button>
-          <button type="button" class="icon-button" data-panel="browse" aria-pressed="false" aria-label="Открыть сайт или файл" title="Открыть сайт или файл">◎</button>
-          <button type="button" class="icon-button" data-panel="plugins" id="plugins-panel-toggle" aria-pressed="false" aria-label="Плагины" title="Плагины" hidden>⊞</button>
-          <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель">⤢</button>
+          <button type="button" class="icon-button" data-panel="activity" aria-label="Активность" title="Активность" aria-pressed="true"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></button>
+          <button type="button" class="icon-button" data-panel="workspace" aria-pressed="false" aria-label="Сведения о чате" title="Сведения о чате"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 3a9 9 0 1 0 .1 0M12 11v6M12 7v.3"/></svg></button>
+          <button type="button" class="icon-button" data-panel="changes" aria-pressed="false" aria-label="Изменения Git" title="Изменения Git"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M6 4v11m0 0a3 3 0 1 0 .01 0M18 3a3 3 0 1 0 .01 0M18 9q0 7-10 7"/></svg></button>
+          <button type="button" class="icon-button" data-panel="files" aria-pressed="false" aria-label="Открыть файлы" title="Открыть файлы"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M5 3h10l4 4v14H5zM12 10v7m-3.5-3.5h7"/></svg></button>
+          <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 5l7 7-7 7m10 0h8"/></svg></button>
+          <button type="button" class="icon-button" data-panel="browse" aria-pressed="false" aria-label="Открыть сайт или файл" title="Открыть сайт или файл"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 3a9 9 0 1 0 .1 0M3 12h18M12 3q-8 9 0 18 8-9 0-18"/></svg></button>
+          <button type="button" class="icon-button" data-panel="plugins" id="plugins-panel-toggle" aria-pressed="false" aria-label="Плагины" title="Плагины" hidden><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
+          <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/></svg></button>
         </div>
         <h3 id="agent-list-title" class="section-label" hidden>Агенты</h3>
         <div class="agent-list" id="agent-list"></div>
-        <div class="panel-tabs" role="group" aria-label="Раздел контекста">
-          <button type="button" data-panel="activity" aria-pressed="true">Активность</button>
-        </div>
         <div class="viewer-tabs" id="viewer-tabs" role="group" aria-label="Открытые вкладки" hidden></div>
         <div class="panel-content" id="panel-content"></div>
       </div>

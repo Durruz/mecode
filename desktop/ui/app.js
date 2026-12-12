@@ -1274,6 +1274,20 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("scroll", () => closeRoomMenu({ restoreFocus: false }), true);
 window.addEventListener("resize", () => closeRoomMenu({ restoreFocus: false }));
 
+function roomStamp(room) {
+  return roomSort === 'created' ? roomCreatedAt(room) : roomActivityAt(room);
+}
+function roomDayGroup(stamp, now = new Date()) {
+  if (!stamp) return 'Без даты';
+  const day = new Date(stamp);
+  const midnight = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const age = (midnight(now) - midnight(day)) / 86400000;
+  return age <= 0 ? 'Сегодня' : age === 1 ? 'Вчера' : age < 7 ? 'За неделю' : age < 30 ? 'За месяц' : 'Ранее';
+}
+function shortWorkspace(path) {
+  return String(path || '').split(/[\\/]/).filter(Boolean).pop() || 'Без папки';
+}
+
 function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   const row = node("div", "room-row");
   const unread = roomIsUnread(room);
@@ -1285,7 +1299,21 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.setAttribute("aria-label", unread ? `${room.title}, есть непрочитанные сообщения` : room.title);
   button.draggable = Boolean(window.__TAURI__?.core?.invoke);
   button.setAttribute("aria-current", String(room.id === activeId));
-  button.append(node("span", "chat-icon"), node("span", "room-name", room.title));
+  const copy = node('span', 'history-copy');
+  const details = node('span', 'history-details');
+  details.append(node('span', 'history-folder', shortWorkspace(room.workspace)));
+  const stamp = roomStamp(room);
+  if (stamp) {
+    const when = new Date(stamp);
+    const label = roomDayGroup(stamp) === 'Сегодня' ? clock.format(when) : when.toLocaleDateString('ru', {day:'numeric', month:'short'});
+    const time = node('time', '', label);
+    time.dateTime = when.toISOString();
+    details.append(time);
+  }
+  copy.append(node('span', 'room-name', room.title), details);
+  button.append(copy);
+  button.title = [room.title, room.workspace].filter(Boolean).join(' · ');
+  button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + shortWorkspace(room.workspace));
   if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
   if (unread) {
     const dot = node("span", "room-unread-dot");
@@ -1366,8 +1394,13 @@ function renderRooms() {
     list.append(node("p", "room-group-title", "Закреплённые"));
     for (const room of pinned) list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
   }
-  if (pinned.length && rest.length) list.append(node("p", "room-group-title", "Все чаты"));
-  for (const room of rest) list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  let previous;
+  for (const room of rest) {
+    const group = roomDayGroup(roomStamp(room));
+    if (group !== previous) list.append(node('p','room-group-title', group));
+    previous = group;
+    list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  }
   if (!roomMenu.hidden && roomMenuTarget) {
     roomMenuTrigger = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === roomMenuTarget) || null;
     roomMenuTrigger?.setAttribute("aria-expanded", "true");
@@ -1793,7 +1826,11 @@ function usedContextAgents(room) {
   return agents.filter((agent) => used.has(agent));
 }
 
+const toolTitles = {activity:'Активность', workspace:'О чате', changes:'Изменения Git', files:'Открыть файл',
+  terminal:'Терминал', browse:'Просмотр', plugins:'Плагины', review:'Проверка', preview:'Предпросмотр',
+  tasks:'Задачи', 'project-files':'Файлы проекта'};
 function renderContext() {
+  $('tool-title').textContent = toolTitles[panel] || 'Просмотр';
   const room = rooms.get(activeId);
   const used = usedContextAgents(room);
   renderContextPopover(room, used);

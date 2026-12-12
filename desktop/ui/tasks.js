@@ -15,6 +15,55 @@ function taskRoom(task) {
   return rooms.get(task.room_id);
 }
 
+function foldTaskTools(title, card) {
+  const fold = node('details', 'task-fold');
+  fold.append(node('summary', '', title), card);
+  return fold;
+}
+function taskFolderKey(path) {
+  return String(path || '').replaceAll('\\','/').replace(/\/+$/, '').toLowerCase();
+}
+function taskRuns(tasks, source) {
+  const card = node('section', 'runs');
+  const head = node('div', 'runs-head');
+  const local = taskFolderKey(source?.workspace);
+  const scope = settingsSelect([['local','Эта папка'],['all','Все папки']], local ? 'local' : 'all');
+  scope.disabled = !local;
+  scope.setAttribute('aria-label','Показать чаты по папке');
+  const heading = node('h4');
+  head.append(heading, scope);
+  const list = node('div','run-list');
+  function update() {
+    const rows = tasks.filter(task => scope.value === 'all' || taskFolderKey(task.workspace) === local);
+    heading.textContent = `Чаты · ${rows.length}`;
+    list.replaceChildren();
+    if (!rows.length) list.append(node('p','metric-sub','Чатов пока нет.'));
+    for (const task of rows) {
+      const entry = node('div','run-entry');
+      const open = node('button','run-link');
+      open.type = 'button';
+      open.onclick = () => selectRoom(task.room_id);
+      open.setAttribute('aria-current',String(task.room_id === source?.id));
+      const title = task.title || 'Без названия';
+      const status = taskStatusNames[task.status] || task.status;
+      const agent = providerInfo.get(task.agent)?.name || names[task.agent] || (task.agent === 'all' ? 'Все' : 'Агент');
+      const where = scope.value === 'all' ? shortWorkspace(task.workspace) : '';
+      const desc = [agent, where, task.branch].filter(Boolean).join(' · ');
+      open.title = [title, task.workspace, task.branch, task.agent].filter(Boolean).join(' · ');
+      open.setAttribute('aria-label', `Открыть чат: ${title}, ${desc}, ${status}`);
+      open.append(node('strong','',title),node('span',`run-state ${task.status}`,status),node('small','',desc));
+      entry.append(open);
+      if (task.last_error) entry.append(node('p','task-error',task.last_error));
+      if (task.setup) entry.append(node('small','task-setup',`Подготовка: ${task.setup}`));
+      list.append(entry);
+    }
+  }
+  scope.onchange = update;
+  update();
+  card.append(head,list);
+  return card;
+}
+
 async function renderTasksPanel(content) {
   if (panel !== "tasks") return;
   const loading = node("p", "empty-panel", "Загружаем задачи…");
@@ -33,13 +82,15 @@ async function renderTasksPanel(content) {
   const status = node("p", "settings-status");
   status.setAttribute("role", "status");
 
-  const createCard = bbCard("Новая изолированная задача");
+  const createCard = bbCard();
+  let canCreate = Boolean(source?.workspace);
   const base = node("select", "bb-select");
   addOption(base, "", "Текущий HEAD");
   if (source?.workspace) {
     try {
       const overview = await settingInvoke("workspace_git_overview", { roomId: source.id, base: null });
       if (overview.repository === false) {
+        canCreate = false;
         createCard.append(node("p", "settings-note", overview.message || "Исходный чат вне Git: worktree недоступен."));
       } else {
         for (const branch of overview.branches || []) addOption(base, branch.id, branch.label || branch.id);
@@ -51,7 +102,7 @@ async function renderTasksPanel(content) {
   if (!currentRequest()) return;
   page.dataset.taskRoom = source?.id || "";
   if (source) page.append(renderTaskBoard(source));
-  const create = settingsButton("Создать задачу от выбранной базы", async () => {
+  const create = settingsButton("Создать рабочую копию", async () => {
     if (!source?.workspace) {
       status.textContent = "Сначала выберите чат с рабочей папкой.";
       return;
@@ -72,41 +123,20 @@ async function renderTasksPanel(content) {
       create.disabled = false;
     }
   }, "bb-button");
-  createCard.append(
-    bbRow("Исходный чат", source ? `${source.title} · ${source.workspace}` : "Не выбран", null),
-    bbRow("Базовая ветка", "Новая ветка начнётся от выбранного коммита. Незакоммиченные изменения остаются в исходной папке.", base),
-    create,
-    node("p", "settings-note", "Создание worktree не отправляет ветку и не публикует PR.")
-  );
-  page.append(createCard);
-
-  const listCard = bbCard("Задачи проекта");
-  const list = node("div", "tasks-list");
-  if (!tasks.length) list.append(node("p", "empty-panel", "Задач пока нет."));
-  for (const task of tasks) {
-    const card = node("section", "task-card");
-    const top = node("div", "task-card-top");
-    const title = node("div", "bb-row-text");
-    title.append(
-      node("strong", "", task.title || "Без названия"),
-      node("small", "", `${task.agent} · ${task.branch || "без ветки"} · ${task.workspace}`)
-    );
-    top.append(title, node("span", `task-status ${task.status}`, taskStatusNames[task.status] || task.status));
-    card.append(top);
-    if (task.last_error) card.append(node("p", "task-error", task.last_error));
-    const actions = node("div", "task-actions");
-    actions.append(settingsButton("Открыть чат", () => {
-      if (typeof selectRoom === "function") selectRoom(task.room_id);
-    }, "bb-button"));
-    if (task.setup) actions.append(node("small", "task-setup", `Подготовка: ${task.setup}`));
-    card.append(actions);
-    list.append(card);
+  if (canCreate) {
+    base.setAttribute('aria-label','Базовая ветка');
+    createCard.append(bbRow('Базовая ветка', '', base), create,
+      node('p','settings-note','Новая ветка откроется в отдельной папке. Незакоммиченные правки останутся в исходной.'));
   }
-  listCard.append(list);
-  page.append(listCard);
+  if (source?.workspace) {
+    page.append(foldTaskTools('Отдельная ветка Git',createCard));
+  } else {
+    page.append(node('p','metric-sub','Выберите чат с папкой, чтобы составить план или создать ветку.'));
+  }
+  page.append(taskRuns(tasks, source));
 
   if (source) {
-    const prepCard = bbCard("Подготовка окружения");
+    const prepCard = bbCard();
     const current = tasks.find((task) => task.room_id === source.id);
     const command = node("input", "bb-input");
     command.value = current?.setup || "";
@@ -145,7 +175,7 @@ async function renderTasksPanel(content) {
       run,
       output
     );
-    page.append(prepCard);
+    page.append(foldTaskTools('Подготовка окружения',prepCard));
   }
 
   page.append(status);

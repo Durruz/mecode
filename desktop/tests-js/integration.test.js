@@ -73,3 +73,22 @@ test('Плагин выбирает действие по ID манифеста,
   await send({kind: 'command', id: 'hello', text: 'wrong'});
   assert.deepEqual(inserted, ['ok']);
 });
+
+test('История: сегодня, вчера и прошлые недели определяются по местной полуночи', () => {
+  const code = ui('app.js');
+  const ctx = vm.createContext({});
+  vm.runInContext(code.slice(code.indexOf('function roomDayGroup('), code.indexOf('function renderRoomRow(')), ctx);
+  const now = new Date(2026, 0, 1, 0, 1);
+  assert.equal(ctx.roomDayGroup(now.valueOf(), now), 'Сегодня');
+  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 31, 23, 59).valueOf(), now), 'Вчера');
+  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 22).valueOf(), now), 'За месяц');
+  assert.equal(ctx.shortWorkspace('D:\\dev\\NewMe\\'), 'NewMe');
+  assert.equal(ctx.shortWorkspace(''), 'Без папки');
+});
+
+test('Задачи: различает одноимённые папки и учитывает формат путей Windows', () => {
+  const {context} = panelHost();
+  vm.runInContext(ui('tasks.js'), context);
+  assert.equal(context.taskFolderKey('D:\\NewMe\\'),context.taskFolderKey('d:/newme'));
+  assert.notEqual(context.taskFolderKey('D:\\NewMe'),context.taskFolderKey('D:\\dev\\NewMe'));
+});
