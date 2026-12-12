@@ -1185,10 +1185,13 @@ async function renderPullRequestSettings(page) {
 }
 
 function renderUsageSettings(page) {
+  const chart=node('section','settings-usage');
+  page.append(chart);
+  void renderModelsContent(chart);
   page.append(settingsButton("Показать лимиты слева", () => {
     $("settings-dialog").close();
     $("open-limits").click();
-  }));
+  }, "bb-button"));
 }
 
 async function renderLibrarySettings(page, kind) {

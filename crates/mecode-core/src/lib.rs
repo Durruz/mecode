@@ -19,6 +19,7 @@ pub mod runs;
 pub mod sandbox;
 pub mod store;
 pub mod tokens;
+pub mod usage_chart;
 pub mod ui_config;
 
 pub use config::Config;

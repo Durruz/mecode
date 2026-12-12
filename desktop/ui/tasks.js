@@ -49,6 +49,8 @@ async function renderTasksPanel(content) {
     }
   }
   if (!currentRequest()) return;
+  page.dataset.taskRoom = source?.id || "";
+  if (source) page.append(renderTaskBoard(source));
   const create = settingsButton("Создать задачу от выбранной базы", async () => {
     if (!source?.workspace) {
       status.textContent = "Сначала выберите чат с рабочей папкой.";
@@ -64,8 +66,7 @@ async function renderTasksPanel(content) {
       });
       applyEvent({ type: "room_updated", room });
       if (typeof selectRoom === "function") selectRoom(room.id);
-      await renderTasksPanel(content);
-      status.textContent = "Задача создана. Подготовку можно запустить ниже.";
+      if (panel === "tasks") await renderTasksPanel(content);
     } catch (error) {
       status.textContent = error?.message || String(error);
       create.disabled = false;

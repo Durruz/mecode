@@ -666,89 +666,6 @@ function renderOverviewContent(area, period) {
   area.append(chart);
 }
 
-function tokenEntryTotals(entry) {
-  const exact = entry.exact === true;
-  const input = exact
-    ? (entry.input_tokens ?? 0) + (entry.cache_read_tokens ?? 0) + (entry.cache_write_tokens ?? 0)
-    : (entry.prompt_tokens ?? 0);
-  const output = exact ? (entry.output_tokens ?? 0) : (entry.response_tokens ?? 0);
-  const cached = exact ? (entry.cache_read_tokens ?? 0) : 0;
-  return { exact, input, output, cached, total: input + output };
-}
-
-// Один ход может задеть несколько моделей: провайдер присылает modelUsage.
-// Для старых записей модели нет — не придумываем её.
-function tokenEntryBreakdown(entry) {
-  const provider = providerInfo.get(entry.profile || entry.agent)?.name || entry.provider || names[entry.agent] || entry.agent;
-  const totals = tokenEntryTotals(entry);
-  if (Array.isArray(entry.models) && entry.models.length) {
-    return entry.models.map((model) => ({
-      provider,
-      model: model.model,
-      input: (model.input_tokens ?? 0) + (model.cache_read_tokens ?? 0) + (model.cache_write_tokens ?? 0),
-      output: model.output_tokens ?? 0,
-      cached: model.cache_read_tokens ?? 0,
-      exact: totals.exact,
-    }));
-  }
-  return [{ provider, model: entry.model || null, input: totals.input, output: totals.output, cached: totals.cached, exact: totals.exact }];
-}
-
-// Суммы по локальным календарным дням: 7/30/90 и граница суток считаются
-// по местному времени, как и остальные периоды стартового экрана.
-function summarizeTokens(entries, period) {
-  const today = new Date();
-  const dayFormat = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short" });
-  const start = new Date(today);
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - (period - 1));
-  const days = new Map();
-  for (let index = 0; index < period; index++) {
-    const day = new Date(start);
-    day.setDate(start.getDate() + index);
-    days.set(day.toDateString(), { label: dayFormat.format(day), total: 0, groups: new Map() });
-  }
-  const groups = new Map();
-  const providers = new Map();
-  const summary = { turns: 0, input: 0, output: 0, cached: 0, total: 0, estimated: 0, days, groups, providers };
-  for (const entry of entries) {
-    const ts = new Date(entry.ts);
-    if (Number.isNaN(ts.getTime())) continue;
-    const day = days.get(ts.toDateString());
-    if (!day) continue;
-    const totals = tokenEntryTotals(entry);
-    summary.turns += 1;
-    summary.input += totals.input;
-    summary.output += totals.output;
-    summary.cached += totals.cached;
-    summary.total += totals.total;
-    if (!totals.exact) summary.estimated += 1;
-    const breakdown = tokenEntryBreakdown(entry);
-    for (const part of breakdown) {
-      const tokens = part.input + part.output;
-      if (tokens <= 0) continue;
-      const key = part.provider + "\u0000" + (part.model ?? "");
-      const group = groups.get(key) || { key, provider: part.provider, model: part.model, total: 0, estimated: false };
-      group.total += tokens;
-      group.estimated ||= !part.exact;
-      groups.set(key, group);
-      day.total += tokens;
-      day.groups.set(key, (day.groups.get(key) ?? 0) + tokens);
-    }
-    const provider = breakdown[0]?.provider;
-    if (provider) providers.set(provider, (providers.get(provider) ?? 0) + totals.total);
-  }
-  summary.groupList = [...groups.values()].sort((a, b) => b.total - a.total);
-  summary.providerList = [...providers.entries()].sort((a, b) => b[1] - a[1]);
-  return summary;
-}
-
-let tokenEntriesRequest = null;
-function loadTokenEntries() {
-  tokenEntriesRequest ??= request("/api/tokens?limit=100000").finally(() => { tokenEntriesRequest = null; });
-  return tokenEntriesRequest;
-}
-
 async function renderModelsContent(area, period = startTokenPeriod) {
   area.replaceChildren();
   const filters = node("div", "stats-tabs");
@@ -771,15 +688,14 @@ async function renderModelsContent(area, period = startTokenPeriod) {
   const status = node("p", "metric-sub", connected ? "Загружаем расход токенов…" : "Локальный сервер недоступен.");
   area.append(status);
   if (!connected) return;
-  let entries;
+  let summary;
   try {
-    ({ entries } = await loadTokenEntries());
+    summary = await loadTokenSummary(period);
   } catch (error) {
     status.textContent = `Не удалось загрузить расход токенов: ${error.message}`;
     return;
   }
-  if (!area.isConnected) return;
-  const summary = summarizeTokens(entries, period);
+  if (!status.isConnected) return;
   if (!summary.groupList.length) {
     status.textContent = `За последние ${period} дней нет записей о расходе токенов.`;
     return;
@@ -852,7 +768,7 @@ async function renderModelsContent(area, period = startTokenPeriod) {
     chart.append(node("small", "metric-sub", `≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
   }
   status.remove();
-  area.replaceChildren(filters, chart);
+  area.replaceChildren(filters, chart, usageDetails(summary));
 }
 
 async function fillTokenOverview(container, period) {
@@ -869,16 +785,15 @@ async function fillTokenOverview(container, period) {
   }
   const status = node("p", "metric-sub", "Загружаем расход…");
   container.append(status);
-  let entries;
+  let summary;
   try {
-    ({ entries } = await loadTokenEntries());
+    summary = await loadTokenSummary(period);
   } catch (error) {
     status.textContent = `Не удалось загрузить расход: ${error.message}`;
     return;
   }
-  if (!container.isConnected) return;
+  if (!status.isConnected) return;
   status.remove();
-  const summary = summarizeTokens(entries, period);
   if (!summary.turns) {
     container.append(node("p", "chart-empty", `За ${period} дн. нет учтённых ходов.`));
     return;
@@ -1896,7 +1811,7 @@ function renderContext() {
     return;
   }
   if (panel === "plugins") {
-    renderPluginsPanel(content);
+    if (!content.querySelector("#plugin-status")) renderPluginsPanel(content);
     return;
   }
   if (panel === "review") {
@@ -1908,7 +1823,7 @@ function renderContext() {
     return;
   }
   if (panel === "tasks") {
-    renderTasksPanel(content);
+    if (content.firstElementChild?.dataset.taskRoom !== (room?.id || "")) renderTasksPanel(content);
     return;
   }
   if (panel === "project-files") {
@@ -3435,6 +3350,10 @@ function setDrawer(drawer, open, trigger = null) {
 }
 
 function setPanelVisibility(drawer, open, trigger) {
+  if (drawer.id === 'inspector' && panel === 'preview') {
+    if (open) renderContext();
+    else window.dispatchEvent(new Event('mecode-preview-panel-closed'));
+  }
   if (panelLayouts[drawer.id].narrow.matches) {
     if (open) setDrawer($(drawer.id === "sidebar" ? "inspector" : "sidebar"), false);
     setDrawer(drawer, open, trigger);

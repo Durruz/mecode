@@ -106,6 +106,7 @@ fn router_with_origin(
         .route("/api/limits", get(limits))
         .route("/api/limits/refresh", post(refresh_limits))
         .route("/api/tokens", get(tokens))
+        .route("/api/tokens/daily", post(daily_tokens))
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(skills::routes())
@@ -724,6 +725,15 @@ struct TokenQuery {
 
 /// Журнал расхода токенов и сравнение до/после сжатия. Позволяет сравнивать
 /// одинаковые задачи: оценка запроса на ход, ответ и измерение провайдера.
+async fn daily_tokens(
+    State(hub): State<Arc<Hub>>,
+    Json(edges): Json<Vec<i64>>,
+) -> ApiResult<Vec<mecode_core::usage_chart::Day>> {
+    let path = hub.data_dir().join("tokens.jsonl");
+    let days = tokio::task::spawn_blocking(move || mecode_core::usage_chart::daily(&path, &edges)).await??;
+    Ok(Json(days))
+}
+
 async fn tokens(State(hub): State<Arc<Hub>>, Query(query): Query<TokenQuery>) -> Json<serde_json::Value> {
     let room_id = query.room_id.as_deref();
     let limit = query.limit.unwrap_or(100).clamp(1, 100_000);

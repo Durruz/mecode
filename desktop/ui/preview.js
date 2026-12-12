@@ -3,7 +3,12 @@
 // командой и живёт отдельно от панели: закрытие панели его не останавливает.
 
 const previewCommands = new Map();
-let previewPolling = null;
+let closePreview = null;
+function previewLogLines(lines, search) {
+  const term = search.trim().toLocaleLowerCase();
+  if (!lines.length) return 'Логи появятся после запуска.';
+  return lines.filter(line => line.toLocaleLowerCase().includes(term)).join('\n') || 'Нет совпадений.';
+}
 
 function previewStatusText(status) {
   if (!status) return "Не запущен";
@@ -23,15 +28,14 @@ function previewStatusLine(status) {
 }
 
 async function renderPreviewPanel(content, room) {
-  if (previewPolling) {
-    window.clearInterval(previewPolling);
-    previewPolling = null;
-  }
+  if (closePreview && content.firstElementChild?.dataset.previewRoom === room?.id && room) return;
+  closePreview?.();
   if (!room) {
     content.replaceChildren(node("p", "empty-panel", "Выберите чат."));
     return;
   }
   const page = node("div", "preview-panel");
+  page.dataset.previewRoom = room.id;
   const statusLine = node("div");
   const logs = node("pre", "preview-logs");
   logs.textContent = "Логи появятся после запуска.";
@@ -56,15 +60,37 @@ async function renderPreviewPanel(content, room) {
   const status = node("p", "settings-status");
   status.setAttribute("role", "status");
   let current = null;
+  let busy = false;
+  let generation = 0;
+  let lines = [];
+  const search = node('input', 'bb-input');
+  search.placeholder = 'Фильтр логов';
+  search.setAttribute('aria-label', search.placeholder);
+  search.oninput = () => { logs.textContent = previewLogLines(lines, search.value); };
+  const viewport = node('div', 'preview-viewport');
+  viewport.append(frame);
+  const width = settingsSelect([['','По ширине'],['390','Телефон · 390'],['768','Планшет · 768'],['1280','Ноутбук · 1280']], '');
+  width.setAttribute('aria-label','Ширина предпросмотра');
+  width.onchange = () => { frame.style.width = width.value ? `${width.value}px` : '100%'; };
+  const refreshFrame = settingsButton('Перезагрузить', () => {
+    if (current?.running && current.url) frame.src = current.url;
+  }, 'bb-button');
+  const tools = node('div','panel-tools');
+  tools.append(width,refreshFrame);
 
   const apply = (next) => {
     current = next;
     statusLine.replaceChildren(previewStatusLine(next));
-    if (next?.logs?.length) logs.textContent = next.logs.join("\n");
+    if (next?.logs?.length) {
+      lines = next.logs;
+      const text = previewLogLines(lines, search.value);
+      if (text !== logs.textContent) logs.textContent = text;
+    }
     const running = Boolean(next?.running);
     start.disabled = running;
     stop.disabled = !running;
     open.disabled = !next?.url;
+    refreshFrame.disabled = !running || !next.url;
     command.disabled = running;
     port.disabled = running;
     url.disabled = running;
@@ -78,7 +104,10 @@ async function renderPreviewPanel(content, room) {
   };
 
   const start = settingsButton("Запустить", async () => {
-    start.disabled = true;
+    if (!command.value.trim()) { status.textContent = 'Укажите команду запуска.'; command.focus(); return; }
+    if (!port.reportValidity()) return;
+    start.disabled = busy = true;
+    generation++;
     status.textContent = "";
     try {
       previewCommands.set(room.id, command.value.trim());
@@ -91,23 +120,27 @@ async function renderPreviewPanel(content, room) {
         port: port.value ? Number(port.value) : null,
         url: url.value.trim() || null
       });
+      lines = [];
+      logs.textContent = previewLogLines(lines, search.value);
       apply(result);
       status.textContent = "Процесс запущен. Проверьте логи и адрес.";
     } catch (error) {
       status.textContent = error?.message || String(error);
       start.disabled = false;
-    }
+    } finally { busy = false; }
   }, "bb-button");
 
   const stop = settingsButton("Остановить", async () => {
-    stop.disabled = true;
+    stop.disabled = busy = true;
+    generation++;
     try {
       const result = await settingInvoke("preview_stop", { roomId: room.id });
       apply(result);
       status.textContent = "Процесс остановлен.";
     } catch (error) {
       status.textContent = error?.message || String(error);
-    }
+      stop.disabled = false;
+    } finally { busy = false; }
   }, "bb-button");
 
   const open = settingsButton("Открыть в браузере", async () => {
@@ -127,26 +160,34 @@ async function renderPreviewPanel(content, room) {
   );
   const actions = node("div", "preview-actions");
   actions.append(start, stop, open);
-  page.append(form, actions, status, statusLine, frame, node("h4", "", "Логи"), logs);
+  page.append(form, actions, status, statusLine, tools, viewport, node("h4", "", "Логи"), search, logs);
   content.replaceChildren(page);
   apply(null);
 
+  let polling = false;
   const refresh = async () => {
-    if (panel !== "preview" || activeId !== room.id) return;
+    if (busy || polling || panel !== 'preview' || activeId !== room.id || !page.isConnected) return;
+    const revision = generation;
+    polling = true;
     try {
-      const next = await settingInvoke("preview_status", { roomId: room.id });
-      if (panel === "preview" && activeId === room.id) apply(next);
+      const next = await settingInvoke('preview_status', {roomId: room.id});
+      if (revision !== generation || !page.isConnected) return;
+      if (current?.exit_code != null && !next.running && !next.command) return;
+      apply(next);
     } catch (error) {
-      if (activeId === room.id) status.textContent = error?.message || String(error);
-    }
+      if (revision === generation) status.textContent = error?.message || String(error);
+    } finally { polling = false; }
   };
+  const timer = window.setInterval(refresh,1200);
+  closePreview = () => {
+    generation++;
+    window.clearInterval(timer);
+    window.removeEventListener('mecode-preview-panel-closed',closePreview);
+    frame.removeAttribute('src');
+    closePreview = null;
+  };
+  window.addEventListener('mecode-preview-panel-closed', closePreview);
   void refresh();
-  previewPolling = window.setInterval(() => void refresh(), 1200);
-  const cleanup = () => {
-    if (previewPolling) window.clearInterval(previewPolling);
-    previewPolling = null;
-  };
-  window.addEventListener("mecode-preview-panel-closed", cleanup, { once: true });
 }
 
 function initializePreviewUi() {

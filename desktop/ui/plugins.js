@@ -57,10 +57,7 @@ async function refreshPlugins() {
 
 function refreshPluginTabs() {
   const toggle = $("plugins-panel-toggle");
-  if (toggle) toggle.hidden = !pluginEntries().some(pluginHasUi);
-  if (typeof panel !== "undefined" && panel === "plugins" && toggle?.hidden && typeof selectPanel === "function") {
-    selectPanel("activity");
-  }
+  if (toggle) toggle.hidden = false;
 }
 
 function drawPluginCommands() {
@@ -289,23 +286,57 @@ function renderPluginsPanel(content) {
     });
     return;
   }
-  const entries = pluginEntries().filter(pluginHasUi);
+  const entries = pluginSnapshot.installed || [];
+  const tools = node('div','panel-tools');
+  const search = node('input','bb-input');
+  search.type='search';
+  search.placeholder='Найти плагин или команду';
+  search.setAttribute('aria-label',search.placeholder);
+  const scope = settingsSelect([['all','Все'],['on','Включены'],['off','Отключены']], 'all');
+  scope.setAttribute('aria-label','Состояние расширения');
+  tools.append(search, scope, settingsButton('Настроить',()=>openSettings('extensions'),'bb-button'));
+  const count = node('p','metric-sub');
+  count.setAttribute('aria-live','polite');
+  const cards=[];
+  function filter() {
+    const term=search.value.trim().toLocaleLowerCase();
+    let visible=0;
+    for (const {entry,card} of cards) {
+      const {name,description,commands=[]}=entry.plugin;
+      const fields=[name,description,...(commands || []).map(c=>c.title)];
+      card.hidden=(scope.value!=='all' && entry.enabled!==(scope.value==='on')) || !fields.join(' ').toLocaleLowerCase().includes(term);
+      if (!card.hidden) visible++;
+    }
+    count.textContent=`Найдено: ${visible} из ${entries.length}`;
+  }
+  search.oninput=scope.onchange=filter;
   if (!entries.length) {
-    content.append(node("p", "empty-panel", "Нет включённых плагинов с панелями или командами."));
+    content.append(node("p", "empty-panel", "Плагины пока не установлены."));
     content.append(settingsButton("Открыть расширения", () => openSettings("extensions"), "bb-button"));
     return;
   }
   const status = node("p", "plugin-status");
   status.id = "plugin-status";
   status.setAttribute("role", "status");
-  content.append(status);
+  content.append(tools,count,status);
   for (const entry of entries) {
     const card = node("section", "plugin-panel-card");
     const header = node("div", "plugin-panel-header");
     const title = node("div", "bb-row-text");
     title.append(node("strong", "", entry.plugin.name), node("small", "", `${entry.plugin.version} · ${entry.plugin.description || "локальный плагин"}`));
-    header.append(title);
+    const toggle = settingsButton(entry.enabled?'Отключить':'Включить',async()=>{
+      toggle.disabled=true;
+      try {
+        pluginSnapshot=await settingInvoke('extensions_set_enabled',{pluginId:entry.plugin.id,enabled:!entry.enabled});
+        refreshPluginTabs();
+        drawPluginCommands();
+        if(panel==='plugins') renderPluginsPanel(content);
+      } catch(error) {pluginDisplayStatus(error.message || String(error),true);toggle.disabled=false;}
+    },'bb-button');
+    header.append(title,toggle);
     card.append(header);
+    cards.push({entry,card});
+    if (!entry.enabled) {content.append(card);continue;}
     for (const panel of entry.plugin.panels || []) {
       const section = node("div", "plugin-panel-section");
       section.append(node("h4", "", panel.title));
@@ -330,6 +361,7 @@ function renderPluginsPanel(content) {
     }
     content.append(card);
   }
+  filter();
 }
 
 window.addEventListener("mecode-extensions-changed", () => {
