@@ -70,7 +70,8 @@
     });
 
     window.addEventListener("message", (event) => {
-      if (event.source !== parent) return;
+      if (parent === window || event.source !== parent ||
+          !["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"].includes(event.origin)) return;
       const data = event.data;
       if (!data || data.type !== "mecode:init" || typeof data.code !== "string") return;
       root.replaceChildren();

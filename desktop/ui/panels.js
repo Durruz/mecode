@@ -153,7 +153,9 @@
       const step = event.key === "ArrowLeft" ? -16 : event.key === "ArrowRight" ? 16 : 0;
       if (!step) return;
       event.preventDefault();
-      apply(name, current(name) + (name === "sidebar" ? step : -step));
+      const startWidth = current(name);
+      if (name === "inspector") shell.classList.remove("inspector-wide");
+      apply(name, startWidth + (name === "sidebar" ? step : -step));
       persist();
     });
   }

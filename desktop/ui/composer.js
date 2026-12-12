@@ -215,7 +215,7 @@ function renderPermissionPicker(settings) {
     button.setAttribute("aria-pressed", String(effective === mode));
     button.querySelector(".permission-description").textContent = external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
-      : (agent === "claude" && claudePermissionDescriptions[mode]) || permissions[mode][1];
+      : permissions[mode][1];
     button.disabled = disabled || !available.includes(mode);
   }
   $("confirm-full-permission").disabled = disabled;
@@ -437,11 +437,71 @@ function fileSize(bytes) {
   return `${new Intl.NumberFormat("ru", { maximumFractionDigits: 1 }).format(bytes / unit[0])} ${unit[1]}`;
 }
 
+const draftPreviewUrls = new Map(); // File -> blob: URL; один URL на файл, пока он в черновике
+const imageFileName = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
+
+function isImageAttachment(file) {
+  if (!file) return false;
+  if (file.is_image) return true;
+  if (typeof file.type === "string" && file.type.startsWith("image/")) return true;
+  return imageFileName.test(file.name || "");
+}
+
+function draftPreviewUrl(file) {
+  let url = draftPreviewUrls.get(file);
+  if (!url) {
+    url = URL.createObjectURL(file);
+    draftPreviewUrls.set(file, url);
+  }
+  return url;
+}
+
+function draftFileIsLive(file) {
+  for (const entries of pendingFiles.values()) {
+    if (entries.some((entry) => entry.file === file)) return true;
+  }
+  return false;
+}
+
+// Черновики нельзя открыть в панели (у них ещё нет пути), поэтому URL живёт только пока файл в черновике.
+function pruneDraftPreviewUrls() {
+  for (const [file, url] of draftPreviewUrls) {
+    if (draftFileIsLive(file)) continue;
+    URL.revokeObjectURL(url);
+    draftPreviewUrls.delete(file);
+  }
+}
+
 function attachmentChip(file, remove) {
+  // Чип принадлежит чату, который был активен при построении: активный чат может смениться до клика.
+  const roomId = activeId;
+  const image = isImageAttachment(file);
   const chip = node("span", "attachment-chip");
+  const icon = node("span", "", "↗");
   const name = node("span", "file-name", file.name);
   name.title = file.name;
-  chip.append(node("span", "", "↗"), name, node("span", "file-size", fileSize(file.size)));
+  let thumb = null;
+  if (image) {
+    const source = remove
+      ? draftPreviewUrl(file)
+      : file.path && roomId ? viewerSource(roomId, file.path, "image") : "";
+    if (source) {
+      thumb = node("img", "attachment-thumb");
+      thumb.alt = "";
+      thumb.decoding = "async";
+      thumb.loading = "lazy";
+      thumb.src = source;
+      thumb.addEventListener("error", () => {
+        thumb.remove();
+        chip.classList.remove("has-image");
+        chip.prepend(icon);
+      });
+      chip.classList.add("has-image");
+      chip.append(thumb);
+    }
+  }
+  if (!thumb) chip.append(icon);
+  chip.append(name, node("span", "file-size", fileSize(file.size)));
   if (!remove && file.path) {
     chip.classList.add("attachment-open");
     chip.tabIndex = 0;
@@ -455,7 +515,10 @@ function attachmentChip(file, remove) {
     const button = node("button", "", "×");
     button.type = "button";
     button.setAttribute("aria-label", `Убрать ${file.name}`);
-    button.addEventListener("click", remove);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      remove();
+    });
     chip.append(button);
   }
   return chip;
@@ -509,6 +572,7 @@ function renderDraftFiles() {
   const id = activeId;
   const container = $("draft-files");
   const files = pendingFiles.get(id) || [];
+  pruneDraftPreviewUrls();
   container.replaceChildren();
   for (const url of draftMediaUrls.splice(0)) URL.revokeObjectURL(url);
   container.hidden = !files.length;
@@ -541,7 +605,7 @@ function addPickedFiles(event) {
   const files = [...event.target.files];
   event.target.value = "";
   pickedForRoom = null;
-  if (!rooms.has(id) || sending.has(id)) return;
+  if ((id !== null && !rooms.has(id)) || sending.has(id)) return;
   const accepted = files.filter((file) => file.size <= fileLimit);
   const previous = pendingFiles.get(id) || [];
   pendingFiles.set(id, [...previous, ...accepted.map((file) => ({ file }))]);
@@ -571,7 +635,7 @@ function uniqueAttachmentName(files, wanted) {
 
 function handleDraftPaste(event) {
   const id = activeId;
-  if (!id || !rooms.has(id) || rooms.get(id).workflow || sending.has(id)) return;
+  if ((id !== null && (!rooms.has(id) || rooms.get(id).workflow)) || sending.has(id)) return;
   const data = event.clipboardData;
   if (!data) return;
   const pastedFiles = [...(data.files || [])];
@@ -650,7 +714,7 @@ function openSettingsPage(id, missing) {
 }
 
 function togglePlan() {
-  if (!activeId || sending.has(activeId)) return;
+  if (sending.has(activeId)) return;
   if (plannedRooms.has(activeId)) plannedRooms.delete(activeId);
   else plannedRooms.add(activeId);
   closeComposerPopover();
@@ -801,7 +865,7 @@ function confirmPromptRemoval(row, entry, remove) {
 function initializeComposer() {
   for (const key of Object.keys(composerPanels)) {
     $(key).addEventListener("click", async () => {
-      const id = activeId || await createQuickChat(defaultWorkspace, null, { fromComposer: true });
+      const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
       if (id && activeId === id) showComposerPopover(key);
     });
   }

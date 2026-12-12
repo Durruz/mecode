@@ -101,7 +101,7 @@ pub(super) fn valid_commit(value: &str) -> bool {
 fn parse_commits(raw: &[u8]) -> Vec<Commit> {
     let fields: Vec<_> = raw.split(|byte| *byte == 0).collect();
     fields
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter_map(|parts| {
             let id = std::str::from_utf8(parts[0]).ok()?;
             if !valid_commit(id) {

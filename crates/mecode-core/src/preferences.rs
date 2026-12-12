@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn set_reset_normalizes_equivalent_paths() {
         let mut prefs = test_prefs();
-        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, Some(Permission::Edits));
+        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, Some(Permission::Edits)).unwrap();
         // Эквивалентный ключ (обратные разделители) — одна запись.
         assert_eq!(prefs.project_agent_permissions.len(), 1);
         assert_eq!(
@@ -438,7 +438,7 @@ mod tests {
             Some(Permission::Edits)
         );
         // Сброс.
-        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, None);
+        prefs.set_project_permission(Path::new("C:/App"), AgentId::Claude, None).unwrap();
         assert!(prefs.project_agent_permissions.is_empty());
     }
 
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn windows_verbatim_and_case() {
         let mut prefs = test_prefs();
-        prefs.set_project_permission(Path::new(r"\\?\C:\APP"), AgentId::Codex, Some(Permission::Full));
+        prefs.set_project_permission(Path::new(r"\\?\C:\APP"), AgentId::Codex, Some(Permission::Full)).unwrap();
         assert_eq!(prefs.project_agent_permissions.len(), 1);
         // Тот же путь без verbatim-префикса и с другим регистром.
         assert_eq!(

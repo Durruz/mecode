@@ -278,7 +278,7 @@ mod tests {
         let reloaded = ReviewStore::new(store.path.clone());
         let file = reloaded.read().unwrap();
         assert_eq!(file.rooms[&review_key("room-a", "run-1")].notes.len(), 1);
-        assert!(file.rooms.get(&review_key("room-b", "run-1")).is_none());
+        assert!(!file.rooms.contains_key(&review_key("room-b", "run-1")));
         assert_ne!(
             file.rooms[&review_key("room-a", "run-1")].notes[0].plan_version,
             "plan-2"

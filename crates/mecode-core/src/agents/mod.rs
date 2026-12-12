@@ -42,7 +42,7 @@ pub enum AgentEvent {
     Context { used: Option<u64>, window: Option<u64> },
     /// Точный usage хода из финального события провайдера (пишется в журнал один раз).
     Usage(crate::tokens::TurnUsage),
-    Limits(Limits),
+    Limits(Box<Limits>),
 }
 
 /// Возможности адаптера. Сериализуются в API, чтобы интерфейс не показывал
@@ -204,13 +204,12 @@ impl Adapter {
                 )
                 .await;
                 // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
-                if let Some(id) = session.into_inner().unwrap() {
-                    if let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
+                if let Some(id) = session.into_inner().unwrap()
+                    && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
                         for ev in evs {
                             let _ = tx.send(ev);
                         }
                     }
-                }
                 res
             }
         }
@@ -450,6 +449,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queue_event_stays_compact() {
+        let bytes = std::mem::size_of::<AgentEvent>();
+        println!("AgentEvent: {bytes} bytes");
+        assert!(bytes <= 128);
+    }
+
+    #[test]
+    #[allow(clippy::zombie_processes, reason = "The fixture parent must exit before its stderr holder")]
     fn cli_stderr_fixture() {
         match std::env::var("MECODE_TEST_CLI_STDERR").as_deref() {
             Ok("parent") => {

@@ -209,11 +209,7 @@ mod tests {
     fn prepare_runs_command_in_workspace_and_reports_output() {
         let dir = std::env::temp_dir().join(format!("mecode-tasks-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let command = if cfg!(windows) {
-            "echo prepare-ok"
-        } else {
-            "echo prepare-ok"
-        };
+        let command = "echo prepare-ok";
         let result = run_prepare(&dir, command).unwrap();
         assert!(result.success, "{}", result.output);
         assert!(result.output.contains("prepare-ok"));
@@ -222,8 +218,7 @@ mod tests {
 
     #[test]
     fn setup_command_is_part_of_project_context_and_validated() {
-        let mut context = ProjectContext::default();
-        context.setup = "npm ci".into();
+        let mut context = ProjectContext { setup: "npm ci".into(), ..Default::default() };
         context.validate().unwrap();
         context.setup = "line
 break"

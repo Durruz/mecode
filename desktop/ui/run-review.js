@@ -100,19 +100,22 @@ async function reviewSave(room, record, status) {
 }
 
 async function renderRunReview(content, room) {
+  if (panel !== "review" || (room && room.id !== activeId)) return;
   if (!room) {
     content.replaceChildren(node("p", "empty-panel", "Выберите чат."));
     return;
   }
-  content.replaceChildren(node("p", "empty-panel", "Загружаем запуск…"));
+  const loading = node("p", "empty-panel", "Загружаем запуск…");
+  content.replaceChildren(loading);
+  const currentRequest = () => panel === "review" && room.id === activeId && loading.parentNode === content;
   let data;
   try {
     data = await reviewLoad(room);
   } catch (error) {
-    content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
+    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
     return;
   }
-  if (room.id !== activeId) return;
+  if (!currentRequest()) return;
 
   const run = data.runs[0] || null;
   const planMessage = reviewPlanMessage(room);

@@ -3,7 +3,7 @@
 //! Журнал позволяет сравнивать одинаковые задачи до и после сжатия контекста:
 //! каждая запись хранит оценку запроса и ответа, измерение провайдера и пометку «ход после сжатия».
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -170,23 +170,19 @@ pub struct AccountedUsage {
 
 impl AccountedUsage {
     pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a TokenUsage>) -> Self {
-        let mut totals = UsageTotals::default();
-        let mut last_at: Option<DateTime<Utc>> = None;
-        for entry in entries {
-            totals.add(entry);
-            if last_at.is_none_or(|ts| entry.ts > ts) {
-                last_at = Some(entry.ts);
-            }
-        }
-        Self {
-            turns: totals.turns,
-            input_tokens: totals.input_tokens,
-            output_tokens: totals.output_tokens,
-            cache_read_tokens: totals.cache_read_tokens,
-            cache_write_tokens: totals.cache_write_tokens,
-            estimated_turns: totals.estimated_turns,
-            last_at,
-        }
+        let mut total = Self::default();
+        for entry in entries { total.add(entry); }
+        total
+    }
+
+    fn add(&mut self, entry: &TokenUsage) {
+        self.turns += 1;
+        self.input_tokens = self.input_tokens.saturating_add(entry.total_input());
+        self.output_tokens = self.output_tokens.saturating_add(entry.total_output());
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(entry.cache_read_tokens.unwrap_or(0));
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(entry.cache_write_tokens.unwrap_or(0));
+        self.estimated_turns += usize::from(!entry.exact);
+        self.last_at = self.last_at.max(Some(entry.ts));
     }
 
     pub fn is_empty(&self) -> bool {
@@ -209,17 +205,45 @@ pub fn append_usage(path: &Path, usage: &TokenUsage) {
     }
 }
 
-/// Читает журнал: записи по чату (или все), новые первыми, не больше `limit`.
+// Разбираем по одной строке: оборванная запись не скрывает остальные ходы.
+pub(crate) fn entries(path: &Path) -> impl Iterator<Item = TokenUsage> {
+    std::fs::File::open(path).into_iter()
+        .flat_map(|file| BufReader::new(file).split(b'\n').map_while(Result::ok))
+        .filter_map(|line| serde_json::from_slice(&line).ok())
+}
+
+/// Ограниченный хвост журнала, новые записи первыми.
 pub fn read_usage(path: &Path, room_id: Option<&str>, limit: usize) -> Vec<TokenUsage> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let mut out: Vec<TokenUsage> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<TokenUsage>(line).ok())
-        .filter(|usage| room_id.is_none_or(|id| usage.room_id == id))
-        .collect();
-    out.reverse();
-    out.truncate(limit.max(1));
-    out
+    report(path, room_id, limit.max(1)).0
+}
+
+/// Сравнение по всей истории и ограниченный хвост берутся из одного снимка.
+pub(crate) fn report(path: &Path, room_id: Option<&str>, limit: usize) -> (Vec<TokenUsage>, TokenComparison) {
+    let mut out = std::collections::VecDeque::new();
+    let mut comparison = TokenComparison::default();
+    for entry in entries(path).filter(|e| room_id.is_none_or(|id| e.room_id == id)) {
+        comparison.add(&entry);
+        if limit == 0 { continue; }
+        if out.len() == limit { out.pop_front(); }
+        out.push_back(entry);
+    }
+    out.make_contiguous().reverse();
+    (out.into(), comparison)
+}
+
+/// Один проход для всех запрошенных профилей, включая старые записи без profile.
+pub(crate) fn by_profile<'a>(path: &Path, ids: impl Iterator<Item = &'a str>)
+    -> std::collections::HashMap<&'a str, AccountedUsage>
+{
+    let mut result: std::collections::HashMap<_, _> = ids.map(|id| (id, AccountedUsage::default())).collect();
+    for entry in entries(path) {
+        let agent = entry.agent.name();
+        let profile = entry.profile.as_deref().filter(|id| *id != agent);
+        for id in std::iter::once(agent.as_str()).chain(profile) {
+            if let Some(total) = result.get_mut(id) { total.add(&entry); }
+        }
+    }
+    result
 }
 
 /// Суммы по группе ходов.
@@ -238,8 +262,8 @@ impl TokenTotals {
 
     fn add(&mut self, usage: &TokenUsage) {
         self.turns += 1;
-        self.prompt_tokens += usage.prompt_tokens;
-        self.response_tokens += usage.response_tokens;
+        self.prompt_tokens = self.prompt_tokens.saturating_add(usage.prompt_tokens);
+        self.response_tokens = self.response_tokens.saturating_add(usage.response_tokens);
     }
 }
 
@@ -253,15 +277,18 @@ pub struct TokenComparison {
     pub after: TokenTotals,
 }
 
+impl TokenComparison {
+    fn add(&mut self, usage: &TokenUsage) {
+        let totals = if usage.after_compaction { &mut self.after } else { &mut self.before };
+        totals.add(usage);
+    }
+}
+
 /// Сводит журнал в две группы по пометке `after_compaction`.
 pub fn compare_compaction(entries: &[TokenUsage]) -> TokenComparison {
     let mut comparison = TokenComparison::default();
     for usage in entries {
-        if usage.after_compaction {
-            comparison.after.add(usage);
-        } else {
-            comparison.before.add(usage);
-        }
+        comparison.add(usage);
     }
     comparison
 }
@@ -397,6 +424,31 @@ mod tests {
         assert_eq!(estimate_tokens("0123456789"), 4);
         let long = "а".repeat(3000);
         assert_eq!(estimate_tokens(&long), 1000);
+    }
+
+    #[test]
+    fn streaming_usage_preserves_order_and_counts_each_profile_once() -> anyhow::Result<()> {
+        let path = std::env::temp_dir().join(format!("mecode-{}.jsonl", uuid::Uuid::new_v4()));
+        let mut row = usage(12, false);
+        row.agent = AgentId::Claude;
+        row.profile = None;
+        append_usage(&path, &row);
+        std::fs::OpenOptions::new().append(true).open(&path)?.write_all(b"{bad\n\xff\n")?;
+        row.profile = Some("claude".into());
+        row.prompt_tokens = 13;
+        append_usage(&path, &row);
+        row.profile = Some("second".into());
+        row.prompt_tokens = 14;
+        append_usage(&path, &row);
+        let (tail, comparison) = report(&path, None, 2);
+        assert_eq!(comparison.before.turns, 3);
+        assert_eq!((tail[0].prompt_tokens, tail[1].prompt_tokens), (14, 13));
+        let totals = by_profile(&path, ["claude", "second", "empty"].into_iter());
+        assert_eq!(totals["claude"].turns, 3);
+        assert_eq!(totals["second"].turns, 1);
+        assert!(totals["empty"].is_empty());
+        std::fs::remove_file(path)?;
+        Ok(())
     }
 
     #[test]

@@ -200,8 +200,8 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
 
     // Изоляция на уровне ОС: AppContainer без возможностей и Job Object на Windows.
     let mut proc: Option<Proc> = None;
-    if super::sandbox::available() {
-        if let Some(interpreter) = sandbox_interpreter() {
+    if super::sandbox::available()
+        && let Some(interpreter) = sandbox_interpreter() {
             let spec = super::sandbox::SandboxSpec {
                 workspace: run.workspace.clone(),
                 interpreter,
@@ -223,7 +223,6 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
                 }
             }
         }
-    }
     if proc.is_none() {
         for python in python_candidates() {
             let mut cmd = tokio::process::Command::new(&python);

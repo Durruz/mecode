@@ -407,7 +407,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                     "resetsAt",
                     "planType",
                 ) {
-                    let _ = tx.send(AgentEvent::Limits(limits));
+                    let _ = tx.send(AgentEvent::Limits(Box::new(limits)));
                 }
                 continue;
             }

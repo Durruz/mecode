@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 /// Конфигурация одного MCP-сервера.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct McpServer {
     /// Название сервера (для отображения и журнала).
     pub name: String,
@@ -27,17 +28,6 @@ pub struct McpServer {
     pub disabled: bool,
 }
 
-impl Default for McpServer {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            command: String::new(),
-            args: Vec::new(),
-            env: BTreeMap::new(),
-            disabled: false,
-        }
-    }
-}
 
 /// Реестр MCP-серверов.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

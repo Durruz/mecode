@@ -541,7 +541,7 @@ impl ClaudeApi {
                 "Модель «{model}» не найдена у провайдера (HTTP 404, model_not_found). \
                  Выберите ID из каталога GET /models или проверьте, что модель доступна на вашем тарифе."
             ),
-            (403, "plan_required") => format!(
+            (403, "plan_required") => String::from(
                 "Провайдер требует платный тариф для внешних инструментов (HTTP 403, plan_required). \
                  У CCode Free-тариф работает только в приложении CCode; нужен Starter или Pro."
             ),

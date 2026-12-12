@@ -6,6 +6,7 @@ function projectFilesWorkspace() {
 }
 
 async function renderProjectFilesPanel(content) {
+  if (panel !== "project-files") return;
   const room = rooms.get(activeId);
   if (!room) {
     content.replaceChildren(node("p", "empty-panel", "Выберите чат проекта."));
@@ -45,9 +46,9 @@ async function renderProjectFilesPanel(content) {
           const attachment = await settingInvoke("project_file_attach", {
             workspace,
             fileId: file.id,
-            roomId: activeId
+            roomId: room.id
           });
-          addProjectFileToDraft(activeId, attachment);
+          addProjectFileToDraft(room.id, attachment);
           status.textContent = `Файл «${file.name}» прикреплён к текущему чату.`;
         } catch (error) {
           status.textContent = error?.message || String(error);

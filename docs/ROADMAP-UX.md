@@ -48,7 +48,7 @@
 
 **Приёмка.** Добавить файл в проект и использовать его в двух чатах. Проверить, что файл не появляется в списке другого проекта. Отредактировать результат, сохранить новую версию, открыть предыдущую и экспортировать выбранную. После перезапуска версии и связи с проектом доступны.
 
-Ориентиры — [проекты ChatGPT](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) и [Canvas](https://help.openai.com/en/articles/9930697-what-is-the-canvas-feature-in-chatgpt-and-how-do-i-use-it).
+Ориентиры — [проекты ChatGPT](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) и [Canvas](https://openai.com/index/introducing-canvas/).
 
 ## Что приложить к сдаче каждого этапа
 

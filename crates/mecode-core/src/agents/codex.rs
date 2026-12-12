@@ -188,7 +188,7 @@ pub fn parse_token_count(p: &Value) -> Vec<AgentEvent> {
         out.push(AgentEvent::Context { used: Some(used), window: info["model_context_window"].as_u64() });
     }
     if let Some(l) = parse_rate_limits(&p["rate_limits"], "used_percent", "resets_at", "plan_type") {
-        out.push(AgentEvent::Limits(l));
+        out.push(AgentEvent::Limits(Box::new(l)));
     }
     out
 }

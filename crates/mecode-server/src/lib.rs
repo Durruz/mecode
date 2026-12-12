@@ -49,12 +49,13 @@ fn router_with_origin(
     devices: Option<Arc<devices::Devices>>,
 ) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(TAURI_ORIGINS.map(|o| HeaderValue::from_static(o)))
+        .allow_origin(TAURI_ORIGINS.map(HeaderValue::from_static))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE]);
 
     let router = Router::new()
         .route("/", get(index))
+        .route("/plugin-sandbox.html", get(plugin_sandbox))
         .route("/notifications.js", get(notification_worker))
         .route("/mecode.webmanifest", get(web_manifest))
         .route("/mecode.png", get(web_icon))
@@ -244,6 +245,13 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
+// A separate opaque-origin frame, not a Tauri asset. Never enable eval in the main window.
+async fn plugin_sandbox() -> impl IntoResponse {
+    let policy = "sandbox allow-scripts; frame-ancestors http://tauri.localhost https://tauri.localhost tauri://localhost; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+    ([(header::CONTENT_SECURITY_POLICY, policy), (header::REFERRER_POLICY, "no-referrer")],
+        Html(include_str!("../web/plugin-sandbox.html")))
+}
+
 async fn index() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
 }
@@ -258,7 +266,7 @@ async fn web_manifest() -> impl IntoResponse {
 async fn web_icon() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "image/png")],
-        include_bytes!("../../../desktop/icons/mecode.png").as_slice(),
+        include_bytes!("../../../desktop/ui/mecode-mark.png").as_slice(),
     )
 }
 
@@ -718,11 +726,10 @@ struct TokenQuery {
 /// одинаковые задачи: оценка запроса на ход, ответ и измерение провайдера.
 async fn tokens(State(hub): State<Arc<Hub>>, Query(query): Query<TokenQuery>) -> Json<serde_json::Value> {
     let room_id = query.room_id.as_deref();
-    // Журнал читается из файла целиком, поэтому ограничение вывода защищает ответ.
     let limit = query.limit.unwrap_or(100).clamp(1, 100_000);
-    let comparison = hub.token_comparison(room_id);
+    let (entries, comparison) = hub.token_report(room_id, limit);
     Json(json!({
-        "entries": hub.token_usage(room_id, limit),
+        "entries": entries,
         "comparison": {
             "before": totals(&comparison.before),
             "after": totals(&comparison.after),

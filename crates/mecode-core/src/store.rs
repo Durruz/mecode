@@ -1,6 +1,6 @@
 //! Хранение на диске: `rooms/<id>/room.json` и `rooms/<id>/messages.jsonl`.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use crate::model::{Attachment, Message, Room};
@@ -93,14 +93,25 @@ impl Store {
                     continue;
                 }
             };
+            if room.id.is_empty() || !room.id.chars().all(|c| c.is_ascii_alphanumeric())
+                || dir.file_name() != Some(std::ffi::OsStr::new(&room.id)) {
+                tracing::warn!("пропускаю комнату с несовпадающим ID: {}", dir.display());
+                continue;
+            }
             let mut messages = Vec::new();
-            if let Ok(raw) = std::fs::read_to_string(dir.join("messages.jsonl")) {
-                for line in raw.lines().filter(|l| !l.trim().is_empty()) {
-                    match serde_json::from_str::<Message>(line) {
-                        Ok(m) => messages.push(m),
-                        Err(e) => tracing::warn!("битая строка в {}: {e}", dir.display()),
+            match std::fs::File::open(dir.join("messages.jsonl")) {
+                Ok(file) => {
+                    for line in BufReader::new(file).split(b'\n') {
+                        let line = line?;
+                        if line.iter().all(u8::is_ascii_whitespace) { continue; }
+                        match serde_json::from_slice::<Message>(&line) {
+                            Ok(m) => messages.push(m),
+                            Err(e) => tracing::warn!("битая строка в {}: {e}", dir.display()),
+                        }
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
             }
             out.push((room, messages));
         }

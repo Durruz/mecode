@@ -21,8 +21,7 @@ fn setup_is_merged_from_the_most_specific_project() {
 
 #[test]
 fn setup_rejects_multiline_and_oversized_commands() {
-    let mut context = ProjectContext::default();
-    context.setup = "line\nbreak".into();
+    let mut context = ProjectContext { setup: "line\nbreak".into(), ..Default::default() };
     assert!(context.validate().is_err());
     context.setup = "x".repeat(4_001);
     assert!(context.validate().is_err());

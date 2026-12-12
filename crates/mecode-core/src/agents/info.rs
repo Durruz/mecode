@@ -187,6 +187,6 @@ pub async fn claude_limits_probe(bin: &str, cwd: &Path) -> anyhow::Result<Limits
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|v| v["type"] == "rate_limit_event")
         .filter_map(|v| claude::parse_limits(&v["rate_limit_info"]))
-        .last()
+        .next_back()
         .context("Claude не вернул лимиты")
 }

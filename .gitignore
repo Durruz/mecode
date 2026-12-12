@@ -6,3 +6,11 @@ node_modules/
 .env.*
 target-new/
 connect-corti.ps1
+
+# Local builds, agent output and provider configuration
+/dist/
+/outputs/
+/NUL
+/configure-neurly.ps1
+/harness-desktop-before-neurly.yml
+/neurly_models.json

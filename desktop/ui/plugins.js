@@ -59,7 +59,7 @@ function refreshPluginTabs() {
   const toggle = $("plugins-panel-toggle");
   if (toggle) toggle.hidden = !pluginEntries().some(pluginHasUi);
   if (typeof panel !== "undefined" && panel === "plugins" && toggle?.hidden && typeof selectPanel === "function") {
-    selectPanel("events");
+    selectPanel("activity");
   }
 }
 
@@ -97,6 +97,13 @@ function insertPluginPrompt(text) {
 
 async function runPluginAction(entry, action, command = null, frameId = "ui") {
   if (!action) return;
+  if (frameId !== "ui") {
+    if (action.kind === "command") {
+      command = entry.plugin.commands?.find(item => item.id === action.id);
+      if (!command) return;
+      action = command.action;
+    } else if (action.kind !== "prompt" || typeof action.text !== "string" || action.text.length > 20000) return;
+  }
   if (action.kind === "prompt") {
     insertPluginPrompt(action.text);
     pluginDisplayStatus(`Вставлено из «${entry.plugin.name}»`);
@@ -236,7 +243,7 @@ function mountPluginFrame(card, entry) {
 
   const frameId = pluginFrameId(frame);
   const listener = (event) => {
-    if (event.source !== frame.contentWindow) return;
+    if (!frame.isConnected || event.origin !== "null" || event.source !== frame.contentWindow) return;
     const data = event.data;
     if (!data || typeof data !== "object") return;
     if (!pluginFrameAllows(frameId, entry, card)) return;
@@ -260,28 +267,32 @@ function mountPluginFrame(card, entry) {
   // загрузиться раньше, чем хост отправит код, и панель остаётся пустой.
   frame.addEventListener("load", () => {
     frame.contentWindow?.postMessage({ type: "mecode:init", code: source, plugin: entry.plugin.id }, "*");
-  });
+  }, { once: true });
   window.addEventListener("message", listener);
   pluginFrameCleanup.push(() => window.removeEventListener("message", listener));
-  frame.src = "plugin-sandbox.html";
+  frame.src = `${apiBase}/plugin-sandbox.html`;
   const host = node("div", "plugin-frame-host");
   host.append(frame);
   card.append(host);
 }
 
 function renderPluginsPanel(content) {
-  if (!content) return;
+  if (!content || panel !== "plugins") return;
   cleanupPluginFrames();
   content.replaceChildren();
   if (!pluginSnapshot) {
     content.append(node("p", "empty-panel", "Загружаем плагины…"));
-    void refreshPlugins().then(() => renderPluginsPanel(content));
+    void refreshPlugins().then(snapshot => {
+      if (panel !== "plugins") return;
+      if (snapshot) renderPluginsPanel(content);
+      else content.replaceChildren(node("p", "empty-panel", "Не удалось загрузить плагины."));
+    });
     return;
   }
   const entries = pluginEntries().filter(pluginHasUi);
   if (!entries.length) {
     content.append(node("p", "empty-panel", "Нет включённых плагинов с панелями или командами."));
-    content.append(settingsButton("Открыть расширения", () => void openSettingsSection("extensions"), "bb-button"));
+    content.append(settingsButton("Открыть расширения", () => openSettings("extensions"), "bb-button"));
     return;
   }
   const status = node("p", "plugin-status");

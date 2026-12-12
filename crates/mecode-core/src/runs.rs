@@ -104,7 +104,7 @@ pub fn read(path: &Path, room_id: Option<&str>, limit: usize) -> Vec<RunRecord> 
             None => latest.push(run),
         }
     }
-    latest.sort_by(|a, b| b.created.cmp(&a.created));
+    latest.sort_by_key(|r| std::cmp::Reverse(r.created));
     latest.truncate(limit.max(1));
     latest
 }

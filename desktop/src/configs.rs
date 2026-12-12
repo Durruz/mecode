@@ -301,6 +301,7 @@ pub async fn configs_check_export(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments, reason = "Preserve the flat Tauri IPC arguments for export")]
 pub async fn configs_export(
     hub: State<'_, Arc<Hub>>,
     store: State<'_, UiConfigStore>,

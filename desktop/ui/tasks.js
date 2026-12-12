@@ -16,15 +16,18 @@ function taskRoom(task) {
 }
 
 async function renderTasksPanel(content) {
-  content.replaceChildren(node("p", "empty-panel", "Загружаем задачи…"));
+  if (panel !== "tasks") return;
+  const loading = node("p", "empty-panel", "Загружаем задачи…");
+  content.replaceChildren(loading);
+  const currentRequest = () => panel === "tasks" && loading.parentNode === content;
   let tasks;
   try {
     tasks = await settingInvoke("tasks_overview");
   } catch (error) {
-    content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
+    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
     return;
   }
-  if (panel !== "tasks") return;
+  if (!currentRequest()) return;
   const page = node("div", "tasks-panel");
   const source = rooms.get(activeId);
   const status = node("p", "settings-status");
@@ -45,6 +48,7 @@ async function renderTasksPanel(content) {
       // Git-обзор недоступен: остаётся HEAD.
     }
   }
+  if (!currentRequest()) return;
   const create = settingsButton("Создать задачу от выбранной базы", async () => {
     if (!source?.workspace) {
       status.textContent = "Сначала выберите чат с рабочей папкой.";
