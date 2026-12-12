@@ -1,0 +1,31 @@
+name: Windows installer upgrade
+on:
+  push:
+    branches: ['release/0.4.0']
+    paths:
+      - '.github/workflows/upgrade.yml'
+      - '.github/scripts/upgrade.ps1'
+      - 'desktop/**'
+      - 'crates/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upgrade-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build candidate NSIS package
+        working-directory: desktop
+        run: npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles nsis -- --locked
+      - name: Install stable, upgrade, verify profile and uninstall
+        run: ./.github/scripts/upgrade.ps1
