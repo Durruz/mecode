@@ -54,6 +54,22 @@ function pageControl(text,focus,bottom=false){
   button.onclick=()=>navigateHistory(focus,bottom || focus===null ? 'bottom' : 'top');
   feed.append(button);
 }
+function showProjectOmissions(report,result){
+  report.replaceChildren();
+  report.open=false;
+  report.hidden=!result?.omissions?.length;
+  if(report.hidden)return;
+  report.append(node('summary','',`Не вошло в копию: ${result.skipped}`));
+  const list=node('ul','');
+  for(const [path,reason] of result.omissions){
+    const item=node('li','');
+    item.append(node('bdi','',path),node('span','settings-note',` — ${reason}`));
+    list.append(item);
+  }
+  report.append(list);
+  const extra=result.skipped-result.omissions.length;
+  if(extra>0)report.append(node('p','settings-note',`Ещё ${extra} не показано. Список ограничен первыми 100 записями.`));
+}
 function recoveryPanel(page){
   const status=configsStatus(),details=node('div','configs-preview');
   const auto=configsCheck('При запуске и затем каждый час, пока Mecode открыт',false);
@@ -72,12 +88,14 @@ function recoveryPanel(page){
   const load=button('Импорт чата…',async()=>restore(await window.__TAURI__.dialog.open({multiple:false,filters})));
   const recover=button('Восстановить как новый чат',()=>restore(copies.value));
   const projectFilters=[{name:'Проект Mecode',extensions:['mworkspace']}];
+  const report=node('details','project-omissions');report.hidden=true;
   const pack=button('Экспорт проекта…',async()=>{
     const id=activeId;if(!id)throw Error('Сначала откройте чат проекта');
     const path=await window.__TAURI__.dialog.save({defaultPath:`project-${id}.mworkspace`,filters:projectFilters});
     if(!path)return;
     const r=await invoke('pack',path,id);
-    status.textContent=`Экспортировано файлов: ${r.files}, чатов: ${r.chats}. Пропущено файлов и папок: ${r.skipped}.`;
+    status.textContent=`Экспортировано файлов: ${r.files}, чатов: ${r.chats} · ${(r.bytes/1048576).toFixed(2)} МиБ. Пропущено файлов и папок: ${r.skipped}.`;
+    showProjectOmissions(report,r);
   });
   const unpack=button('Импорт проекта…',async()=>{
     const path=await window.__TAURI__.dialog.open({multiple:false,filters:projectFilters});
@@ -89,11 +107,11 @@ function recoveryPanel(page){
   });
   controls.append(backup,save,load,button('Обновить диагностику',async()=>draw(await invoke('status'))));
   const projectTools=node('div','panel-tools');projectTools.style.flexWrap='wrap';projectTools.append(pack,unpack);
-  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,copies,recover,details,node('p','settings-note','Перенос проекта · до 128 МиБ. Включает файлы и все чаты из папки активного чата. Ссылки, .git, зависимости и часть секретных файлов пропускаются. Архив не шифруется и может содержать секреты. Импортируйте только доверенные проекты.'),projectTools);
+  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,copies,recover,details,node('p','settings-note','Перенос проекта · до 128 МиБ. Включает файлы и все чаты из папки активного чата. Ссылки, .git, зависимости и часть секретных файлов пропускаются. Архив не шифруется и может содержать секреты. Импортируйте только доверенные проекты.'),projectTools,report);
   page.append(card);
   let busy=false;
   async function execute(fn){
-    if(busy)return;busy=true;status.textContent='';
+    if(busy)return;busy=true;status.textContent='';showProjectOmissions(report,null);
     const inputs=[...card.querySelectorAll('button,input,select')];inputs.forEach(el=>el.disabled=true);
     try{await fn();}catch(e){status.textContent=String(e?.message||e);}
     finally{busy=false;inputs.forEach(el=>el.disabled=false);recover.disabled=!copies.value;}

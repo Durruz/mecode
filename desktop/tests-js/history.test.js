@@ -51,3 +51,19 @@ test('Ответ агента не вставляется в середину с
   ctx.requests[0].resolve({...snapshot(1),next:181,latest:1000});await pending;
   assert.deepEqual([...ctx.history.get('r').keys()],[1]);assert.equal(ctx.metadata().events[0].seq,1001);
 });
+
+test('Отчёт экспорта показывает относительный путь и очищается при следующей операции',()=>{
+  const ctx=historyContext();
+  ctx.node=(tag,cls,text)=>({tag,text,children:[],append(...items){this.children.push(...items);}});
+  const report=ctx.node('details');
+  report.replaceChildren=function(){this.children=[];};
+  ctx.showProjectOmissions(report,{skipped:103,omissions:[['config/.env','Исключено']]});
+  assert.equal(report.hidden,false);
+  assert.equal(report.children[1].children[0].children[0].text,'config/.env');
+  assert.match(report.children[2].text,/102/);
+  report.open=true;
+  ctx.showProjectOmissions(report,null);
+  assert.equal(report.open,false);
+  assert.equal(report.hidden,true);
+  assert.equal(report.children.length,0);
+});

@@ -66,9 +66,17 @@ struct Pack {
     body: Vec<u8>,
     files: usize,
     skip: usize,
+    omissions: Vec<(String, &'static str)>,
     chats: usize,
 }
 impl Pack {
+    // Only the local UI sees these relative paths. Never put them into the archive.
+    fn omit(&mut self, name: String, reason: &'static str) {
+        self.skip += 1;
+        if self.omissions.len() < 100 {
+            self.omissions.push((name, reason));
+        }
+    }
     fn add(&mut self, name: &str, data: &[u8]) -> Result<()> {
         if self.files + self.chats >= COUNT || self.body.len() + data.len() + name.len() + 8 > LIMIT
         {
@@ -95,8 +103,12 @@ impl Pack {
                 .to_str()
                 .ok_or("Имя файла не в UTF-8")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
-            if !allowed(&name) || linked(&meta) || (!meta.is_dir() && !meta.is_file()) {
-                self.skip += 1;
+            if linked(&meta) || (!meta.is_dir() && !meta.is_file()) {
+                self.omit(name, "Ссылка или специальный файл");
+                continue;
+            }
+            if !allowed(&name) {
+                self.omit(name, "Исключено по имени или пути");
                 continue;
             }
             if !path.canonicalize().map_err(err)?.starts_with(root) {
@@ -113,7 +125,7 @@ impl Pack {
                 .read_to_end(&mut data)
                 .map_err(err)?;
             if std::str::from_utf8(&data).is_ok_and(looks_sensitive) {
-                self.skip += 1;
+                self.omit(name, "Возможные секреты в тексте");
                 continue;
             }
             self.add(&name, &data)?;
@@ -207,7 +219,9 @@ pub(super) fn run(hub: &Hub, arg: &str, id: &str, export: bool) -> Result<Value>
         out.extend(digest(&pack.body).as_bytes());
         out.append(&mut pack.body);
         configs::write_atomic(path, &out)?;
-        Ok(json!({"files":pack.files,"skipped":pack.skip,"chats":pack.chats}))
+        Ok(
+            json!({"files":pack.files,"skipped":pack.skip,"omissions":pack.omissions,"chats":pack.chats,"bytes":out.len()}),
+        )
     } else {
         let mut buf = vec![];
         fs::File::open(path)
@@ -246,6 +260,16 @@ mod tests {
         }
     }
     #[test]
+    fn omissions_are_bounded_and_not_archived() {
+        let mut pack = Pack::default();
+        for i in 0..110 {
+            pack.omit(format!("dir{i}/.env"), "skip");
+        }
+        assert_eq!(pack.skip, 110);
+        assert_eq!(pack.omissions.len(), 100);
+        assert!(pack.body.is_empty());
+    }
+    #[test]
     fn project_roundtrip() {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let hub = Hub::new(mecode_core::Config::default(), &dir).unwrap();
@@ -256,6 +280,9 @@ mod tests {
         let arg = file.to_str().unwrap();
         let s = run(&hub, arg, &room.id, true).unwrap();
         assert_eq!(s["skipped"], 1);
+        assert_eq!(s["omissions"][0][0], ".env");
+        assert_eq!(s["bytes"], fs::metadata(&file).unwrap().len());
+        assert!(!fs::read(&file).unwrap().windows(4).any(|w| w == b".env"));
         let r = run(&hub, arg, "", false).unwrap();
         let root = Path::new(r["workspace"].as_str().unwrap());
         assert_eq!(fs::read(root.join("app.rs")).unwrap(), b"hello");

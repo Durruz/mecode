@@ -376,3 +376,7 @@ dialog.settings-dialog {
 @media (prefers-reduced-motion:reduce) {
   :is(#panel-content,#settings-content,.start-screen) * {transition:none!important;animation-duration:0s!important;}
 }
+.project-omissions { margin-top: 10px; min-width: 0; overflow-wrap: anywhere; }
+.project-omissions summary { cursor: pointer; }
+.project-omissions ul { padding-inline-start: 20px; max-height: 14rem; overflow: auto; }
+.project-omissions li { margin-block: 6px; }
