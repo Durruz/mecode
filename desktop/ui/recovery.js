@@ -71,8 +71,25 @@ function recoveryPanel(page){
   });
   const load=button('Импорт чата…',async()=>restore(await window.__TAURI__.dialog.open({multiple:false,filters})));
   const recover=button('Восстановить как новый чат',()=>restore(copies.value));
-  controls.append(backup,save,load);
-  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,copies,recover,details);
+  const projectFilters=[{name:'Проект Mecode',extensions:['mworkspace']}];
+  const pack=button('Экспорт проекта…',async()=>{
+    const id=activeId;if(!id)throw Error('Сначала откройте чат проекта');
+    const path=await window.__TAURI__.dialog.save({defaultPath:`project-${id}.mworkspace`,filters:projectFilters});
+    if(!path)return;
+    const r=await invoke('pack',path,id);
+    status.textContent=`Экспортировано файлов: ${r.files}, чатов: ${r.chats}. Пропущено файлов и папок: ${r.skipped}.`;
+  });
+  const unpack=button('Импорт проекта…',async()=>{
+    const path=await window.__TAURI__.dialog.open({multiple:false,filters:projectFilters});
+    if(!path)return;
+    const r=await invoke('unpack',path);
+    status.textContent=`Восстановлено файлов: ${r.files}, чатов: ${r.chats}. Новая папка: ${r.workspace}`;
+    try{await settingInvoke('projects_register',{workspace:r.workspace,name:null});await refreshProjects();}
+    catch{status.textContent+=' · Добавьте папку в список проектов вручную.';}
+  });
+  controls.append(backup,save,load,button('Обновить диагностику',async()=>draw(await invoke('status'))));
+  const projectTools=node('div','panel-tools');projectTools.style.flexWrap='wrap';projectTools.append(pack,unpack);
+  const card=bbCard('Копии и диагностика',node('p','settings-note','До трёх версий каждого чата с вложениями и три версии общих настроек. Файлы не шифруются: текст и вложения могут содержать секреты. Копии сохраняются и после удаления чата. Принимайте файлы только из доверенных источников.'),auto.wrapper,controls,status,copies,recover,details,node('p','settings-note','Перенос проекта · до 128 МиБ. Включает файлы и все чаты из папки активного чата. Ссылки, .git, зависимости и часть секретных файлов пропускаются. Архив не шифруется и может содержать секреты. Импортируйте только доверенные проекты.'),projectTools);
   page.append(card);
   let busy=false;
   async function execute(fn){
@@ -88,7 +105,8 @@ function recoveryPanel(page){
     }));copies.hidden=recover.hidden=!data.copies.length;
     const last=data.last;
     status.textContent=last?`${new Date(last.time).toLocaleString()} · обработано чатов: ${last.count}. ${last.problems.join(' · ')}`:'Копии пока не создавались';
-    details.replaceChildren(node('p','settings-note',`Mecode ${data.version} · сервер: ${connected?'подключён':'нет связи'} · чатов: ${data.rooms} · снимков: ${data.copies.length} (${(data.bytes/1048576).toFixed(1)} МиБ) · конфигов: ${data.settings.length}`),node('p','settings-note',`Папка: ${data.directory} · настройки — в _settings. Для восстановления выберите JSON в разделе «Импорт» ниже. Рабочие файлы, ключи, сессии и плагины не копируются.`));details.style.overflowWrap='anywhere';
+    details.replaceChildren(node('p','settings-note',`Mecode ${data.version} · сервер: ${connected?'подключён':'нет связи'} · чатов: ${data.rooms} · снимков: ${data.copies.length} (${(data.bytes/1048576).toFixed(1)} МиБ) · конфигов: ${data.settings.length}`),node('p','settings-note',`Папка: ${data.directory} · настройки — в _settings. Для восстановления выберите JSON в разделе «Импорт» ниже. Автокопии не включают рабочие файлы, ключи, сессии и плагины.`));details.style.overflowWrap='anywhere';
+    if(data.history)details.append(node('p','settings-note',`Ядро · сообщений в активной памяти: ${data.history.resident_messages} · сжатых чатов: ${data.history.compressed_chats} · кеш: ${(data.history.packed_bytes/1048576).toFixed(2)} МиБ · чатов с недоступной папкой: ${data.unavailable}`));
   }
   auto.input.onchange=()=>execute(async()=>{try{draw(await invoke(auto.input.checked?'enable':'disable'));}catch(e){auto.input.checked=!auto.input.checked;throw e;}});
   void execute(async()=>draw(await invoke('status')));

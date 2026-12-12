@@ -25,7 +25,12 @@ impl Hub {
         focus: Option<u64>,
         before_clear: bool,
     ) -> anyhow::Result<HistoryPage> {
-        let rooms = self.rooms.lock().unwrap();
+        let mut rooms = self.rooms.lock().unwrap();
+        for (key, state) in rooms.iter_mut() {
+            if key != id && state.running.is_empty() {
+                state.messages.cool();
+            }
+        }
         let all = &rooms.get(id).context("комната не найдена")?.messages;
         Ok(page(all, focus, before_clear))
     }

@@ -45,12 +45,13 @@ impl Hub {
         let (title, mut messages) = {
             let rooms = self.rooms.lock().unwrap();
             let st = rooms.get(id).context("Нет чата")?;
+            let snapshot=st.messages.read();
             ensure!(
-                st.messages.len() <= 100000
-                    && st.messages.iter().map(|m| m.text.len()).sum::<usize>() <= MAX,
+                snapshot.len() <= 100000
+                    && snapshot.iter().map(|m| m.text.len()).sum::<usize>() <= MAX,
                 "Слишком большая переписка"
             );
-            (st.room.title.clone(), st.messages.clone())
+            (st.room.title.clone(), snapshot.into_owned())
         };
         let root = self.data_dir.join("rooms").canonicalize()?;
         let mut files = vec![];
@@ -139,7 +140,7 @@ impl Hub {
             room.id.clone(),
             RoomState {
                 room: room.clone(),
-                messages,
+                messages:messages.into(),
                 running: HashMap::new(),
                 hops: 0,
                 uploads: HashMap::new(),

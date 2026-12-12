@@ -33,16 +33,12 @@ impl Hub {
     /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
     pub fn recent_user_prompts(&self, limit: usize) -> Vec<RecentPrompt> {
         let rooms = self.rooms.lock().unwrap();
-        let mut all: Vec<RecentPrompt> = rooms
-            .values()
-            .flat_map(|state| {
-                state
-                    .messages
-                    .iter()
-                    .filter(|m| m.author == Author::User && m.kind == MessageKind::Chat && !m.text.trim().is_empty())
-                    .map(|m| RecentPrompt { text: m.text.trim().chars().take(4000).collect(), room_title: state.room.title.clone(), ts: m.ts })
-            })
-            .collect();
+        let mut all: Vec<RecentPrompt> = Vec::new();
+        for state in rooms.values() {
+            let snapshot=state.messages.read();
+            all.extend(snapshot.iter().filter(|m| m.author == Author::User && m.kind == MessageKind::Chat && !m.text.trim().is_empty())
+                .map(|m| RecentPrompt { text: m.text.trim().chars().take(4000).collect(), room_title: state.room.title.clone(), ts: m.ts }));
+        }
         all.sort_by_key(|p| std::cmp::Reverse(p.ts));
         let mut seen = std::collections::HashSet::new();
         all.retain(|prompt| seen.insert(prompt.text.clone()));
@@ -52,7 +48,7 @@ impl Hub {
 
     pub fn messages(&self, room_id: &str) -> anyhow::Result<Vec<Message>> {
         let rooms = self.rooms.lock().unwrap();
-        Ok(rooms.get(room_id).context("комната не найдена")?.messages.clone())
+        Ok(rooms.get(room_id).context("комната не найдена")?.messages.read().into_owned())
     }
 
     pub fn search_messages(&self, query: &str) -> anyhow::Result<Vec<MessageMatch>> {
@@ -62,7 +58,8 @@ impl Hub {
         let rooms = self.rooms.lock().unwrap();
         let mut matches = Vec::new();
         for state in rooms.values() {
-            let room_matches = state.messages.iter().rev().filter_map(|message| {
+            let snapshot = state.messages.read();
+            let room_matches = snapshot.iter().rev().filter_map(|message| {
                 if message.kind != MessageKind::Chat {
                     return None;
                 }
@@ -250,7 +247,7 @@ impl Hub {
         self.store.save_room(&room)?;
         let state = RoomState {
             room: room.clone(),
-            messages: Vec::new(),
+            messages: Default::default(),
             running: HashMap::new(),
             hops: 0,
             uploads: HashMap::new(),

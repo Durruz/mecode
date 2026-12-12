@@ -79,6 +79,10 @@ impl Store {
     }
 
     pub fn load_rooms(&self) -> anyhow::Result<Vec<(Room, Vec<Message>)>> {
+        self.load_mapped(|rows|rows)
+    }
+
+    pub(crate) fn load_mapped<T>(&self, map: impl Fn(Vec<Message>)->T) -> anyhow::Result<Vec<(Room,T)>> {
         let mut out = Vec::new();
         for entry in std::fs::read_dir(&self.root)? {
             let dir = entry?.path();
@@ -113,7 +117,7 @@ impl Store {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),
             }
-            out.push((room, messages));
+            out.push((room, map(messages)));
         }
         out.sort_by_key(|(r, _)| r.created);
         Ok(out)

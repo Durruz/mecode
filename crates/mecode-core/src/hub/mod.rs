@@ -46,7 +46,7 @@ pub struct RoomView {
 
 pub(crate) struct RoomState {
     room: Room,
-    messages: Vec<Message>,
+    messages: cache::History,
     running: HashMap<AgentId, CancellationToken>,
     /// Сколько раз подряд агенты разбудили друг друга после последнего сообщения пользователя.
     hops: u32,
@@ -88,12 +88,7 @@ impl RoomState {
             .filter_map(|(id, agent)| (id == &self.room.id).then_some(*agent))
             .collect();
         let project_permissions = preferences.project_permissions(&self.room.workspace);
-        let last_activity = self
-            .messages
-            .iter()
-            .rev()
-            .find(|message| !matches!(message.kind, MessageKind::Clear | MessageKind::Compact))
-            .map(|message| message.ts);
+        let last_activity = self.messages.activity();
         RoomView { room: self.room.clone(), busy, queued, project_permissions, last_activity }
     }
 }
@@ -237,7 +232,7 @@ impl Hub {
         }
         let preferences = Preferences::load(data_dir, &cfg)?;
         let mut rooms = HashMap::new();
-        for (mut room, messages) in store.load_rooms()? {
+        for (mut room, messages) in store.load_mapped(cache::History::from)? {
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
             for a in AgentId::ALL {
                 room.agents.entry(a).or_insert_with(|| preferences.agent_defaults.get(a).clone());
@@ -373,7 +368,7 @@ impl Hub {
             {
                 continue;
             }
-            let last = st.messages.last().map_or(st.room.created, |m| m.ts);
+            let last = st.messages.tail().unwrap_or(st.room.created);
             if st.room.archived {
                 match (rules.delete_archived_after_days, st.room.archived_at) {
                     (Some(days), Some(at)) if last <= at && now - at > chrono::Duration::days(i64::from(days)) => remove.push(id.clone()),
@@ -952,6 +947,7 @@ mod compaction;
 mod prompts;
 mod reports;
 mod rooms;
+mod cache;
 pub mod history;
 mod recovery;
 mod turns;

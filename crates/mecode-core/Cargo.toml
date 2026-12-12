@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+miniz_oxide = "0.8.9"
 base64 = "0.22.1"
 chrono.workspace = true
 serde.workspace = true

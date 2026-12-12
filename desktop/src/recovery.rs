@@ -1,3 +1,4 @@
+mod transfer;
 use crate::{configs, ui_config::UiConfigStore};
 use mecode_core::{portable::digest, Hub};
 use serde_json::{json, Value};
@@ -141,6 +142,7 @@ fn perform(hub: &Hub, action: &str, arg: &str, id: &str) -> Result<Value, String
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let flag = dir.join("enabled");
     match action {
+        "pack" | "unpack" => return transfer::run(hub, arg, id, action == "pack"),
         "enable" => configs::write_atomic(&flag, b"1")?,
         "disable" => {
             if flag.exists() {
@@ -195,7 +197,7 @@ fn perform(hub: &Hub, action: &str, arg: &str, id: &str) -> Result<Value, String
     }
     copies.sort_by(|a, b| b["stamp"].as_str().cmp(&a["stamp"].as_str()));
     Ok(
-        json!({"auto":flag.is_file(),"directory":dir,"last":result,"copies":copies,"bytes":size,"rooms":rooms.len(),"version":env!("CARGO_PKG_VERSION"),"settings":versions(&dir.join("_settings"),"json")}),
+        json!({"history":hub.history_stats(),"unavailable":rooms.iter().filter(|r|!r.room.workspace.is_dir()).count(),"auto":flag.is_file(),"directory":dir,"last":result,"copies":copies,"bytes":size,"rooms":rooms.len(),"version":env!("CARGO_PKG_VERSION"),"settings":versions(&dir.join("_settings"),"json")}),
     )
 }
 #[tauri::command]
