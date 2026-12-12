@@ -96,8 +96,7 @@ function renderChatTimeline() {
     marker.title = `${names[message.author] || "Сообщение"} · ${message.text.replace(/\s+/g, " ").slice(0, 80)}`;
     marker.setAttribute("aria-label", marker.title);
     marker.addEventListener("click", () => {
-      const target = feed.querySelector(`[data-seq="${marker.dataset.seq}"]`);
-      if (target) jumpToChatMessage(target);
+      showHistoryAt(marker.dataset.seq);
     });
     timeline.append(marker);
     if (focused === marker.dataset.seq) marker.focus({ preventScroll: true });

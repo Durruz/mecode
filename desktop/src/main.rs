@@ -7,6 +7,7 @@ use tauri::{Manager, WebviewWindowBuilder};
 
 mod automations;
 mod configs;
+mod recovery;
 mod extensions;
 mod github;
 mod library;
@@ -59,6 +60,7 @@ fn main() {
             extensions::extensions_set_code_enabled,
             extensions::extensions_uninstall,
             extensions::extensions_run_action,
+            recovery::recovery,
             configs::configs_check_export,
             configs::configs_export,
             configs::configs_preview,
@@ -151,6 +153,7 @@ fn main() {
             let config = Config::load_or_create(&data_dir)?;
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
+            recovery::schedule(&hub);
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));

@@ -86,6 +86,7 @@ async function renderConfigsSettings(page) {
     page.append(node("p", "settings-note", "Раздел доступен в приложении Mecode."));
     return;
   }
+  recoveryPanel(page);
   const status = configsStatus();
   const includeSettings = configsCheck("Общие настройки и профили провайдеров", true);
   const includeUi = configsCheck("Интерфейс и горячие клавиши", true);

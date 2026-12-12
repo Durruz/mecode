@@ -480,14 +480,16 @@ function nearBottom() {
   return feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
 }
 
-function renderFeed(scrollToEnd = false) {
+function renderFeed(scrollToEnd = false, focus = null) {
   const messages = [...(history.get(activeId)?.values() || [])].sort((a, b) => a.seq - b.seq);
   feed.replaceChildren();
   if (!messages.length) {
     renderStartScreen();
   }
-  const clearSeq = settingsPreferences.showBeforeClear ? 0 : messages.reduce((seq, message) => message.kind === "clear" ? message.seq : seq, 0);
-  for (const message of messages) if (message.seq >= clearSeq) appendMessage(message);
+  const {rows,previous,next}=historyPage(messages,focus,settingsPreferences.showBeforeClear);
+  if(previous!==null)pageControl('← Предыдущие сообщения',previous,true);
+  for(const message of rows)appendMessage(message);
+  if(next!==null){pageControl('Следующие сообщения →',next);pageControl('К последним ↓',null);}
   renderChatTimeline();
   renderStreams();
   if (!messages.length) feedScroll.scrollTop = 0;
@@ -2407,7 +2409,11 @@ function applyEvent(event) {
       const follow = nearBottom();
       if (!exists) {
         const last = Number(feed.lastElementChild?.dataset.seq);
-        if (last < message.seq) {
+        if (feed.lastElementChild?.matches("button")) {
+          renderChatTimeline();
+        } else if (follow && feed.childElementCount>240) {
+          renderFeed(true);
+        } else if (last < message.seq) {
           appendMessage(message);
           if (message.kind === "chat") renderChatTimeline();
         } else renderFeed();
@@ -3472,8 +3478,7 @@ $("room-list").addEventListener("click", async (event) => {
     try {
       await loadHistory(room);
       if (activeId !== room) return;
-      const message = feed.querySelector(`[data-seq="${seq}"]`);
-      if (message) jumpToChatMessage(message);
+      showHistoryAt(seq);
     } catch (error) {
       if (activeId === room) showError("inline-error", error);
     }

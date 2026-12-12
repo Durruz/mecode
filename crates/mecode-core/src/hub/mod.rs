@@ -952,6 +952,7 @@ mod compaction;
 mod prompts;
 mod reports;
 mod rooms;
+mod recovery;
 mod turns;
 
 #[cfg(test)]

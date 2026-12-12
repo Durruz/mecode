@@ -115,7 +115,7 @@ fn read_bundle(raw: &str) -> Result<(PathBuf, Bundle, String), String> {
     Ok((path, bundle, digest))
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("У файла нет папки")?;
     let temp = parent.join(format!(".mecode-config-{}.tmp", uuid::Uuid::new_v4()));
     let write = (|| -> std::io::Result<()> {
@@ -127,17 +127,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
             std::io::Write::write_all(&mut file, bytes)?;
             file.sync_all()?;
         }
-        match std::fs::rename(&temp, path) {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                if path.exists() {
-                    std::fs::remove_file(path)?;
-                    std::fs::rename(&temp, path)
-                } else {
-                    Err(error)
-                }
-            }
-        }
+        std::fs::rename(&temp, path)
     })();
     if write.is_err() {
         let _ = std::fs::remove_file(&temp);
@@ -225,7 +215,7 @@ fn latest_backup(hub: &Hub) -> Result<PathBuf, String> {
         .ok_or_else(|| "Резервных копий настроек нет".to_string())
 }
 
-fn build_export(
+pub(crate) fn build_export(
     hub: &Hub,
     store: &UiConfigStore,
     ui: Option<PortableUi>,
