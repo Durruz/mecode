@@ -7,14 +7,51 @@ function historyPage(messages, focus, includeBeforeClear) {
   return {rows:messages.slice(start,end),previous:start>first?messages[Math.max(first,start-60)].seq:null,
     next:end<messages.length?messages[Math.min(messages.length-1,end+60)].seq:null};
 }
+const historyPages = new Map();
+let historyRequest = null;
+
+// A WebSocket message may arrive after the server took the snapshot but before fetch resolves.
+function updateHistoryPage(page, message) {
+  if (!page || message.seq <= page.latest) return;
+  page.latest = message.seq;
+  const {kind, author} = message;
+  if (kind === 'activity' || kind === 'error') {
+    page.events.unshift(message);
+    page.events.length = Math.min(page.events.length, 12);
+  }
+  if ((kind === 'activity' || kind === 'chat') && !page.authors.includes(author)) page.authors.push(author);
+  if (kind !== 'chat') return;
+  if (author === 'user' && message.plan) {
+    page.plan = null;
+    page.pending_plan = true;
+  } else if (author !== 'user' && page.pending_plan) {
+    page.plan = message;
+    page.pending_plan = false;
+  }
+  if (page.timeline.length === 12) page.timeline.pop();
+  page.timeline.push({seq:message.seq, author, text:message.text.slice(0,90)});
+}
+
+async function navigateHistory(focus, position) {
+  const id = activeId;
+  try {
+    if (!await loadHistory(id, focus === null, focus)) return;
+    if (position === 'jump') {
+      const target = feed.querySelector(`[data-seq="${focus}"]`);
+      if (target) jumpToChatMessage(target);
+    } else feedScroll.scrollTop = position === 'bottom' ? feedScroll.scrollHeight : 0;
+  } catch (error) {
+    if (id === activeId) showError('inline-error',error);
+  }
+}
 function showHistoryAt(seq) {
-  let target=feed.querySelector(`[data-seq="${seq}"]`);
-  if(!target){renderFeed(false,Number(seq));target=feed.querySelector(`[data-seq="${seq}"]`);}
-  if(target)jumpToChatMessage(target);
+  const target = feed.querySelector(`[data-seq="${Number(seq)}"]`);
+  if (target && !historyRequest) return jumpToChatMessage(target);
+  return navigateHistory(Number(seq),'jump');
 }
 function pageControl(text,focus,bottom=false){
   const button=node('button','bb-button',text);
-  button.onclick=()=>{renderFeed(focus===null,focus);if(focus!==null)feedScroll.scrollTop=bottom?feedScroll.scrollHeight:0;};
+  button.onclick=()=>navigateHistory(focus,bottom || focus===null ? 'bottom' : 'top');
   feed.append(button);
 }
 function recoveryPanel(page){

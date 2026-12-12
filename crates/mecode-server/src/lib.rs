@@ -63,6 +63,7 @@ fn router_with_origin(
         .route("/api/search/messages", get(search_messages))
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/{id}", get(get_room).patch(rename_room).delete(delete_room))
+        .route("/api/rooms/{id}/history", get(history_page))
         .route("/api/rooms/{id}/messages", get(messages).post(send))
         .route("/api/rooms/{id}/stop", post(stop))
         .route("/api/rooms/{id}/archive", put(set_archived))
@@ -555,6 +556,21 @@ async fn code_runs(
 async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
     hub.delete(&id)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    focus: Option<u64>,
+    #[serde(default)]
+    before_clear: bool,
+}
+
+async fn history_page(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Query(query): Query<HistoryQuery>,
+) -> ApiResult<mecode_core::hub::history::HistoryPage> {
+    Ok(Json(hub.history_page(&id, query.focus, query.before_clear)?))
 }
 
 async fn messages(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<Vec<mecode_core::Message>> {

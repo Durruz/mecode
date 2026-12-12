@@ -82,7 +82,7 @@ function jumpToChatMessage(message) {
 function renderChatTimeline() {
   const timeline = $("chat-timeline");
   const focused = timeline.contains(document.activeElement) ? document.activeElement.dataset.seq : null;
-  const messages = [...(history.get(activeId)?.values() || [])]
+  const messages = historyPages.get(activeId)?.timeline ?? [...(history.get(activeId)?.values() || [])]
     .filter((message) => message.kind === "chat").sort((left, right) => left.seq - right.seq);
   timeline.replaceChildren();
   timeline.hidden = messages.length < 2;
@@ -110,7 +110,7 @@ function syncChatTimeline() {
   const view = feedScroll.getBoundingClientRect();
   const markers = [...timeline.children];
   let current = markers[0];
-  if (nearBottom()) {
+  if (nearBottom() && historyPages.get(activeId)?.next == null) {
     current = markers.at(-1);
   } else {
     let distance = Infinity;

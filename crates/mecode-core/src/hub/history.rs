@@ -1,0 +1,146 @@
+use super::*;
+const PAGE: usize = 120;
+#[derive(Serialize)]
+pub struct HistoryPage {
+    rows: Vec<Message>,
+    previous: Option<u64>,
+    next: Option<u64>,
+    latest: u64,
+    timeline: Vec<Marker>,
+    events: Vec<Message>,
+    authors: Vec<Author>,
+    plan: Option<Message>,
+    pending_plan: bool,
+}
+#[derive(Serialize)]
+struct Marker {
+    seq: u64,
+    author: Author,
+    text: String,
+}
+impl Hub {
+    pub fn history_page(
+        &self,
+        id: &str,
+        focus: Option<u64>,
+        before_clear: bool,
+    ) -> anyhow::Result<HistoryPage> {
+        let rooms = self.rooms.lock().unwrap();
+        let all = &rooms.get(id).context("комната не найдена")?.messages;
+        Ok(page(all, focus, before_clear))
+    }
+}
+fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage {
+    let first = if before_clear {
+        0
+    } else {
+        all.iter()
+            .rposition(|m| m.kind == MessageKind::Clear)
+            .unwrap_or(0)
+    };
+    let visible = &all[first..];
+    let last_start = visible.len().saturating_sub(PAGE);
+    let start = focus
+        .and_then(|seq| visible.binary_search_by_key(&seq, |m| m.seq).ok())
+        .map_or(last_start, |i| i.saturating_sub(PAGE / 2).min(last_start));
+    let end = (start + PAGE).min(visible.len());
+    let previous = (start > 0).then(|| visible[start.saturating_sub(PAGE / 2)].seq);
+    let next = (end < visible.len()).then(|| visible[(end + PAGE / 2).min(visible.len() - 1)].seq);
+    let mut authors = Vec::new();
+    let mut plan = None;
+    let mut pending_plan = false;
+    for m in all {
+        if matches!(m.kind, MessageKind::Activity | MessageKind::Chat)
+            && !authors.contains(&m.author)
+        {
+            authors.push(m.author)
+        }
+        if m.kind == MessageKind::Chat {
+            if m.author == Author::User && m.plan {
+                pending_plan = true;
+                plan = None;
+            } else if m.author != Author::User && pending_plan {
+                plan = Some(m);
+                pending_plan = false;
+            }
+        }
+    }
+    let chats = visible.iter().filter(|m| m.kind == MessageKind::Chat);
+    let count = chats.clone().count();
+    let n = count.min(12);
+    let mut timeline = Vec::with_capacity(n);
+    for (i, m) in chats.enumerate() {
+        if i == timeline.len() * (count - 1) / n.saturating_sub(1).max(1) {
+            timeline.push(Marker {
+                seq: m.seq,
+                author: m.author,
+                text: m.text.chars().take(90).collect(),
+            });
+        }
+    }
+    let events = all
+        .iter()
+        .rev()
+        .filter(|m| matches!(m.kind, MessageKind::Activity | MessageKind::Error))
+        .take(12)
+        .cloned()
+        .collect();
+    HistoryPage {
+        rows: visible[start..end].to_vec(),
+        previous,
+        next,
+        latest: all.last().map_or(0, |m| m.seq),
+        timeline,
+        events,
+        authors,
+        plan: plan.cloned(),
+        pending_plan,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_windows() {
+        let mut all: Vec<_> = (1..=10000)
+            .map(|seq| Message {
+                seq: seq * 2,
+                author: Author::User,
+                kind: MessageKind::Chat,
+                text: "Пример".into(),
+                ts: Utc::now(),
+                attachments: vec![],
+                plan: false,
+            })
+            .collect();
+        assert!(page(&[], None, false).rows.is_empty());
+        assert_eq!(page(&all[..1], None, false).timeline.len(), 1);
+        for forward in [true, false] {
+            let mut seen = std::collections::BTreeSet::new();
+            let mut cursor = forward.then_some(2);
+            for _ in 0..85 {
+                let p = page(&all, cursor, true);
+                assert_eq!(p.timeline.len(), 12);
+                assert_eq!(p.rows.len(), 120);
+                seen.extend(p.rows.iter().map(|m| m.seq));
+                cursor = if forward { p.next } else { p.previous };
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert!(cursor.is_none());
+            assert_eq!(seen.len(), 10000);
+        }
+        all[2].plan = true;
+        all[3].author = Author::Codex;
+        all[4].kind = MessageKind::Activity;
+        all[9500].kind = MessageKind::Clear;
+        let p = page(&all, Some(19004), false);
+        assert_eq!(p.rows[0].seq, 19002);
+        assert!(p.previous.is_none());
+        assert_eq!(p.plan.unwrap().seq, 8);
+        assert_eq!(p.events[0].seq, 10);
+        assert_eq!(p.timeline[0].seq, 19004);
+        assert_eq!(page(&all, Some(500), true).rows[60].seq, 500);
+    }
+}

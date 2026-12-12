@@ -486,7 +486,11 @@ function renderFeed(scrollToEnd = false, focus = null) {
   if (!messages.length) {
     renderStartScreen();
   }
-  const {rows,previous,next}=historyPage(messages,focus,settingsPreferences.showBeforeClear);
+  const local = historyPage(messages,focus,settingsPreferences.showBeforeClear);
+  const page = historyPages.get(activeId);
+  const rows = local.rows;
+  const previous = local.previous ?? page?.previous ?? null;
+  const next = local.next ?? page?.next ?? null;
   if(previous!==null)pageControl('← Предыдущие сообщения',previous,true);
   for(const message of rows)appendMessage(message);
   if(next!==null){pageControl('Следующие сообщения →',next);pageControl('К последним ↓',null);}
@@ -1818,6 +1822,7 @@ function meter(value, max, label) {
 function usedContextAgents(room) {
   if (!room) return [];
   const used = new Set(agents.filter((agent) => room.sessions?.[agent] || room.context?.[agent]));
+  for (const author of historyPages.get(room.id)?.authors || []) if (agents.includes(author)) used.add(author);
   if (used.size < agents.length) {
     for (const message of history.get(room.id)?.values() || []) {
       if ((message.kind === "chat" || message.kind === "activity") && agents.includes(message.author)) {
@@ -1908,7 +1913,7 @@ function renderContext() {
     return;
   }
   content.replaceChildren();
-  const events = [...(history.get(activeId)?.values() || [])]
+  const events = historyPages.get(activeId)?.events ?? [...(history.get(activeId)?.values() || [])]
     .filter((message) => message.kind === "activity" || message.kind === "error")
     .sort((a, b) => b.seq - a.seq).slice(0, 12);
   if (!events.length) {
@@ -2236,18 +2241,34 @@ async function loadLimits(refresh = false) {
   }
 }
 
-async function loadHistory(id, scrollToEnd = false) {
+async function loadHistory(id, scrollToEnd = false, focus = null) {
+  if (!id || id !== activeId) return false;
+  const pending = {id, updates: []};
+  historyRequest = pending;
   historySync = id;
   try {
-    const snapshot = await request(roomPath(id, "/messages"));
-    if (!rooms.has(id)) return;
-    const messages = messagesFor(id);
-    for (const message of snapshot) messages.set(message.seq, message);
+    const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear)});
+    if (focus !== null) query.set('focus', String(focus));
+    const page = await request(roomPath(id, `/history?${query}`));
+    if (historyRequest !== pending || activeId !== id || !rooms.has(id)) return false;
+    const messages = new Map(page.rows.map(m => [m.seq,m]));
+    delete page.rows;
+    for (const m of pending.updates) {
+      if (m.seq <= page.latest) continue;
+      updateHistoryPage(page,m);
+      if (page.next === null) messages.set(m.seq,m);
+    }
+    history.set(id,messages);
+    historyPages.set(id,page);
+    return true;
   } finally {
-    if (historySync === id) historySync = null;
-    if (activeId === id) {
-      renderFeed(scrollToEnd || nearBottom());
-      renderContext();
+    if (historyRequest === pending) {
+      historyRequest = null;
+      historySync = null;
+      if (activeId === id) {
+        renderFeed(scrollToEnd || nearBottom());
+        renderContext();
+      }
     }
   }
 }
@@ -2257,6 +2278,12 @@ function selectRoom(id, { load = true } = {}) {
   if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
   setLaunchMenu(false);
+  if (activeId !== id) {
+    historyRequest = null;
+    historySync = null;
+    history.clear();
+    historyPages.clear();
+  }
   activeId = id;
   markRoomRead(rooms.get(id));
   const target = rooms.get(id)?.default_target;
@@ -2289,6 +2316,7 @@ function forgetRoom(id) {
   paperIds=paperIds.filter(key=>key!==id);
   localStorage.setItem("mecode.paper.tabs",JSON.stringify(paperIds));
   history.delete(id);
+  historyPages.delete(id);
   streams.delete(id);
   turnInfo.delete(id);
   drafts.delete(id);
@@ -2401,10 +2429,28 @@ function applyEvent(event) {
         turnEntry(id, message.author, true).reply = message;
       }
     }
-    if (message.kind === "clear" && activeId === id) setTimeout(() => renderFeed(true), 0);
+    if (activeId !== id) return;
+    if (historyRequest?.id === id) historyRequest.updates.push(message);
+    const page = historyPages.get(id);
+    updateHistoryPage(page,message);
+    if (message.kind === "clear") {
+      void navigateHistory(null,"bottom");
+      return;
+    }
+    if (page?.next != null) {
+      renderChatTimeline();
+      renderContext();
+      renderStreams();
+      return;
+    }
     const messages = messagesFor(id);
     const exists = messages.has(message.seq);
     messages.set(message.seq, message);
+    if (messages.size > 240) {
+      const oldest = messages.keys().next().value;
+      messages.delete(oldest);
+      if (page) page.previous = oldest;
+    }
     if (activeId === id) {
       const follow = nearBottom();
       if (!exists) {
@@ -3476,9 +3522,7 @@ $("room-list").addEventListener("click", async (event) => {
   setDrawer($("sidebar"), false);
   if (seq) {
     try {
-      await loadHistory(room);
-      if (activeId !== room) return;
-      showHistoryAt(seq);
+      await navigateHistory(Number(seq), "jump");
     } catch (error) {
       if (activeId === room) showError("inline-error", error);
     }

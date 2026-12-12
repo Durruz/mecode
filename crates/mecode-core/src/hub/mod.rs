@@ -952,6 +952,7 @@ mod compaction;
 mod prompts;
 mod reports;
 mod rooms;
+pub mod history;
 mod recovery;
 mod turns;
 

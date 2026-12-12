@@ -59,6 +59,7 @@ async function reviewLoad(room) {
 }
 
 function reviewPlanMessage(room) {
+  if (historyPages.has(room.id)) return historyPages.get(room.id).plan;
   const messages = [...(history.get(room.id)?.values() || [])]
     .filter((message) => message.kind === "chat")
     .sort((left, right) => left.seq - right.seq);
