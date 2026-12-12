@@ -91,12 +91,12 @@ fn safe_relative(value: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-fn skip_dir(name: &str) -> bool {
+pub(crate) fn skip_dir(name: &str) -> bool {
     SKIP_DIRS.iter().any(|dir| dir.eq_ignore_ascii_case(name))
 }
 
 /// Секреты не попадают в снимок и не показываются в предпросмотре.
-fn secret_name(name: &str) -> bool {
+pub(crate) fn secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower == ".env"
         || lower.starts_with(".env.")
@@ -107,7 +107,7 @@ fn secret_name(name: &str) -> bool {
         || [".pem", ".key", ".pfx", ".p12"].iter().any(|ext| lower.ends_with(ext))
 }
 
-fn secret_dir(name: &str) -> bool {
+pub(crate) fn secret_dir(name: &str) -> bool {
     matches!(name.to_ascii_lowercase().as_str(), ".ssh" | ".aws" | ".gnupg" | ".azure")
 }
 
