@@ -1,11 +1,48 @@
-# Mecode
+# Mecode · ветка разработки 0.4.0
 
-Десктопная среда на Rust, где **Claude Code и Codex работают в одном чате**: видят сообщения друг друга,
-отвечают друг другу и вместе делают задачи в папке вашего проекта. Третьим агентом можно подключить программу с поддержкой Agent Client Protocol (ACP).
+**Рабочая среда для программирования с ИИ на Windows.** Откройте папку проекта, обсудите задачу с Codex или Claude Code и проверьте изменения рядом с чатом. Можно работать с одним агентом или подключить несколько к одной переписке.
+
+[![Скачать Mecode для Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.3.5-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe)
+[![Тесты](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=release%2F0.4.0)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
+
+[Все выпуски](https://github.com/Durruz/mecode/releases) · [Руководство](docs/USER-GUIDE.md) · [Тесты](#тесты) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+
+![Mecode в режиме Orbit: проекты, история и чат](docs/screenshots/orbit.png)
+
+## Как скачать и запустить
+
+1. **[Скачайте Mecode_0.3.5_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe)** (6,1 МиБ). Кнопка **Code → Download ZIP** скачивает исходный код, а не приложение.
+2. Проверьте файл по инструкции ниже и запустите установщик. Mecode появится в меню «Пуск». Для установки WebView2 может понадобиться интернет.
+3. Установите и авторизуйте [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/overview). Достаточно одного. Установщик не включает агентов, подписки или ключи API.
+4. В **Настройки → Провайдеры** проверьте доступность агента. Добавьте папку в **Проекты**, создайте чат и выберите адресата. Для первого запроса включите **Только чтение**.
+
+> Попробуйте: «Посмотри структуру проекта и расскажи, как его запустить. Не меняй файлы».
+
+<details>
+<summary>Проверка загрузки в PowerShell</summary>
+
+Установщик без цифровой подписи. В папке загрузки выполните:
+
+```powershell
+Get-FileHash .\Mecode_0.3.5_x64-setup.exe -Algorithm SHA256
+```
+
+Сравните результат с [SHA-256 из релиза](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+</details>
+
+## Три варианта интерфейса
+
+**Orbit** — чат с боковой панелью проектов и истории. **Studio** — рабочая область с панелью задач и изменений. **Paper** — переписки во вкладках.
+
+| Studio | Paper |
+|:---:|:---:|
+| ![Studio](docs/screenshots/studio.png) | ![Paper](docs/screenshots/paper.png) |
+
+**В разработке:** [0.4.0 — резервные копии, перенос проектов и оптимизация истории](https://github.com/Durruz/mecode/blob/release/0.4.0/docs/RELEASE-0.4.0.md). Эти функции не входят в установщик 0.3.5.
 
 ## Как это работает
 
-- Агенты запускаются через установленные `claude` и `codex` CLI, по вашим подпискам. API-ключи не нужны.
+- Агенты запускаются через установленные `claude` и `codex` CLI, с авторизацией соответствующего провайдера.
 - Каждый агент ведёт свою сессию и в каждый ход получает новые сообщения чата с подписью автора.
 - Напишите `@claude`, `@codex` или `@acp`, чтобы обратиться к конкретному агенту. `@all` вызывает всех включённых агентов. Без упоминания действует адресат, выбранный в чате.
 - В Windows откройте **Настройки → Агенты**, чтобы подключить Claude Code к своему API. Укажите базовый URL шлюза Anthropic Messages и ключ Bearer, загрузите каталог и отметьте модели, которые хотите видеть в чате. Если API не отдаёт каталог, введите ID вручную. В чате выберите профиль в меню **Другие агенты** и переключайте модели кнопкой рядом с полем сообщения. У профиля своё упоминание и своя сессия. Ключ хранится в диспетчере учётных данных Windows.
@@ -13,13 +50,7 @@
 - Агент, упомянувший `@другого`, будит его. Подряд без вашего участия — не больше 8 ходов, потом пауза.
 - В Windows чаты хранятся в `%APPDATA%\mecode`. В этой же папке `config.json` задаёт параметры запуска, а `preferences.json` хранит настройки ядра, которые вы меняете из приложения.
 
-## Установка на Windows
-
-В Windows запустите установщик Mecode. Он устанавливает приложение для текущего пользователя, добавляет ярлык в меню «Пуск» и при необходимости загружает WebView2. Рабочие чаты и настройки хранятся отдельно от файлов программы.
-
-Локальная сборка для Windows — **0.4.0** ([изменения, проверки и ограничения](docs/RELEASE-0.4.0.md)). Сценарий `build-windows.ps1` помещает установщик `Mecode_0.4.0_x64-setup.exe` и контрольную сумму SHA-256 в `dist/`. [Публикации на GitHub](https://github.com/Durruz/mecode/releases) ведутся отдельно. Подключение провайдеров, порядок работы и диагностика описаны в [руководстве для Windows](docs/USER-GUIDE.md). [Порядок сборки и проверок](docs/WINDOWS-RELEASE.md)
-
-Автоматическое сжатие контекста отключено по умолчанию (`safety_gate: false`); пользовательского переключателя пока нет. Ручное сжатие доступно в меню чата. Code Mode доступен в меню чата: короткая программа на Python обрабатывает файлы проекта. На Windows она выполняется в AppContainer без сети и без доступа к профилю пользователя и в Job Object с лимитом памяти; чтение разрешено только на папку проекта, каталог вызова и каталог Python. На других платформах изоляции нет и запуск отключён.
+## Сборка из исходников
 
 Для сборки из исходников нужен [Rust](https://rustup.rs). Для реального хода агента понадобится его установленный и авторизованный CLI.
 
@@ -53,7 +84,21 @@ cargo run -p mecode-server
 | `docs/API.md` | Контракт API между ядром и интерфейсом |
 | `docs/ARCHITECTURE.md` | Как всё устроено: слои, хранение, ход агента, изоляция |
 
-Тесты ядра и сервера запускаются командой `cargo test --workspace --locked`. У десктопного приложения отдельный workspace. Его тесты запускаются командой `cargo test --manifest-path desktop/Cargo.toml --locked`.
+## Тесты
+
+[GitHub Actions](https://github.com/Durruz/mecode/actions/workflows/tests.yml) проверяет интерфейс на Node.js 24, ядро, сервер и приложение на Windows, а также запускает Clippy. Проверки не требуют входа в аккаунт агента. Тесты с названиями `claude` и `anthropic` пропускаются. Это не проверка реальных ответов провайдеров или мастера установки.
+
+Для запуска из корня проекта в PowerShell:
+
+```powershell
+node --test "desktop/tests-js/*.test.js"
+cargo test --workspace --locked -- --skip claude --skip anthropic
+cargo test --manifest-path desktop/Cargo.toml --locked -- --skip claude --skip anthropic
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D warnings
+```
+
+## Документация
 
 - [Как работает Mecode](docs/ARCHITECTURE.md)
 - [Как пользоваться функциями Mecode](docs/USER-GUIDE.md)
