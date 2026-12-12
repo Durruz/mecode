@@ -497,6 +497,29 @@ function renderFeed(scrollToEnd = false) {
 let startPeriod = 7;
 let startTokenPeriod = 7;
 
+let showStartStats = false;
+function toggleStartStats(open) {
+  const screen = feed.querySelector('.start-screen');
+  if (!screen) return;
+  showStartStats = open;
+  screen.remove();
+  renderStartScreen();
+  $('feed-scroll').scrollTop = 0;
+  feed.querySelector('.stats-back')?.focus();
+}
+const quickPrompts = {
+  explain: 'Объясни, как работает этот код: ',
+  plan: 'Составь пошаговый план для задачи: ',
+  fix: 'Помоги разобраться с ошибкой: ',
+};
+document.querySelector('.quick-start').addEventListener('click', event => {
+  const key = event.target.closest('[data-quick]')?.dataset.quick;
+  if (key === 'stats') return toggleStartStats(true);
+  if (!quickPrompts[key] || draft.disabled) return;
+  draft.value = quickPrompts[key] + draft.value;
+  draft.dispatchEvent(new Event('input', {bubbles:true}));
+  draft.focus();
+});
 function renderStartScreen() {
   const loading = activeId && historySync === activeId;
   if (loading) {
@@ -508,7 +531,15 @@ function renderStartScreen() {
 
   const screen = node("div", "start-screen");
 
-  screen.append(node("h2", "start-title", "Что дальше?"));
+  screen.append(node("h2", "start-title", "С чего начнём?"));
+  if (!showStartStats) {
+    feed.append(screen);
+    return;
+  }
+  const back = node('button', 'stats-back', '← К новому запросу');
+  back.type = 'button';
+  back.onclick = () => { toggleStartStats(false); draft.focus(); };
+  screen.replaceChildren(back);
 
   // === Unified container: tabs + content area ===
   const container = node("div", "start-container");
@@ -2184,6 +2215,7 @@ async function loadHistory(id, scrollToEnd = false) {
 }
 
 function selectRoom(id, { load = true } = {}) {
+  showStartStats = false;
   if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
   setLaunchMenu(false);
