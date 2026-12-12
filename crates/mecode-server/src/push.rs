@@ -55,7 +55,7 @@ impl WebPush {
         })?;
         let key = SigningKey::from(secret);
         let public_key =
-            URL_SAFE_NO_PAD.encode(key.verifying_key().to_encoded_point(false).as_bytes());
+            URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_point(false).as_bytes());
         let file = data_dir.join("web-push.json");
         let endpoints = match fs::read(&file) {
             Ok(raw) => serde_json::from_slice::<BTreeSet<String>>(&raw)
@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn signs_vapid_jwt_for_the_push_service_origin() {
         let key = SigningKey::from_slice(&[1; 32]).unwrap();
-        let public = URL_SAFE_NO_PAD.encode(key.verifying_key().to_encoded_point(false).as_bytes());
+        let public = URL_SAFE_NO_PAD.encode(key.verifying_key().to_sec1_point(false).as_bytes());
         let endpoint = push_endpoint("https://fcm.googleapis.com/fcm/send/test").unwrap();
         let authorization = vapid_header(&key, &public, "https://mecode.example.test", &endpoint);
         let (signed, key_parameter) = authorization

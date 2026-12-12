@@ -1,8 +1,8 @@
-# Mecode · ветка разработки 0.4.0
+# Mecode · 0.4.0
 
 **Рабочая среда для программирования с ИИ на Windows.** Откройте папку проекта, обсудите задачу с Codex или Claude Code и проверьте изменения рядом с чатом. Можно работать с одним агентом или подключить несколько к одной переписке.
 
-[![Скачать Mecode для Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.3.5-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe)
+[![Скачать Mecode для Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.4.0-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.4.0/Mecode_0.4.0_x64-setup.exe)
 [![Тесты](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=release%2F0.4.0)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [Все выпуски](https://github.com/Durruz/mecode/releases) · [Руководство](docs/USER-GUIDE.md) · [Тесты](#тесты) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
@@ -11,7 +11,7 @@
 
 ## Как скачать и запустить
 
-1. **[Скачайте Mecode_0.3.5_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe)** (6,1 МиБ). Кнопка **Code → Download ZIP** скачивает исходный код, а не приложение.
+1. **[Скачайте Mecode_0.4.0_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.4.0/Mecode_0.4.0_x64-setup.exe)**. Кнопка **Code → Download ZIP** скачивает исходный код, а не приложение.
 2. Проверьте файл по инструкции ниже и запустите установщик. Mecode появится в меню «Пуск». Для установки WebView2 может понадобиться интернет.
 3. Установите и авторизуйте [Codex CLI](https://developers.openai.com/codex/cli/) или [Claude Code](https://code.claude.com/docs/en/overview). Достаточно одного. Установщик не включает агентов, подписки или ключи API.
 4. В **Настройки → Провайдеры** проверьте доступность агента. Добавьте папку в **Проекты**, создайте чат и выберите адресата. Для первого запроса включите **Только чтение**.
@@ -24,10 +24,10 @@
 Установщик без цифровой подписи. В папке загрузки выполните:
 
 ```powershell
-Get-FileHash .\Mecode_0.3.5_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.4.0_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните результат с [SHA-256 из релиза](https://github.com/Durruz/mecode/releases/download/v0.3.5/Mecode_0.3.5_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните результат с [SHA-256 из релиза](https://github.com/Durruz/mecode/releases/download/v0.4.0/Mecode_0.4.0_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Три варианта интерфейса
@@ -38,7 +38,7 @@ Get-FileHash .\Mecode_0.3.5_x64-setup.exe -Algorithm SHA256
 |:---:|:---:|
 | ![Studio](docs/screenshots/studio.png) | ![Paper](docs/screenshots/paper.png) |
 
-**В разработке:** [0.4.0 — резервные копии, перенос проектов и оптимизация истории](https://github.com/Durruz/mecode/blob/release/0.4.0/docs/RELEASE-0.4.0.md). Эти функции не входят в установщик 0.3.5.
+**Новое:** [0.4.0 — резервные копии, перенос проектов и оптимизация истории](https://github.com/Durruz/mecode/blob/release/0.4.0/docs/RELEASE-0.4.0.md).
 
 ## Как это работает
 
