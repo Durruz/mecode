@@ -1,0 +1,43 @@
+name: Tests
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  frontend:
+    name: Interface · Node.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test desktop/tests-js/*.test.js
+  windows:
+    name: Rust · Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      RUST_TEST_THREADS: '2'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Core and server
+        run: cargo +stable test --workspace --locked -- --skip claude --skip anthropic
+      - name: Desktop
+        run: cargo +stable test --manifest-path desktop/Cargo.toml --locked -- --skip claude --skip anthropic
+      - run: cargo +stable clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo +stable clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D warnings
