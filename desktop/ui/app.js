@@ -1433,6 +1433,53 @@ function updateIndexCard(card) {
   status.hidden = !active;
   const message = active ? session.message : "";
   if (status.textContent !== message) status.textContent = message;
+  const panel = card.querySelector('[data-index-panel]');
+  panel.hidden = !active;
+  if (!active) return;
+  const enabled = session.symbols && session.ready && !session.failed;
+  panel.querySelector('[data-analyze]').hidden = session.symbols && !session.failed;
+  const input = panel.querySelector('input');
+  input.hidden = !enabled;
+  if (input.value !== session.term) input.value = session.term;
+  const results = panel.querySelector('[data-hits]');
+  results.replaceChildren();
+  if (!enabled) return;
+  if (session.note) results.append(node('p', 'projects-description', session.note));
+  const labels = {function:'Функция', class:'Класс', type:'Тип', import:'Импорт'};
+  for (const hit of session.hits) {
+    const row = node('div', 'index-result');
+    row.append(node('strong', '', hit.name), node('span', '', `${labels[hit.kind]} · ${hit.path}:${hit.line}`));
+    results.append(row);
+  }
+}
+
+function indexPanel(project) {
+  const panel = node('div', 'index-panel');
+  panel.dataset.indexPanel = '';
+  const info = node('p', 'projects-description', 'Поиск читает Rust, Python, JS и TS локально. Пути, имена и номера строк сохраняются в профиле. Исходники агентам не передаются.');
+  const actions = node('div', 'projects-actions');
+  const analyze = node('button', 'projects-action', 'Включить поиск по символам');
+  analyze.dataset.analyze = '';
+  analyze.type = 'button';
+  analyze.addEventListener('click', () => sourceIndex.analyze(project.id));
+  const clear = node('button', 'projects-action', 'Очистить индекс');
+  clear.type = 'button';
+  clear.addEventListener('click', async () => {
+    try { await sourceIndex.clear(project.id); }
+    catch (error) { showError('projects-error', error); }
+  });
+  actions.append(analyze, clear);
+  const input = node('input', 'index-query');
+  input.type = 'search';
+  input.maxLength = 64;
+  input.placeholder = 'Функция, класс, импорт или путь';
+  input.setAttribute('aria-label', input.placeholder);
+  input.addEventListener('input', () => sourceIndex.search(input.value));
+  const hits = node('div', 'index-hits');
+  hits.dataset.hits = '';
+  hits.setAttribute('aria-live', 'polite');
+  panel.append(info, actions, input, hits);
+  return panel;
 }
 
 let projectDialogFiles = [];
@@ -1550,13 +1597,13 @@ function renderProjectCard(project) {
     const toggle = node("button", "projects-action", "Индекс кода");
     toggle.type = "button";
     toggle.dataset.indexToggle = "";
-    toggle.title = "Локальная сводка по файлам без передачи агентам. Обновляется каждые 30 секунд на открытой странице.";
+    toggle.title = "Локальная сводка по файлам без передачи агентам. Обновляется при изменении файлов на открытой странице.";
     toggle.addEventListener("click", () => sourceIndex.toggle(project.id));
     actions.append(toggle);
     const status = node("p", "projects-description");
     status.dataset.indexStatus = "";
     status.setAttribute("role", "status");
-    card.append(status);
+    card.append(status, indexPanel(project));
     updateIndexCard(card);
   }
   card.addEventListener("dragover", (event) => {

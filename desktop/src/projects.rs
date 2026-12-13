@@ -367,6 +367,10 @@ impl Projects {
         }
     }
 
+    fn index_path(&self, id: u64) -> PathBuf {
+        self.path.with_file_name("source-index-v1").join(format!("project-{id}.sqlite"))
+    }
+
     fn lock(&self) -> Result<File, String> {
         let lock = OpenOptions::new()
             .read(true)
@@ -478,10 +482,40 @@ pub fn project_index_reset(projects: State<'_, Projects>) -> u64 {
 }
 
 #[tauri::command]
+pub fn project_index_pending(projects: State<'_, Projects>, token: u64) -> bool {
+    projects.index.pending(token)
+}
+
+#[tauri::command]
+pub async fn project_index_search(
+    projects: State<'_, Projects>,
+    token: u64,
+    term: String,
+) -> Result<Vec<project_index::Hit>, String> {
+    let index = projects.index.clone();
+    tauri::async_runtime::spawn_blocking(move || index.search(token, &term))
+        .await.map_err(|_| "Ошибка поиска".to_string())?
+        .map_err(|_| "Индекс недоступен".to_string())
+}
+
+#[tauri::command]
+pub async fn project_index_clear(
+    projects: State<'_, Projects>,
+    project_id: String,
+) -> Result<(), String> {
+    let projects = projects.inner().clone();
+    let path = projects.index_path(id_value(&project_id)?);
+    tauri::async_runtime::spawn_blocking(move || projects.index.clear(&path))
+        .await.map_err(|_| "Ошибка удаления индекса".to_string())?
+        .map_err(|_| "Не удалось удалить индекс".to_string())
+}
+
+#[tauri::command]
 pub async fn project_index_scan(
     projects: State<'_, Projects>,
     project_id: String,
     token: u64,
+    symbols: Option<bool>,
 ) -> Result<project_index::Summary, String> {
     let projects = projects.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -496,7 +530,8 @@ pub async fn project_index_scan(
         if project_key(&root) != project_key(&project.workspace) || root.parent().is_none() {
             return Err("Проверьте папку проекта".to_string());
         }
-        projects.index.scan(token, &root).map_err(|_| {
+        let storage = symbols.unwrap_or(false).then(|| projects.index_path(id));
+        projects.index.scan(token, &root, storage.as_deref()).map_err(|_| {
             "Не удалось обновить индекс. Проверьте доступ к файлам и правила .gitignore."
                 .to_string()
         })
@@ -645,6 +680,8 @@ pub async fn projects_remove(
     let projects = projects.inner().clone();
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        projects.index.clear(&projects.index_path(id_value(&project_id)?))
+            .map_err(|_| "Не удалось удалить индекс проекта".to_string())?;
         projects
             .change(|registry| registry.remove(&project_id))
             .map(|registry| registry.views(&hub))

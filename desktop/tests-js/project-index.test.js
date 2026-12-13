@@ -15,6 +15,7 @@ function fixture(scan) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/project-index.js'), 'utf8'), context);
   const index = context.createProjectIndex((command, data) => {
     if (command === 'project_index_reset') return ++generation;
+    if (command === 'project_index_pending') return true;
     assert.equal(command, 'project_index_scan');
     assert.equal(data.token, generation);
     return scan(data.projectId);
@@ -47,4 +48,45 @@ test('Индекс: сбой не вызывает цикл повторов, д
   index.toggle('a'); await tick(); assert.equal(index.current.failed, true);
   assert.doesNotMatch(index.current.message, /private path/); assert.equal(timers.size, 0);
   index.toggle('a'); await tick(); assert.match(index.current.message, /пока нет/);
+});
+function symbolFixture() {
+  const timers = new Map(), pending = [], calls = [];
+  const context = vm.createContext({
+    setTimeout(fn, ms) {timers.set(fn, ms);return fn;},
+    clearTimeout(fn) {timers.delete(fn);}
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/project-index.js'), 'utf8'), context);
+  const index = context.createProjectIndex((command, data) => {
+    calls.push([command,data]);
+    switch (command) {
+      case 'project_index_reset': return 17;
+      case 'project_index_scan': return {languages:[['Rust',1]],watching:true,symbols:2};
+      case 'project_index_pending': return false;
+      case 'project_index_search': return new Promise(resolve => pending.push(resolve));
+      case 'project_index_clear': return;
+      default: throw Error(command);
+    }
+  }, () => {}, () => true);
+  return {index,calls,pending,async run(ms){
+    const pair = [...timers].find(([,delay]) => delay === ms);
+    assert.ok(pair); timers.delete(pair[0]); pair[0](); await tick();
+  }};
+}
+test('Индекс: нет повторного сканирования без событий, разбор только по запросу',async()=>{
+  const {index,calls,run}=symbolFixture();
+  index.toggle('a'); await tick(); await run(2000);
+  assert.equal(calls.filter(([cmd])=>cmd==='project_index_scan').length,1);
+  assert.equal(calls[1][1].symbols,false);
+  index.analyze('a'); await tick();
+  assert.equal(calls.at(-1)[1].symbols,true);
+  await index.clear('a'); assert.equal(index.current,null);
+  assert.equal(calls.at(-1)[0],'project_index_clear');
+});
+test('Поиск символов: поздний ответ и очистка строки не возвращают старые результаты',async()=>{
+  const {index,run,pending}=symbolFixture();
+  index.analyze('a'); await tick();
+  index.search('old'); await run(180); index.search('new'); await run(180);
+  pending[1]([{name:'new'}]); await tick(); pending[0]([{name:'old'}]); await tick();
+  assert.equal(index.current.hits[0].name,'new');
+  index.search(''); assert.equal(index.current.hits.length,0);
 });
