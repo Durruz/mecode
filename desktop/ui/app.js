@@ -1416,10 +1416,30 @@ function renderRooms() {
 }
 
 let projectsOpen = false;
+const sourceIndex = createProjectIndex(
+  (command, args) => window.__TAURI__.core.invoke(command, args),
+  () => document.querySelectorAll(".projects-card[data-project]").forEach(updateIndexCard),
+  () => projectsOpen && !document.hidden
+);
+
+function updateIndexCard(card) {
+  const button = card.querySelector("[data-index-toggle]");
+  if (!button) return;
+  const status = card.querySelector("[data-index-status]");
+  const session = sourceIndex.current;
+  const active = session?.id === card.dataset.project;
+  button.textContent = !active ? "Индекс кода" : session.failed ? "Повторить" : "Остановить индекс";
+  button.setAttribute("aria-pressed", String(active && !session.failed));
+  status.hidden = !active;
+  const message = active ? session.message : "";
+  if (status.textContent !== message) status.textContent = message;
+}
+
 let projectDialogFiles = [];
 
 function setProjectsView(open) {
   projectsOpen = open;
+  if (!open) sourceIndex.stop();
   document.body.classList.toggle("projects-open", open);
   const view = $("projects-view");
   if (view) view.hidden = !open;
@@ -1434,6 +1454,7 @@ function setProjectsView(open) {
 function paintProjects() {
   const list = $("projects-list");
   if (!list) return;
+  if (sourceIndex.current && !projectViews.some(p => p.available && p.id === sourceIndex.current.id)) sourceIndex.stop();
   list.replaceChildren();
   showError("projects-error", null);
   if (!window.__TAURI__?.core?.invoke) {
@@ -1525,6 +1546,19 @@ function renderProjectCard(project) {
     actions.append(attach);
   }
   card.append(actions);
+  if (project.available) {
+    const toggle = node("button", "projects-action", "Индекс кода");
+    toggle.type = "button";
+    toggle.dataset.indexToggle = "";
+    toggle.title = "Локальная сводка по файлам без передачи агентам. Обновляется каждые 30 секунд на открытой странице.";
+    toggle.addEventListener("click", () => sourceIndex.toggle(project.id));
+    actions.append(toggle);
+    const status = node("p", "projects-description");
+    status.dataset.indexStatus = "";
+    status.setAttribute("role", "status");
+    card.append(status);
+    updateIndexCard(card);
+  }
   card.addEventListener("dragover", (event) => {
     if (!event.dataTransfer.types.includes("text/mecode-room")) return;
     event.preventDefault();

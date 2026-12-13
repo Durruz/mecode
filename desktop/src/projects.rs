@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mecode_core::Hub;
+use mecode_core::{project_index, Hub};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -18,6 +18,7 @@ const MAX_REGISTRY_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Projects {
+    index: Arc<project_index::Session>,
     path: PathBuf,
 }
 
@@ -360,7 +361,10 @@ impl Registry {
 
 impl Projects {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            index: Arc::default(),
+        }
     }
 
     fn lock(&self) -> Result<File, String> {
@@ -466,6 +470,39 @@ impl Projects {
         }
         Ok(registry)
     }
+}
+
+#[tauri::command]
+pub fn project_index_reset(projects: State<'_, Projects>) -> u64 {
+    projects.index.reset()
+}
+
+#[tauri::command]
+pub async fn project_index_scan(
+    projects: State<'_, Projects>,
+    project_id: String,
+    token: u64,
+) -> Result<project_index::Summary, String> {
+    let projects = projects.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = id_value(&project_id)?;
+        let registry = projects.read()?;
+        let project = registry
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "Проект не найден".to_string())?;
+        let root = validate_workspace(&project.workspace)?;
+        if project_key(&root) != project_key(&project.workspace) || root.parent().is_none() {
+            return Err("Проверьте папку проекта".to_string());
+        }
+        projects.index.scan(token, &root).map_err(|_| {
+            "Не удалось обновить индекс. Проверьте доступ к файлам и правила .gitignore."
+                .to_string()
+        })
+    })
+    .await
+    .map_err(|_| "Ошибка сканирования проекта".to_string())?
 }
 
 #[tauri::command]

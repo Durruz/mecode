@@ -126,6 +126,8 @@ fn main() {
             workspace::workspace_pr_status,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,
+            projects::project_index_reset,
+            projects::project_index_scan,
             projects::projects_list,
             projects::projects_register,
             projects::projects_rename,
