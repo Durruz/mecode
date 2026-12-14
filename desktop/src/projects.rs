@@ -367,6 +367,10 @@ impl Projects {
         }
     }
 
+    fn memory_path(&self) -> PathBuf {
+        self.path.with_file_name("project-memory-v1.sqlite")
+    }
+
     fn index_path(&self, id: u64) -> PathBuf {
         self.path.with_file_name("source-index-v1").join(format!("project-{id}.sqlite"))
     }
@@ -484,6 +488,38 @@ pub fn project_index_reset(projects: State<'_, Projects>) -> u64 {
 #[tauri::command]
 pub fn project_index_pending(projects: State<'_, Projects>, token: u64) -> bool {
     projects.index.pending(token)
+}
+
+#[tauri::command]
+pub async fn project_memory(
+    projects: State<'_, Projects>,
+    project_id: String,
+    edit: Option<project_index::Memory>,
+) -> Result<project_index::Memory, String> {
+    let projects = projects.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = id_value(&project_id)?;
+        let _lock = projects.lock()?;
+        let registry = projects.load()?;
+        let project = registry.projects.iter().find(|p| p.id == id)
+            .ok_or_else(|| "Проект не найден".to_string())?;
+        project_index::memory(&projects.memory_path(), id, &project_key(&project.workspace), edit)
+            .map_err(|_| "Память недоступна или изменена. Скопируйте правки и откройте заново.".to_string())
+    })
+    .await
+    .map_err(|_| "Ошибка памяти проекта".to_string())?
+}
+
+#[tauri::command]
+pub async fn project_index_text(
+    projects: State<'_, Projects>,
+    token: u64,
+    term: String,
+) -> Result<project_index::Matches, String> {
+    let index = projects.index.clone();
+    tauri::async_runtime::spawn_blocking(move || index.text(token, &term))
+        .await.map_err(|_| "Ошибка поиска".to_string())?
+        .map_err(|_| "Поиск по тексту недоступен".to_string())
 }
 
 #[tauri::command]
@@ -687,9 +723,14 @@ pub async fn projects_remove(
     tauri::async_runtime::spawn_blocking(move || {
         projects.index.clear(&projects.index_path(id_value(&project_id)?))
             .map_err(|_| "Не удалось удалить индекс проекта".to_string())?;
-        projects
-            .change(|registry| registry.remove(&project_id))
-            .map(|registry| registry.views(&hub))
+        let _lock = projects.lock()?;
+        let mut registry = projects.load()?;
+        registry.remove(&project_id)?;
+        projects.save(&registry)?;
+        project_index::forget(&projects.memory_path(), id_value(&project_id)?)
+            .map_err(|_| "Проект снят с регистрации, но память не удалена".to_string())?;
+        drop(_lock);
+        Ok(registry.views(&hub))
     })
     .await
     .map_err(|_| "Не удалось снять регистрацию проекта".to_string())?

@@ -1444,6 +1444,7 @@ function updateIndexCard(card) {
   modes.hidden = !enabled;
   for (const tab of modes.children) tab.setAttribute('aria-pressed', String(tab.dataset.mode === session.mode));
   input.placeholder = session.mode === 'symbols' ? 'Функция, класс, импорт или путь' :
+    session.mode === 'text' ? 'Точный текст с учётом регистра · Enter' :
     session.mode === 'imports' ? 'Имя или путь исходного файла' : 'Имя или путь используемого файла';
   input.setAttribute('aria-label', input.placeholder);
   if (input.value !== session.term) input.value = session.term;
@@ -1451,7 +1452,7 @@ function updateIndexCard(card) {
   results.replaceChildren();
   if (!enabled) return;
   if (session.note) results.append(node('p', 'projects-description', session.note));
-  const labels = {function:'Функция', class:'Класс', type:'Тип', import:'Импорт'};
+  const labels = {text:'Текст', function:'Функция', class:'Класс', type:'Тип', import:'Импорт'};
   for (const hit of session.hits) {
     const row = node('div', 'index-result');
     if (hit.kind === 'edge') {
@@ -1486,7 +1487,7 @@ function indexPanel(project) {
   modes.dataset.indexModes = '';
   modes.setAttribute('role', 'group');
   modes.setAttribute('aria-label', 'Режим поиска по проекту');
-  for (const [mode, label] of [['symbols','Символы'], ['imports','Что импортирует'], ['usedBy','Кто использует']]) {
+  for (const [mode, label] of [['symbols','Символы'], ['text','Текст'], ['imports','Что импортирует'], ['usedBy','Кто использует']]) {
     const tab = node('button', 'projects-action', label);
     tab.type = 'button';
     tab.dataset.mode = mode;
@@ -1499,6 +1500,12 @@ function indexPanel(project) {
   input.placeholder = 'Функция, класс, импорт или путь';
   input.setAttribute('aria-label', input.placeholder);
   input.addEventListener('input', () => sourceIndex.search(input.value));
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && sourceIndex.current?.mode === 'text') {
+      event.preventDefault();
+      sourceIndex.search(input.value, 'text', true);
+    }
+  });
   const hits = node('div', 'index-hits');
   hits.dataset.hits = '';
   hits.setAttribute('aria-live', 'polite');
@@ -1563,6 +1570,68 @@ function projectRooms(project) {
   return sortRooms([...rooms.values()].filter((room) => isListedRoom(room) && workspaceKey(room.workspace) === key));
 }
 
+async function openProjectMemory(project) {
+  const dialog = node('dialog', 'project-memory');
+  dialog.setAttribute('aria-label', `Память проекта ${project.name}`);
+  const header = node('div', 'dialog-header');
+  header.append(node('h2', '', `Память · ${project.name}`));
+  const help = node('p', 'projects-description', 'Только в этом профиле. Записи не отправляются агентам. Не сохраняйте здесь пароли и ключи.');
+  dialog.append(header, help);
+  const fields = {};
+  for (const [key, title] of [['decisions','Решения'], ['tasks','Задачи'], ['preferences','Предпочтения']]) {
+    const label = node('label', '', title);
+    const area = node('textarea', '');
+    area.name = key;
+    area.rows = 4;
+    area.maxLength = 8000;
+    area.disabled = true;
+    fields[key] = area;
+    label.append(area);
+    dialog.append(label);
+  }
+  const status = node('p', 'projects-description', 'Загрузка…');
+  status.setAttribute('role','status');
+  const actions = node('div','projects-actions');
+  const close = node('button','projects-action','Закрыть');
+  const save = node('button','projects-action','Сохранить');
+  const clear = node('button','projects-action','Удалить записи');
+  actions.append(clear, close, save);
+  dialog.append(status, actions);
+  document.body.append(dialog);
+  let original, saving = false;
+  const entries = Object.entries(fields);
+  const dirty = () => original && entries.some(([k, field]) => field.value !== original[k]);
+  function sync() {
+    save.disabled = saving || !dirty();
+    clear.disabled = saving || !original?.revision;
+    close.disabled = saving;
+    for (const [,field] of entries) field.disabled = saving || !original;
+  }
+  const allowed = () => !saving && (!dirty() || window.confirm('Закрыть без сохранения изменений?'));
+  close.onclick = () => { if (allowed()) dialog.close(); };
+  dialog.addEventListener('cancel', event => { if (!allowed()) event.preventDefault(); });
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  dialog.addEventListener('input', () => { status.textContent = ''; sync(); });
+  async function request(edit) {
+    saving = !!edit;
+    sync();
+    try {
+      original = await window.__TAURI__.core.invoke('project_memory', {projectId:project.id, edit});
+      for (const [key,field] of entries) field.value = original[key];
+      status.textContent = edit ? (original.revision ? 'Сохранено' : 'Записи удалены') : '';
+    } catch (error) { status.textContent = String(error); }
+    finally { saving = false; sync(); }
+  }
+  save.onclick = () => request(Object.fromEntries([['revision',original.revision], ...entries.map(([key,field]) => [key,field.value])]));
+  clear.onclick = () => {
+    if (window.confirm('Удалить все записи памяти этого проекта?'))
+      void request({revision:original.revision,decisions:'',tasks:'',preferences:''});
+  };
+  sync();
+  dialog.showModal();
+  await request(null);
+}
+
 function renderProjectCard(project) {
   const projectChats = projectRooms(project);
   const card = node("article", "projects-card");
@@ -1609,7 +1678,11 @@ function renderProjectCard(project) {
     projectToOpen = project.workspace;
     openSettings("projects");
   });
-  actions.append(create, settings);
+  const memory = node('button', 'projects-action', 'Память');
+  memory.type = 'button';
+  memory.dataset.memory = '';
+  memory.onclick = () => void openProjectMemory(project);
+  actions.append(create, memory, settings);
   if (project.context_files?.length) {
     const attach = node("button", "projects-action", "Приложить контекст");
     attach.type = "button";

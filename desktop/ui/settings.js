@@ -659,7 +659,7 @@ async function renderProjects(page) {
         await reload();
       } catch (error) { fail(error); }
     }), settingsButton("Убрать из списка", async () => {
-      if (!window.confirm(`Убрать проект «${project.name}» из списка? Чаты и файлы останутся.`)) return;
+      if (!window.confirm(`Убрать проект «${project.name}» из списка? Память и индекс проекта удалятся. Чаты и файлы останутся.`)) return;
       try {
         await settingInvoke("projects_remove", { projectId: project.id });
         await reload();

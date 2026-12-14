@@ -947,7 +947,13 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .project-form-file button { border: 0; background: transparent; color: var(--muted); padding: 0 4px; }
 .project-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .project-form-actions .send { margin: 0; }
-#project-dialog textarea { width: 100%; min-width: 0; color: var(--text); background: var(--page); border: 1px solid var(--line-strong); border-radius: 7px; padding: 8px; font: inherit; resize: vertical; }
+.project-memory { width: min(560px, calc(100% - 28px)); max-height: 85vh; overflow: auto; overflow-wrap: anywhere; }
+.project-memory label { margin: 12px 0; }
+.project-memory textarea { line-height: 1.5; }
+.project-memory .projects-actions { justify-content: flex-end; margin-top: 12px; }
+.project-memory .projects-actions button:first-child { margin-right: auto; }
+.project-memory button:disabled { opacity: .5; }
+.project-memory textarea, #project-dialog textarea { width: 100%; min-width: 0; color: var(--text); background: var(--page); border: 1px solid var(--line-strong); border-radius: 7px; padding: 8px; font: inherit; resize: vertical; }
 #project-dialog input[readonly] { color: var(--body); }
 .settings-fields { display: grid; gap: 10px; }
 .settings-note { color: var(--muted); font-size: 11px; margin: 5px 0 0; }

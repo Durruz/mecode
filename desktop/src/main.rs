@@ -130,6 +130,8 @@ fn main() {
             projects::project_index_scan,
             projects::project_index_pending,
             projects::project_index_search,
+            projects::project_index_text,
+            projects::project_memory,
             projects::project_index_clear,
             projects::projects_list,
             projects::projects_register,

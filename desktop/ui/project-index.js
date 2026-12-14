@@ -24,24 +24,31 @@ function createProjectIndex(invoke, update, visible) {
     session.failed = true;
     update();
   }
-  function search(term, mode = current?.mode) {
+  function search(term, mode = current?.mode, submit = false) {
     const session = current;
     if (!session?.symbols || !session.ready) return;
     clearTimeout(session.debounce);
     const revision = ++session.revision;
     session.mode = mode;
-    const query = mode !== 'symbols' || Boolean(term.trim());
+    const text = mode === 'text';
+    const query = text ? submit && Boolean(term.trim()) : mode !== 'symbols' || Boolean(term.trim());
     session.term = term;
     session.hits = [];
-    session.note = query ? 'Поиск…' : '';
+    session.note = query ? 'Поиск…' : text ? 'Enter — искать в исходниках локально, с учётом регистра.' : '';
     update();
     if (!query) return;
     session.debounce = setTimeout(async () => {
       try {
-        const hits = await invoke('project_index_search', { token: session.token, term, mode });
+        const response = text ? await invoke('project_index_text', {token:session.token,term}) :
+          await invoke('project_index_search', { token: session.token, term, mode });
+        const hits = text ? response.hits : response;
         if (session !== current || revision !== session.revision) return;
         session.hits = hits;
         session.note = hits.length === 30 ? 'Первые 30 результатов' : hits.length ? '' : 'Совпадений нет';
+        if (text) {
+          if (response.limited) session.note = `Достигнут лимит поиска · Строк: ${hits.length}`;
+          if (response.skipped) session.note += ` Пропущено файлов: ${response.skipped}`;
+        }
       } catch {
         if (session !== current || revision !== session.revision) return;
         session.note = 'Поиск недоступен';
@@ -64,7 +71,7 @@ function createProjectIndex(invoke, update, visible) {
         if (result.skipped) session.message += ` · Пропущено при разборе: ${result.skipped}`;
         session.ready = true;
         session.watching = result.watching;
-        if (session.term || session.mode !== 'symbols') search(session.term);
+        if (session.mode !== 'text' && (session.term || session.mode !== 'symbols')) search(session.term);
         else update();
       }
     } catch { failed(session); return; }

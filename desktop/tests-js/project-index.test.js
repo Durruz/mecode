@@ -62,6 +62,7 @@ function symbolFixture() {
       case 'project_index_reset': return 17;
       case 'project_index_scan': return {languages:[['Rust',1]],watching:true,symbols:2};
       case 'project_index_pending': return false;
+      case 'project_index_text':
       case 'project_index_search': return new Promise(resolve => pending.push(resolve));
       case 'project_index_clear': return;
       default: throw Error(command);
@@ -104,4 +105,19 @@ test('Связи: пустой фильтр открывает список, с�
   assert.equal(calls.at(-1)[1].mode,'usedBy');
   index.search('','symbols'); pending[2]([{kind:'edge'}]); await tick();
   assert.equal(index.current.hits.length,0);
+});
+test('Текст: только по Enter, с предупреждением о неполных результатах', async () => {
+  const {index,run,pending,calls} = symbolFixture();
+  index.analyze('a'); await tick();
+  index.search('Пример','text'); await tick();
+  assert.match(index.current.note,/Enter/);
+  assert.equal(calls.some(([cmd])=>cmd==='project_index_text'),false);
+  index.search('Пример','text',true); await run(180);
+  assert.equal(calls.at(-1)[0],'project_index_text');
+  pending[0]({hits:[{name:'Пример',line:2}],skipped:2,limited:true}); await tick();
+  assert.match(index.current.note,/лимит.*Пропущено файлов: 2/);
+  assert.equal(index.current.hits[0].line,2);
+  index.search('Новый'); assert.equal(index.current.hits.length,0);
+  index.search('Новый','text',true); await run(180);
+  index.stop(); pending[1]({hits:[]}); await tick(); assert.equal(index.current,null);
 });

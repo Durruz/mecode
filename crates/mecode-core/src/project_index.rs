@@ -1,6 +1,10 @@
 //! Local source inventory. The caller supplies a trusted profile database, not a file in the project.
 mod links;
+mod memory;
+pub use memory::{Memory, forget, memory};
+pub use text::Matches;
 mod symbols;
+mod text;
 use crate::checkpoints::{secret_dir, secret_name, skip_dir};
 use anyhow::{Context, Result, ensure};
 use ignore::{DirEntry, WalkBuilder};
