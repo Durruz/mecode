@@ -491,9 +491,14 @@ pub async fn project_index_search(
     projects: State<'_, Projects>,
     token: u64,
     term: String,
+    mode: Option<String>,
 ) -> Result<Vec<project_index::Hit>, String> {
     let index = projects.index.clone();
-    tauri::async_runtime::spawn_blocking(move || index.search(token, &term))
+    tauri::async_runtime::spawn_blocking(move || match mode.as_deref() {
+        Some("imports") => index.links(token, &term, false),
+        Some("usedBy") => index.links(token, &term, true),
+        _ => index.search(token, &term),
+    })
         .await.map_err(|_| "Ошибка поиска".to_string())?
         .map_err(|_| "Индекс недоступен".to_string())
 }

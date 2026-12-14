@@ -1440,6 +1440,12 @@ function updateIndexCard(card) {
   panel.querySelector('[data-analyze]').hidden = session.symbols && !session.failed;
   const input = panel.querySelector('input');
   input.hidden = !enabled;
+  const modes = panel.querySelector('[data-index-modes]');
+  modes.hidden = !enabled;
+  for (const tab of modes.children) tab.setAttribute('aria-pressed', String(tab.dataset.mode === session.mode));
+  input.placeholder = session.mode === 'symbols' ? 'Функция, класс, импорт или путь' :
+    session.mode === 'imports' ? 'Имя или путь исходного файла' : 'Имя или путь используемого файла';
+  input.setAttribute('aria-label', input.placeholder);
   if (input.value !== session.term) input.value = session.term;
   const results = panel.querySelector('[data-hits]');
   results.replaceChildren();
@@ -1448,7 +1454,14 @@ function updateIndexCard(card) {
   const labels = {function:'Функция', class:'Класс', type:'Тип', import:'Импорт'};
   for (const hit of session.hits) {
     const row = node('div', 'index-result');
-    row.append(node('strong', '', hit.name), node('span', '', `${labels[hit.kind]} · ${hit.path}:${hit.line}`));
+    if (hit.kind === 'edge') {
+      const reverse = session.mode === 'usedBy';
+      const source = `${hit.path}:${hit.line}`;
+      row.append(node('strong', '', reverse ? source : hit.name),
+        node('span', '', reverse ? `Импортирует ${hit.name}` : `Из ${source}`));
+    } else {
+      row.append(node('strong', '', hit.name), node('span', '', `${labels[hit.kind]} · ${hit.path}:${hit.line}`));
+    }
     results.append(row);
   }
 }
@@ -1469,6 +1482,17 @@ function indexPanel(project) {
     catch (error) { showError('projects-error', error); }
   });
   actions.append(analyze, clear);
+  const modes = node('div', 'index-modes');
+  modes.dataset.indexModes = '';
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', 'Режим поиска по проекту');
+  for (const [mode, label] of [['symbols','Символы'], ['imports','Что импортирует'], ['usedBy','Кто использует']]) {
+    const tab = node('button', 'projects-action', label);
+    tab.type = 'button';
+    tab.dataset.mode = mode;
+    tab.addEventListener('click', () => sourceIndex.search(input.value, mode));
+    modes.append(tab);
+  }
   const input = node('input', 'index-query');
   input.type = 'search';
   input.maxLength = 64;
@@ -1478,7 +1502,7 @@ function indexPanel(project) {
   const hits = node('div', 'index-hits');
   hits.dataset.hits = '';
   hits.setAttribute('aria-live', 'polite');
-  panel.append(info, actions, input, hits);
+  panel.append(info, actions, modes, input, hits);
   return panel;
 }
 

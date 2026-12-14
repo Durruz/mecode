@@ -1,4 +1,5 @@
 //! Local source inventory. The caller supplies a trusted profile database, not a file in the project.
+mod links;
 mod symbols;
 use crate::checkpoints::{secret_dir, secret_name, skip_dir};
 use anyhow::{Context, Result, ensure};
@@ -148,7 +149,7 @@ fn refresh_while(
             [],
         )?;
     }
-    tx.execute_batch("DROP TABLE temp.scan_paths")?;
+    tx.execute_batch("DROP TABLE temp.scan_paths; DROP TABLE IF EXISTS temp.local_edges")?;
     ensure!(active(), "Cancelled");
     tx.commit()?;
     Ok(changes)

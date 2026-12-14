@@ -90,3 +90,18 @@ test('Поиск символов: поздний ответ и очистка �
   assert.equal(index.current.hits[0].name,'new');
   index.search(''); assert.equal(index.current.hits.length,0);
 });
+test('Связи: пустой фильтр открывает список, старый режим не заменяет обратные связи',async()=>{
+  const {index,run,pending,calls}=symbolFixture();
+  index.analyze('a'); await tick();
+  index.search('', 'imports'); await run(180);
+  assert.equal(calls.at(-1)[1].mode,'imports');
+  index.search('lib.ts','usedBy'); await run(180);
+  assert.equal(calls.at(-1)[1].mode,'usedBy');
+  pending[1]([{kind:'edge',path:'app.ts',name:'lib.ts'}]); await tick();
+  pending[0]([]); await tick();
+  assert.equal(index.current.hits[0].path,'app.ts');
+  index.search('lib2.ts'); await run(180);
+  assert.equal(calls.at(-1)[1].mode,'usedBy');
+  index.search('','symbols'); pending[2]([{kind:'edge'}]); await tick();
+  assert.equal(index.current.hits.length,0);
+});

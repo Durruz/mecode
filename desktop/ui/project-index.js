@@ -7,7 +7,7 @@ function createProjectIndex(invoke, update, visible) {
   function select(id, symbols = false) {
     clearTimeout(current?.timer);
     clearTimeout(current?.debounce);
-    const session = id ? { id, symbols, message: 'Сканирование…', term: '', hits: [], revision: 0 } : null;
+    const session = id ? { id, symbols, message: 'Сканирование…', mode: 'symbols', term: '', hits: [], revision: 0 } : null;
     current = session;
     reset = reset.catch(() => {}).then(() => invoke('project_index_reset'));
     reset.then(token => {
@@ -24,19 +24,21 @@ function createProjectIndex(invoke, update, visible) {
     session.failed = true;
     update();
   }
-  function search(term) {
+  function search(term, mode = current?.mode) {
     const session = current;
     if (!session?.symbols || !session.ready) return;
     clearTimeout(session.debounce);
     const revision = ++session.revision;
+    session.mode = mode;
+    const query = mode !== 'symbols' || Boolean(term.trim());
     session.term = term;
     session.hits = [];
-    session.note = term.trim() ? 'Поиск…' : '';
+    session.note = query ? 'Поиск…' : '';
     update();
-    if (!term.trim()) return;
+    if (!query) return;
     session.debounce = setTimeout(async () => {
       try {
-        const hits = await invoke('project_index_search', { token: session.token, term });
+        const hits = await invoke('project_index_search', { token: session.token, term, mode });
         if (session !== current || revision !== session.revision) return;
         session.hits = hits;
         session.note = hits.length === 30 ? 'Первые 30 результатов' : hits.length ? '' : 'Совпадений нет';
@@ -62,7 +64,7 @@ function createProjectIndex(invoke, update, visible) {
         if (result.skipped) session.message += ` · Пропущено при разборе: ${result.skipped}`;
         session.ready = true;
         session.watching = result.watching;
-        if (session.term) search(session.term);
+        if (session.term || session.mode !== 'symbols') search(session.term);
         else update();
       }
     } catch { failed(session); return; }
