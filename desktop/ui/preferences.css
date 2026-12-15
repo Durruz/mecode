@@ -115,3 +115,76 @@
   #prefs-jump {display:block;width:100%;min-width:0;background:var(--prefs-fill);color:var(--text);border:1px solid var(--prefs-line);border-radius:9px;font-size:13px;padding:5px 7px}
   #settings-dialog .prefs-trail {padding:0}
 }
+
+/* Configs: each operation owns its controls, feedback and padding. */
+#settings-dialog .configs-page { --cfg-x:18px; --cfg-y:15px; }
+#settings-dialog .configs-page .bb-card-body {
+  display:grid;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;
+}
+#settings-dialog .configs-page .bb-card-body > .bb-row {padding:var(--cfg-y) var(--cfg-x);gap:14px}
+#settings-dialog .configs-page .bb-row:not(:first-child),
+#settings-dialog .configs-page .cfg-diagnostics {border-top:1px solid var(--prefs-line)}
+#settings-dialog .configs-page .bb-row-text {min-width:0;flex:1 1 200px}
+#settings-dialog .configs-page .bb-row > .bb-button {flex:none;max-width:100%}
+.cfg-last {font-size:12.5px;line-height:1.55;color:var(--prefs-sub)}
+.cfg-actions,.cfg-restore {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cfg-actions {flex:0 0 auto;max-width:100%}
+#settings-dialog #settings-content .configs-page .cfg-primary:enabled {
+  background:var(--accent);border-color:transparent;color:var(--accent-ink);font-weight:620;
+}
+#settings-dialog #settings-content .configs-page .cfg-primary:hover:enabled {background:var(--accent-hover)}
+#settings-dialog .configs-page .bb-card-body > .cfg-note,.cfg-diagnostics .cfg-note {
+  font-size:12.5px;line-height:1.5;color:var(--prefs-sub);padding:12px var(--cfg-x);margin:0;
+}
+#settings-dialog .configs-page .bb-card-body > .cfg-note {
+  border-top:1px solid var(--prefs-line);background:color-mix(in srgb,var(--prefs-fill) 55%,transparent);
+}
+#settings-dialog .configs-page .bb-card-body > .cfg-note:last-child {border-radius:0 0 13px 13px}
+.cfg-diagnostics {padding:0 var(--cfg-x);font-size:13px}
+.cfg-diagnostics summary {display:flex;align-items:center;gap:10px;padding:13px 0;list-style:none;cursor:pointer;color:var(--text)}
+.cfg-diagnostics summary:hover,.cfg-diagnostics svg,.cfg-transfer svg {color:var(--accent)}
+.cfg-diagnostics summary svg:last-child {color:var(--muted)}
+.cfg-diagnostics[open] summary svg:last-child {transform:rotate(180deg)}
+.cfg-diagnostics[open] {padding-bottom:var(--cfg-y)}
+.cfg-server {margin-left:auto;font-size:12px;color:var(--prefs-sub);display:flex;align-items:center;gap:7px}
+.cfg-server::before {content:'';background:var(--accent);border-radius:100%;width:7px;height:7px;flex:none}
+.cfg-server.cfg-offline::before {background:var(--warning)}
+.cfg-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin:0 0 16px;overflow:hidden;border:1px solid var(--prefs-line);background:var(--prefs-line);border-radius:10px}
+.cfg-metrics > div {background:var(--prefs-fill);padding:10px 12px}
+.cfg-metrics dt {color:var(--prefs-sub);font-size:12px}
+.cfg-metrics dd {margin:3px 0 0;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+.cfg-path {display:block;user-select:text;margin-top:6px;white-space:normal;overflow-wrap:anywhere;font-size:12px;color:var(--body)}
+.cfg-diagnostics .cfg-note {padding:9px 0 12px}
+.cfg-transfer > svg {box-sizing:content-box;padding:9px;flex:none;border-radius:10px;background:var(--prefs-tint)}
+.cfg-restore {padding:0 var(--cfg-x) var(--cfg-y)}
+.cfg-restore select {flex:1 1 200px;min-width:0;width:0;text-overflow:ellipsis;padding-inline:8px}
+#settings-dialog .configs-page .bb-card-body > :is(.settings-status,.configs-scan,.configs-preview,.project-omissions,.bb-check-row,.bb-button) {
+  margin:0 var(--cfg-x) var(--cfg-y);padding:0;min-width:0;max-width:calc(100% - var(--cfg-x) * 2);font-size:13px;
+}
+#settings-dialog .configs-page :is(.settings-status,.configs-scan,.configs-preview):empty {display:none}
+#settings-dialog .configs-page .bb-card-body > .bb-button {justify-self:start;padding:7px 12px}
+#settings-dialog .configs-page .bb-card-body > .settings-status {background:var(--prefs-tint);border-radius:8px;padding:10px 12px;line-height:1.5;color:var(--body);margin-top:0}
+#settings-dialog .configs-page .bb-card-body > .cfg-error {color:var(--warning);background:color-mix(in srgb,var(--warning) 9%,transparent)}
+.configs-page .cfg-options {display:grid;gap:2px;margin:0 var(--cfg-x) var(--cfg-y);border:1px solid var(--prefs-line);padding:5px;border-radius:10px}
+.configs-page .bb-check-row {font-size:13px;gap:11px;cursor:pointer;line-height:1.5;color:var(--body);padding:9px 10px;border-radius:6px}
+.configs-page .bb-check-row:hover {background:var(--prefs-fill)}
+.configs-page .bb-check {width:16px;height:16px;flex:none;margin:0}
+.configs-page .configs-meta {border:1px solid var(--prefs-line);background:var(--prefs-fill);padding:12px;border-radius:9px;gap:5px}
+.configs-page .configs-preview small,.configs-page .configs-preview .settings-note {font-size:12.5px;line-height:1.55;color:var(--prefs-sub)}
+.configs-page .configs-map-row {min-width:0}
+.configs-page .configs-map-row input {min-width:0;width:100%}
+.configs-page .configs-preview .settings-list {grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+.configs-page .configs-preview .configs-warnings {grid-template-columns:minmax(0,1fr)}
+.configs-page .configs-scan ul {margin:0}
+@container prefpane (max-width:730px) {
+  #settings-dialog .configs-page {--cfg-x:14px;--cfg-y:13px}
+  #settings-dialog .configs-page .bb-row:has(.cfg-actions,.bb-button) {flex-wrap:wrap;gap:10px}
+  #settings-dialog .configs-page .bb-row:has(.cfg-actions,.bb-button) .bb-row-text {flex:1 1 calc(100% - 52px)}
+  #settings-dialog .configs-page .bb-row > .bb-button,.cfg-actions {width:100%}
+  .cfg-actions > .bb-button {flex:1 1 120px}
+  .cfg-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container prefpane (max-width:435px) {
+  .cfg-server {font-size:0;gap:0}
+  .cfg-restore .bb-button {width:100%}
+}

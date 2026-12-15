@@ -3,10 +3,7 @@
 // Секреты в файл не попадают: это обеспечивает mecode_core::portable.
 // Перед сохранением показывается проверка на известные форматы токенов.
 
-let configsImport = null;
 let configsBusy = false;
-let configsExportScan = null;
-let configsExportAcknowledged = false;
 
 function configsCheck(label, checked) {
   const input = node("input");
@@ -86,18 +83,33 @@ async function renderConfigsSettings(page) {
     page.append(node("p", "settings-note", "Раздел доступен в приложении Mecode."));
     return;
   }
+  page.classList.add("configs-page");
   recoveryPanel(page);
+  let configsImport = null;
   const status = configsStatus();
   const includeSettings = configsCheck("Общие настройки и профили провайдеров", true);
   const includeUi = configsCheck("Интерфейс и горячие клавиши", true);
-  const includeUiConfig = configsCheck("Оформление, панели и пользовательские кнопки (ui-config)", true);
+  const includeUiConfig = configsCheck("Оформление, панели и пользовательские кнопки", true);
   const exportScanArea = node("div", "configs-scan");
   const acknowledge = configsCheck("Понимаю риск: проверка не гарантирует 100% для свободного текста", false);
   acknowledge.wrapper.hidden = true;
 
+  const choices = [includeSettings, includeUi, includeUiConfig];
+  let warningKey = null;
+  function resetApproval() {
+    warningKey = null;
+    acknowledge.wrapper.hidden = true;
+    acknowledge.input.checked = false;
+  }
+  function lockExport(lock) {
+    for (const choice of choices) choice.input.disabled = lock;
+    acknowledge.input.disabled = lock;
+    exportButton.disabled = lock || !choices.some(choice => choice.input.checked);
+  }
   const exportButton = settingsButton("Проверить и экспортировать…", async () => {
     if (configsBusy) return;
-    configsBusy = exportButton.disabled = true;
+    configsBusy = true;
+    lockExport(true);
     status.textContent = "";
     showError("settings-error", null);
     try {
@@ -107,21 +119,20 @@ async function renderConfigsSettings(page) {
         includeUi: includeUi.input.checked,
         includeUiConfig: includeUiConfig.input.checked
       };
-      if (!configsExportScan || !configsExportAcknowledged) {
-        const scan = await settingInvoke("configs_check_export", payload);
-        configsExportScan = scan;
-        exportScanArea.replaceChildren(configsScanList(scan));
-        if (scan.blocked.length) {
-          throw new Error("Экспорт остановлен: в выбранных разделах найдены похожие на токены значения. Уберите их из аргументов, URL или текста и проверьте снова.");
-        }
-        if (scan.warnings.length) {
-          acknowledge.wrapper.hidden = false;
-          if (!acknowledge.input.checked) {
-            status.textContent = `Проверьте разделы перед сохранением: ${configsSectionSummary(scan)}.`;
-            return;
-          }
-          configsExportAcknowledged = true;
-        }
+      const scan = await settingInvoke("configs_check_export", payload);
+      exportScanArea.replaceChildren(configsScanList(scan));
+      if (scan.blocked.length) {
+        resetApproval();
+        status.textContent = "Экспорт остановлен. Уберите возможные секреты из указанных полей и проверьте снова.";
+        return;
+      }
+      const warnings = JSON.stringify(scan.warnings);
+      if (scan.warnings.length && (warnings !== warningKey || !acknowledge.input.checked)) {
+        warningKey = warnings;
+        acknowledge.input.checked = false;
+        acknowledge.wrapper.hidden = false;
+        status.textContent = `Проверьте разделы перед сохранением: ${configsSectionSummary(scan)}.`;
+        return;
       }
       const stamp = new Date().toISOString().slice(0, 10);
       const path = await window.__TAURI__.dialog.save({
@@ -132,8 +143,9 @@ async function renderConfigsSettings(page) {
       const result = await settingInvoke("configs_export", {
         ...payload,
         path,
-        acknowledgeWarnings: configsExportAcknowledged
+        acknowledgeWarnings: scan.warnings.length > 0 && acknowledge.input.checked
       });
+      resetApproval();
       status.textContent = `Сохранено: ${result.path} · ${Math.ceil(result.bytes / 1024)} КиБ`;
       if (result.omitted_environment_keys.length) {
         status.append(node("small", "settings-note", `Не перенесены значения переменных: ${result.omitted_environment_keys.join(", ")}.`));
@@ -142,22 +154,25 @@ async function renderConfigsSettings(page) {
     } catch (error) {
       showError("settings-error", error);
     } finally {
-      configsBusy = exportButton.disabled = false;
+      configsBusy = false;
+      lockExport(false);
     }
   }, "bb-button");
 
-  page.append(
-    bbCard("Экспорт",
-      bbRow("Что переносится", "Перед сохранением показывается список разделов и проверка на известные форматы токенов. Значения переменных среды не экспортируются.", null),
-      includeSettings.wrapper,
-      includeUi.wrapper,
-      includeUiConfig.wrapper,
-      exportButton,
-      exportScanArea,
-      acknowledge.wrapper,
-      status),
-    node("p", "settings-note", "Профили провайдеров переносятся без ключей: на новой машине ключ нужно ввести заново. Проверка не заменяет ручной просмотр свободного текста и аргументов.")
-  );
+  const options = node("div", "cfg-options");
+  for (const choice of choices) {
+    options.append(choice.wrapper);
+    choice.input.addEventListener("change", () => {
+      resetApproval();
+      exportScanArea.replaceChildren();
+      status.textContent = "";
+      lockExport(false);
+    });
+  }
+  exportButton.classList.add("cfg-primary");
+  const exportRow = bbRow("Разделы для экспорта", "Перед сохранением Mecode проверит выбранные разделы на известные форматы токенов.", exportButton);
+  page.append(bbCard("Экспорт настроек", exportRow, options, exportScanArea, acknowledge.wrapper, status,
+    node("p", "cfg-note", "Ключи профилей и значения переменных среды не переносятся. Проверьте текст и аргументы команд вручную.")));
 
   // Импорт.
   const importStatus = configsStatus();
@@ -212,7 +227,7 @@ async function renderConfigsSettings(page) {
       importStatus.append(rollback);
       configsImport = null;
       previewArea.replaceChildren();
-      applyButton.disabled = true;
+      applyButton.hidden = applyButton.disabled = true;
     } catch (error) {
       showError("settings-error", error);
       applyButton.disabled = false;
@@ -220,14 +235,17 @@ async function renderConfigsSettings(page) {
       configsBusy = false;
     }
   }, "bb-button");
-  applyButton.disabled = true;
+  applyButton.classList.add("cfg-primary");
+  applyButton.hidden = applyButton.disabled = true;
 
   const chooseButton = settingsButton("Выбрать файл…", async () => {
     if (configsBusy) return;
     configsBusy = chooseButton.disabled = true;
-    showError("settings-error", null);
+    configsImport = null;
     previewArea.replaceChildren();
     importStatus.textContent = "";
+    applyButton.hidden = applyButton.disabled = true;
+    showError("settings-error", null);
     try {
       const path = await window.__TAURI__.dialog.open({
         multiple: false,
@@ -238,8 +256,6 @@ async function renderConfigsSettings(page) {
       configsImport = { ...preview, path };
       drawPreview();
     } catch (error) {
-      configsImport = null;
-      applyButton.disabled = true;
       showError("settings-error", error);
     } finally {
       configsBusy = chooseButton.disabled = false;
@@ -296,14 +312,14 @@ async function renderConfigsSettings(page) {
       previewArea.append(node("p", "settings-note", "Значения переменных среды не переносятся. Имена перечислены только для справки."));
     }
     previewArea.append(node("p", "settings-note", "Применение разрешено только для проверенного содержимого. Если файл изменится после предпросмотра, потребуется новая проверка."));
+    applyButton.hidden = false;
     applyButton.disabled = !preview.digest;
     importStatus.textContent = "Проверьте переназначение путей и команд, затем нажмите «Применить проверенный файл».";
   }
 
   page.append(
-    bbCard("Импорт",
-      bbRow("Файл конфига", "Сначала показывается предпросмотр и отпечаток файла. Настройки применяются только после явного подтверждения.", null),
-      chooseButton,
+    bbCard("Импорт настроек",
+      bbRow("Файл конфигурации · JSON", "Сначала проверьте содержимое. Изменения применятся только после подтверждения.", chooseButton),
       previewArea,
       applyButton,
       importStatus)
