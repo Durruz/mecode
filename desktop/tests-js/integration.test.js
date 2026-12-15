@@ -176,3 +176,36 @@ test('Проводник: обычные файлы копируются, бол
   events.dragover(move);
   assert.equal(move.prevented,false);
 });
+
+test('Настройки: папки чатов и зарегистрированные проекты объединяются по пути Windows, а не имени', () => {
+  const app = ui('app.js');
+  const key = app.slice(app.indexOf('function workspaceKey('), app.indexOf('function workspaceName('));
+  const rooms = new Map([
+    ['first', {id:'first',workspace:'d:/Demo/App'}],
+    ['current',{id:'current',workspace:'D:/Demo/App/'}],
+    ['other',{id:'other',workspace:'D:/Extra/App'}],
+    ['hidden',{id:'hidden',workspace:'D:/Old',archived:true}]
+  ]);
+  const ctx=vm.createContext({rooms, activeId:'current'});
+  vm.runInContext(key+ui('settings-workspace.js'),ctx);
+  const folders=ctx.settingsWorkspaceOptions([{name:'App', workspace:'\\\\?\\D:\\Demo\\App',available:true}]);
+  assert.equal(folders.size,2);
+  assert.equal(ctx.settingsWorkspaceSelection(folders).roomId,'current');
+  assert.equal(ctx.settingsWorkspaceSelection(folders).registered,true);
+  const labels=ctx.settingsFolderLabels(folders);
+  assert.equal(labels[0][1],'App · D:\\Demo\\App');
+  assert.equal(labels[1][1],'App · D:/Extra/App');
+  vm.runInContext("settingsWorkspaceKey=workspaceKey('D:/Extra/App')",ctx);
+  assert.equal(ctx.settingsWorkspaceSelection(folders).roomId,'other');
+  assert.equal(ctx.activeId,'current');
+});
+
+test('Настройки: для проекта без чата выбирается именно этот проект, а не чужой чат', () => {
+  const app=ui('app.js');
+  const ctx=vm.createContext({rooms:new Map(),activeId:null});
+  vm.runInContext(app.slice(app.indexOf('function workspaceKey('),app.indexOf('function workspaceName('))+ui('settings-workspace.js'),ctx);
+  const options=ctx.settingsWorkspaceOptions([{workspace:'C:/Demo',name:'Demo',available:true}]);
+  assert.equal(ctx.settingsWorkspaceSelection(options).roomId,undefined);
+  assert.equal(ctx.settingsFolderLabels(options)[0][1],'Demo');
+  assert.equal(ctx.settingsPath('\\\\?\\UNC\\computer\\dir'),'\\\\computer\\dir');
+});

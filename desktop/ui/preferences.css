@@ -233,3 +233,96 @@
   .ui-buttons-heading > .bb-button {width:100%}
   .ui-config-footer .bb-button {flex-basis:100%}
 }
+
+/* Workspace and agents use the actual settings pane width, not the width of the monitor. */
+#settings-dialog .pref-detail {min-width:0;overflow-wrap:anywhere;--pref-pad:17px}
+#settings-dialog .pref-detail :is(.settings-fields,.settings-list,.project-section,.bb-card-body,.bb-row-text,.project-card,.settings-row,.bb-row) {min-width:0;grid-template-columns:minmax(0,1fr)}
+#settings-dialog .pref-detail :is(.settings-note,.settings-empty,p,.pref-bytes) {font-size:13px;line-height:1.55;color:var(--prefs-sub)}
+#settings-dialog .pref-detail :is(.settings-note,p,.review-feedback,.settings-status,.bb-card-body,.bb-shortcut-actions):empty {display:none}
+#settings-dialog .pref-detail :is(.settings-fields,.bb-card)>.bb-card:only-child {margin:0}
+#settings-dialog .pref-detail .settings-fields>.bb-card {margin-bottom:0}
+#settings-dialog .pref-detail .settings-fields .bb-card-body {border:0;background:transparent}
+#settings-dialog .pref-detail .settings-fields .bb-row {padding:10px 0;min-height:44px}
+#settings-dialog .pref-detail :is(.bb-card-title,h4) {line-height:1.5}
+#settings-dialog .pref-detail .bb-card-body>.settings-status {display:block;padding:0 18px 15px}
+#settings-dialog .pref-detail .bb-card>.settings-row {gap:8px;margin:10px 0}
+#settings-dialog .pref-detail .bb-row code {min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#settings-dialog .pref-detail :is(.bb-row small,.project-card small) {font-size:12.5px;line-height:1.55;color:var(--prefs-sub)}
+#settings-dialog .pref-detail :is(.settings-status,.settings-note,.review-feedback,.muted) {margin:5px 0 12px}
+#settings-dialog .pref-detail .bb-card-body > .settings-note {margin:0;border-top:1px solid var(--prefs-line)}
+#settings-dialog .pref-detail .pref-bytes.error {color:var(--danger,#dc7766)}
+#settings-dialog #settings-content .pref-detail :is(input:not([type=checkbox],[type=radio]),select,textarea) {min-width:0;padding:8px 11px}
+#settings-dialog .pref-detail .settings-fields>label :is(input,textarea,select) {width:100%}
+#settings-dialog .pref-detail .settings-fields .send {width:auto;min-width:110px;height:auto}
+#settings-dialog .pref-detail .settings-fields :is(.muted,.settings-status) {margin:0;line-height:1.55}
+#settings-dialog .pref-detail :is(.bb-input,.bb-select,.bb-row>select,.claude-api-model-control) {width:min(47%,335px);flex:0 1 auto;min-width:0}
+#settings-dialog .pref-detail .claude-api-model-control :is(input,select) {width:100%}
+#settings-dialog .pref-detail .claude-api-model-list .settings-check {line-height:1.55;display:flex;gap:8px}
+#settings-dialog .pref-detail .claude-api-model-list input {flex:none}
+#settings-dialog .pref-detail :is(.bb-row > .bb-button,.bb-switch,.pref-badge) {flex-shrink:0}
+#settings-dialog .pref-detail .bb-provider {flex:1 1 190px;min-width:0;flex-wrap:nowrap;gap:12px}
+#settings-dialog .pref-detail .provider-choice {gap:10px;flex-wrap:wrap}
+#settings-dialog .pref-detail .provider-choice .bb-shortcut-actions {margin-left:auto}
+#settings-dialog .pref-detail .bb-row > .bb-provider .provider-icon {display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:10px;background:var(--prefs-tint)}
+#settings-dialog .pref-detail .pref-badge {font:500 12px/1.5 'Segoe UI',sans-serif;color:var(--accent);border-radius:8px;background:var(--prefs-tint);padding:5px 9px}
+#settings-dialog .pref-detail .prefs-quotas {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:10px;margin-bottom:24px}
+#settings-dialog .pref-detail :is(.prefs-quotas .quota-card,.settings-usage,.project-card) {display:block;min-width:0;background:var(--panel);border:1px solid var(--prefs-line);border-radius:13px;padding:var(--pref-pad);margin:0}
+#settings-dialog .pref-detail .settings-usage {margin-bottom:14px;display:grid;gap:12px}
+#settings-dialog .pref-detail .quota-card .empty-panel {margin:10px 0 0;padding:6px 0;text-align:left}
+#settings-dialog .pref-detail :is(.workspace-page-body,.project-card) pre {line-height:1.6;border-radius:11px;padding:15px;background:var(--panel);border:1px solid var(--prefs-line);max-height:58vh;overflow:auto;user-select:text;font-size:12.5px}
+#settings-dialog .pref-detail :is(.icon-button:not(.review-tool),.bb-button) {min-width:0;max-width:100%;height:auto;width:auto;min-height:35px;border-radius:9px;white-space:normal;overflow-wrap:anywhere;text-align:left;letter-spacing:normal;font:550 13px/1.4 'Segoe UI',sans-serif}
+#settings-dialog .pref-detail .icon-button:not(.review-tool) {padding:7px 12px;border:1px solid var(--prefs-line);background:var(--prefs-fill);color:var(--text)}
+#settings-dialog .pref-detail .icon-button:not(.review-tool):enabled:hover {background:var(--selected);border-color:var(--selected-border)}
+#settings-dialog #settings-content .pref-detail .pref-main-action {color:var(--accent-ink);background:var(--accent);border-color:transparent}
+#settings-dialog .pref-detail .projects-toolbar {justify-content:space-between;margin-bottom:16px;gap:9px}
+#settings-dialog .pref-detail .project-card {padding:0;margin-bottom:13px}
+#settings-dialog .pref-detail .project-card>summary {display:flex;align-items:center;gap:11px;list-style:none;padding:15px var(--pref-pad);color:var(--text)}
+#settings-dialog .pref-detail .project-card>summary svg {flex:none;color:var(--accent)}
+#settings-dialog .pref-detail .project-card>summary svg:first-child {padding:8px;box-sizing:content-box;border-radius:10px;background:var(--prefs-tint)}
+#settings-dialog .pref-detail .project-card[open]>summary svg:last-child {transform:rotate(180deg)}
+#settings-dialog .pref-detail .project-heading {flex:1;display:grid;gap:2px;min-width:0;font-size:15px}
+#settings-dialog .pref-detail .project-heading small {font-weight:400}
+#settings-dialog .pref-detail .project-card>small.settings-code {display:block;padding:0 var(--pref-pad);user-select:text}
+#settings-dialog .pref-detail .project-card>:is(.settings-row,.project-rooms) {margin:12px var(--pref-pad) 16px}
+#settings-dialog .pref-detail .project-rooms>summary {cursor:pointer;font-size:13px;color:var(--prefs-sub);padding:7px 0}
+#settings-dialog .pref-detail .project-manage .bb-input {flex:1 1 180px}
+#settings-dialog .pref-detail .project-links button {display:inline-flex;gap:7px;align-items:center}
+#settings-dialog .pref-detail .project-links svg {color:var(--accent)}
+#settings-dialog .pref-detail .project-section {display:grid;gap:9px;margin:0;padding:var(--pref-pad);border-top:1px solid var(--prefs-line)}
+#settings-dialog .pref-detail .project-section h5 {font-size:14px;color:var(--text);margin:0;line-height:1.55}
+#settings-dialog .pref-detail .project-section > :is(button,input.bb-input,textarea) {justify-self:start;margin:0}
+#settings-dialog .pref-detail .project-section > input.bb-input {width:100%;max-width:none}
+#settings-dialog .pref-detail .project-section .settings-list {margin:0}
+#settings-dialog .pref-detail .project-section .bb-row {padding:10px 0;min-height:45px}
+#settings-dialog .pref-detail .project-section li {gap:10px;background:var(--prefs-fill);padding:10px 12px;font-size:13px}
+#settings-dialog .pref-detail .settings-hint {font-size:13px;line-height:1.55;color:var(--prefs-sub)}
+#settings-dialog .pref-detail .project-section li.settings-empty {padding:0;border:none;background:none}
+#settings-dialog .pref-detail .project-section .review-tool {flex:none}
+#settings-dialog .pref-detail .pref-scope .bb-select {min-width:0;text-overflow:ellipsis;max-width:48%}
+#settings-dialog .pref-detail .pref-scope .bb-row-text {flex:1 1 50%;min-width:0}
+#settings-dialog .pref-detail .pref-scope small {font:12px/1.5 var(--mono);user-select:text}
+#settings-dialog .pref-detail .settings-list li:has(>.settings-item) {padding:0}
+#settings-dialog .pref-detail .settings-list .settings-item {display:flex;align-items:center;gap:10px;text-align:left;width:100%;border:0;padding:11px 14px;background:transparent}
+#settings-dialog .pref-detail .settings-list .settings-item svg {color:var(--accent);flex:none}
+#settings-dialog .pref-detail .settings-list li[hidden] {display:none}
+#settings-dialog .pref-detail .file-filter {width:100%;max-width:none;margin:0 0 7px}
+#settings-dialog .pref-detail .library-controls input {flex:1 1 175px}
+#settings-dialog .pref-detail .bb-env-form {display:flex;flex-wrap:wrap;gap:8px;min-width:0;flex:1 1 100%;width:100%}
+#settings-dialog .pref-detail .bb-env-form input {flex:1 1 145px;max-width:none}
+#settings-dialog .pref-detail .bb-row:has(.bb-env-form) {flex-wrap:wrap}
+#settings-dialog .pref-busy {color:var(--prefs-sub);font-size:13px}
+@container prefpane (max-width:670px) {
+  #settings-dialog .pref-detail {--pref-pad:13px}
+  #settings-dialog .pref-detail .bb-row:not(:has(>.bb-switch)) {flex-wrap:wrap;gap:9px}
+  #settings-dialog .pref-detail .bb-row:has(> :is(input:not(.bb-switch),textarea,select,.claude-api-model-control))>.bb-row-text {flex-basis:100%}
+  #settings-dialog .pref-detail .bb-row>:is(input:not(.bb-switch),textarea,select,.claude-api-model-control) {width:100%;max-width:100%;flex-basis:100%}
+  #settings-dialog .pref-detail .bb-row>.bb-button {flex-shrink:1}
+  #settings-dialog .pref-detail .project-links button {flex:1 1 155px}
+}
+.pref-detail .pref-model-controls {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;flex:0 0 min(48%,350px);min-width:0}
+#settings-dialog .pref-detail .pref-model-controls .bb-select {min-width:0;width:100%;max-width:none}
+.pref-detail .pref-model-entry:not([hidden]) {display:grid;grid-column:1/-1;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+#settings-dialog .pref-detail .bb-row:has(.pref-model-controls) .bb-row-text {flex:1;min-width:0}
+@container prefpane (max-width:670px) {
+  .pref-detail .pref-model-controls {flex-basis:100%}
+}

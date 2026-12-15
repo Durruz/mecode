@@ -298,12 +298,15 @@ function splitAgentQuestion(text) {
   }
 }
 
+function agentAnswerButtons() {
+  return localStorage.getItem('mecode.agent-answers') !== 'text';
+}
 function showAgentQuestion(card, author) {
   const question = node("div", "agent-question");
   const options = node("div", "settings-row");
   const profile = acpProfiles.find(({ id }) => id === author);
   for (const option of card.options) {
-    if (rooms.get(activeId)?.workflow || (profile && !profile.enabled)) {
+    if (!agentAnswerButtons() || rooms.get(activeId)?.workflow || (profile && !profile.enabled)) {
       options.append(node("span", "", option));
       continue;
     }
@@ -2041,6 +2044,12 @@ function renderLimits() {
   ].filter(Boolean);
   showError("limits-error", warnings.join(" "));
   renderQuotaCards(content, visibleProviders);
+  const settingsCards = document.querySelector("#settings-content .prefs-quotas");
+  if (settingsCards) {
+    renderQuotaCards(settingsCards,ids);
+    const refresh = $("settings-content").querySelector('[data-pane="usage"] .bb-button');
+    if (refresh) refresh.disabled=quotaRequest || !connected;
+  }
   const startCards = document.querySelector(".start-quota-cards");
   if (startCards) renderQuotaCards(startCards, ids);
 }
@@ -2184,7 +2193,7 @@ function renderProfileUsage(group, limits) {
   if (limits?.note && !limits?.error) group.append(node("small", "quota-note", limits.note));
 }
 
-async function loadLimits(refresh = false) {
+async function loadLimits(refresh = false, filter = limitsFilter) {
   if (quotaRequest || (refresh && !connected)) return;
   if (refresh) {
     quotaRequest = true;
@@ -2194,13 +2203,13 @@ async function loadLimits(refresh = false) {
     renderLimits();
   }
   try {
-    if (refresh && limitsFilter !== "all") {
+    if (refresh && filter !== "all") {
       // Обновляется только выбранный провайдер: проверка Claude тратит квоту,
       // а у API-профиля проверяется его собственный ключ и адрес.
-      const isApiProfile = limitAgentIds().includes(limitsFilter) && !agents.includes(limitsFilter);
+      const isApiProfile = limitAgentIds().includes(filter) && !agents.includes(filter);
       const query = isApiProfile
-        ? `?claude=false&codex=false&profile=${encodeURIComponent(limitsFilter)}`
-        : limitsFilter === "claude" ? "?codex=false" : "?claude=false";
+        ? `?claude=false&codex=false&profile=${encodeURIComponent(filter)}`
+        : filter === "claude" ? "?codex=false" : "?claude=false";
       const result = await request(`/api/limits/refresh${query}`, "POST");
       failedLimitProviders = new Set(result.failed ?? []);
       limitsRequestError = null;

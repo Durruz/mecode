@@ -49,7 +49,7 @@ const settingsSections = [
   ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации анимация уменьшить движение панели кнопки", (page) => renderUiConfigEditor(page), true],
   ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
   ["browser", "Браузер", "Browser ссылки localhost", renderBrowserSettings],
-  ["files", "Файлы", "Files папки", renderWorkspaceFiles],
+  ["files", "Файлы", "Files папки", (page) => renderWorkspaceScope(page, "files"), true],
   ["projects", "Проекты", "Projects", renderProjects],
   ["automations", "Автоматизации", "Automations расписание запуск промптов", renderAutomationsSettings],
   ["machines", "Компьютеры", "Machines машины компьютер Keep Awake", renderMachineSettings],
@@ -70,14 +70,11 @@ const settingsSections = [
   ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],
   ["concurrency", "Параллельность", "Concurrency limit", renderConcurrencySettings, true],
   ["instructions", "Инструкции агентам", "Custom instructions", renderInstructionSettings, true],
-  ["git", "Git", "ветка изменения", renderGitSettings, true],
-  ["pull-requests", "Запросы на слияние", "GitHub PR Status", renderPullRequestSettings, true],
+  ["git", "Git", "ветка изменения", (page) => renderWorkspaceScope(page, "git"), true],
+  ["pull-requests", "Запросы на слияние", "GitHub PR Status", (page) => renderWorkspaceScope(page, "pull-requests"), true],
   ["usage", "Лимиты провайдеров", "Provider usage расход", renderUsageSettings, true],
   ["provider-retry", "Повтор запуска провайдера", "Provider retry", renderRetrySettings, true],
-  ["memory", "Память", "Memory заметки карта проекта общий контекст", (page) => {
-    if (activeId) page.append(bbCard("Текущий проект",bbRow("Общая память агентов", "Заметки, карта проекта и предпросмотр контекста по черновику.",settingsButton("Открыть",()=>openProjectMemory(),"bb-button"))));
-    return renderLibrarySettings(page, "memory");
-  }, true],
+  ["memory", "Память", "Memory заметки карта проекта общий контекст библиотека", (page) => renderWorkspaceScope(page, "memory"), true],
   ["workflows", "Рабочие процессы", "Workflows шаблоны", (page) => renderLibrarySettings(page, "workflow"), true]
 ];
 
@@ -223,6 +220,7 @@ function initializeSettings() {
 }
 
 function openSettings(section = settingsPage) {
+  if (!$("settings-dialog").open) settingsWorkspaceKey = "";
   $("settings-search").value = "";
   renderSettingsNavigation();
   if (!$("settings-dialog").open) $("settings-dialog").showModal();
@@ -303,9 +301,16 @@ async function openSettingsSection(id) {
   $("settings-content").closest(".settings-main").scrollTop = 0;
   showError("settings-error", null);
   const content = node("div");
+  content.dataset.pane = id;
+  if (settingsGroups.slice(1,3).some(([, ids]) => ids.includes(id))) content.classList.add("pref-detail");
   $("settings-content").replaceChildren(content);
   try {
-    await section[3](content);
+    if (content.classList.contains('pref-detail')) {
+      const busy = node('p','pref-busy','Загрузка…');
+      busy.setAttribute('role','status');
+      $("settings-content").append(busy);
+      try { await section[3](content); } finally { busy.remove(); }
+    } else await section[3](content);
     if (switchingPage && revision === settingsRevision) uiMotion.enter(content);
   } catch (error) {
     if (revision === settingsRevision) showError("settings-error", error);
@@ -404,10 +409,15 @@ async function renderAiSettings(page) {
 }
 
 async function renderProviderSettings(page) {
-  const [config, status, catalog] = await Promise.all([request("/api/settings"), request("/api/health"), loadModels()]);
-  page.append(providerListCard(config, status));
+  const config = await request("/api/settings");
+  const timed = task => Promise.race([task,new Promise(resolve=>setTimeout(resolve,4500,null))]).catch(()=>null);
+  const [status, models] = await Promise.all([timed(request("/api/health")),timed(loadModels())]);
+  if (!page.isConnected) return;
+  const catalog = models || {};
+  if (!status || !models) page.append(settingsHint("Часть данных недоступна", "Настройки доступны. Проверьте подключение и повторите загрузку каталога.",prefsLink("Повторить","providers")));
+  page.append(providerListCard(config, status || {}));
   page.append(bbCard("Общие",
-    await bbFastToggle(),
+    await bbFastToggle(config),
     bbToggle("collapseClaude", "Сворачивать завершённые ходы Claude", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны."),
     bbToggle("collapseCodex", "Сворачивать завершённые ходы Codex", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны.")));
   for (const agent of agents) {
@@ -419,33 +429,58 @@ async function renderProviderSettings(page) {
     model.className = permission.className = "bb-select";
     model.setAttribute("aria-label", `Модель ${names[agent]}`);
     permission.setAttribute("aria-label", `Разрешения ${names[agent]}`);
-    const save = async () => {
-      model.disabled = permission.disabled = true;
+    const controls = node('div', 'pref-model-controls');
+    const edit = settingsButton('Указать ID', () => {
+      entry.hidden = !entry.hidden;
+      edit.textContent = entry.hidden ? 'Указать ID' : 'Отмена';
+      if (!entry.hidden) { custom.value = model.value; custom.focus(); custom.select(); }
+    }, 'bb-button');
+    const entry = node('form','pref-model-entry');
+    entry.hidden = true;
+    const custom = node('input');
+    custom.required = true;
+    custom.placeholder = 'ID модели';
+    custom.maxLength = 100;
+    custom.setAttribute('aria-label',`ID модели ${names[agent]}`);
+    const submit = node('button','bb-button','Применить');
+    submit.type = 'submit';
+    entry.append(custom,submit);
+    controls.append(model,edit,entry);
+    const save = async (id) => {
+      model.disabled = permission.disabled = edit.disabled = submit.disabled = true;
       try {
-        const changed = saved.model !== model.value;
+        const changed = saved.model !== id;
         const next = {
           ...saved,
-          model: model.value,
+          model: id,
           permission: permission.value,
           effort: changed ? "" : saved.effort,
           fast: !changed && saved.fast
         };
         await saveCoreSettings({ agent_defaults: { [agent]: next } });
         Object.assign(saved, next);
+        if (![...model.options].some(option=>option.value===id)) addOption(model, id, id);
+        model.value=id;
+        entry.hidden=true;
+        edit.textContent='Указать ID';
         showError("settings-error", null);
       } catch (error) {
         model.value = saved.model;
         permission.value = saved.permission;
         showError("settings-error", error);
       } finally {
-        model.disabled = permission.disabled = false;
+        model.disabled = permission.disabled = edit.disabled = submit.disabled = false;
       }
     };
-    model.addEventListener("change", save);
-    permission.addEventListener("change", save);
+    entry.onsubmit = event => {
+      event.preventDefault();
+      if (custom.value.trim() && !submit.disabled) void save(custom.value.trim());
+    };
+    model.addEventListener("change", () => void save(model.value));
+    permission.addEventListener("change", () => void save(model.value));
     page.append(bbCard(names[agent],
-      bbRow("Состояние", status[agent] || "CLI недоступен", null),
-      bbRow("Модель для новых чатов", "Используется, пока в чате не выбрана другая.", model),
+      bbRow("Состояние", status?.[agent] || "Команда CLI не найдена или не отвечает.", prefsLink("Параметры", agent === "codex" ? "codex-provider" : "claude-code")),
+      bbRow("Модель для новых чатов", "Выберите из каталога или укажите ID вручную. Доступность проверит провайдер при запуске.", controls),
       bbRow("Разрешения для новых чатов", "Режим доступа агента в новых чатах.", permission)));
   }
 }
@@ -571,8 +606,8 @@ async function openMecodeUrl(url) {
   }
 }
 
-async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error)) {
-  const roomId = activeId;
+async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error), roomId = activeId) {
+  const valid = () => page.isConnected && (page.closest(".pref-detail") || activeId === roomId);
   if (!roomId) {
     page.append(
       node("p", "", "Откройте чат с рабочей папкой, чтобы просмотреть её файлы."),
@@ -581,13 +616,16 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
     return;
   }
   const listing = await settingInvoke("workspace_list", { roomId, directory });
-  if (!page.isConnected || activeId !== roomId) return;
+  if (!valid()) return;
   const openFolder = (path) => {
-    if (activeId === roomId) void renderWorkspaceFiles(page, path, reportError).catch(reportError);
+    if (valid()) void renderWorkspaceFiles(page, path, reportError,roomId).catch(error=>{if(valid())reportError(error);});
   };
   reportError(null);
   page.replaceChildren();
-  page.append(node("p", "settings-code", listing.directory || rooms.get(roomId).workspace));
+  const inSettings = page.closest('.pref-detail');
+  if (!inSettings || listing.directory) page.append(node("p", "settings-code", listing.directory || rooms.get(roomId).workspace));
+  const filter = node('input','bb-input file-filter');
+  filter.type='search';filter.placeholder='Найти в текущей папке';filter.setAttribute('aria-label',filter.placeholder);
   const list = node("ul", "settings-list");
   if (listing.directory) {
     const parts = listing.directory.split(/[\\/]/);
@@ -602,9 +640,9 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
       const detail = Number.isFinite(entry.size) ? " · " + fileSize(entry.size) : "";
       item.append(settingsButton(entry.name + detail, async () => {
         try {
-          if (activeId !== roomId) return;
+          if (!valid()) return;
           const file = await settingInvoke("workspace_read_text", { roomId, path: entry.path });
-          if (!page.isConnected || activeId !== roomId) return;
+          if (!valid()) return;
           const back = settingsButton("← В список файлов", () => openFolder(listing.directory));
           page.replaceChildren(back, node("h4", "", file.path), node("pre", "settings-code", file.text));
           reportError(null);
@@ -615,9 +653,19 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
     } else {
       item.textContent = entry.name + " · ссылка";
     }
+    if (inSettings && item.firstElementChild) item.firstElementChild.prepend(preferenceIcon(entry.kind==='directory'?'projects':'files'));
     list.append(item);
   }
-  page.append(list);
+  if(inSettings && listing.entries.length) {
+    const empty = node('p','settings-empty','Совпадений нет.');empty.hidden = true;
+    filter.addEventListener('input',()=>{
+      const term=filter.value.trim().toLocaleLowerCase();let count=0;
+      for(const row of list.children){row.hidden=!row.textContent.toLocaleLowerCase().includes(term);if(!row.hidden)count++;}
+      empty.hidden=count>0;
+    });
+    page.append(filter,empty);
+  }
+  page.append(listing.entries.length ? list : node('p','settings-empty','В этой папке нет файлов.'));
   if (listing.truncated) page.append(node("p", "settings-empty", "Показана часть файлов в этой папке."));
 }
 
@@ -639,6 +687,7 @@ async function renderProjects(page) {
   const [config, projects, providers] = await Promise.all([
     request("/api/settings"), settingInvoke("projects_list"), request("/api/providers")
   ]);
+  const selectedFolder = settingsWorkspaceSelection(settingsWorkspaceOptions(projects));
   let projectRules = config.project_agent_permissions || {};
   const contexts = config.project_context || {};
   const reload = async () => {
@@ -648,8 +697,11 @@ async function renderProjects(page) {
   };
   const fail = (error) => showError("settings-error", error);
   const saveContext = async (project, context) => {
-    await saveCoreSettings({ project_context: { [project.workspace]: context } });
-    contexts[project.workspace] = context;
+    const old = contextOf(project);
+    const changes = Object.fromEntries(Object.entries(context).filter(([key,value]) => JSON.stringify(old[key]) !== JSON.stringify(value)));
+    const updated = await saveCoreSettings({ project_context: { [project.workspace]: changes } });
+    contexts[project.workspace] = updated.project_context[project.workspace];
+    if (page.isConnected) showError("settings-error", null);
   };
   const contextOf = (project) => {
     const current = contexts[project.workspace] || {};
@@ -662,21 +714,32 @@ async function renderProjects(page) {
       const folder = await pickProjectFolder("Выберите папку проекта");
       if (!folder) return;
       await settingInvoke("projects_register", { workspace: folder, name: null });
+      projectToOpen = folder;
+      settingsWorkspaceKey = workspaceKey(folder);
       showError("settings-error", null);
       await reload();
     } catch (error) { fail(error); }
   }));
+  top.classList.add("projects-toolbar");
+  top.prepend(node("strong", "", `Сохранённые проекты · ${projects.length}`));
+  top.lastElementChild.className = "bb-button pref-main-action";
   page.append(top);
-  if (!projects.length) page.append(node("p", "settings-empty", "Проектов пока нет. Добавьте папку, чтобы собрать чаты, память и контекст в одном месте."));
+  appendWorkspaceFolders(page,projects,reload,fail);
+  if (!projects.length && !selectedFolder) page.append(node("p", "settings-empty", "Проектов пока нет. Добавьте папку, чтобы собрать чаты, память и контекст в одном месте."));
 
   for (const project of projects) {
     const card = node("details", "project-card");
-    card.open = projectToOpen != null && workspaceKey(projectToOpen) === workspaceKey(project.workspace);
-    card.append(node("summary", "", `${project.name} · чатов: ${project.room_ids.length}`));
-    card.append(node("small", "settings-code", project.workspace));
+    const selected = projectToOpen || selectedFolder?.workspace;
+    card.open = Boolean(selected && workspaceKey(selected) === workspaceKey(project.workspace));
+    const summary=node("summary");
+    const heading=node("span","project-heading");heading.append(node("strong","",project.name),node("small","",project.available ? `Чатов: ${project.room_ids.length}` : "Папка недоступна"));
+    summary.append(preferenceIcon("projects"),heading,sidebarGlyph("down"));
+    card.append(summary);
+    card.append(node("small", "settings-code", settingsPath(project.workspace)));
 
     const actions = node("div", "settings-row");
     if (project.available && connected) actions.append(settingsButton("Новый чат", () => { $("settings-dialog").close(); void createQuickChat(project.workspace); }));
+    actions.classList.add("project-manage");
     const name = node("input", "bb-input");
     name.type = "text";
     name.value = project.name;
@@ -685,23 +748,34 @@ async function renderProjects(page) {
     actions.append(name, settingsButton("Переименовать", async () => {
       try {
         await settingInvoke("projects_rename", { projectId: project.id, name: name.value });
+        projectToOpen = project.workspace;
         await reload();
       } catch (error) { fail(error); }
     }), settingsButton("Убрать из списка", async () => {
-      if (!window.confirm(`Убрать проект «${project.name}» из списка? Чаты и файлы останутся.`)) return;
+      if (!await confirmChatAction("Убрать проект?", `«${project.name}» исчезнет из списка. Чаты и файлы останутся.`,"Убрать")) return;
       try {
         await settingInvoke("projects_remove", { projectId: project.id });
         await reload();
       } catch (error) { fail(error); }
     }));
     card.append(actions);
-
+    if (project.available) {
+      const links = node("div","settings-row project-links");
+      for (const [id,label] of [["files","Файлы"],["git","Git"],["pull-requests","Запросы на слияние"],["memory","Память"]]) {
+        const go=settingsButton(label,()=>{settingsWorkspaceKey=workspaceKey(project.workspace);void openSettingsSection(id);},"bb-button");
+        go.prepend(preferenceIcon(id));links.append(go);
+      }
+      card.append(links);
+    }
     const chats = node("div", "settings-row");
     for (const id of project.room_ids) {
       const room = rooms.get(id);
       if (room) chats.append(settingsButton(room.title, () => { $("settings-dialog").close(); selectRoom(id); }));
     }
-    if (chats.childElementCount) card.append(projectSection("Чаты"), chats);
+    if (chats.childElementCount) {
+      const group=node("details","project-rooms");
+      group.append(node("summary","",`Чаты · ${chats.childElementCount}`),chats);card.append(group);
+    }
 
     const policy = projectSection("Разрешения агентов", "Предел действует со следующего хода в этой папке и её подпапках. Из нескольких правил применяется самое строгое.");
     const matchPath = (path) => /Windows/.test(navigator.userAgent) ? workspaceKey(path) : path.replace(/\/+$/, "");
@@ -793,27 +867,8 @@ async function renderProjects(page) {
     };
     noteInput.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); void addNote(); } });
     memory.append(notes, noteInput, settingsButton("Добавить заметку", () => void addNote()));
-    const budgetRow = node("div", "settings-row");
-    const budget = node("input", "bb-input");
-    budget.type = "number";
-    budget.min = "0";
-    budget.max = "100000";
-    budget.step = "200";
-    budget.value = String(config.memory_budget_chars || 0);
-    budget.setAttribute("aria-label", "Бюджет заметок памяти на ход");
-    budget.title = "Сколько символов заметок подставлять в один ход. 0 — значение по умолчанию (2000).";
-    budget.addEventListener("change", async () => {
-      const value = Math.max(0, Math.min(100000, Number(budget.value) || 0));
-      budget.value = String(value);
-      try {
-        await saveCoreSettings({ memory_budget_chars: value });
-        config.memory_budget_chars = value;
-      } catch (error) { fail(error); }
-    });
-    budgetRow.append(node("span", "", "Бюджет заметок на ход, символов (0 — 2000)"), budget);
-    memory.append(budgetRow);
     card.append(memory);
-    const github = node("div", "settings-row");
+    const github = projectSection("GitHub");
     const githubToggle = document.createElement("input");
     githubToggle.type = "checkbox";
     githubToggle.className = "bb-check";
@@ -850,7 +905,7 @@ async function renderProjects(page) {
         showError("settings-error", null);
       } catch (error) { fail(error); }
     }), githubList);
-    card.append(projectSection("GitHub"), github);
+    card.append(github);
 
     // Дополнительные папки
     const folders = projectSection("Дополнительные папки", "Агенты смогут читать их вместе с папкой проекта.");
@@ -887,6 +942,25 @@ async function renderProjects(page) {
     page.append(card);
   }
   projectToOpen = null;
+  if (projects.length) {
+    const budget = node("input", "bb-input");
+    budget.type = "number";
+    budget.min = "0";
+    budget.max = "100000";
+    budget.step = "200";
+    budget.value = String(config.memory_budget_chars || 0);
+    budget.setAttribute("aria-label", "Бюджет заметок памяти на ход");
+    budget.title = "Сколько символов заметок подставлять в один ход. 0 — значение по умолчанию (2000).";
+    budget.addEventListener("change", async () => {
+      const value = Math.max(0, Math.min(100000, Number(budget.value) || 0));
+      budget.value = String(value);
+      try {
+        await saveCoreSettings({ memory_budget_chars: value });
+        config.memory_budget_chars = value;
+      } catch (error) { fail(error); }
+    });
+    page.append(bbCard("Контекст всех проектов",bbRow("Бюджет заметок на ход", "Число символов. 0 — значение по умолчанию (2000).", budget)));
+  }
 }
 
 async function renderMachineSettings(page) {
@@ -913,10 +987,10 @@ async function renderEnvironmentSettings(page) {
   ]);
   let environment = config.environment || { global: {}, projects: {} };
   const scope = node("select", "bb-select");
+  scope.setAttribute("aria-label","Область переменных");
   addOption(scope, "", "Все проекты");
-  for (const project of projects) addOption(scope, project.workspace, project.name);
+  for (const project of settingsWorkspaceOptions(projects).values()) addOption(scope, project.workspace, `${project.name} · ${settingsPath(project.workspace)}`);
   const body = node("div");
-
   const change = async (project, name, value) => {
     const result = await request("/api/settings/environment", "PUT", { project: project || null, name, value });
     environment = result.environment;
@@ -961,6 +1035,9 @@ async function renderEnvironmentSettings(page) {
       }
     }, "bb-button");
     const form = node("div", "bb-env-form");
+    add.disabled = true;
+    nameInput.oninput = () => { add.disabled=!nameInput.value.trim(); add.textContent=Object.hasOwn(current,nameInput.value.trim())?"Обновить":"Добавить"; };
+    valueInput.onkeydown = e => { if(e.key==="Enter"){e.preventDefault();add.click();} };
     form.append(nameInput, valueInput, add);
     const addRow = bbRow("Новая переменная", "Значение сохраняется на этом компьютере и в интерфейсе не показывается.", form);
     body.replaceChildren(bbCard(project ? "Переменные проекта" : "Общие переменные", ...rows, addRow));
@@ -1104,12 +1181,28 @@ function renderCommunitySettings(page) {
 }
 
 function renderQuestionSettings(page) {
-  page.append(node("p", "", "Когда агент предлагает варианты ответа, Mecode показывает их кнопками под вопросом. Выбранный вариант попадёт в поле ввода. Его можно отредактировать перед отправкой."));
+  const toggle = node('input','bb-switch');toggle.type='checkbox';toggle.setAttribute('role','switch');
+  toggle.setAttribute('aria-label','Показывать кнопки ответов');toggle.checked=agentAnswerButtons();
+  const sample=node('div','settings-row');
+  const note=node('small','settings-status','Пример не изменяет чат.');
+  const example=bbCard('Пример',bbRow('Что проверить сначала?',null,null),sample,note);
+  function draw(){
+    sample.replaceChildren();
+    for (const option of ['Интерфейс','Логику']) sample.append(toggle.checked
+      ? settingsButton(option,()=>{note.textContent=`Пример черновика: @codex ${option}`;},'bb-button')
+      : node('span','pref-badge',option));
+    note.textContent='Пример не изменяет чат.';
+  }
+  toggle.onchange=()=>{
+    localStorage.setItem('mecode.agent-answers',toggle.checked?'buttons':'text');
+    draw();if(activeId)renderFeed(false);
+  };draw();
+  page.append(bbCard("Варианты ответа",bbRow("Показывать кнопки ответов", "Выбранный вариант добавляется в черновик. Когда переключатель выключен, варианты остаются обычным текстом.",toggle)), example);
 }
 
 async function renderConcurrencySettings(page) {
   const [config, activity] = await Promise.all([request("/api/settings"), request("/api/settings/concurrency")]);
-  page.append(node("p", "", `Работают: ${activity.running} · в очереди: ${activity.queued}`));
+  page.append(settingsHint("Загрузка сейчас", `Работают: ${activity.running} · в очереди: ${activity.queued}`,prefsLink("Обновить","concurrency")));
   const limit = node("input");
   limit.type = "number";
   limit.min = "1";
@@ -1125,8 +1218,16 @@ async function renderInstructionSettings(page) {
   const config = await request("/api/settings");
   const editor = node("textarea");
   editor.value = config.custom_instructions;
-  editor.maxLength = 12000;
-  settingsForm(page, [settingsField("Общие инструкции агентам", editor)], "Сохранить", () => saveCoreSettings({ custom_instructions: editor.value }));
+  editor.rows=9;editor.placeholder="Например: отвечай по-русски, перед правкой сверяйся с README.";
+  const counter=node('small','pref-bytes');counter.setAttribute('role','status');
+  const measure=()=>{
+    const bytes=new TextEncoder().encode(editor.value).length;
+    const large=bytes>16384;
+    counter.textContent=`${bytes.toLocaleString('ru-RU')} / 16 384 байт`+(large?" · Сократите текст перед сохранением":"");
+    editor.setCustomValidity(large ? "Инструкции больше 16 КиБ" : "");counter.classList.toggle('error',large);
+  };
+  editor.addEventListener('input',measure);measure();
+  settingsForm(page, [settingsField("Общие инструкции агентам", editor),counter], "Сохранить", () => saveCoreSettings({ custom_instructions: editor.value }));
 }
 
 async function renderRetrySettings(page) {
@@ -1137,11 +1238,11 @@ async function renderRetrySettings(page) {
   retries.min = "0";
   retries.max = "3";
   retries.value = config.provider_start_retries ?? 0;
-  page.append(node("p", "", "Число попыток при временной ошибке запуска CLI. Если процесс уже запустился, Mecode оставит ошибку в чате."));
+  page.append(settingsHint("Ошибки запуска CLI", "От 0 до 3 повторов. После успешного запуска процесса Mecode не повторяет запрос к модели."));
   settingsForm(page, [settingsField("Повторные попытки", retries)], "Сохранить", () => saveCoreSettings({ provider_start_retries: Number(retries.value) }));
 }
 
-async function renderGitSettings(page) {
+async function renderGitSettings(page, roomId) {
   const prefix = node("input");
   prefix.value = settingsPreferences.branchPrefix;
   prefix.placeholder = "Без префикса";
@@ -1151,27 +1252,27 @@ async function renderGitSettings(page) {
     await settingInvoke("workspace_validate_branch_prefix", { prefix: value });
     setDesktopPreference("branchPrefix", value);
   });
-  if (!activeId) {
-    page.append(node("p", "", "Выберите чат с рабочей папкой."));
-    return;
-  }
-  const status = await settingInvoke("workspace_git_status", { roomId: activeId });
+  if (!roomId) return;
+  const status = await settingInvoke("workspace_git_status", { roomId });
   if (!status.available) {
-    page.append(node("p", "", status.message || "Git недоступен"));
+    page.append(settingsHint("Git недоступен", status.message || "Выберите папку с Git-репозиторием.",prefsLink("Инструменты","first-setup")));
     return;
   }
-  page.append(node("p", "settings-code", status.repository), node("p", "", `${status.branch || "Detached HEAD"} · ↑ ${status.ahead} ↓ ${status.behind}`));
+  page.append(settingsHint(status.branch || "Detached HEAD",settingsPath(status.repository), node("span","pref-badge", `↑ ${status.ahead}  ↓ ${status.behind} · ${status.changes.length} изм.`)));
   const list = node("ul", "settings-list");
   for (const change of status.changes) {
     const item = node("li", "settings-code");
     item.append(settingsButton(`${change.status} ${change.path}`, async () => {
       try {
-        const diff = await settingInvoke("workspace_git_diff", { roomId: activeId, path: change.path });
+        const diff = await settingInvoke("workspace_git_diff", { roomId, path: change.path });
         if (!page.isConnected) return;
         page.replaceChildren(settingsButton("← К изменениям", () => {
           page.replaceChildren();
-          void renderGitSettings(page).catch((error) => showError("settings-error", error));
+          void renderGitSettings(page,roomId).catch((error) => showError("settings-error", error));
         }), node("h4", "", diff.path));
+        if (diff.binary) page.append(node("p", "settings-note", "Двоичный файл: сравнение текста недоступно."));
+        if (diff.untracked && !diff.message && !diff.unstaged) page.append(node("p", "settings-note", "Файл ещё не добавлен в Git."));
+        if (diff.truncated) page.append(node("p", "settings-note", "Показана только часть изменений."));
         if (diff.message) page.append(node("p", "", diff.message));
         if (diff.staged) page.append(node("h4", "", "В индексе"), node("pre", "settings-code", diff.staged));
         if (diff.unstaged) page.append(node("h4", "", "В рабочей копии"), node("pre", "settings-code", diff.unstaged));
@@ -1185,16 +1286,19 @@ async function renderGitSettings(page) {
   if (status.truncated) page.append(node("p", "settings-empty", "Показана часть изменений."));
 }
 
-async function renderPullRequestSettings(page) {
-  if (!activeId) {
-    page.append(node("p", "", "Выберите чат с рабочей папкой."));
+async function renderPullRequestSettings(page,roomId) {
+
+  const state = await settingInvoke("workspace_git_status",{roomId});
+  if (!state.available || !state.branch) {
+    page.append(settingsHint("Нет текущей ветки",state.message || "Выберите Git-репозиторий с активной веткой.",prefsLink("Git","git")));
     return;
   }
-  const note = node("p");
+  const note = node("p","settings-note");
+  note.setAttribute("role","status");
   const button = settingsButton("Проверить PR текущей ветки", async () => {
-    button.disabled = true;
+    button.disabled = true;note.textContent="Проверяем запросы через GitHub CLI…";
     try {
-      const status = await settingInvoke("workspace_pr_status", { roomId: activeId });
+      const status = await settingInvoke("workspace_pr_status", { roomId });
       const pr = status.pull_request;
       note.replaceChildren();
       if (pr) {
@@ -1202,17 +1306,27 @@ async function renderPullRequestSettings(page) {
           settingsButton("Открыть PR", () => void openMecodeUrl(pr.url)));
       } else note.textContent = status.message || "Для этой ветки нет PR";
     } catch (error) {
-      if (page.isConnected) showError("settings-error", error);
+      note.textContent="";if (page.isConnected) showError("settings-error", error);
     } finally {
       button.disabled = false;
     }
   });
-  page.append(button, note);
+  button.className="bb-button";
+  page.append(bbCard("GitHub",bbRow(state.branch,"Поиск запроса на слияние для выбранной ветки через GitHub CLI (gh).",button),note),settingsHint("Нет GitHub CLI?", "Установите gh в мастере, затем выполните gh auth login в терминале.",prefsLink("Открыть мастер","first-setup")));
 }
 
 function renderUsageSettings(page) {
   const chart=node('section','settings-usage');
-  page.append(chart);
+  const cards=node('div','prefs-quotas');
+  const refresh=settingsButton('Обновить', async()=>{
+    const confirmed=await confirmChatAction('Обновить лимиты?', 'Будет запрошена квота всех провайдеров. Проверка Claude может израсходовать часть лимита.', 'Обновить');
+    if (!confirmed || !page.isConnected) return;
+    await loadLimits(true,'all');
+  },'bb-button');
+  refresh.disabled=quotaRequest || !connected;
+  page.append(bbCard('Квоты и подписки',bbRow('Последние данные', 'Только для провайдеров, которые передают лимиты. Процент показывает использованную долю.',refresh)),cards,node('h4','bb-card-title','Расход токенов'),chart);
+  renderQuotaCards(cards,limitAgentIds());
+  void loadLimits();
   void renderModelsContent(chart);
   page.append(settingsButton("Показать лимиты слева", () => {
     $("settings-dialog").close();
@@ -1288,7 +1402,7 @@ async function renderLibrarySettings(page, kind) {
         row.append(insert);
       }
       row.append(settingsButton("Удалить", async () => {
-        if (!window.confirm(`Удалить запись «${entry.title}»?`)) return;
+        if (!await confirmChatAction("Удалить запись?",entry.title,"Удалить")) return;
         try {
           await settingInvoke("delete_library_entry", { id: entry.id });
           if (record?.id === entry.id) edit(null);
@@ -1307,7 +1421,10 @@ async function renderLibrarySettings(page, kind) {
     if (page.isConnected) showError("settings-error", error);
   }));
   if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому."));
-  page.append(settingsField("Поиск по названию и тексту", search), list, clear);
+  search.placeholder="Поиск по названию и тексту";
+  search.setAttribute("aria-label",search.placeholder);
+  const toolbar=node("div","settings-row library-controls");toolbar.append(search,clear);
+  page.append(toolbar,list);
   settingsForm(page, [settingsField("Название", title), settingsField("Текст", editor)], "Сохранить", async () => {
     record = await settingInvoke("save_library_entry", { entry: { id: record?.id, kind, title: title.value, text: editor.value } });
     await refresh();
@@ -1383,6 +1500,9 @@ function providerListCard(config, status) {
     row.append(text);
     const disabled = (config.disabled_agents || []).includes(agent);
     const isDefault = config.default_target === agent;
+    if (!disabled && agents.every(id=>id===agent || (config.disabled_agents||[]).includes(id))) {
+      text.append(node("small", "", "Чтобы отключить, сначала включите второго агента."));
+    }
     const controls = node("div", "bb-shortcut-actions");
     if (!disabled) {
       controls.append(isDefault
@@ -1402,6 +1522,7 @@ function providerListCard(config, status) {
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-label", `${names[agent]} включён`);
     toggle.checked = !disabled;
+    toggle.disabled = !disabled && agents.every(id=>id===agent || (config.disabled_agents||[]).includes(id));
     toggle.addEventListener("change", async () => {
       const others = (config.disabled_agents || []).filter((item) => item !== agent);
       const next = toggle.checked ? others : [...others, agent];
@@ -1417,11 +1538,11 @@ function providerListCard(config, status) {
       }
     });
     controls.append(toggle);
-    const wrapper = node("div", "bb-row");
+    const wrapper = node("div", "bb-row provider-choice");
     wrapper.append(row, controls);
     return wrapper;
   });
-  const card = bbCard("Провайдеры", ...rows);
-  card.insertBefore(node("p", "settings-note", "Включайте и выключайте агентов. Отключённый агент не получает сообщений и скрыт в выборе адресата. Агента по умолчанию получает новый чат."), card.querySelector(".bb-card-body"));
+  const card = bbCard("Встроенные агенты", ...rows);
+  card.insertBefore(node("p", "settings-note", "Новые чаты используют выбранного адресата. Отключённые агенты скрываются в списке чата."), card.querySelector(".bb-card-body"));
   return card;
 }

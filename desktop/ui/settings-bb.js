@@ -80,7 +80,7 @@ function renderGeneralSettings(page) {
 
 async function renderCoreGeneral(page) {
   const config = await request("/api/settings");
-  const targets = [...settingsTargets];
+  const targets = settingsTargets.filter(([id])=>!(config.disabled_agents||[]).includes(id));
   for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
     if (!profile.archived || config.default_target === id) {
       targets.push([id, profile.archived ? `${profile.name} (отключён)` : profile.name]);
@@ -282,30 +282,28 @@ async function renderAcpSettings(page) {
   bin.placeholder = "например, opencode";
   bin.value = launch.bin || "";
   bin.setAttribute("aria-label", "Программа ACP-агента");
-  const args = node("input", "bb-input");
-  args.type = "text";
+  const args = node("textarea", "bb-input");
+  args.rows = 2;
   args.placeholder = "например, acp";
-  args.value = (launch.args || []).join(" ");
+  args.value = (launch.args || []).join("\n");
   args.setAttribute("aria-label", "Аргументы ACP-агента");
   const status = node("p", "review-feedback");
   status.setAttribute("role", "status");
   const save = async () => {
     status.textContent = "";
     try {
-      await saveCoreSettings({ acp_agent: { bin: bin.value.trim(), args: args.value.split(/\s+/).filter(Boolean) } });
+      await saveCoreSettings({ acp_agent: { bin: bin.value.trim(), args: args.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean) } });
       showError("settings-error", null);
       status.textContent = bin.value.trim()
         ? "Сохранено. Обратитесь к агенту через @acp."
         : "Сохранено. Агент выключен, если программа не задана и в config.json.";
     } catch (error) {
-      showError("settings-error", error);
+      throw error;
     }
   };
-  bin.addEventListener("change", save);
-  args.addEventListener("change", save);
-  page.append(bbCard("Внешний ACP-агент",
+  settingsForm(page,[bbCard("Внешний ACP-агент",
     bbRow("Программа", "Команда, которая запускает ACP-сервер. Пусто: берётся блок acp из config.json, а если и там пусто, агент выключен.", bin),
-    bbRow("Аргументы", "Через пробел. Для opencode: acp.", args)));
+    bbRow("Аргументы", "Один аргумент на строку. Пробелы внутри пути сохраняются.", args))],"Сохранить запуск",save);
   page.append(status);
 
   const profileField = (title, placeholder, value = "") => {
@@ -602,6 +600,11 @@ function claudeApiForm(initial, action, submit) {
 
 async function renderClaudeApiSettings(page) {
   const config = await request("/api/settings");
+  const profiles=Object.values(config.acp_profiles?.entries || {});
+  const rows=[bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
+    bbRow("FreeHand",profiles.some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
+    bbRow("Внешние агенты",`Профилей ACP: ${profiles.filter(p=>!p.archived&&!p.claude_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
+  page.append(bbCard("Подключения", ...rows));
   for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
     if (!profile.claude_api) continue;
     const api = profile.claude_api;
@@ -692,7 +695,7 @@ async function renderMcpSettings(page) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       const index = trimmed.indexOf("=");
-      if (index <= 0) throw new Error(`Строка переменной среды без «=»: ${trimmed}`);
+      if (index <= 0) throw new Error("Укажите переменные MCP в формате ИМЯ=значение.");
       environment[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1);
     }
     const server = {
@@ -702,20 +705,20 @@ async function renderMcpSettings(page) {
       env: environment, disabled: !!editing && editingDisabled, freehand: false,
     };
     if (!server.name || !server.command) {
-      fail(new Error("Укажите имя и команду MCP-сервера."));
-      return;
+      throw new Error("Укажите имя и команду MCP-сервера.");
     }
     try {
       await request(`/api/mcp/servers/${id}`, "PUT", server);
       showError("settings-error", null);
       editing = null;
+      formCard.querySelector('.send').textContent='Добавить сервер';
       name.value = "";
       command.value = "";
       args.value = "";
       env.value = "";
       status.textContent = "Сохранено. Сервер передаётся ACP-агентам при создании сессии.";
       await reload();
-    } catch (error) { fail(error); }
+    } catch (error) { fail(error); return false; }
   };
   const reload = async () => {
     try {
@@ -735,6 +738,8 @@ async function renderMcpSettings(page) {
         }));
         actions.append(settingsButton("Изменить", () => {
           editing = server.id;
+          formCard.querySelector('.send').textContent='Сохранить сервер';
+          name.focus();
           editingDisabled = !!server.disabled;
           name.value = server.name;
           command.value = server.command;
@@ -746,7 +751,12 @@ async function renderMcpSettings(page) {
           if (!await confirmChatAction("Удалить MCP-сервер?",server.name,"Удалить")) return;
           try {
             await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "DELETE");
-            if (editing === server.id) editing = null;
+            if (editing === server.id) {
+              editing = null;
+              name.value=command.value=args.value=env.value="";
+              formCard.querySelector('.send').textContent='Добавить сервер';
+              status.textContent='';
+            }
             showError("settings-error", null);
             await reload();
           } catch (error) { fail(error); }
@@ -774,8 +784,8 @@ function profileFieldMcp(title, placeholder) {
   return input;
 }
 
-async function bbFastToggle() {
-  const config = await request("/api/settings");
+async function bbFastToggle(config) {
+  config ||= await request("/api/settings");
   const input = node("input");
   input.type = "checkbox";
   input.className = "bb-switch";
@@ -1089,10 +1099,11 @@ async function renderStorageSettings(page) {
     select.setAttribute("aria-label", title);
     select.addEventListener("change", async () => {
       const days = select.value ? Number(select.value) : null;
-      if (key === "delete_archived_after_days" && days && !window.confirm(`Архивные чаты будут удаляться безвозвратно через ${days} дн. после архивации. Включить?`)) {
-        select.value = saved ? String(saved) : "";
+      if (key === "delete_archived_after_days" && days && !await confirmChatAction("Включить автоматическое удаление?", `Архивные чаты будут удаляться безвозвратно через ${days} дн. после архивации.`,"Включить")) {
+        select.value = rules[key] ? String(rules[key]) : "";
         return;
       }
+      select.disabled=true;
       try {
         await saveCoreSettings({ retention: { [key]: days } });
         rules[key] = days;
@@ -1100,7 +1111,7 @@ async function renderStorageSettings(page) {
       } catch (error) {
         select.value = rules[key] ? String(rules[key]) : "";
         showError("settings-error", error);
-      }
+      } finally {select.disabled=false;}
     });
     return bbRow(title, description, select);
   };
