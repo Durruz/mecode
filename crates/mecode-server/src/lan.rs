@@ -21,7 +21,11 @@ use tokio_rustls::{
     },
 };
 
+pub type GitReview =
+    fn(&Hub, &str, Option<String>) -> std::result::Result<serde_json::Value, String>;
+
 pub struct Lan {
+    review: GitReview,
     hub: Arc<Hub>,
     devices: Arc<devices::Devices>,
     path: PathBuf,
@@ -31,19 +35,19 @@ pub struct Lan {
 struct Running {
     task: Option<tokio::task::JoinHandle<()>>,
     error: Option<String>,
-    url: Option<String>,
+    pub url: Option<String>,
     fingerprint: Option<String>,
 }
 #[derive(serde::Serialize)]
 pub struct LanStatus {
     configured: bool,
-    enabled: bool,
-    url: Option<String>,
+    pub enabled: bool,
+    pub url: Option<String>,
     fingerprint: Option<String>,
     error: Option<String>,
 }
 
-pub async fn serve_desktop(hub: Arc<Hub>) -> Result<(SocketAddr, Lan)> {
+pub async fn serve_desktop(hub: Arc<Hub>, review: GitReview) -> Result<(SocketAddr, Lan)> {
     let path = hub.data_dir().join("lan-https");
     let devices = devices::Devices::open(hub.data_dir())?;
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -55,6 +59,7 @@ pub async fn serve_desktop(hub: Arc<Hub>) -> Result<(SocketAddr, Lan)> {
         }
     });
     let lan = Lan {
+        review,
         hub,
         devices,
         path,
@@ -96,7 +101,16 @@ impl Lan {
                 .trim()
                 .parse()?;
             ensure!(ip.is_private(), "Разрешён только частный IPv4-адрес");
-            let address = SocketAddr::from((ip, 8443));
+            let port = match std::fs::read_to_string(self.path.join("port")) {
+                Ok(raw) => raw.trim().parse::<u16>()?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => 8443,
+                Err(e) => return Err(e.into()),
+            };
+            ensure!(
+                (8443..=8449).contains(&port),
+                "Укажите порт от 8443 до 8449"
+            );
+            let address = SocketAddr::from((ip, port));
             let url = format!("https://{address}");
             let origin = PublicOrigin::parse(&url)?;
             let cert = CertificateDer::from_pem_file(self.path.join("server.crt"))?;
@@ -111,10 +125,16 @@ impl Lan {
             .with_single_cert(vec![cert], key)?;
             let tcp = TcpListener::bind(address)
                 .await
-                .context("Проверьте IP компьютера и порт 8443")?;
+                .with_context(|| format!("Проверьте IP компьютера и порт {port}"))?;
             std::fs::write(&flag, b"on")?;
             let (stop, rx) = watch::channel(());
-            let app = lan_router(self.hub.clone(), self.devices.clone(), origin, rx);
+            let app = lan_router(
+                self.hub.clone(),
+                self.devices.clone(),
+                origin,
+                rx,
+                self.review,
+            );
             let tls = TlsAcceptor::from(Arc::new(config));
             let task = tokio::spawn(async move {
                 // Dropping the sender also closes upgraded WebSockets.
@@ -193,11 +213,79 @@ async fn pair(
     );
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok":true}))).into_response())
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelChoice {
+    model: String,
+    effort: String,
+}
+async fn choose_model(
+    State(hub): State<Arc<Hub>>,
+    Path((id, agent)): Path<(String, AgentId)>,
+    Json(choice): Json<ModelChoice>,
+) -> ApiResult<serde_json::Value> {
+    let profile = hub
+        .providers()
+        .into_iter()
+        .find(|p| p.id == agent && p.enabled)
+        .context("Провайдер отключён")?;
+    if choice.model.starts_with('-')
+        || choice.effort.starts_with('-')
+        || !(profile.freehand || profile.capabilities.models || profile.visible_models.is_some())
+    {
+        return Err(anyhow::anyhow!("Проверьте модель и уровень рассуждения").into());
+    }
+    hub.set_mobile_model(&id, agent, choice.model, choice.effort)?;
+    Ok(Json(json!({"ok":true})))
+}
+#[derive(Clone, Copy)]
+struct Viewer {
+    readonly: bool,
+    git: bool,
+}
+
+#[derive(Deserialize)]
+struct ReviewQuery {
+    path: Option<String>,
+}
+async fn review_changes(
+    State(hub): State<Arc<Hub>>,
+    Extension(review): Extension<GitReview>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<String>,
+    Query(q): Query<ReviewQuery>,
+) -> Response {
+    if !viewer.git {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let Ok(permit) = LIMIT.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        review(&hub, &id, q.path)
+    })
+    .await
+    {
+        Ok(Ok(result)) => Json(result).into_response(),
+        Ok(Err(message)) => {
+            (StatusCode::BAD_REQUEST, Json(json!({"error":message}))).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn capabilities(Extension(viewer): Extension<Viewer>) -> Json<serde_json::Value> {
+    Json(json!({"readonly":viewer.readonly,"git":viewer.git,"upload_bytes":MOBILE_FILE_LIMIT}))
+}
+const MOBILE_FILE_LIMIT: usize = 25 * 1024 * 1024;
 fn lan_router(
     hub: Arc<Hub>,
     devices: Arc<devices::Devices>,
     origin: PublicOrigin,
     stop: watch::Receiver<()>,
+    review: GitReview,
 ) -> Router {
     // Explicit list: no desktop administration, settings, files, MCP or code-mode endpoints.
     Router::new()
@@ -210,6 +298,20 @@ fn lan_router(
             post(pair).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/health", get(health))
+        .route("/api/mobile", get(capabilities))
+        .route(
+            "/api/rooms/{id}/changes",
+            get(review_changes).layer(Extension(review)),
+        )
+        .route("/api/models", get(models))
+        .route("/api/providers", get(providers))
+        .route("/api/rooms/{id}/agents/{agent}/model", put(choose_model))
+        .route(
+            "/api/rooms/{id}/attachments",
+            post(upload)
+                .get(upload_status)
+                .layer(DefaultBodyLimit::max(MOBILE_FILE_LIMIT)),
+        )
         .route("/api/acp-profiles", get(acp_profiles))
         .route("/api/events", get(lan_events))
         .route("/api/search/messages", get(search_messages))
@@ -248,9 +350,21 @@ fn lan_router(
                     else {
                         return StatusCode::FORBIDDEN.into_response();
                     };
-                    if !devices.authorize(&token).await {
+                    let Some(access) = devices.authorized_access(&token).await else {
                         return StatusCode::FORBIDDEN.into_response();
+                    };
+                    let readonly = access == devices::Access::View;
+                    if readonly && !matches!(*req.method(), Method::GET | Method::HEAD) {
+                        return (
+                            StatusCode::FORBIDDEN,
+                            Json(json!({"error":"Только просмотр"})),
+                        )
+                            .into_response();
                     }
+                    req.extensions_mut().insert(Viewer {
+                        readonly,
+                        git: access == devices::Access::ChatGit,
+                    });
                     req.extensions_mut().insert(LanSession {
                         devices,
                         token,

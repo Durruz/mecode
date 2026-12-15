@@ -2,88 +2,94 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#101225">
 <link rel="manifest" href="/mecode.webmanifest">
 <link rel="apple-touch-icon" href="/mecode.png">
 <title>Mecode</title>
 <style>
-:root{--bg:#1b1a19;--panel:#242321;--line:#34322f;--text:#e9e5df;--muted:#9a948b;--user:#e8b096;--claude:#d97757;--codex:#7aa2f7;--acp:#7bc4a0;--err:#f7768e}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif;display:flex;height:100vh}
-aside{width:260px;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;overflow:auto}
-main{flex:1;display:flex;flex-direction:column;min-width:0}
-button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-button{cursor:pointer}.room{padding:8px;border-radius:6px;cursor:pointer}.room.active{background:var(--panel)}
-#history-search{display:grid;gap:6px}
-#history-results{display:grid;gap:4px}
-.history-match{text-align:left;overflow-wrap:anywhere}
-.history-match span{display:block;color:var(--muted)}
-#history-status:empty{display:none}
-#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
-.m{max-width:900px}.m .who{font-weight:600;font-size:12px}.m .t{white-space:pre-wrap;word-wrap:break-word}
-.m:focus{outline:2px solid var(--codex);outline-offset:3px;border-radius:3px}
-.user .who{color:var(--user)}.claude .who{color:var(--claude)}.codex .who{color:var(--codex)}.acp .who,.acp-profile .who{color:var(--acp)}.system .who{color:var(--muted)}
-.activity{color:var(--muted);font:12px ui-monospace,monospace}.error .t{color:var(--err)}
-footer{border-top:1px solid var(--line);padding:10px;display:flex;gap:8px;align-items:flex-end}
-textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(--muted);font-size:12px;padding:0 16px 6px}
-#agent-stops:not([hidden]){display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;padding:0 10px 6px}
-#target{min-width:0;max-width:14rem}
-@media(max-width:650px){
-  body{flex-direction:column;height:100dvh}
-  aside{width:100%;max-height:25dvh;border-right:0;border-bottom:1px solid var(--line);padding:8px}
-  main{min-height:0}
-  #rooms{display:flex;gap:3px;overflow:auto;min-height:32px}
-  .room{white-space:nowrap}
-  #health{display:none}
-  footer{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
-  textarea{grid-column:1/-1;grid-row:1}
-}
-#pair{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;z-index:10}
-#pair[hidden]{display:none}
-#pair h2{margin:0}#pair p{max-width:26rem;color:var(--muted);text-align:center}
-#pair input{width:min(20rem,80vw)}
-#pair-status{color:var(--err);min-height:1.2em}
-#pair{background:#101120;overflow:auto;justify-content:safe center;color:#f0edff}
-#pair strong{color:#b9adff}#pair p{color:#b9bdd1;font-size:14px;line-height:1.55}#pair input,#pair button{font:500 16px system-ui;width:min(22rem,100%);background:#191c32;border:1px solid #393d5b;border-radius:12px;padding:13px 15px;flex-shrink:0}
-#pair input:focus{outline:2px solid #b9adff}#pair button,#send{background:#b9adff;color:#121425;font-weight:650}#pair-code{text-transform:uppercase;letter-spacing:2px}#pair-code::placeholder{text-transform:none;letter-spacing:normal}
-#pair img{border-radius:13px}#pair-status{font-size:13px;text-align:center}
-@media (max-width:650px){input,textarea,select{font-size:16px;min-width:0}aside{max-height:34dvh}footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}}
+:root{color-scheme:dark;--bg:#0e1020;--pane:#14172a;--box:#1c2038;--line:#303552;--fg:#eeefff;--sub:#aeb6d1;--accent:#b8adff;--selected:#302c55;--good:#75e0bd;--err:#ff9daf;font:15px/1.5 system-ui,sans-serif}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f7f7fa;--pane:white;--box:#f1f1f9;--line:#d6d7e5;--fg:#22253b;--sub:#555c77;--accent:#5841bd;--selected:#e8e4ff;--good:#166a52;--err:#ac2547}}
+*{box-sizing:border-box;min-width:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+[hidden]{display:none!important}body{margin:0;display:flex;background:var(--bg);color:var(--fg);height:100vh;height:100dvh;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,input,textarea,select{background:var(--box);color:inherit;border:1px solid var(--line);border-radius:11px;padding:9px 12px;font:inherit;max-width:100%;min-height:42px}button{cursor:pointer;line-height:1.35;font-weight:550}button:not(:disabled):hover,.room.active{background:var(--selected);color:var(--accent)}button:disabled,select:disabled{opacity:.55;cursor:default}input::placeholder,textarea::placeholder{color:var(--sub)}:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.primary{color:var(--bg);background:var(--accent);border:0;font-weight:680}.flex{display:flex;align-items:center;gap:8px}.grow{flex:1}.icon{width:42px;height:42px;flex-shrink:0;font-size:21px;padding:4px}.plain{background:none;border-color:transparent}.caption,small,#history-status,#health{font-size:12px;color:var(--sub)}#health{white-space:pre-wrap;overflow-wrap:anywhere}#health:empty,#history-status:empty,#status:empty,#toast:empty{display:none}
+aside{display:flex;flex-direction:column;gap:12px;flex-shrink:0;width:clamp(244px,24vw,310px);border-right:1px solid var(--line);padding:16px;background:var(--pane);overflow:auto}aside>*{flex-shrink:0}aside img,#pair img{border-radius:10px}aside strong{font-size:18px}aside input,aside button{width:100%}#rooms,.stack,#history-results{display:grid;gap:6px}#history-results{max-height:34vh;overflow:auto}#history-query:not(:placeholder-shown){margin-bottom:6px}.history-match,.room{text-align:left;overflow-wrap:anywhere}.history-match span{display:block;color:var(--sub)}.room{background:transparent;border-color:transparent;font-size:14px}.room.active{border-color:var(--line)}.room small{display:block;font-weight:400;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}#hide-side,#menu,#veil{display:none}
+main{flex:1;display:flex;flex-direction:column;min-height:0}header{padding:10px 16px;border-bottom:1px solid var(--line);background:var(--pane);min-height:62px}#title{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#live{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--sub)}#live:before{content:'';width:7px;height:7px;background:var(--sub);border-radius:100%}#live.on:before{background:var(--good)}#changes{font-size:13px}
+#log{flex:1;overflow:auto;overscroll-behavior:contain;padding:22px max(16px,calc((100% - 860px)/2));min-height:0;overflow-wrap:anywhere}.m{margin:0 auto 20px 0;max-width:99%}.m.user{margin-left:auto;margin-right:0;width:fit-content;background:var(--selected);border-radius:17px 17px 5px 17px;padding:12px 16px;max-width:90%}.m.user .who{display:none}.who{font-weight:650;font-size:13px;color:var(--good);margin-bottom:5px}.claude .who{color:#e49670}.system .who,.activity{color:var(--sub)}.activity{font-size:12px;border-left:2px solid var(--line);padding-left:12px;margin-bottom:10px}.error .t,#pair-status,#toast{color:var(--err)}.t{white-space:pre-wrap;line-height:1.63}.sent-file{font-size:13px;margin:6px 0;overflow-wrap:anywhere}.empty{margin:12vh auto 0;text-align:center;color:var(--sub);max-width:28em}.empty b{display:block;font-size:20px;margin-bottom:7px;color:var(--fg)}
+#tray{width:min(900px,100%);align-self:center;max-height:56dvh;overflow:auto;padding:6px 16px 14px}#status,#toast,#agent-stops{font-size:13px;padding:4px 6px;overflow-wrap:anywhere}#status{color:var(--sub)}#agent-stops button{min-height:32px;font-size:12px;margin-right:4px}#composer,#readnote{background:var(--pane);border:1px solid var(--line);border-radius:19px;padding:10px;box-shadow:0 6px 20px #0001}#readnote{text-align:center;color:var(--sub)}#picks{gap:5px}#target,#picks select{flex:1;min-width:0;max-width:100%;font-size:13px;overflow:hidden;text-overflow:ellipsis;min-height:37px;padding:6px 8px}#agent-models{display:flex;flex:2;gap:5px}footer{margin-top:7px;align-items:flex-end!important}#text{flex:1;max-height:20dvh;resize:none;font-size:16px;line-height:23px;background:none;border-color:transparent;padding:9px 4px;outline:none}#stop{color:var(--err)}
+#upload-list{max-height:16dvh;overflow:auto}.upload{font-size:13px;overflow-wrap:anywhere;border-bottom:1px solid var(--line);padding:5px 0}.upload img{height:40px;width:40px;object-fit:cover;border-radius:8px}.upload .failed{color:var(--err)}
+#pair{position:fixed;inset:0;z-index:10;background:radial-gradient(ellipse at 50% 5%,var(--selected),transparent 65%),var(--bg);display:flex;align-items:safe center;padding:18px;overflow:auto}.auth{margin:auto;max-width:390px;border:1px solid var(--line);background:var(--pane);padding:26px;border-radius:22px;gap:13px;box-shadow:0 12px 52px #0002}.auth h2,.auth p{margin:0}.auth p{font-size:14px;color:var(--sub)}.auth input{width:100%;font-size:16px}#pair-code{text-transform:uppercase;letter-spacing:3px}#pair-code::placeholder{text-transform:none;letter-spacing:0}#pair-status{font-size:13px}
+dialog{background:var(--pane);color:var(--fg);border:1px solid var(--line);border-radius:18px;width:min(760px,96vw);padding:16px;max-height:90dvh;overflow:auto}dialog::backdrop{background:#050719ae}#patches{margin-top:14px;overflow-wrap:anywhere}#patches button{text-align:left;display:block;width:100%;margin:5px 0}#patches pre{font:13px/1.55 ui-monospace,monospace;white-space:pre;overflow:auto;background:var(--bg);padding:10px;border-radius:10px}#patches pre span{display:block;min-width:fit-content}.add{color:var(--good)}.del{color:var(--err)}
+@media(max-width:780px){#menu,#hide-side{display:block}aside{display:none;position:fixed;inset:env(safe-area-inset-top) auto env(safe-area-inset-bottom) 0;width:min(88vw,340px);z-index:4}.nav aside,.nav #veil{display:flex}#veil{position:fixed;inset:0;background:#030514a8;z-index:3;width:100%;height:100%;border:0;border-radius:0}header{padding:6px 10px}#tray{padding:4px 8px 8px}#log{padding:16px 14px}#composer{padding:8px;border-radius:15px}aside input{font-size:16px}#changes{padding:6px 8px}.m.user{padding:9px 13px}#picks select{padding:5px 3px;font-size:12px}}
+@media(max-height:500px){#tray{max-height:58dvh}header{min-height:42px;padding-block:0}#live{display:none}}
+@media(prefers-reduced-motion:no-preference){.nav aside,.auth,dialog[open]{animation:enter .14s ease-out}@keyframes enter{from{opacity:.35;transform:translateY(4px)}}}
 </style>
 </head>
 <body>
-<aside>
-  <b>Mecode</b>
-  <input id="ws" placeholder="Папка проекта, напр. D:\proj">
-  <button id="new">+ Новый чат</button>
-  <button id="notify" type="button" hidden></button>
-  <div id="rooms"></div>
+<button id="veil" aria-label="Скрыть список чатов"></button>
+<aside id="nav" aria-label="Список чатов">
+  <div class="flex"><img src="/mecode.png" alt="" width="34" height="34"><strong class="grow">Mecode</strong><button class="icon plain" id="hide-side" aria-label="Закрыть список чатов">×</button></div>
+  <div class="stack" id="create"><input id="ws" list="folders" aria-label="Папка на ПК" placeholder="Папка на ПК · необязательно"><datalist id="folders"></datalist><button class="primary" id="new">＋ Новый чат</button></div>
   <div id="history-search" role="search" aria-label="История сообщений">
     <input id="history-query" type="search" maxlength="400" aria-label="Поиск по сообщениям" placeholder="Поиск по сообщениям" aria-controls="history-results">
-    <div id="history-status" role="status"></div>
-    <div id="history-results"></div>
+    <div id="history-status" role="status"></div><div id="history-results"></div>
   </div>
-  <div id="health" style="color:var(--muted);font-size:12px;margin-top:auto"></div>
+  <div class="caption">ЧАТЫ</div><div id="rooms"></div>
+  <div class="stack" style="margin-top:auto"><button id="notify" type="button" hidden></button><small id="notice-help"></small><div id="health"></div></div>
 </aside>
 <main>
-  <div id="log"></div>
-  <div id="status"></div>
-  <div id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
-  <footer>
-    <select id="target" aria-label="Адресат"><option value="all">Всем</option></select>
-    <textarea id="text" placeholder="Сообщение… Enter — отправить, Shift+Enter — перенос"></textarea>
-    <button id="send">Отправить</button><button id="stop">Стоп</button>
-  </footer>
+  <header class="flex"><button class="plain icon" id="menu" aria-label="Чаты" aria-expanded="false" aria-controls="nav">☰</button><div class="grow"><strong id="title">Mecode</strong><span id="live" role="status">Подключение…</span></div><button id="changes" hidden>Изменения</button></header>
+  <div id="log" role="log"></div>
+  <div id="tray">
+    <div id="toast" role="alert"></div><div id="status" role="status"></div>
+    <div id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
+    <div id="readnote" hidden>Только просмотр · управление с ПК</div>
+    <div id="composer" hidden>
+      <div id="picks" class="flex"><select id="target" aria-label="Адресат"><option value="all">Всем</option></select><div id="agent-models" hidden></div></div>
+      <div id="upload-list" aria-live="polite"></div>
+      <footer class="flex">
+        <button id="attach" type="button" class="icon" title="Прикрепить файл" aria-label="Прикрепить файл" hidden>＋</button>
+        <input id="attach-file" type="file" multiple hidden>
+        <textarea id="text" rows="1" aria-label="Сообщение" placeholder="Сообщение…"></textarea>
+        <button class="icon primary" id="send" aria-label="Отправить" title="Отправить">↑</button><button class="icon" id="stop" aria-label="Остановить" title="Остановить" hidden>■</button>
+      </footer>
+    </div>
+  </div>
 </main>
-<div id="pair" hidden role="dialog" aria-label="Привязка устройства">
-  <img src="/mecode.png" alt="" width="50" height="50"><strong>Mecode · Веб-чат</strong><h2>Вход с устройства</h2>
-  <p>Этот браузер ещё не привязан к Mecode. На основном ПК откройте «Настройки → Компьютеры», нажмите «Выдать код привязки» и введите его здесь. Код действует 5 минут.</p>
-  <input id="pair-name" placeholder="Название устройства (например, Телефон)" maxlength="64">
-  <input id="pair-code" autocapitalize="characters" spellcheck="false" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
-  <button id="pair-go">Привязать</button>
-  <div id="pair-status" role="status"></div>
-</div>
-<script>
+<dialog id="git"><div class="flex"><strong class="grow">Изменения Git</strong><button class="plain icon" id="git-close" aria-label="Закрыть изменения">×</button></div><div id="patches"></div></dialog>
+<div id="pair" hidden role="dialog" aria-label="Привязка устройства"><div class="stack auth">
+  <div class="flex"><img src="/mecode.png" alt="" width="36" height="36"><strong>Mecode</strong></div><h2>Подключение к ПК</h2>
+  <p>Откройте «Настройки → Компьютеры» на ПК и нажмите «Выдать код привязки». Введите код в течение 5 минут.</p>
+  <input id="pair-name" aria-label="Устройство" placeholder="Название устройства" maxlength="64">
+  <input id="pair-code" aria-label="Код привязки" autocapitalize="characters" spellcheck="false" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
+  <button class="primary" id="pair-go">Привязать</button><div id="pair-status" role="status"></div>
+</div></div>
+<script type="module">
 const $=s=>document.querySelector(s);let rooms=[],cur=null;
-const api=async(p,o={})=>{const r=await fetch(p,{...o,headers:{'Content-Type':'application/json'}});if(r.status===204)return null;const j=await r.json().catch(()=>null);if(!r.ok){const e=new Error(j&&j.error||'Ошибка '+r.status);e.status=r.status;throw e}return j};
+function el(tag,css='',value=''){
+  const item=document.createElement(tag);item.className=css;item.textContent=value;return item;
+}
+function toggleMenu(show){
+  document.body.classList.toggle('nav',show);
+  $('#menu').setAttribute('aria-expanded',String(show));
+  if(show)$('#hide-side').focus();
+}
+$('#menu').onclick=()=>toggleMenu(true);
+$('#veil').onclick=$('#hide-side').onclick=()=>toggleMenu(false);
+window.addEventListener('keydown',e=>{if(e.key==='Escape')toggleMenu(false)});
+const api=async(path,options={})=>{
+  const headers={};
+  if(options.body!=null)headers['Content-Type']=options.body instanceof Blob?'application/octet-stream':'application/json';
+  const response=await fetch(path,{...options,headers});
+  if(response.status===204)return null;
+  const data=await response.json().catch(()=>null);
+  if(!response.ok){
+    const error=new Error(data?.error||`Ошибка ${response.status}`);error.status=response.status;throw error;
+  }
+  return data;
+};
+let caps={readonly:true,upload_bytes:0};
 const names={user:'Вы',claude:'Claude',codex:'Codex',acp:'ACP',system:'Система'};
 let profiles = [];
 let disabledAgents = [];
@@ -110,6 +116,7 @@ function drawTargets() {
   target.value = current;
 }
 const notificationButton = $('#notify');
+const noticeHelp=$('#notice-help');
 const notificationsSupported = 'Notification' in window && 'serviceWorker' in navigator;
 let notificationsEnabled = localStorage.getItem('mecode.web.notifications') === 'true';
 let pushActive = false;
@@ -149,7 +156,8 @@ async function changePush(worker, key, enabled) {
   return false;
 }
 function renderNotifications() {
-  if (!notificationsSupported) return;
+  if (!notificationsSupported) {noticeHelp.textContent='Уведомления недоступны в этом браузере.';return;}
+  noticeHelp.textContent ||= 'Для уведомлений в локальной сети оставьте вкладку открытой. Нужен доверенный HTTPS.';
   const active = notificationsEnabled && Notification.permission === 'granted';
   notificationButton.hidden = false;
   notificationButton.textContent = active ? 'Отключить уведомления' : 'Включить уведомления';
@@ -163,7 +171,7 @@ notificationButton.onclick = async () => {
       notificationsEnabled = false;
     } else {
       if (await Notification.requestPermission() !== 'granted') {
-        $('#status').textContent = 'Браузер не предоставил разрешение на уведомления.';
+        noticeHelp.textContent = 'Браузер не предоставил разрешение на уведомления.';
         return;
       }
       await navigator.serviceWorker.register('/notifications.js');
@@ -172,18 +180,18 @@ notificationButton.onclick = async () => {
     }
     localStorage.setItem('mecode.web.notifications', String(notificationsEnabled));
   } catch (error) {
-    $('#status').textContent = error.message || 'Уведомления в этом браузере недоступны.';
+    noticeHelp.textContent = 'Проверьте разрешения и доверие к сертификату HTTPS.';
   } finally {
     notificationButton.disabled = false;
     renderNotifications();
   }
 };
-async function notifyAboutReply(agent) {
+async function notifyAboutReply(agent,id) {
   if (!notificationsSupported || !notificationsEnabled || pushActive || Notification.permission !== 'granted' || !document.hidden) return;
   if (agent === 'user' || agent === 'system') return;
   try {
     const worker = await navigator.serviceWorker.getRegistration('/');
-    await worker?.showNotification('Mecode', { body: `${names[agent] || 'Агент'} ответил в чате.`, tag: `mecode-${agent}` });
+    await worker?.showNotification('Mecode', { body: `${names[agent] || 'Агент'} завершил работу.`, tag: `mecode-${id}-${agent}`, data:{room:id} });
   } catch {
     // Notifications are optional; browser permission can change while the page is open.
   }
@@ -255,12 +263,29 @@ function render(message) {
     item.querySelector('.who').textContent = names[message.author] || message.author;
     item.querySelector('.t').textContent = message.text;
   }
+  for(const file of message.attachments||[]) item.append(el('div','sent-file','▤ '+file.name));
   const log = $('#log');
   const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
   log.append(item);
   if (stick) log.scrollTop = log.scrollHeight;
 }
-function drawRooms(){$('#rooms').innerHTML='';for(const r of rooms){if(r.archived)continue;const d=document.createElement('button');d.type='button';d.className='room'+(cur&&r.id===cur.id?' active':'');d.textContent=r.title+(r.busy?.length?' ●':'');d.title=r.workspace;d.onclick=()=>open(r.id);$('#rooms').appendChild(d)}}
+function drawRooms(){
+  const container=$('#rooms');container.replaceChildren();
+  const dirs=new Set();
+  for(const room of rooms){
+    if(room.archived)continue;
+    if(room.workspace)dirs.add(room.workspace);
+    const button=el('button','room'+(room.id===cur?.id?' active':''),room.title+(room.busy?.length?' ●':''));
+    button.title=room.workspace;button.append(el('small','',room.workspace?.split(/[\\/]/).pop()||''));
+    button.onclick=()=>open(room.id);container.append(button);
+  }
+  $('#folders').replaceChildren(...Array.from(dirs,dir=>new Option(dir,dir)));
+  if(!cur&&!openingRoom){
+    const empty=el('div','empty');empty.append(el('b','','Mecode'),el('span','',rooms.length?'Выберите чат в меню.':caps.readonly?'Пока нет чатов.':'Откройте меню и создайте первый чат.'));
+    $('#log').replaceChildren(empty);
+  }
+  updateControls();
+}
 let agentStopsSignature = '';
 function drawStatus() {
   const room = rooms.find(item => item.id === cur?.id);
@@ -275,7 +300,8 @@ function drawStatus() {
   if (signature === agentStopsSignature) return;
   agentStopsSignature = signature;
   const group = $('#agent-stops');
-  group.hidden = active.length < 2;
+  $('#stop').hidden=caps.readonly||!active.length;
+  group.hidden = caps.readonly||active.length < 2;
   group.replaceChildren();
   if (group.hidden) return;
   for (const id of active) {
@@ -302,7 +328,7 @@ async function loadRooms(){
 }
 async function open(id, seq) {
   const navigation = { id, messages: new Map() };
-  openingRoom = navigation;
+  openingRoom = navigation;updateControls();
   try {
     const room = rooms.find(r => r.id === id) || await api(`/api/rooms/${id}`);
     const messages = await api(`/api/rooms/${id}/messages`);
@@ -316,6 +342,7 @@ async function open(id, seq) {
     [...navigation.messages.values()].sort((a, b) => a.seq - b.seq).forEach(render);
     drawRooms();
     drawStatus();
+    toggleMenu(false);activateDraft();
     if (seq === undefined) {
       log.scrollTop = log.scrollHeight;
       return;
@@ -328,52 +355,201 @@ async function open(id, seq) {
   } catch (error) {
     if (openingRoom === navigation) $('#status').textContent = error.message;
   } finally {
-    if (openingRoom === navigation) openingRoom = null;
+    if (openingRoom === navigation) {openingRoom = null; updateControls();}
   }
 }
-$('#new').onclick=async()=>{try{const r=await api('/api/rooms',{method:'POST',body:JSON.stringify({workspace:$('#ws').value})});await loadRooms();open(r.id)}catch(e){alert(e.message)}};
-let sending = false;
-async function send() {
-  const input = $('#text');
-  const draft = input.value;
-  const text = draft.trim();
-  const roomId = cur?.id;
-  if (sending || !text || !roomId) return;
-  sending = true;
-  $('#send').disabled = true;
+$('#new').onclick=async()=>{try{const r=await api('/api/rooms',{method:'POST',body:JSON.stringify({workspace:$('#ws').value,quick:true})});await loadRooms();open(r.id)}catch(e){alert(e.message)}};
+const drafts = new Map();
+const text = $('#text');
+function draftFor(id) {
+  if (!drafts.has(id)) drafts.set(id, {text:'', files:[], sending:false, saving:false});
+  return drafts.get(id);
+}
+function releaseFile(file) {
+  file.controller?.abort();
+  if (file.preview) URL.revokeObjectURL(file.preview);
+}
+function discard(id) {
+  drafts.get(id)?.files.forEach(releaseFile);
+  drafts.delete(id);
+}
+function resizeText() {
+  text.style.height='auto';
+  text.style.height=`${text.scrollHeight+2}px`;
+}
+function updateControls(){
+  const draft=drafts.get(cur?.id);
+  const disabled=!draft||caps.readonly||cur.workflow;
+  $('#composer').hidden=disabled;
+  $('#readnote').hidden=!caps.readonly;
+  $('#changes').hidden=!caps.git||!cur;
+  $('#title').textContent=cur?.title||'Mecode';
+  $('#attach').hidden=!caps.upload_bytes;
+  $('#attach').disabled=disabled||draft.sending||!!openingRoom;
+  $('#send').disabled=disabled||!!openingRoom||draft.sending||draft.saving||draft.files.some(f=>!f.id)||(!draft.text.trim()&&!draft.files.length);
+  $('#target').disabled=disabled||draft.sending||draft.saving;
+  for(const picker of $('#agent-models').children)picker.disabled=$('#target').disabled;
+}
+function activateDraft(){
+  $('#toast').textContent='';
+  text.value=cur?draftFor(cur.id).text:'';
+  drawUploads(); resizeText(); drawModelPicker();
+}
+text.oninput=()=>{if(cur){draftFor(cur.id).text=text.value;resizeText();updateControls();}};
+async function send(){
+  const id=cur?.id;
+  if(!id||$('#send').disabled)return;
+  const draft=draftFor(id), value=draft.text;
+  const attachments=draft.files.map(f=>f.id);
+  draft.sending=true;drawUploads();$('#toast').textContent='';
   try {
-    await api(`/api/rooms/${roomId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
-    if (cur?.id === roomId && input.value === draft) input.value = '';
-  } catch (error) {
-    showStatusError(error);
-  } finally {
-    sending = false;
-    $('#send').disabled = false;
+    await api(`/api/rooms/${id}/messages`,{method:'POST',body:JSON.stringify({text:value.trim(),attachments})});
+    if(draft.text===value)draft.text='';
+    draft.files.splice(0).forEach(releaseFile);
+    if(cur?.id===id){text.value=draft.text;resizeText();}
+  } catch(error){if(cur?.id===id)showStatusError(error);}
+  finally{draft.sending=false;if(cur?.id===id)drawUploads();}
+}
+$('#send').onclick=send;
+text.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&(!matchMedia('(pointer:coarse)').matches||e.ctrlKey||e.metaKey)){e.preventDefault();void send();}};
+$('#stop').onclick=()=>cur&&api(`/api/rooms/${cur.id}/stop`,{method:'POST'}).catch(showStatusError);
+$('#target').onchange=async()=>{
+  const room=cur,target=$('#target').value;
+  if(!room||caps.readonly)return;
+  const draft=draftFor(room.id); draft.saving=true;updateControls();
+  try{
+    await api(`/api/rooms/${room.id}/target`,{method:'PUT',body:JSON.stringify({target})});
+    room.default_target=target;
+    if(cur?.id===room.id)cur.default_target=target;
+  }catch(e){if(cur?.id===room.id)showStatusError(e);}
+  finally{draft.saving=false;if(cur?.id===room.id){drawTargets();drawModelPicker();updateControls();}}
+};
+function drawUploads(){
+  const list=$('#upload-list');list.replaceChildren();updateControls();
+  if(!cur)return;
+  const id=cur.id,draft=draftFor(id);
+  for(const file of draft.files){
+    const row=el('div','flex upload');
+    if(file.preview){const img=el('img');img.src=file.preview;img.alt='';row.append(img);}
+    const label=el('div','grow',file.data.name);
+    label.append(el('div',file.error?'failed':'caption',file.error||(file.id?'Готово':'Загрузка…')));row.append(label);
+    if(file.error){const retry=el('button','','Повторить');retry.onclick=()=>transfer(id,file);row.append(retry);}
+    const remove=el('button','icon plain','×');remove.disabled=draft.sending;
+    remove.setAttribute('aria-label','Убрать '+file.data.name);
+    remove.onclick=()=>{draft.files=draft.files.filter(other=>other!==file);releaseFile(file);drawUploads();};
+    row.append(remove);list.append(row);
   }
 }
-$('#send').onclick=send;$('#text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}};
-$('#stop').onclick=()=>cur&&api(`/api/rooms/${cur.id}/stop`,{method:'POST'});
-$('#target').onchange = async () => {
-  const room = cur;
-  if (!room) return;
-  const target = $('#target').value;
-  try {
-    await api(`/api/rooms/${room.id}/target`, { method: 'PUT', body: JSON.stringify({ target }) });
-    room.default_target = target;
-  } catch (error) {
-    if (cur === room) drawTargets();
-    showStatusError(error);
+// Limit the number of simultaneous transfers even when the user switches rooms.
+let transfers=Promise.resolve();
+function transfer(id,file){
+  const retry=!!file.error;file.error='';drawUploads();
+  transfers=transfers.then(async()=>{
+    if(!drafts.get(id)?.files.includes(file))return;
+    file.controller=new AbortController();const signal=file.controller.signal;
+    const path=`/api/rooms/${id}/attachments?`+new URLSearchParams({name:file.data.name,key:file.key});
+    try{
+      const existing=retry?await api(path,{signal}):null;
+      file.id=existing||(await api(path,{method:'POST',body:file.data,signal})).id;
+      if(!file.id)throw Error('Сервер не подтвердил загрузку');
+    }catch(error){if(!signal.aborted)file.error=error.message;}
+    finally{if(cur?.id===id)drawUploads();}
+  });
+}
+const input=$('#attach-file');let attachRoom=null;
+$('#attach').onclick=()=>{attachRoom=cur?.id;input.click();};
+input.onchange=()=>{
+  const id=attachRoom||cur?.id;attachRoom=null;
+  const files=[...input.files];input.value='';
+  const draft=drafts.get(id);if(!draft||draft.sending||caps.readonly||!caps.upload_bytes)return;
+  $('#toast').textContent='';
+  for(const data of files){
+    if(!data.size||data.size>caps.upload_bytes){showStatusError(Error(`${data.name}: выберите непустой файл до ${Math.round(caps.upload_bytes/1048576)} МиБ`));continue;}
+    const item={data,key:crypto.randomUUID(),preview:/^image\/(png|jpeg|webp|gif)$/i.test(data.type)?URL.createObjectURL(data):null};
+    draft.files.push(item);transfer(id,item);
   }
 };
+let catalogs,providers,selection=0;
+function providerModels(agent,profile,models,current){
+  const catalog=agent==='claude'||agent==='codex'?models[agent]||[]:[];
+  const choices=new Map(catalog.map(item=>[item.id,item]));
+  const ids=new Set(['',...(profile.visible_models??choices.keys()),current.model||'']);
+  return [...ids].map(id=>({id,label:id?(choices.get(id)?.name||id):'Модель по умолчанию',
+    efforts:profile.freehand?['low','medium','high']:(choices.get(id)?.efforts||[])}));
+}
+async function drawModelPicker(){
+  const generation=++selection,room=cur,agent=room?.default_target;
+  const holder=$('#agent-models');holder.replaceChildren();holder.hidden=true;
+  if(!room||caps.readonly||!caps.mobile||!agent||agent==='all')return;
+  try{
+    const profile=(await (providers??=api('/api/providers'))).find(p=>p.id===agent);
+    if(!profile?.enabled||!(profile.freehand||profile.visible_models||profile.capabilities?.models))return;
+    const models=agent==='claude'||agent==='codex'?await (catalogs??=api('/api/models')):{};
+    if(generation!==selection||cur?.id!==room.id||cur.default_target!==agent)return;
+    const current=cur.agents?.[agent]||{};
+    const entries=providerModels(agent,profile,models,current);
+    const model=el('select'),effort=el('select');model.setAttribute('aria-label','Модель');effort.setAttribute('aria-label','Уровень рассуждения');
+    for(const entry of entries)model.add(new Option(entry.label,entry.id));
+    model.value=current.model||'';
+    const options=()=>{
+      const levels=entries.find(entry=>entry.id===model.value)?.efforts||[];
+      effort.replaceChildren(new Option('Рассуждение: авто',''));
+      for(const level of levels)effort.add(new Option(level,level));
+      effort.hidden=!levels.length;
+      effort.value=model.value===(current.model||'')&&levels.includes(current.effort)?current.effort:'';
+    };
+    options();
+    const draft=draftFor(room.id);
+    async function apply(){
+      if(draft.saving||cur?.id!==room.id||cur.default_target!==agent)return;
+      const choice={model:model.value,effort:effort.value};draft.saving=true;updateControls();
+      try{
+        await api(`/api/rooms/${room.id}/agents/${encodeURIComponent(agent)}/model`,{method:'PUT',body:JSON.stringify(choice)});
+        if(cur?.id===room.id){cur.agents??={};cur.agents[agent]={...cur.agents[agent],...choice};$('#toast').textContent='';}
+      }catch(error){if(cur?.id===room.id)showStatusError(error);}
+      finally{draft.saving=false;if(cur?.id===room.id){drawModelPicker();updateControls();}}
+    }
+    model.onchange=()=>{options();void apply();};effort.onchange=apply;
+    holder.append(model,effort);holder.hidden=false;updateControls();
+  }catch(error){providers=catalogs=null;if(generation===selection)showStatusError(error);}
+}
+const git=$('#git'),patches=$('#patches');let reviewRequest;
+$('#git-close').onclick=()=>git.close();git.onclose=()=>reviewRequest?.abort();
+$('#changes').onclick=()=>{if(cur&&caps.git){git.showModal();loadChanges(cur.id);}};
+async function loadChanges(id,path){
+  reviewRequest?.abort();reviewRequest=new AbortController();const signal=reviewRequest.signal;
+  patches.textContent='Загрузка…';
+  try{
+    const data=await api(`/api/rooms/${id}/changes`+(path?'?'+new URLSearchParams({path}):''),{signal});
+    if(signal.aborted)return;
+    patches.replaceChildren();
+    if(!path){
+      patches.append(el('p','',data.branch||'Рабочая папка'),el('p','caption','Только отслеживаемые изменения текущей рабочей папки. Новые файлы и возможные секреты скрыты.'));
+      for(const change of data.changes||[]){
+        const button=el('button','',`${change.status} · ${change.path}`);button.onclick=()=>loadChanges(id,change.path);patches.append(button);
+      }
+      if(!data.changes?.length)patches.append(el('p','',data.message||'Нет изменений для просмотра.'));
+    }else{
+      const back=el('button','','← К списку файлов');back.onclick=()=>loadChanges(id);patches.append(back,el('strong','',path));
+      for(const [name,patch] of [['В индексе',data.staged],['В рабочей папке',data.unstaged]]){
+        if(!patch)continue;
+        const pre=el('pre');patches.append(el('p','',name),pre);
+        for(const line of patch.split('\n'))pre.append(el('span',line.startsWith('+')?'add':line.startsWith('-')?'del':'',line||' '));
+      }
+      if(data.binary||data.message)patches.append(el('p','',data.message||'Двоичный файл'));
+    }
+    if(data.truncated)patches.append(el('p','caption','Показана только часть изменений.'));
+  }catch(error){if(!signal.aborted)patches.textContent=error.message;}
+}
 function applyEvent(ev){
   if (ev.type === 'acp_profiles_changed') {
-    void loadAcpProfiles().then(() => cur && open(cur.id)).catch(showStatusError);
+    providers=catalogs=null;void loadAcpProfiles().then(() => cur && open(cur.id)).catch(showStatusError);
     return;
   }
-  if(ev.type==='delta'){if(cur&&ev.room_id===cur.id){let d=document.getElementById('typing-'+ev.agent);if(!d){d=document.createElement('div');d.id='typing-'+ev.agent;d.className='m '+ev.agent;d.innerHTML='<div class="who"></div><div class="t"></div>';d.querySelector('.who').textContent=names[ev.agent]+' печатает…';$('#log').appendChild(d)}d.querySelector('.t').textContent=ev.text;$('#log').scrollTop=$('#log').scrollHeight}return}
+  if(ev.type==='delta'){if(cur&&ev.room_id===cur.id){let d=document.getElementById('typing-'+ev.agent);if(!d){d=document.createElement('div');d.id='typing-'+ev.agent;d.className='m '+ev.agent;d.innerHTML='<div class="who"></div><div class="t"></div>';d.querySelector('.who').textContent=names[ev.agent]+' печатает…';$('#log').appendChild(d)}const log=$('#log'),stick=log.scrollTop+log.clientHeight>=log.scrollHeight-60;d.querySelector('.t').textContent=ev.text;if(stick)log.scrollTop=log.scrollHeight}return}
   if(cur?.id===ev.room_id&&(ev.type==='message'||(ev.type==='agent_status'&&!ev.busy))){const a=ev.message?.author||ev.agent;if(ev.type!=='message'||ev.message.kind==='chat')document.getElementById('typing-'+a)?.remove()}
-  if(ev.type==='room_deleted'){if(openingRoom?.id===ev.room_id)openingRoom=null;if(cur&&cur.id===ev.room_id){cur=null;$('#log').innerHTML=''}loadRooms().catch(showStatusError);return}
-  if(ev.type==='message'&&ev.message.kind==='chat')void notifyAboutReply(ev.message.author);
+  if(ev.type==='room_deleted'){discard(ev.room_id);if(git.open)git.close();if(openingRoom?.id===ev.room_id)openingRoom=null;if(cur&&cur.id===ev.room_id){cur=null;$('#log').innerHTML=''}loadRooms().catch(showStatusError);return}
+  if(ev.type==='agent_status'&&!ev.busy&&rooms.find(r=>r.id===ev.room_id)?.busy?.includes(ev.agent))void notifyAboutReply(ev.agent,ev.room_id);
   if(ev.type==='message'&&openingRoom?.id===ev.room_id)openingRoom.messages.set(ev.message.seq,ev.message);
   if(ev.type==='message'&&cur&&ev.room_id===cur.id)render(ev.message);
   else if(ev.type==='agent_status'){const r=rooms.find(x=>x.id===ev.room_id);if(r){r.busy=(r.busy||[]).filter(a=>a!==ev.agent);if(ev.busy)r.busy.push(ev.agent)}drawRooms();drawStatus()}
@@ -387,17 +563,19 @@ function applyEvent(ev){
       drawStatus();
     }
   }
-  else if(ev.type==='room_updated')loadRooms().catch(showStatusError);
+  else if(ev.type==='room_updated'){loadRooms().catch(showStatusError);if(cur&&ev.room?.id===cur.id){cur=ev.room;drawModelPicker()}}
 }
-function showStatusError(error) { $('#status').textContent = error.message; }
+function showStatusError(error){$('#toast').textContent=error.message||String(error);}
 function showPairing() {
   if (!$('#pair').hidden) return;
   $('#status').textContent = '';
-  $('#pair').hidden = false;
+  $('#pair').hidden=false;
+  $('main').inert=$('aside').inert=true;
+  if(git.open)git.close();
 }
 $('#pair-code').onkeydown=e=>{if(e.key==='Enter')$('#pair-go').click()};
 $('#pair-go').onclick = async () => {
-  const code = $('#pair-code').value.trim();
+  const code = $('#pair-code').value.trim().toUpperCase();
   const name = $('#pair-name').value.trim();
   const status = $('#pair-status');
   if (!code) { status.textContent = 'Введите код привязки.'; return; }
@@ -423,6 +601,7 @@ function connect() {
       const [snapshot] = await Promise.all([api('/api/rooms'), loadAcpProfiles()]);
       if (ws.readyState !== WebSocket.OPEN) return;
       rooms = snapshot;
+      $('#live').classList.add('on');$('#live').textContent=caps.readonly?'Только просмотр':'На связи';
       if (cur && !rooms.some(room => room.id === cur.id)) {
         cur = null;
         $('#log').replaceChildren();
@@ -430,7 +609,7 @@ function connect() {
       }
       drawRooms();
       drawStatus();
-      const selected = cur || rooms.find(room => !room.archived);
+      const selected = cur || rooms.find(room=>room.id===location.hash.slice(1)) || rooms.find(room => !room.archived);
       if (!openingRoom && selected) await open(selected.id);
       if (ws.readyState !== WebSocket.OPEN) return;
       const queued = pending;
@@ -451,6 +630,7 @@ function connect() {
     else applyEvent(ev);
   };
   ws.onclose = () => {
+    $('#live').textContent='Переподключение…';$('#live').classList.remove('on');
     for (const draft of $('#log').querySelectorAll('[id^="typing-"]')) draft.remove();
     if ($('#pair').hidden) setTimeout(async()=>{
       try {await api('/api/acp-profiles');} catch(e) {if(e.status===403){location.reload();return;}}
@@ -458,8 +638,22 @@ function connect() {
     }, 2500);
   };
 }
-api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`).catch(error=>{if(error.status===403)showPairing();else showStatusError(error)});
-connect();
+async function initialize(){
+  try{
+    const state=await api('/api/mobile');
+    caps={...state,mobile:true};
+  }catch(error){
+    if(error.status===403){showPairing();return;}
+    if(error.status!==404){showStatusError(error);return;}
+    // The standalone server doesn't expose the desktop LAN API.
+    caps={readonly:false,upload_bytes:0,mobile:false};
+  }
+  $('#create').hidden=caps.readonly;
+  api('/api/health').then(h=>$('#health').textContent=`Claude: ${h.claude||'не найден'}\nCodex: ${h.codex||'не найден'}`).catch(()=>{});
+  connect();
+}
+window.addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(rooms.some(r=>r.id===id))void open(id);});
+void initialize();
 </script>
 </body>
 </html>

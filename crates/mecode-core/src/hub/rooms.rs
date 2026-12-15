@@ -15,6 +15,22 @@ impl Hub {
         Ok(room)
     }
 
+    /// Change the two chat options atomically. Never accept permissions from a remote device.
+    pub fn set_mobile_model(&self, room_id: &str, agent: AgentId, model: String, effort: String) -> anyhow::Result<()> {
+        self.check_profile(agent)?;
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        let mut room = st.room.clone();
+        let settings = room.agents.get_mut(&agent).context("Агент не настроен в этом чате")?;
+        settings.model = model;
+        settings.effort = effort;
+        settings.validate()?;
+        self.store.save_room(&room)?;
+        st.room = room.clone();
+        self.emit(Event::RoomUpdated { room: Box::new(room) });
+        Ok(())
+    }
+
     pub fn list_rooms(&self) -> Vec<RoomView> {
         let rooms = self.rooms.lock().unwrap();
         let turns = self.turns.lock().unwrap();

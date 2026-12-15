@@ -872,6 +872,26 @@ fn git_diff(
     Ok(diff)
 }
 
+/// Mobile review is limited to already tracked changes in a chat workspace.
+/// Never accept a repository path, revision, or arbitrary file request from the browser.
+pub fn mobile_review(hub: &Hub, id: &str, selected: Option<String>) -> Result<serde_json::Value, String> {
+    let root = room_workspace(hub, id)?;
+    let mut status = git_status(&root);
+    status.changes.retain(|c| {
+        !matches!(c.status.as_str(), "?" | "!") && !c.status.contains('A')
+            && !is_sensitive_path(Path::new(&c.path))
+    });
+    let Some(path) = selected else {
+        return serde_json::to_value(status).map_err(|e| e.to_string());
+    };
+    if !status.changes.iter().any(|change| change.path == path) {
+        return Err("Файл не входит в доступные изменения Git".into());
+    }
+    let diff = git_diff(&root, Path::new(&path), None, false)?;
+    if diff.untracked { return Err("Файл больше не отслеживается".into()); }
+    serde_json::to_value(diff).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn workspace_git_diff(
     hub: State<'_, Arc<Hub>>,

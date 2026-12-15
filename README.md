@@ -7,6 +7,10 @@
 
 [Что нового в 0.7.4](docs/RELEASE-0.7.4.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
+**Ветка разработки 0.8.1** · [Веб-чат для телефона и планшета](docs/RELEASE-0.8.1.md): QR-код, фотографии и файлы, права устройств и просмотр Git. Для этих возможностей нужна версия Windows 0.8.1; они не входят в опубликованную 0.7.4.
+
+![Привязка телефона, отправка вложений и просмотр Git](docs/screenshots/mobile-0.8.1.png)
+
 ![Настройки Mecode 0.7.4 в оформлении Orbit](docs/screenshots/settings.png)
 
 ## Первый запуск

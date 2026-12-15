@@ -33,8 +33,18 @@ pub struct Devices {
 
 struct Store {
     devices: BTreeMap<String, Device>,
-    codes: BTreeMap<String, u64>,
+    codes: BTreeMap<String, (u64, Access)>,
     attempts: Vec<Attempt>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum Access {
+    #[default]
+    Legacy,
+    Chat,
+    ChatGit,
+    View,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,6 +55,8 @@ struct Device {
     created_at: u64,
     last_seen_at: Option<u64>,
     revoked: bool,
+    #[serde(default)]
+    access: Access,
 }
 
 #[derive(Serialize)]
@@ -61,6 +73,7 @@ pub struct DeviceView {
     pub created_at: u64,
     pub last_seen_at: Option<u64>,
     pub revoked: bool,
+    pub(crate) access: Access,
 }
 
 #[derive(Deserialize)]
@@ -141,15 +154,19 @@ impl Devices {
 
     /// Выдаёт новый одноразовый код привязки. Действует пять минут и один раз.
     pub async fn create_code(self: &Arc<Self>) -> Result<String> {
+        self.issue(Access::Legacy).await
+    }
+
+    async fn issue(&self, access: Access) -> Result<String> {
         let mut state = self.state.lock().await;
         let now = now();
-        state.codes.retain(|_, expires_at| *expires_at > now);
+        state.codes.retain(|_, (expires_at, _)| *expires_at > now);
         anyhow::ensure!(
             state.codes.len() < MAX_PENDING_CODES,
             "Слишком много активных кодов привязки: используйте уже созданный или дождитесь срока"
         );
         let code = new_code();
-        state.codes.insert(code.clone(), now + CODE_TTL.as_secs());
+        state.codes.insert(code.clone(), (now + CODE_TTL.as_secs(), access));
         Ok(code)
     }
 
@@ -157,7 +174,7 @@ impl Devices {
     pub async fn pair(self: &Arc<Self>, code: &str, name: &str) -> Result<Paired> {
         let mut state = self.state.lock().await;
         let now = now();
-        let expires_at = state
+        let (expires_at, access) = state
             .codes
             .remove(code.trim())
             .ok_or_else(|| anyhow::anyhow!("Код привязки не найден или истёк"))?;
@@ -178,6 +195,7 @@ impl Devices {
                 created_at: now,
                 last_seen_at: Some(now),
                 revoked: false,
+                access,
             },
         );
         self.journal(&mut state, now, "paired");
@@ -187,8 +205,11 @@ impl Devices {
 
     /// Проверяет токен сессии. Отозванное устройство доступа не получает.
     pub async fn authorize(self: &Arc<Self>, token: &str) -> bool {
+        self.authorized_access(token).await.is_some()
+    }
+    pub(crate) async fn authorized_access(&self, token: &str) -> Option<Access> {
         if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return false;
+            return None;
         }
         let hash = sha256_hex(token);
         let mut state = self.state.lock().await;
@@ -197,12 +218,12 @@ impl Devices {
             if device.revoked {
                 self.journal(&mut state, now, "revoked-token");
                 let _ = self.persist(&state);
-                return false;
+                return None;
             }
             device.last_seen_at = Some(now);
-            return true;
+            return Some(device.access);
         }
-        false
+        None
     }
 
     /// Список устройств для владельца.
@@ -217,6 +238,7 @@ impl Devices {
                 created_at: device.created_at,
                 last_seen_at: device.last_seen_at,
                 revoked: device.revoked,
+                access: device.access,
             })
             .collect()
     }
@@ -276,8 +298,13 @@ async fn revoke_device(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-async fn create_pairing_code(State(devices): State<Arc<Devices>>) -> Result<Json<serde_json::Value>, crate::ApiError> {
-    let code = devices.create_code().await?;
+#[derive(Deserialize)]
+struct PairScope { access: Option<Access> }
+async fn create_pairing_code(State(devices): State<Arc<Devices>>, axum::extract::Query(scope): axum::extract::Query<PairScope>) -> Result<Json<serde_json::Value>, crate::ApiError> {
+    let code = match scope.access {
+        Some(access) => devices.issue(access).await?,
+        None => devices.create_code().await?,
+    };
     Ok(Json(serde_json::json!({ "code": code, "ttl_sec": CODE_TTL.as_secs() })))
 }
 
@@ -321,6 +348,16 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "Телефон");
         assert!(!list[0].revoked);
+    }
+
+    #[tokio::test]
+    async fn lan_scope_cannot_be_chosen_by_the_browser() {
+        let devices = store().await;
+        let code = devices.issue(Access::View).await.unwrap();
+        let paired = devices.pair(&code, "экран").await.unwrap();
+        assert!(devices.authorized_access(&paired.token).await == Some(Access::View));
+        devices.revoke(&paired.id).await.unwrap();
+        assert!(devices.authorized_access(&paired.token).await.is_none());
     }
 
     #[tokio::test]

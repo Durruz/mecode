@@ -1,12 +1,14 @@
 [package]
 name = "mecode"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+qrcode = {version = "0.14", default-features = false}
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
 portable-pty = "0.9"

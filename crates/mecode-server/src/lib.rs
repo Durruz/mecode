@@ -204,7 +204,7 @@ async fn guard(
                 !path.starts_with("/api/devices")
                     && origin.accepts_device(host, &method, req.headers(), &path)
                     && match token {
-                        Some(token) => devices.authorize(&token).await,
+                        Some(token) => devices.authorized_access(&token).await == Some(devices::Access::Legacy),
                         None => false,
                     }
             }

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
+mod mobile;
 mod attachments;
 mod brain;
 mod automations;
@@ -146,7 +147,7 @@ fn main() {
             workspace::workspace_storage_open,
             workspace::workspace_open_app,
             workspace::workspace_pr_status,
-            lan_status, lan_switch,
+            lan_status, lan_switch, mobile::lan_networks, mobile::lan_prepare, mobile::lan_qr,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,
             projects::projects_list,
@@ -194,7 +195,7 @@ fn main() {
             )?));
             app.manage(projects::Projects::new(data_dir.join("projects.json")));
             let (address, lan) =
-                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone()))?;
+                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review))?;
             app.manage(lan);
 
             let initial_room = activation

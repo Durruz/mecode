@@ -549,7 +549,7 @@ function renderRemoteSettings(page) {
     open.disabled = !origin;
   });
   page.append(open);
-  renderDeviceSettings(page);
+  page.append(bbCard("В домашней сети",bbRow("Локальный сервер", "QR-код, права и привязка телефона на этом ПК.",prefsLink("Компьютеры", "machines"))));
 }
 
 // Привязанные устройства: телефоны и другие браузеры с доступом к чатам.
@@ -569,27 +569,45 @@ function renderDeviceSettings(page) {
           catch(e){showError('settings-error',e);}
         },'bb-button');
         const time=device.last_seen_at ? new Date(device.last_seen_at*1000).toLocaleString() : 'нет данных';
-        list.append(bbRow(device.name,`Последний вход: ${time}`,revoke));
+        const scope=scopes[device.access] || 'Чат и управление';
+        list.append(bbRow(device.name,`${scope} · Последний вход: ${time}`,revoke));
       }
       if (!list.childElementCount) list.append(bbRow('Нет привязанных устройств', 'После входа обновите список.',null));
     } catch (e) {if(page.isConnected)showError('settings-error', e);}
   };
+  const scopes={view:'Только просмотр',chat:'Чат и управление',chat_git:'Чат и просмотр Git'};
+  const access=node('select','bb-select');
+  access.setAttribute('aria-label','Права устройства');
+  for(const [id,title] of Object.entries(scopes))addOption(access,id,title);
+  const description=node('p','lan-help');
+  access.onchange=()=>{
+    description.textContent=access.value==='view' ? 'Только чтение всех чатов и поиск по ним. Без отправки сообщений, файлов и команд.' :
+      'Доступ ко всем чатам и отправке задач агентам на ПК. Только для доверенных устройств.' + (access.value==='chat_git'?' Включает просмотр изменений отслеживаемых файлов Git.':'');
+  };
+  access.onchange();
   const issue=settingsButton('Выдать код привязки',async()=>{
-    issue.disabled=true;
+    const mode=access.value;
+    issue.disabled=access.disabled=true;
+    const reset=()=>{codeBox.replaceChildren();codeBox.hidden=true;issue.disabled=access.disabled=false;};
     try{
-      const {code,ttl_sec:ttl}=await request('/api/devices/pairing-codes','POST');
-      codeBox.hidden=false;
-      codeBox.replaceChildren(node('strong','',code),node('span','',`Одноразовый код · ${Math.round(ttl/60)} мин`));
-      setTimeout(()=>{codeBox.replaceChildren();codeBox.hidden=true;issue.disabled=false;},ttl*1000);
+      const {code,ttl_sec:ttl}=await request(`/api/devices/pairing-codes?access=${mode}`,'POST');
+      if(!codeBox.isConnected)return;
+      const label=node('span');
+      codeBox.replaceChildren(node('strong','',code),label);codeBox.hidden=false;
       const until=Date.now()+ttl*1000;
-      const check=setInterval(()=>{
-        if(!codeBox.isConnected || !$('settings-dialog').open || Date.now()>until){clearInterval(check);return;}
-        void reload();
-      },6000);
-    }catch(e){issue.disabled=false;showError('settings-error',e);}
+      let left=ttl;
+      const tick=()=>{
+        left=Math.ceil((until-Date.now())/1000);
+        if(left<=0 || !codeBox.isConnected || !$('settings-dialog').open){clearInterval(timer);reset();return;}
+        label.textContent=`${scopes[mode]} · один раз · ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`;
+        if(left%6===0)void reload();
+      };
+      const timer=setInterval(tick,1000);tick();
+    }catch(e){reset();showError('settings-error',e);}
   },'bb-button');
-  page.append(bbCard('Привязка устройств',bbRow('Вход по коду','Только для доверенных устройств. Браузер получит доступ к чатам и сможет отправлять задачи агентам на ПК.',issue),codeBox,
-    bbRow('Устройства','Доступ можно отозвать в любой момент.',settingsButton('Обновить',reload,'bb-button')),list));
+  page.append(bbCard('Привязка устройств',bbRow('Права устройства','Для смены прав отзовите доступ и привяжите браузер заново.',access),
+    bbRow('Одноразовый код','Введите его в браузере телефона в течение 5 минут.',issue),description,codeBox,
+    bbRow('Устройства','Отзыв отключит браузер от сервера.',settingsButton('Обновить',reload,'bb-button')),list));
   void reload();
 }
 
@@ -983,10 +1001,34 @@ async function renderMachineSettings(page) {
       catch(e){showError('settings-error',e);toggle.disabled=false;}
     },'bb-button');
     const rows=[];
-    if (!state.configured) {
-      host.append(settingsHint('Локальный сервер не настроен','Для HTTPS нужен локальный сертификат и разрешение в брандмауэре Windows. Внешний сервер можно указать в разделе «Мобильные устройства».',prefsLink('Мобильные устройства','remote')));
-      return;
+    if(!state.enabled){
+      const network=node('select','bb-select');network.setAttribute('aria-label','Частная сеть');
+      const port=node('select','bb-select');port.setAttribute('aria-label','Порт HTTPS');
+      for(let n=8443;n<=8449;n++)addOption(port,String(n),String(n));
+      const choose=node('div','lan-config');choose.hidden=true;
+      const prepare=settingsButton('Создать и запустить',async()=>{
+        const ip=network.value;
+        if(!ip || !await confirmChatAction('Запустить HTTPS?',`Адрес https://${ip}:${port.value}. Будет создан новый сертификат${state.configured?' взамен прежнего':''}. Правила брандмауэра не изменятся.`,'Запустить'))return;
+        prepare.disabled=true;toggle.disabled=true;
+        try{
+          await settingInvoke('lan_prepare',{ip,port:Number(port.value),firewall:false});
+          draw(await settingInvoke('lan_switch',{enabled:true}));showError('settings-error',null);
+        }catch(e){draw(await settingInvoke('lan_status'));showError('settings-error',e);}
+        finally{prepare.disabled=toggle.disabled=false;}
+      },'bb-button');
+      choose.append(bbRow('Сеть Windows','Выберите интерфейс общего с телефоном роутера.',network),bbRow('Порт','Обычно 8443. При конфликте выберите другой.',port),bbRow('Сертификат HTTPS','Сверьте отпечаток на новом устройстве.',prepare));
+      const detect=settingsButton(state.configured?'Сменить сеть':'Найти сеть',async()=>{
+        detect.disabled=true;choose.hidden=true;
+        try{
+          const nets=await settingInvoke('lan_networks');network.replaceChildren();
+          if(!nets.length)throw Error('Не найдена частная сеть. Проверьте профиль Wi-Fi или Ethernet в Windows.');
+          for(const n of nets)addOption(network,n.ip,`${n.name} · ${n.ip}`);
+          choose.hidden=false;showError('settings-error',null);
+        }catch(e){showError('settings-error',e);}finally{detect.disabled=false;}
+      },'bb-button');
+      rows.push(bbRow('Сетевой адрес','Частная сеть Wi-Fi или Ethernet. Для подключения используется локальная подсеть /24.',detect),choose);
     }
+    if(state.configured)
     rows.push(bbRow(state.enabled?'Сервер включён':'Сервер остановлен',state.error || 'Работает только при открытом Mecode. Выбор сохраняется после перезапуска.',toggle));
     if (state.enabled) {
       const copy=settingsButton('Скопировать адрес',async()=>{
@@ -994,9 +1036,51 @@ async function renderMachineSettings(page) {
       },'bb-button');
       const url=bbRow(state.url,'Откройте на телефоне или другом ПК в той же сети. В браузере не требуется устанавливать Mecode.',copy);
       url.classList.add('lan-url');rows.push(url);
+      const qrHolder=node('div','lan-qr');qrHolder.hidden=true;
+      const qrButton=settingsButton('Показать QR',async()=>{
+        qrButton.disabled=true;
+        try{
+          if(qrHolder.childElementCount){qrHolder.hidden=!qrHolder.hidden;qrButton.textContent=qrHolder.hidden?'Показать QR':'Скрыть QR';return;}
+          const grid=await settingInvoke('lan_qr');
+          const size=Math.max(2,Math.ceil(220/grid.length));
+          const canvas=node('canvas','lan-qr-canvas');canvas.width=canvas.height=(grid.length+8)*size;
+          const ctx=canvas.getContext('2d');
+          if(!ctx)throw new Error('Браузер не поддерживает canvas');
+          ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+          ctx.fillStyle='#111';
+          grid.forEach((row,y)=>row.forEach((dark,x)=>{if(dark)ctx.fillRect((x+4)*size,(y+4)*size,size,size);}));
+          qrHolder.append(canvas);
+          qrHolder.hidden=false;qrButton.textContent='Скрыть QR';
+        }catch(e){showError('settings-error',e);}
+        finally{qrButton.disabled=false;}
+      },'bb-button');
+      const qrRow=bbRow('QR-код','Наведите камеру телефона, чтобы открыть веб-чат без ввода адреса.',qrButton);
+      qrRow.classList.add('lan-qr-row');rows.push(qrRow,qrHolder);
       const cert=node('details','lan-cert');
       cert.append(node('summary','','Сертификат HTTPS · SHA-256'),node('code','',state.fingerprint.match(/../g).join(':')));
       rows.push(cert);
+      const address=new URL(state.url);
+      const result=node('p','lan-help');result.hidden=true;result.setAttribute('role','status');
+      const diagnose=settingsButton('Проверить сеть',async()=>{
+        diagnose.disabled=true;
+        try{
+          const [current,networks]=await Promise.all([settingInvoke('lan_status'),settingInvoke('lan_networks')]);
+          const live=networks.find(n=>n.ip===address.hostname);
+          result.hidden=false;
+          result.textContent=!current.enabled || current.url!==state.url ? 'Состояние изменилось. Откройте настройки заново.' : !live ?
+            'IP больше не найден в частной сети. Остановите сервер и нажмите «Сменить сеть».' :
+            `${live.name} · ${live.ip} · HTTPS слушает порт ${address.port}. Если телефон не подключается, проверьте общую сеть Wi-Fi, изоляцию клиентов на роутере и правило Windows.`;
+        }catch(e){showError('settings-error',e);}finally{diagnose.disabled=false;}
+      },'bb-button');
+      const allow=settingsButton('Настроить правило',async()=>{
+        if(!await confirmChatAction('Брандмауэр Windows',`Разрешить доступ к Mecode по TCP ${address.port} из подсети ${address.hostname.split('.').slice(0,3).join('.')}.0/24 только в этой частной сети? Для этого нужны права администратора.`,'Разрешить'))return;
+        allow.disabled=true;
+        try{await settingInvoke('lan_prepare',{ip:address.hostname,port:Number(address.port),firewall:true});result.hidden=false;result.textContent='Правило для частной сети создано.';showError('settings-error',null);}
+        catch(e){result.hidden=false;result.textContent='Правило не создано. Проверьте права администратора. Сервер запущен, но вход с телефона может быть недоступен.';showError('settings-error',e);}
+        finally{allow.disabled=false;}
+      },'bb-button');
+      rows.push(bbRow('Диагностика','Проверить адрес Windows и состояние сервера.',diagnose),bbRow('Брандмауэр Windows','Только для этого приложения и одной подсети.',allow),result);
+
     }
     host.append(bbCard('Локальная сеть', ...rows));
     if (state.enabled) renderDeviceSettings(host);
