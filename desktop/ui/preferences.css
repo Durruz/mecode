@@ -188,3 +188,48 @@
   .cfg-server {font-size:0;gap:0}
   .cfg-restore .bb-button {width:100%}
 }
+
+/* The appearance editor keeps file controls, custom buttons and save actions separate. */
+#settings-dialog .ui-appearance-page {--ui-pad:18px}
+.ui-appearance-page .ui-file-body {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:var(--ui-pad)}
+.ui-file-title,.ui-buttons-heading,.ui-config-footer {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ui-file-title {font-size:14px;gap:9px;color:var(--text)}
+.ui-file-title svg {color:var(--accent);box-sizing:content-box;background:var(--prefs-tint);border-radius:8px;padding:6px}
+.ui-file-state {margin-left:auto;background:var(--prefs-fill);border:1px solid var(--prefs-line);color:var(--prefs-sub);padding:3px 9px;border-radius:20px;font-size:12px}
+.ui-file-state.saved {background:var(--prefs-tint);color:var(--accent);border-color:transparent}
+.ui-file-body .ui-config-path {user-select:text;font:12px/1.5 var(--mono);word-break:normal;overflow-wrap:anywhere;white-space:normal;color:var(--body);margin:0}
+.ui-appearance-page .ui-config-actions {gap:8px;margin:0}
+#settings-dialog .ui-appearance-page .ui-file-body > p {margin:0;padding:0;line-height:1.55;font-size:12.5px}
+.ui-file-note,.ui-buttons-note {color:var(--prefs-sub)}
+.ui-file-body .ui-config-actions {padding-top:3px}
+.ui-appearance-page .settings-status:empty {display:none}
+.ui-buttons-heading,.ui-config-footer {justify-content:space-between;padding:15px var(--ui-pad)}
+.ui-buttons-heading .bb-row-text {flex:1 1 235px}
+#settings-dialog .ui-appearance-page .bb-card-body > .ui-buttons-note {border-top:1px solid var(--prefs-line);padding:12px var(--ui-pad);font-size:12.5px;line-height:1.55;background:color-mix(in srgb,var(--prefs-fill) 55%,transparent);border-radius:0 0 13px 13px}
+.ui-appearance-page .ui-buttons-list {grid-template-columns:minmax(0,1fr);margin:0 var(--ui-pad) var(--ui-pad);gap:12px}
+.ui-appearance-page .ui-button-row {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end;gap:12px;padding:14px;border:1px solid var(--prefs-line);border-radius:10px;background:color-mix(in srgb,var(--page) 52%,transparent)}
+.ui-button-field {display:grid;min-width:0;gap:5px;color:var(--prefs-sub);font-size:12.5px}
+.ui-field-wide {grid-column:1/-1}
+.ui-button-field :is(input,textarea,select) {min-width:0;width:100%;padding:7px 10px}
+.ui-appearance-page .ui-button-row textarea {line-height:1.55;min-height:74px}
+.ui-config-footer {border:1px solid var(--prefs-line);border-radius:13px;background:var(--panel)}
+#settings-dialog #settings-content .ui-config-footer .ui-config-save:enabled {padding-inline:19px;color:var(--accent-ink);background:var(--accent);border-color:transparent;font-weight:620}
+#settings-dialog #settings-content .ui-config-footer .ui-config-save:enabled:hover {background:var(--accent-hover)}
+.ui-appearance-page .ui-config-recovery {display:flex;flex-wrap:wrap;gap:10px;padding:var(--ui-pad);border-radius:12px}
+.ui-appearance-page .ui-config-recovery p {width:100%;font-size:13px}
+.ui-appearance-page > .settings-status {padding:10px 12px;border-radius:9px;margin:12px 0 0;background:var(--prefs-tint);color:var(--body)}
+@container prefpane (max-width:820px) {
+  .ui-config-footer .ui-config-actions {width:100%}
+  .ui-config-footer .bb-button {flex:1 1 155px}
+  .ui-config-footer .ui-config-actions + .ui-config-actions {padding-top:12px;border-top:1px solid var(--prefs-line)}
+}
+@container prefpane (max-width:650px) {
+  #settings-dialog .ui-appearance-page {--ui-pad:14px}
+  #settings-dialog .ui-appearance-page .ui-button-row {grid-template-columns:minmax(0,1fr);padding:12px}
+  .ui-appearance-page .bb-row > .bb-input {max-width:100%}
+  .ui-file-body .bb-button {flex:1 1 120px}
+}
+@container prefpane (max-width:495px) {
+  .ui-buttons-heading > .bb-button {width:100%}
+  .ui-config-footer .bb-button {flex-basis:100%}
+}

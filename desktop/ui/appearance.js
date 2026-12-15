@@ -170,19 +170,33 @@ function renderUiConfigEditor(page) {
     return;
   }
   const status = configsStatus();
-  const fileCard = bbCard("Файл конфига");
+  page.classList.add("ui-appearance-page");
+  const fileCard = node("section", "bb-card");
+  fileCard.hidden = true;
+  const fileStatus = configsStatus();
   const editArea = node("div", "ui-config-editor");
   page.append(fileCard, editArea, status);
   const onExternalChange = () => { if (!uiConfigBusy) void load(false); };
   const onExternalError = (event) => {
     status.textContent = event.detail || "Внешняя правка ui-config не применена";
   };
-  window.addEventListener("mecode-ui-config-changed", onExternalChange);
-  window.addEventListener("mecode-ui-config-error", onExternalError);
+  // Only the visible editor may react to changes in the file on disk.
+  const events = new AbortController();
+  window.addEventListener("mecode-ui-config-changed", onExternalChange, { signal: events.signal });
+  window.addEventListener("mecode-ui-config-error", onExternalError, { signal: events.signal });
+  const observer = new MutationObserver(() => {
+    if (!page.isConnected) {
+      events.abort();
+      observer.disconnect();
+    }
+  });
+  observer.observe($("settings-content"), {childList: true});
 
   async function load(apply = true) {
     try {
       const view = await settingInvoke("ui_config_get");
+      if (!page.isConnected) return;
+      status.textContent = "";
       uiConfigSaved = cloneUiConfig(view.config);
       if (apply) applyUiConfig(cloneUiConfig(view.config));
       drawFile(view);
@@ -191,6 +205,7 @@ function renderUiConfigEditor(page) {
       showError("settings-error", null);
     } catch (error) {
       showError("settings-error", error);
+      fileCard.hidden = true;
       editArea.replaceChildren();
       const recovery = node("div", "ui-config-recovery");
       recovery.append(node("p", "settings-note", "Файл не применён. Его можно сбросить к значениям по умолчанию или вернуть предыдущую версию."));
@@ -226,23 +241,35 @@ function renderUiConfigEditor(page) {
   }
 
   function drawFile(view) {
-    fileCard.replaceChildren();
-    const body = node("div", "bb-card-body");
-    const text = node("div", "bb-row-text");
-    text.append(node("strong", "", "ui-config.json"), node("code", "ui-config-path", view.path));
-    text.append(node("small", "", view.exists ? "Файл сохранён. Его можно править вручную или агентом, затем нажать «Перечитать»." : "Файл ещё не создан: сохраните конфиг или верните значения по умолчанию."));
+    fileCard.hidden = false;
+    fileStatus.textContent = "";
+    const body = node("div", "bb-card-body ui-file-body");
+    const title = node("div", "ui-file-title");
+    const state = node("span", "ui-file-state", view.exists ? "На диске" : "Не создан");
+    state.classList.toggle("saved", view.exists);
+    title.append(preferenceIcon("configs"), node("strong", "", "ui-config.json"), state);
+    const path = node("code", "ui-config-path", view.path);
+    const note = node("p", "ui-file-note", view.exists
+      ? "После правки файла вне Mecode нажмите «Перечитать»."
+      : "Файл появится после первого сохранения настроек.");
     const actions = node("div", "ui-config-actions");
     const reload = settingsButton("Перечитать", () => void load(true), "bb-button");
+    reload.title = "Загрузить настройки с диска и отменить предпросмотр";
     const open = settingsButton("Открыть файл", () => {
       void settingInvoke("ui_config_open").catch((error) => showError("settings-error", error));
     }, "bb-button");
     open.disabled = !view.exists;
     const copy = settingsButton("Скопировать путь", async () => {
-      try { await navigator.clipboard.writeText(view.path); status.textContent = "Путь скопирован"; } catch { status.textContent = view.path; }
+      try {
+        await navigator.clipboard.writeText(view.path);
+        fileStatus.textContent = "Путь скопирован";
+      } catch {
+        fileStatus.textContent = "Не удалось скопировать. Выделите путь выше и нажмите Ctrl+C.";
+      }
     }, "bb-button");
     actions.append(reload, open, copy);
-    body.append(text, actions);
-    fileCard.append(body);
+    body.append(title, path, note, actions, fileStatus);
+    fileCard.replaceChildren(body);
   }
 
   function drawEditor(config) {
@@ -272,8 +299,8 @@ function renderUiConfigEditor(page) {
 
     editArea.append(
       bbCard("Внешний вид",
-        bbRow("Фон тёмной темы", "Пусто — значение из раздела «Внешний вид».", theme),
-        bbRow("Палитра", "Пусто — значение из обычных настроек.", palette),
+        bbRow("Фон тёмной темы", "По умолчанию используется фон из раздела «Внешний вид».", theme),
+        bbRow("Палитра", "По умолчанию используется палитра из раздела «Внешний вид».", palette),
         bbRow("Режим цвета", "Системный, светлый или тёмный.", mode),
         bbRow("Шрифт", "Семейство шрифта интерфейса.", font),
         bbRow("Размер текста", "Базовый размер интерфейса.", size),
@@ -301,11 +328,20 @@ function renderUiConfigEditor(page) {
       )
     );
 
-    const buttonsCard = bbCard("Пользовательские кнопки");
-    const buttonsBody = node("div", "bb-card-body");
+    const buttonHeading = node("div", "ui-buttons-heading");
+    const buttonCount = node("strong");
+    const intro = node("div", "bb-row-text");
+    intro.append(buttonCount, node("small", "", "Добавьте шаблон текста или команду над полем сообщения."));
+    function field(title, control, full = false) {
+      const label = node("label", full ? "ui-button-field ui-field-wide" : "ui-button-field");
+      label.append(node("span", "", title), control);
+      return label;
+    }
     const list = node("div", "ui-buttons-list");
     const drawButtons = () => {
       list.replaceChildren();
+      buttonCount.textContent = `Кнопки в чате · ${config.buttons.length} из 24`;
+      add.disabled = config.buttons.length >= 24;
       config.buttons.forEach((button, index) => {
         const row = node("div", "ui-button-row");
         const label = node("input", "bb-input");
@@ -326,14 +362,14 @@ function renderUiConfigEditor(page) {
           drawButtons();
           changed();
         }, "bb-button");
-        row.append(label, kind);
+        row.append(field("Название", label), field("Действие", kind));
         if (button.action.kind === "prompt") {
           const text = node("textarea", "bb-input ui-button-text");
           text.value = button.action.text || "";
           text.rows = 2;
           text.placeholder = "Текст, который попадёт в поле ввода";
           text.addEventListener("change", () => { button.action.text = text.value; changed(); });
-          row.append(text);
+          row.append(field("Текст для вставки", text, true));
         } else {
           const program = node("input", "bb-input");
           program.value = button.action.program || "";
@@ -347,16 +383,17 @@ function renderUiConfigEditor(page) {
           cwd.value = button.action.cwd || "";
           cwd.placeholder = "Подпапка (необязательно)";
           cwd.addEventListener("change", () => { button.action.cwd = cwd.value.trim() || null; changed(); });
-          row.append(program, args, cwd);
+          row.append(field("Программа", program), field("Аргументы", args), field("Рабочая папка", cwd, true));
         }
         const description = node("input", "bb-input");
         description.value = button.description || "";
         description.placeholder = "Подсказка (необязательно)";
         description.addEventListener("change", () => { button.description = description.value; changed(); });
-        row.append(description, remove);
+        remove.setAttribute("aria-label", `Удалить кнопку ${index + 1}`);
+        row.append(field("Подсказка при наведении", description), remove);
         list.append(row);
       });
-      if (!config.buttons.length) list.append(node("p", "settings-empty", "Кнопок пока нет."));
+      list.hidden = !config.buttons.length;
     };
     const add = settingsButton("Добавить кнопку", () => {
       if (config.buttons.length >= 24) {
@@ -372,17 +409,15 @@ function renderUiConfigEditor(page) {
       });
       drawButtons();
       changed();
+      list.lastElementChild?.querySelector("input")?.select();
     }, "bb-button");
     drawButtons();
-    buttonsBody.append(
-      node("p", "settings-note", "Команда запускается без оболочки и всегда после подтверждения. Импорт конфига не исполняет код."),
-      list,
-      add
-    );
-    buttonsCard.append(buttonsBody);
+    buttonHeading.append(intro, add);
+    const buttonsCard = bbCard("Пользовательские кнопки", buttonHeading, list,
+      node("p", "ui-buttons-note", "Команды запускаются без оболочки и только после подтверждения. Импорт настроек не запускает код."));
     editArea.append(buttonsCard);
 
-    const actions = node("div", "ui-config-actions");
+    const actions = node("div", "ui-config-footer");
     const save = settingsButton("Сохранить", async () => {
       if (uiConfigBusy) return;
       uiConfigBusy = save.disabled = true;
@@ -435,7 +470,12 @@ function renderUiConfigEditor(page) {
         uiConfigBusy = false;
       }
     }, "bb-button");
-    actions.append(save, cancel, reset, rollback);
+    save.classList.add("ui-config-save");
+    const edits = node("div", "ui-config-actions");
+    const versions = node("div", "ui-config-actions");
+    edits.append(save, cancel);
+    versions.append(reset, rollback);
+    actions.append(edits, versions);
     editArea.append(actions);
   }
 
