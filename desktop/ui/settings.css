@@ -128,7 +128,7 @@
 .bb-palette { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 240px; }
 .bb-swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--swatch); cursor: pointer; }
 .bb-swatch[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--panel) inset; }
-.bb-shortcuts { border-top: 1px solid var(--line); }
+.bb-shortcuts { min-width: 0; }
 .bb-shortcut { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; font-size: 13px; }
 .bb-shortcut + .bb-shortcut { border-top: 1px solid var(--line); }
 .bb-shortcut kbd { border: 1px solid var(--line-strong); border-radius: 5px; background: var(--raised); padding: 2px 7px; font: 11px var(--mono); }
@@ -282,7 +282,7 @@ dialog.settings-dialog {
 .bb-key-header > .bb-row-text { flex: 1 1 240px; }
 .bb-key-header > .bb-button { flex: 0 0 auto; white-space: nowrap; }
 .bb-key-header strong { font-size: 15px; }
-.bb-key-inner { padding: 16px; border-top: 1px solid var(--line); }
+.bb-key-inner { padding: 16px 18px 4px; border-top: 1px solid var(--prefs-line, var(--line)); }
 .bb-key-search { width: 100%; max-width: none; margin-bottom: 8px; padding: 10px 12px; }
 .bb-key-group { margin: 18px 0 4px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .bb-keyrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 14px 0; }

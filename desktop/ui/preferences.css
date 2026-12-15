@@ -42,7 +42,7 @@
 #settings-dialog .prefs-link:hover {border-color:var(--accent);background:var(--prefs-fill)}
 #settings-dialog .bb-card {margin-bottom:22px;min-width:0}
 #settings-dialog .bb-card-title,#settings-dialog .help-heading h4 {font-weight:620;font-size:14px;color:var(--text);margin:0 2px 9px}
-#settings-dialog :is(.bb-card-body,.help-topics,.settings-fields,.bb-shortcuts) {background:var(--panel);border:1px solid var(--prefs-line);border-radius:13px;min-width:0}
+#settings-dialog :is(.bb-card-body,.help-topics,.settings-fields) {background:var(--panel);border:1px solid var(--prefs-line);border-radius:13px;min-width:0}
 #settings-dialog .settings-fields {padding:16px;gap:12px;margin:12px 0 18px;grid-template-columns:minmax(0,1fr)}
 #settings-dialog .settings-fields>label:not(.settings-check) {display:grid;gap:6px;grid-template-columns:minmax(0,1fr);font-size:13px;color:var(--body)}
 #settings-dialog .settings-fields>.send {justify-self:start;min-height:35px;padding:7px 16px;border-radius:9px}
