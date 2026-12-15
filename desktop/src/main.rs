@@ -156,6 +156,7 @@ fn main() {
             projects::projects_move_room,
             projects::projects_context_file,
             projects::projects_remove,
+            workflows::start_team,
             workflows::start_workflow,
             workflows::list_workflow_runs,
             workflows::cancel_workflow,

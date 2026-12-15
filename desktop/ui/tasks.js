@@ -101,7 +101,13 @@ async function renderTasksPanel(content) {
   }
   if (!currentRequest()) return;
   page.dataset.taskRoom = source?.id || "";
-  if (source) page.append(renderTaskBoard(source));
+  if (source) {
+    const entry = node('div', 'team-launch');
+    const text = node('div');
+    text.append(node('strong','','Команда'), node('small','','Роли, задания и прогресс'));
+    entry.append(text, settingsButton('Открыть', () => openTeam(source), 'bb-button'));
+    page.append(entry, renderTaskBoard(source));
+  }
   const create = settingsButton("Создать рабочую копию", async () => {
     if (!source?.workspace) {
       status.textContent = "Сначала выберите чат с рабочей папкой.";

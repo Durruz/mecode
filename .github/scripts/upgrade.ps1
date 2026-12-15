@@ -29,13 +29,13 @@ function Check-Installation([string]$version) {
     }
     Write-Host "Installed $actual; registration, protocol and shortcut verified"
 }
-$stable = Join-Path $env:RUNNER_TEMP 'Mecode_0.7.4_x64-setup.exe'
-Invoke-WebRequest 'https://github.com/Durruz/mecode/releases/download/v0.7.4/Mecode_0.7.4_x64-setup.exe' -OutFile $stable
-if ((Get-FileHash $stable).Hash -ne 'a251c7ce27aec4225bac7d3b44456a9d81c9fa27d86b97c62827ce914230d10e') { throw 'Unexpected stable installer SHA-256' }
-$candidate = (Get-Item 'desktop/target/release/bundle/nsis/Mecode_0.8.1_x64-setup.exe').FullName
+$stable = Join-Path $env:RUNNER_TEMP 'Mecode_0.8.1_x64-setup.exe'
+Invoke-WebRequest 'https://github.com/Durruz/mecode/releases/download/v0.8.1/Mecode_0.8.1_x64-setup.exe' -OutFile $stable
+if ((Get-FileHash $stable).Hash -ne '78c65bfabfd3075c8b9e0a48fb47ecec05439062470565eaffafc7dc0c37b6ac') { throw 'Unexpected stable installer SHA-256' }
+$candidate = (Get-Item 'desktop/target/release/bundle/nsis/Mecode_0.8.2_x64-setup.exe').FullName
 Write-Host "Candidate SHA-256: $((Get-FileHash $candidate).Hash)"
 Run-Setup $stable @('/S')
-Check-Installation '0.7.4'
+Check-Installation '0.8.1'
 # Sentinels test the installer, not application-level migration. Never launch agents.
 $room = Join-Path $profilePath 'rooms\abcd00004000'
 New-Item -ItemType Directory -Path "$room\attachments" -Force | Out-Null
@@ -57,7 +57,7 @@ function Check-Profile {
     Write-Host 'Profile hashes match'
 }
 Run-Setup $candidate @('/S', '/UPDATE')
-Check-Installation '0.8.1'
+Check-Installation '0.8.2'
 Check-Profile
 Run-Setup $uninstaller @('/S')
 foreach ($path in @($exe, $registration, $protocol) + $links) {

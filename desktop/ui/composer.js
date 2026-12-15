@@ -1278,6 +1278,8 @@ function initializeComposer() {
   $("toggle-plan").addEventListener("click", togglePlan);
   $("plan-chip").addEventListener("click", togglePlan);
   $("draft-action").addEventListener("click", draftAttachmentAction);
+  $("open-team").hidden = !window.__TAURI__?.core?.invoke;
+  $("open-team").addEventListener("click", () => openTeam(rooms.get(activeId)));
   $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
   $("open-brain").addEventListener("click", () => openProjectMemory());
   $("attach-files").addEventListener("click", () => {

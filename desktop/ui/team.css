@@ -1,0 +1,17 @@
+.team-dialog {width:min(850px,calc(100vw - 28px));color:var(--text);background:var(--page);border:1px solid var(--line);border-radius:16px;}
+.team-dialog .team-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.team-col{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:color-mix(in srgb,var(--text) 4%,transparent)}
+.team-dialog .team-col h3{font-size:13px;color:var(--muted)}
+.team-dialog .team-running{border-color:var(--accent)}
+.team-dialog .team-done{border-left:3px solid #45b58b}
+.team-dialog .team-goal,.team-dialog .team-col,.team-dialog .inline-error{overflow-wrap:anywhere;white-space:pre-wrap}
+.team-dialog .team-fields{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto auto;gap:8px;align-items:center}
+.team-dialog .brain-text{min-height:68px;font-size:13px;line-height:1.45}
+.team-dialog :is(select,input){min-width:0;width:100%;max-width:100%;padding:8px;color:var(--text);background:var(--page);border-radius:8px;border:1px solid var(--line)}
+.team-dialog .brain-actions select{width:auto;flex:1;min-width:0}
+.team-dialog .brain-actions{padding-top:8px;border-top:1px solid var(--line)}
+.team-dialog .send{padding:9px 14px;width:auto;min-width:120px;height:auto}
+.team-launch{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:12px;background:var(--page);border:1px solid var(--line);border-radius:12px;flex-wrap:wrap}
+.team-launch small{color:var(--muted);display:block;font-size:12px;margin-top:3px}
+.team-launch .bb-button{font-size:13px}
+@media (max-width:720px){.team-dialog .team-grid{grid-template-columns:1fr}.team-dialog .team-fields{gap:4px}}

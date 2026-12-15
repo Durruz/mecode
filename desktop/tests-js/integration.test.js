@@ -209,3 +209,14 @@ test('Настройки: для проекта без чата выбирает
   assert.equal(ctx.settingsFolderLabels(options)[0][1],'Demo');
   assert.equal(ctx.settingsPath('\\\\?\\UNC\\computer\\dir'),'\\\\computer\\dir');
 });
+
+test('Команда: шаги не переходят в готовые после остановки, повтор учитывает индекс', () => {
+  const {teamStage,teamDefaults}=vm.runInNewContext(ui('team.js')+';({teamStage,teamDefaults})');
+  const run={completed_steps:1,status:'failed',steps:[{status:'completed'},{status:'running'},{}]};
+  const stages=()=>run.steps.map((_,i)=>teamStage(run,i));
+  assert.deepEqual(stages(),['done','blocked','waiting']);
+  run.status='running';assert.deepEqual(stages(),['done','running','waiting']);
+  run.status='canceled';assert.deepEqual(stages(),['done','blocked','waiting']);
+  run.completed_steps=3;run.status='completed';assert.deepEqual(stages(),['done','done','done']);
+  assert.deepEqual(Array.from(teamDefaults([{id:'codex'}]),row=>row.target),Array(3).fill('codex'));
+});

@@ -70,6 +70,8 @@ fn ensure_steps(run: &mut WorkflowRun, total: usize) {
 pub struct WorkflowRun {
     id: String,
     workflow_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team: Option<TeamPlan>,
     title: String,
     room_id: String,
     workspace: PathBuf,
@@ -375,13 +377,82 @@ pub fn start_workflow(
 ) -> Result<WorkflowRun, String> {
     let (title, text) = library.workflow(&workflow_id)?;
     let steps = parse_steps(&text)?;
+    start_run(hub, workflows, room_id, RunPlan { workflow_id, title, target, steps, team: None })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TeamPlan {
+    goal: String,
+    tasks: Vec<TeamTask>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct TeamTask {
+    role: String,
+    target: AgentId,
+    instruction: String,
+}
+
+impl TeamPlan {
+    fn steps(&self) -> Result<Vec<Step>, String> {
+        if self.goal.trim().is_empty() || self.goal.chars().count() > 4000 {
+            return Err("Опишите цель команды (до 4000 символов)".into());
+        }
+        if !(1..=8).contains(&self.tasks.len()) {
+            return Err("В команде должно быть от 1 до 8 шагов".into());
+        }
+        self.tasks.iter().enumerate().map(|(i, task)| {
+            if task.role.trim().is_empty() || task.role.chars().count() > 60 || task.role.contains(['\n', '\r'])
+                || task.instruction.trim().is_empty() || task.instruction.chars().count() > 2000 {
+                return Err(format!("Шаг {}: проверьте роль и задание", i + 1));
+            }
+            // Explicit recipients only. Neither mentions nor --- in user text create extra steps.
+            Ok(Step { target: Some(task.target), text: format!(
+                "Цель команды: {}\nШаг {} из {}. Роль: {}.\n{}\nВыполни только этот шаг. В конце кратко укажи результат и что осталось следующему участнику.",
+                self.goal.trim(), i + 1, self.tasks.len(), task.role.trim(), task.instruction.trim()) })
+        }).collect()
+    }
+}
+
+#[tauri::command]
+pub fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
+                  room_id: String, team: TeamPlan) -> Result<WorkflowRun, String> {
+    let steps = team.steps()?;
+    let source = hub.room(&room_id).map_err(|e| e.to_string())?.room;
+    if source.workflow || !source.workspace.is_dir() {
+        return Err("Выберите обычный чат с доступной папкой проекта".into());
+    }
+    let providers = hub.providers();
+    for (i, task) in team.tasks.iter().enumerate() {
+        if !providers.iter().any(|p| p.id == task.target && p.enabled) {
+            return Err(format!("Шаг {}: агент отключён или не настроен", i + 1));
+        }
+    }
+    let title: String = team.goal.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
+    let plan = RunPlan { workflow_id: String::new(), title, target: team.tasks[0].target, steps, team: Some(team) };
+    start_run(hub, workflows, room_id, plan)
+}
+
+struct RunPlan {
+    workflow_id: String,
+    title: String,
+    target: AgentId,
+    steps: Vec<Step>,
+    team: Option<TeamPlan>,
+}
+
+fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
+             room_id: String, plan: RunPlan) -> Result<WorkflowRun, String> {
+    let RunPlan { workflow_id, title, target, steps, team } = plan;
+    let prefix = if team.is_some() { "Команда" } else { "Запуск" };
     let room = hub
-        .create_workflow_room(&format!("Запуск · {title}"), &room_id, target)
+        .create_workflow_room(&format!("{prefix} · {title}"), &room_id, target)
         .map_err(|error| error.to_string())?;
     let timestamp = unix_time();
     let run = WorkflowRun {
         id: room.id.clone(),
         workflow_id,
+        team,
         title,
         room_id: room.id,
         workspace: room.workspace,
@@ -467,16 +538,25 @@ pub fn resume_workflow(
     }
     hub.room(&run.room_id)
         .map_err(|_| "Чат запуска удалён — повтор невозможен".to_string())?;
-    let (title, text) = library.workflow(&run.workflow_id)?;
-    let steps = parse_steps(&text)?;
+    let (title, steps) = if let Some(team) = &run.team {
+        (run.title.clone(), team.steps()?)
+    } else {
+        let (title, text) = library.workflow(&run.workflow_id)?;
+        (title, parse_steps(&text)?)
+    };
     let start = resume_index(run.completed_steps, from_step, steps.len())?;
-    let lock = workflows.lock_file(&run.id).and_then(|lock| {
-        lock.lock()?;
-        Ok(lock)
-    });
-    let lock = lock.map_err(|error| error.to_string())?;
+    let lock = workflows.lock_file(&run.id).map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|_| "Этот запуск уже выполняется")?;
+    let current = WorkflowRuns::read(&workflows.directory.join(format!("{}.json", run.id)))?;
+    if current.status != run.status || current.completed_steps != run.completed_steps || current.updated_at != run.updated_at {
+        return Err("Запуск изменился, обновите доску".into());
+    }
     let mut state = WorkflowRun { title, total_steps: steps.len(), ..run };
     ensure_steps(&mut state, steps.len());
+    for step in &mut state.steps[start..] {
+        step.status = StepStatus::Queued;
+        step.error = None;
+    }
     workflows.transition(&mut state, WorkflowStatus::Queued, start, None)?;
     let active = Arc::new(Mutex::new(state.clone()));
     workflows
@@ -527,6 +607,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn team_steps_use_explicit_targets_and_bounded_plan() {
+        let mut team = TeamPlan { goal: "@codex\n---\nне новый шаг".into(), tasks: vec![] };
+        assert!(team.steps().is_err());
+        team.tasks.push(TeamTask { role: "Ревью".into(), target: AgentId::Claude, instruction: "@acp проверь".into() });
+        let tasks = team.steps().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].target, Some(AgentId::Claude));
+        team.tasks = vec![team.tasks[0].clone(); 9];
+        assert!(team.steps().is_err());
+        team.tasks.truncate(2);
+        team.tasks[1].instruction.clear();
+        assert!(team.steps().is_err());
+    }
+
+    #[test]
     fn parses_multiline_steps_and_rejects_empty_or_excess_steps() {
         let parsed = parse_steps("first\r\nline\r\n---\r\nsecond").unwrap();
         assert_eq!(parsed.iter().map(|step| step.text.as_str()).collect::<Vec<_>>(), ["first\r\nline", "second"]);
@@ -571,6 +666,7 @@ mod tests {
         let run = WorkflowRun {
             id: "run".into(),
             workflow_id: "template".into(),
+            team: None,
             title: "Test run".into(),
             room_id: "run".into(),
             workspace: directory.clone(),
@@ -607,6 +703,7 @@ mod tests {
         let run = WorkflowRun {
             id: "run".into(),
             workflow_id: "template".into(),
+            team: None,
             title: "Test run".into(),
             room_id: "run".into(),
             workspace: directory.clone(),
