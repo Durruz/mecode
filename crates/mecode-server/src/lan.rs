@@ -24,7 +24,14 @@ use tokio_rustls::{
 pub type GitReview =
     fn(&Hub, &str, Option<String>) -> std::result::Result<serde_json::Value, String>;
 
+pub type TeamControl = Arc<
+    dyn Fn(&str, &str, Option<usize>) -> std::result::Result<serde_json::Value, String>
+        + std::marker::Send
+        + Sync,
+>;
+
 pub struct Lan {
+    teams: TeamControl,
     review: GitReview,
     hub: Arc<Hub>,
     devices: Arc<devices::Devices>,
@@ -47,7 +54,11 @@ pub struct LanStatus {
     error: Option<String>,
 }
 
-pub async fn serve_desktop(hub: Arc<Hub>, review: GitReview) -> Result<(SocketAddr, Lan)> {
+pub async fn serve_desktop(
+    hub: Arc<Hub>,
+    review: GitReview,
+    teams: TeamControl,
+) -> Result<(SocketAddr, Lan)> {
     let path = hub.data_dir().join("lan-https");
     let devices = devices::Devices::open(hub.data_dir())?;
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -59,6 +70,7 @@ pub async fn serve_desktop(hub: Arc<Hub>, review: GitReview) -> Result<(SocketAd
         }
     });
     let lan = Lan {
+        teams,
         review,
         hub,
         devices,
@@ -134,6 +146,7 @@ impl Lan {
                 origin,
                 rx,
                 self.review,
+                self.teams.clone(),
             );
             let tls = TlsAcceptor::from(Arc::new(config));
             let task = tokio::spawn(async move {
@@ -276,6 +289,50 @@ async fn review_changes(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TeamAction {
+    action: String,
+    index: Option<usize>,
+}
+async fn team_request(teams: TeamControl, id: String, action: TeamAction) -> Response {
+    match tokio::task::spawn_blocking(move || teams(&id, &action.action, action.index)).await {
+        Ok(Ok(value)) => Json(value).into_response(),
+        _ => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"Команда недоступна. Проверьте доску на ПК."})),
+        )
+            .into_response(),
+    }
+}
+async fn team_list(Extension(teams): Extension<TeamControl>) -> Response {
+    team_request(
+        teams,
+        String::new(),
+        TeamAction {
+            action: "list".into(),
+            index: None,
+        },
+    )
+    .await
+}
+async fn team_control(
+    Extension(teams): Extension<TeamControl>,
+    Extension(viewer): Extension<Viewer>,
+    Path(id): Path<String>,
+    Json(input): Json<TeamAction>,
+) -> Response {
+    if viewer.readonly
+        || !matches!(
+            input.action.as_str(),
+            "pause" | "cancel" | "stop" | "resume"
+        )
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    team_request(teams, id, input).await
+}
+
 async fn capabilities(Extension(viewer): Extension<Viewer>) -> Json<serde_json::Value> {
     Json(json!({"readonly":viewer.readonly,"git":viewer.git,"upload_bytes":MOBILE_FILE_LIMIT}))
 }
@@ -286,6 +343,7 @@ fn lan_router(
     origin: PublicOrigin,
     stop: watch::Receiver<()>,
     review: GitReview,
+    teams: TeamControl,
 ) -> Router {
     // Explicit list: no desktop administration, settings, files, MCP or code-mode endpoints.
     Router::new()
@@ -299,6 +357,12 @@ fn lan_router(
         )
         .route("/api/health", get(health))
         .route("/api/mobile", get(capabilities))
+        .route("/api/teams", get(team_list))
+        .route(
+            "/api/teams/{id}",
+            post(team_control).layer(DefaultBodyLimit::max(512)),
+        )
+        .layer(Extension(teams))
         .route(
             "/api/rooms/{id}/changes",
             get(review_changes).layer(Extension(review)),
@@ -388,4 +452,53 @@ fn lan_router(
             }
         }))
         .with_state(hub)
+}
+
+#[cfg(test)]
+mod team_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn phone_cannot_elevate_permissions_or_apply_a_patch() {
+        for (readonly, action) in [
+            (true, "stop"),
+            (false, "apply"),
+            (false, "edit"),
+            (false, "limits"),
+        ] {
+            let handler: TeamControl = Arc::new(|_, _, _| panic!("unauthorized callback"));
+            let reply = team_control(
+                Extension(handler),
+                Extension(Viewer {
+                    readonly,
+                    git: true,
+                }),
+                Path("id".into()),
+                Json(TeamAction {
+                    action: action.into(),
+                    index: Some(0),
+                }),
+            )
+            .await;
+            assert_eq!(reply.status(), StatusCode::FORBIDDEN);
+        }
+        let handler: TeamControl = Arc::new(|id, action, index| {
+            assert_eq!((id, action, index), ("id", "stop", Some(1)));
+            Ok(json!(true))
+        });
+        let reply = team_control(
+            Extension(handler),
+            Extension(Viewer {
+                readonly: false,
+                git: false,
+            }),
+            Path("id".into()),
+            Json(TeamAction {
+                action: "stop".into(),
+                index: Some(1),
+            }),
+        )
+        .await;
+        assert_eq!(reply.status(), StatusCode::OK);
+    }
 }

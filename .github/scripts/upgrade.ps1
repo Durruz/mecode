@@ -32,7 +32,7 @@ function Check-Installation([string]$version) {
 $stable = Join-Path $env:RUNNER_TEMP 'Mecode_0.8.1_x64-setup.exe'
 Invoke-WebRequest 'https://github.com/Durruz/mecode/releases/download/v0.8.1/Mecode_0.8.1_x64-setup.exe' -OutFile $stable
 if ((Get-FileHash $stable).Hash -ne '78c65bfabfd3075c8b9e0a48fb47ecec05439062470565eaffafc7dc0c37b6ac') { throw 'Unexpected stable installer SHA-256' }
-$candidate = (Get-Item 'desktop/target/release/bundle/nsis/Mecode_0.8.2_x64-setup.exe').FullName
+$candidate = (Get-Item 'desktop/target/release/bundle/nsis/Mecode_0.8.5_x64-setup.exe').FullName
 Write-Host "Candidate SHA-256: $((Get-FileHash $candidate).Hash)"
 Run-Setup $stable @('/S')
 Check-Installation '0.8.1'
@@ -57,7 +57,7 @@ function Check-Profile {
     Write-Host 'Profile hashes match'
 }
 Run-Setup $candidate @('/S', '/UPDATE')
-Check-Installation '0.8.2'
+Check-Installation '0.8.5'
 Check-Profile
 Run-Setup $uninstaller @('/S')
 foreach ($path in @($exe, $registration, $protocol) + $links) {

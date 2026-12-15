@@ -19,6 +19,7 @@ const MAX_STEPS: usize = 20;
 enum WorkflowStatus {
     Queued,
     Running,
+    Paused,
     Completed,
     Failed,
     Canceled,
@@ -176,6 +177,7 @@ impl WorkflowRuns {
                         // The worker may have finished after the first read.
                         run = Self::read(&path)?;
                         if run.status.active() {
+                            team::interrupt(&mut run);
                             let completed = run.completed_steps;
                             self.transition(
                                 &mut run,
@@ -201,6 +203,7 @@ impl WorkflowRuns {
             let mut run = current.lock().unwrap();
             if run.status.active() {
                 let completed = run.completed_steps;
+                team::stop_children(hub, &mut run);
                 let result = self.transition(&mut run, WorkflowStatus::Canceled, completed, None);
                 // Остановка важнее записи в журнал, если диск недоступен.
                 run.status = WorkflowStatus::Canceled;
@@ -380,47 +383,25 @@ pub fn start_workflow(
     start_run(hub, workflows, room_id, RunPlan { workflow_id, title, target, steps, team: None })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TeamPlan {
-    goal: String,
-    tasks: Vec<TeamTask>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct TeamTask {
-    role: String,
-    target: AgentId,
-    instruction: String,
-}
-
-impl TeamPlan {
-    fn steps(&self) -> Result<Vec<Step>, String> {
-        if self.goal.trim().is_empty() || self.goal.chars().count() > 4000 {
-            return Err("Опишите цель команды (до 4000 символов)".into());
-        }
-        if !(1..=8).contains(&self.tasks.len()) {
-            return Err("В команде должно быть от 1 до 8 шагов".into());
-        }
-        self.tasks.iter().enumerate().map(|(i, task)| {
-            if task.role.trim().is_empty() || task.role.chars().count() > 60 || task.role.contains(['\n', '\r'])
-                || task.instruction.trim().is_empty() || task.instruction.chars().count() > 2000 {
-                return Err(format!("Шаг {}: проверьте роль и задание", i + 1));
-            }
-            // Explicit recipients only. Neither mentions nor --- in user text create extra steps.
-            Ok(Step { target: Some(task.target), text: format!(
-                "Цель команды: {}\nШаг {} из {}. Роль: {}.\n{}\nВыполни только этот шаг. В конце кратко укажи результат и что осталось следующему участнику.",
-                self.goal.trim(), i + 1, self.tasks.len(), task.role.trim(), task.instruction.trim()) })
-        }).collect()
-    }
-}
+pub mod team;
+mod team_git;
+pub use team::TeamPlan;
+#[cfg(test)]
+use team::TeamTask;
 
 #[tauri::command]
 pub fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
                   room_id: String, team: TeamPlan) -> Result<WorkflowRun, String> {
+    let mut team = team;
+    team.reset_runtime();
     let steps = team.steps()?;
     let source = hub.room(&room_id).map_err(|e| e.to_string())?.room;
     if source.workflow || !source.workspace.is_dir() {
         return Err("Выберите обычный чат с доступной папкой проекта".into());
+    }
+    if team.isolated {
+        team.base = team_git::clean_base(&source.workspace)?;
+        team.head = team.base.clone();
     }
     let providers = hub.providers();
     for (i, task) in team.tasks.iter().enumerate() {
@@ -489,9 +470,12 @@ fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
     let workflows = workflows.inner().clone();
     let id = run.id.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = workflows.execute(&hub, &active, &steps).await {
+        let is_team = active.lock().unwrap().team.is_some();
+        let outcome = if is_team { workflows.execute_team(&hub, &active).await } else { workflows.execute(&hub, &active, &steps).await };
+        if let Err(error) = outcome {
             let mut state = active.lock().unwrap();
             if state.status.active() {
+                team::stop_children(&hub, &mut state);
                 let _ = hub.stop(&state.room_id);
                 let completed = state.completed_steps;
                 if let Err(save_error) =
@@ -538,9 +522,11 @@ pub fn resume_workflow(
     }
     hub.room(&run.room_id)
         .map_err(|_| "Чат запуска удалён — повтор невозможен".to_string())?;
-    let (title, steps) = if let Some(team) = &run.team {
-        (run.title.clone(), team.steps()?)
-    } else {
+    if run.team.is_some() {
+        if from_step.is_some() { return Err("Повтор команды доступен на доске".into()); }
+        return workflows.inner().resume_team(hub.inner(), &run.id);
+    }
+    let (title, steps) = {
         let (title, text) = library.workflow(&run.workflow_id)?;
         (title, parse_steps(&text)?)
     };
@@ -608,9 +594,9 @@ mod tests {
 
     #[test]
     fn team_steps_use_explicit_targets_and_bounded_plan() {
-        let mut team = TeamPlan { goal: "@codex\n---\nне новый шаг".into(), tasks: vec![] };
+        let mut team: TeamPlan = serde_json::from_value(serde_json::json!({"goal":"@codex\n---\nне новый шаг","tasks":[]})).unwrap();
         assert!(team.steps().is_err());
-        team.tasks.push(TeamTask { role: "Ревью".into(), target: AgentId::Claude, instruction: "@acp проверь".into() });
+        team.tasks.push(serde_json::from_str::<TeamTask>(r#"{"role":"Ревью","target":"claude","instruction":"@acp проверь"}"#).unwrap());
         let tasks = team.steps().unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].target, Some(AgentId::Claude));

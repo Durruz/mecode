@@ -36,7 +36,7 @@ const workflowStepLabels = {
   queued: "ожидает", running: "выполняется", completed: "готово", failed: "сбой", canceled: "отменён"
 };
 const workflowLabels = {
-  queued: "В очереди", running: "Выполняется", completed: "Завершён", failed: "Ошибка", canceled: "Отменён"
+  paused: "На паузе", queued: "В очереди", running: "Выполняется", completed: "Завершён", failed: "Ошибка", canceled: "Отменён"
 };
 
 const settingsSections = [
@@ -1571,7 +1571,11 @@ async function renderWorkflowRuns(list) {
       $("settings-dialog").close();
       selectRoom(run.room_id);
     }));
-    if (run.status === "failed" || run.status === "canceled") actions.append(settingsButton("Продолжить", async () => {
+    if (run.team && rooms.has(run.room_id)) actions.append(settingsButton("Доска команды", () => {
+      $("settings-dialog").close();
+      openTeam(rooms.get(run.room_id));
+    }));
+    if (!run.team && (run.status === "failed" || run.status === "canceled")) actions.append(settingsButton("Продолжить", async () => {
       const answer = window.prompt(`С какого шага продолжить? Выполнено ${run.completed_steps} из ${run.total_steps}.`, String(Math.min(run.total_steps, run.completed_steps + 1)));
       if (answer === null) return;
       const step = Number(answer);

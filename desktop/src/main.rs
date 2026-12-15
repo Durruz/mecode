@@ -157,6 +157,8 @@ fn main() {
             projects::projects_context_file,
             projects::projects_remove,
             workflows::start_team,
+            workflows::team::team_action,
+            workflows::team::team_review,
             workflows::start_workflow,
             workflows::list_workflow_runs,
             workflows::cancel_workflow,
@@ -191,12 +193,15 @@ fn main() {
             app.manage(preview::PreviewManager::default());
             app.manage(project_files::ProjectFiles::new(&data_dir));
             app.manage(library::Library::new(data_dir.join("library.json")));
-            app.manage(std::sync::Arc::new(workflows::WorkflowRuns::new(
-                data_dir.join("workflow-runs"),
-            )?));
+            let runs = std::sync::Arc::new(workflows::WorkflowRuns::new(data_dir.join("workflow-runs"))?);
+            app.manage(runs.clone());
+            let team_hub = hub.clone();
+            let teams = std::sync::Arc::new(move |id: &str, action: &str, index: Option<usize>| {
+                runs.mobile(&team_hub, id, action, index)
+            });
             app.manage(projects::Projects::new(data_dir.join("projects.json")));
             let (address, lan) =
-                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review))?;
+                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review, teams))?;
             app.manage(lan);
 
             let initial_room = activation

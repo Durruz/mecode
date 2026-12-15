@@ -25,6 +25,14 @@ dialog{background:var(--pane);color:var(--fg);border:1px solid var(--line);borde
 @media(max-height:500px){#tray{max-height:58dvh}header{min-height:42px;padding-block:0}#live{display:none}}
 @media(prefers-reduced-motion:no-preference){.nav aside,.auth,dialog[open]{animation:enter .14s ease-out}@keyframes enter{from{opacity:.35;transform:translateY(4px)}}}
 </style>
+<style>
+#teams{width:min(95vw,560px);max-height:88dvh;overflow:auto;overflow-wrap:anywhere}
+#teams>.flex{position:sticky;top:0;background:inherit;z-index:1}
+.mobile-team,.team-row{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid #8884}
+.mobile-team progress{width:100%}.team-row{padding:10px 12px;border-left:3px solid #9996;border-radius:8px;background:#8881;font-size:14px}
+.team-row.running{border-left-color:#9685ff}.team-row.completed{border-left-color:#47bd93}
+#team-error{color:#e87070}#teams-open{padding:6px 9px;font-size:13px}
+</style>
 </head>
 <body>
 <button id="veil" aria-label="Скрыть список чатов"></button>
@@ -39,7 +47,7 @@ dialog{background:var(--pane);color:var(--fg);border:1px solid var(--line);borde
   <div class="stack" style="margin-top:auto"><button id="notify" type="button" hidden></button><small id="notice-help"></small><div id="health"></div></div>
 </aside>
 <main>
-  <header class="flex"><button class="plain icon" id="menu" aria-label="Чаты" aria-expanded="false" aria-controls="nav">☰</button><div class="grow"><strong id="title">Mecode</strong><span id="live" role="status">Подключение…</span></div><button id="changes" hidden>Изменения</button></header>
+  <header class="flex"><button class="plain icon" id="menu" aria-label="Чаты" aria-expanded="false" aria-controls="nav">☰</button><div class="grow"><strong id="title">Mecode</strong><span id="live" role="status">Подключение…</span></div><button id="teams-open" hidden>Команда</button><button id="changes" hidden>Изменения</button></header>
   <div id="log" role="log"></div>
   <div id="tray">
     <div id="toast" role="alert"></div><div id="status" role="status"></div>
@@ -57,6 +65,7 @@ dialog{background:var(--pane);color:var(--fg);border:1px solid var(--line);borde
     </div>
   </div>
 </main>
+<dialog id="teams" aria-label="Команда"><div class="flex"><strong class="grow">Команда</strong><button class="plain icon" id="teams-close" aria-label="Закрыть">×</button></div><div role="alert" id="team-error"></div><div id="team-list"></div></dialog>
 <dialog id="git"><div class="flex"><strong class="grow">Изменения Git</strong><button class="plain icon" id="git-close" aria-label="Закрыть изменения">×</button></div><div id="patches"></div></dialog>
 <div id="pair" hidden role="dialog" aria-label="Привязка устройства"><div class="stack auth">
   <div class="flex"><img src="/mecode.png" alt="" width="36" height="36"><strong>Mecode</strong></div><h2>Подключение к ПК</h2>
@@ -90,6 +99,57 @@ const api=async(path,options={})=>{
   return data;
 };
 let caps={readonly:true,upload_bytes:0};
+const teamPanel=$('#teams'), teamBody=$('#team-list');
+const teamStates={queued:'Ожидает',running:'В работе',completed:'Готово',paused:'Пауза',failed:'Ошибка',canceled:'Остановлено'};
+let teamTimer,teamLoading=false,teamVersion=0;
+function teamButton(text,action){
+  const button=el('button','',text);button.onclick=action;return button;
+}
+async function controlTeam(run,action,index){
+  if(caps.readonly||!teamPanel.open)return;
+  if(!confirm(({stop:'Остановить участника?',cancel:'Остановить команду?',pause:'Поставить на паузу после текущих шагов?',resume:'Продолжить согласованный запуск с расходом токенов?'})[action]))return;
+  teamVersion++;
+  try{
+    await api('/api/teams/'+encodeURIComponent(run.id),{method:'POST',body:JSON.stringify({action,index})});
+    await showTeams();
+  }catch(e){$('#team-error').textContent=e.message;}
+}
+async function showTeams(){
+  if(teamLoading||!teamPanel.open)return;
+  teamLoading=true;
+  const version=teamVersion;
+  try{
+    const runs=await api('/api/teams');
+    if(!teamPanel.open||version!==teamVersion)return;
+    const cards=[];
+    for(const run of runs){
+      const card=el('section','mobile-team'),active=['queued','running'].includes(run.status);
+      card.append(el('strong','',run.title),el('small','',teamStates[run.status]+' · '+run.done+'/'+run.tasks.length+' · '+run.turns+' ходов · '+run.tokens+' токенов'));
+      const meter=el('progress');meter.value=run.done;meter.max=run.tasks.length;card.append(meter);
+      run.tasks.forEach((task,i)=>{
+        const row=el('div','team-row '+task.status);
+        row.append(el('b','',task.role+' · '+(names[task.agent]||task.agent)),el('small','',teamStates[task.status]),el('div','',task.instruction));
+        if(!caps.readonly&&active&&task.status==='running')row.append(teamButton('Остановить агента',()=>controlTeam(run,'stop',i)));
+        card.append(row);
+      });
+      if(!caps.readonly&&active){
+        const actions=el('div','flex');
+        if(!run.pause)actions.append(teamButton('Пауза',()=>controlTeam(run,'pause')));
+        actions.append(teamButton('Остановить',()=>controlTeam(run,'cancel')));card.append(actions);
+      }
+      if(!caps.readonly&&run.status==='paused'&&!run.leader)card.append(teamButton('Продолжить',()=>controlTeam(run,'resume')));
+      cards.push(card);
+    }
+    teamBody.replaceChildren(...(cards.length?cards:[el('p','','Запустите команду на ПК.')]));
+  }catch(e){$('#team-error').textContent=e.message;}
+  finally{teamLoading=false;}
+}
+$('#teams-open').onclick=()=>{
+  teamPanel.showModal();$('#team-error').textContent='';void showTeams();teamTimer=setInterval(showTeams,2500);
+};
+$('#teams-close').onclick=()=>teamPanel.close();
+teamPanel.onclose=()=>{clearInterval(teamTimer);teamVersion++;teamBody.replaceChildren();};
+
 const names={user:'Вы',claude:'Claude',codex:'Codex',acp:'ACP',system:'Система'};
 let profiles = [];
 let disabledAgents = [];
@@ -642,6 +702,7 @@ async function initialize(){
   try{
     const state=await api('/api/mobile');
     caps={...state,mobile:true};
+    $('#teams-open').hidden=false;
   }catch(error){
     if(error.status===403){showPairing();return;}
     if(error.status!==404){showStatusError(error);return;}

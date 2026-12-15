@@ -192,7 +192,9 @@
           <div class="mention-list" id="mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
             <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
-            <span class="routing-label" aria-hidden="true">Кому</span>
+            <select id="chat-mode" aria-label="Режим чата" title="Режим чата">
+              <option value="single">Обычный</option><option value="all">Все</option><option value="team">Команда</option>
+            </select>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend>
               <label><input type="radio" name="target" value="all" checked><span>Всем</span></label>

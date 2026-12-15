@@ -1795,6 +1795,8 @@ function renderControls() {
     radio.disabled = targetDisabled;
   }
   renderProfileTargets(target, targetDisabled);
+  $("chat-mode").value=workflow?.team?'team':target==='all'?'all':'single';
+  $("chat-mode").disabled=targetDisabled;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
     radio.parentElement.classList.toggle("target-running", Boolean(room?.busy.includes(radio.value)));
   }
@@ -2685,6 +2687,13 @@ composer.addEventListener("change", async (event) => {
   await changeComposerTarget(event.target.value);
 });
 
+$("chat-mode").onchange=async event=>{
+  const mode=event.target.value;
+  if(mode==='team'||workflowRunsByRoom.get(activeId)?.team){renderControls();return openTeam(rooms.get(activeId));}
+  const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
+  if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}
+  await changeComposerTarget(mode==='all'?'all':single);
+};
 async function changeComposerTarget(target) {
   const id = activeId;
   if (!id) {

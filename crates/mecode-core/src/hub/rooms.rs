@@ -214,6 +214,33 @@ impl Hub {
         Ok(room)
     }
 
+    /// One fresh CLI session per task. Never carry a session across a permission change.
+    pub fn create_team_task(&self, parent: &str, title: &str, workspace: PathBuf, agent: AgentId, mut settings: AgentSettings) -> anyhow::Result<Room> {
+        self.check_profile(agent)?;
+        settings.validate()?;
+        let source = self.room(parent)?.room;
+        anyhow::ensure!(source.workflow, "Нет командного чата");
+        if let Some(limit) = self.preferences().project_permission(&source.workspace, agent)
+            && limit.strictness() < settings.permission.strictness() {
+            settings.permission = limit;
+        }
+        let mut room = self.new_room(title, workspace)?;
+        room.workflow = true;
+        room.parent_id = Some(source.id);
+        room.default_target = agent.into();
+        room.agents.insert(agent, settings);
+        self.insert_room(room)
+    }
+
+    /// Mirror the handoff without routing mentions or scheduling another turn.
+    pub fn team_message(&self, id: &str, author: Author, text: String) -> anyhow::Result<()> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let state = rooms.get_mut(id).context("Командный чат не найден")?;
+        anyhow::ensure!(state.room.workflow, "Нет командного чата");
+        self.push(state, author, MessageKind::Chat, text);
+        Ok(())
+    }
+
     pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
         self.check_profile(agent)?;
         let source = self.room(source_id)?.room;
