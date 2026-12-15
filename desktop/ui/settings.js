@@ -52,7 +52,7 @@ const settingsSections = [
   ["files", "Файлы", "Files папки", (page) => renderWorkspaceScope(page, "files"), true],
   ["projects", "Проекты", "Projects", renderProjects],
   ["automations", "Автоматизации", "Automations расписание запуск промптов", renderAutomationsSettings],
-  ["machines", "Компьютеры", "Machines машины компьютер Keep Awake", renderMachineSettings],
+  ["machines", "Компьютеры", "Machines машины компьютер Keep Awake локальная сеть LAN https сервер телефон код привязка Wi-Fi", renderMachineSettings],
   ["remote", "Мобильные устройства", "bb connect Mobile подключение мобильный доступ сервер HTTPS телефон", renderRemoteSettings],
   ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
@@ -554,46 +554,42 @@ function renderRemoteSettings(page) {
 
 // Привязанные устройства: телефоны и другие браузеры с доступом к чатам.
 function renderDeviceSettings(page) {
-  const section = projectSection("Устройства", "Телефон или другой браузер получает доступ к чатам по одноразовому коду. Отзыв немедленно закрывает доступ.");
-  const codeBox = node("p", "settings-code");
-  const list = node("div", "settings-list");
-  const fail = (error) => showError("settings-error", error);
+  const codeBox = node("p", "lan-code");
+  codeBox.setAttribute('role','status');codeBox.hidden=true;
+  const list = node("div", "lan-devices");
   const reload = async () => {
     try {
-      const result = await request("/api/devices");
-      const devices = result.devices || [];
+      const {devices} = await request("/api/devices");
+      if (!page.isConnected) return;
       list.replaceChildren();
-      if (!devices.length) list.append(node("p", "settings-empty", "Привязанных устройств нет."));
-      for (const device of devices) {
-        const row = node("div", "settings-row");
-        const time = (value) => value ? new Date(value * 1000).toLocaleString() : "ни разу";
-        row.append(node("span", "", `${device.name}${device.revoked ? " · отозвано" : ""} · привязано ${time(device.created_at)} · последний вход: ${time(device.last_seen_at)}`));
-        if (!device.revoked) {
-          row.append(settingsButton("Отозвать", async () => {
-            if (!window.confirm(`Отозвать доступ устройства «${device.name}»?`)) return;
-            try {
-              await request(`/api/devices/${encodeURIComponent(device.id)}`, "DELETE");
-              showError("settings-error", null);
-              await reload();
-            } catch (error) { fail(error); }
-          }));
-        }
-        list.append(row);
+      for (const device of (devices || []).filter(d=>!d.revoked)) {
+        const revoke=settingsButton('Отозвать',async()=>{
+          if (!await confirmChatAction('Отозвать доступ?',`Устройство «${device.name}» потеряет доступ к чатам.`, 'Отозвать')) return;
+          try {await request(`/api/devices/${encodeURIComponent(device.id)}`, 'DELETE');await reload();}
+          catch(e){showError('settings-error',e);}
+        },'bb-button');
+        const time=device.last_seen_at ? new Date(device.last_seen_at*1000).toLocaleString() : 'нет данных';
+        list.append(bbRow(device.name,`Последний вход: ${time}`,revoke));
       }
-    } catch (error) { fail(error); }
+      if (!list.childElementCount) list.append(bbRow('Нет привязанных устройств', 'После входа обновите список.',null));
+    } catch (e) {if(page.isConnected)showError('settings-error', e);}
   };
-  section.append(
-    settingsButton("Выдать код привязки", async () => {
-      try {
-        const result = await request("/api/devices/pairing-codes", "POST");
-        codeBox.textContent = `Код: ${result.code} · действует ${Math.round(result.ttl_sec / 60)} мин. Введите его в веб-чате на новом устройстве.`;
-        showError("settings-error", null);
-      } catch (error) { fail(error); }
-    }),
-    codeBox,
-    list,
-  );
-  page.append(section);
+  const issue=settingsButton('Выдать код привязки',async()=>{
+    issue.disabled=true;
+    try{
+      const {code,ttl_sec:ttl}=await request('/api/devices/pairing-codes','POST');
+      codeBox.hidden=false;
+      codeBox.replaceChildren(node('strong','',code),node('span','',`Одноразовый код · ${Math.round(ttl/60)} мин`));
+      setTimeout(()=>{codeBox.replaceChildren();codeBox.hidden=true;issue.disabled=false;},ttl*1000);
+      const until=Date.now()+ttl*1000;
+      const check=setInterval(()=>{
+        if(!codeBox.isConnected || !$('settings-dialog').open || Date.now()>until){clearInterval(check);return;}
+        void reload();
+      },6000);
+    }catch(e){issue.disabled=false;showError('settings-error',e);}
+  },'bb-button');
+  page.append(bbCard('Привязка устройств',bbRow('Вход по коду','Только для доверенных устройств. Браузер получит доступ к чатам и сможет отправлять задачи агентам на ПК.',issue),codeBox,
+    bbRow('Устройства','Доступ можно отозвать в любой момент.',settingsButton('Обновить',reload,'bb-button')),list));
   void reload();
 }
 
@@ -965,18 +961,47 @@ async function renderProjects(page) {
 
 async function renderMachineSettings(page) {
   const machine = await settingInvoke("workspace_machine");
-  page.append(node("h4", "", machine.name), node("p", "", `${machine.os} · ${machine.arch} · ${machine.logical_cpus} логических процессоров`));
+  const card = bbCard("Этот компьютер",bbRow(machine.name,`${machine.os} · ${machine.arch} · ${machine.logical_cpus} логических процессоров`,null));
   if (machine.keep_awake_supported) {
-    settingsCheck(page, "Не переводить компьютер в сон, пока открыт Mecode", machine.keep_awake, async (enabled) => {
-      try {
-        await settingInvoke("workspace_set_keep_awake", { enabled });
-        if (page.isConnected) showError("settings-error", null);
-      } catch (error) {
-        page.querySelector('input[type="checkbox"]').checked = !enabled;
-        if (page.isConnected) showError("settings-error", error);
-      }
-    });
+    const keep = node('input','bb-switch');keep.type='checkbox';keep.checked=machine.keep_awake;
+    keep.setAttribute('role','switch');keep.setAttribute('aria-label','Не переводить компьютер в сон');
+    keep.onchange=async()=>{
+      keep.disabled=true;
+      try {await settingInvoke('workspace_set_keep_awake',{enabled:keep.checked});}
+      catch(e){keep.checked=!keep.checked;showError('settings-error',e);}
+      finally{keep.disabled=false;}
+    };
+    card.querySelector('.bb-card-body').append(bbRow('Не переводить компьютер в сон','Пока открыт Mecode. При переходе в спящий режим веб-чат недоступен.',keep));
   }
+  page.append(card);
+  const host=node('div','lan-panel');page.append(host);
+  function draw(state){
+    host.replaceChildren();
+    const toggle=settingsButton(state.enabled?'Остановить':'Запустить',async()=>{
+      toggle.disabled=true;
+      try {draw(await settingInvoke('lan_switch',{enabled:!state.enabled}));showError('settings-error',null);}
+      catch(e){showError('settings-error',e);toggle.disabled=false;}
+    },'bb-button');
+    const rows=[];
+    if (!state.configured) {
+      host.append(settingsHint('Локальный сервер не настроен','Для HTTPS нужен локальный сертификат и разрешение в брандмауэре Windows. Внешний сервер можно указать в разделе «Мобильные устройства».',prefsLink('Мобильные устройства','remote')));
+      return;
+    }
+    rows.push(bbRow(state.enabled?'Сервер включён':'Сервер остановлен',state.error || 'Работает только при открытом Mecode. Выбор сохраняется после перезапуска.',toggle));
+    if (state.enabled) {
+      const copy=settingsButton('Скопировать адрес',async()=>{
+        try{await navigator.clipboard.writeText(state.url);copy.textContent='Скопировано';}catch{showError('settings-error',state.url);}
+      },'bb-button');
+      const url=bbRow(state.url,'Откройте на телефоне или другом ПК в той же сети. В браузере не требуется устанавливать Mecode.',copy);
+      url.classList.add('lan-url');rows.push(url);
+      const cert=node('details','lan-cert');
+      cert.append(node('summary','','Сертификат HTTPS · SHA-256'),node('code','',state.fingerprint.match(/../g).join(':')));
+      rows.push(cert);
+    }
+    host.append(bbCard('Локальная сеть', ...rows));
+    if (state.enabled) renderDeviceSettings(host);
+  }
+  draw(await settingInvoke('lan_status'));
 }
 
 async function renderEnvironmentSettings(page) {

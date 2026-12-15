@@ -2514,7 +2514,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "mecode"
-version = "0.7.8"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "mecode-core",
@@ -2562,6 +2562,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "dirs 6.0.0",
+ "hyper",
+ "hyper-util",
  "mecode-core",
  "p256",
  "reqwest",
@@ -2569,6 +2571,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tower-http",
  "tracing",

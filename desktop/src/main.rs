@@ -26,6 +26,16 @@ mod ui_config;
 mod workflows;
 mod workspace;
 
+#[tauri::command]
+async fn lan_status(lan: tauri::State<'_, mecode_server::Lan>) -> Result<mecode_server::LanStatus, String> {
+    Ok(lan.status().await)
+}
+
+#[tauri::command]
+async fn lan_switch(lan: tauri::State<'_, mecode_server::Lan>, enabled: bool) -> Result<mecode_server::LanStatus, String> {
+    lan.toggle(enabled).await.map_err(|e| format!("{e:#}"))
+}
+
 fn main() {
     let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
     let builder = tauri::Builder::default();
@@ -136,6 +146,7 @@ fn main() {
             workspace::workspace_storage_open,
             workspace::workspace_open_app,
             workspace::workspace_pr_status,
+            lan_status, lan_switch,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,
             projects::projects_list,
@@ -182,8 +193,9 @@ fn main() {
                 data_dir.join("workflow-runs"),
             )?));
             app.manage(projects::Projects::new(data_dir.join("projects.json")));
-            let (address, _server) =
-                tauri::async_runtime::block_on(mecode_server::serve(hub.clone(), 0))?;
+            let (address, lan) =
+                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone()))?;
+            app.manage(lan);
 
             let initial_room = activation
                 .as_deref()

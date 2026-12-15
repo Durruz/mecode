@@ -326,3 +326,11 @@
 @container prefpane (max-width:670px) {
   .pref-detail .pref-model-controls {flex-basis:100%}
 }
+#settings-dialog .lan-url strong {font:600 16px/1.5 var(--mono);color:var(--accent);user-select:text}
+#settings-dialog .lan-devices,#settings-dialog .lan-cert {border-top:1px solid var(--prefs-line)}
+#settings-dialog .lan-cert {padding:14px 18px;font-size:13px;color:var(--prefs-sub)}
+.lan-cert summary {cursor:pointer}
+.lan-cert code {display:block;overflow-wrap:anywhere;user-select:text;margin-top:8px}
+#settings-dialog .lan-code {display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--prefs-tint);color:var(--prefs-sub)}
+#settings-dialog .lan-code[hidden] {display:none}
+.lan-code strong {color:var(--accent);font:650 23px/1.4 var(--mono);letter-spacing:3px;user-select:text}

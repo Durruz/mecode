@@ -27,6 +27,7 @@ const MAX_ATTEMPTS: usize = 50;
 
 pub struct Devices {
     file: PathBuf,
+    pub(crate) revoke_signal: tokio::sync::watch::Sender<u64>,
     state: Mutex<Store>,
 }
 
@@ -74,7 +75,7 @@ pub struct Paired {
     id: String,
     name: String,
     /// Токен сессии. Сервер хранит только его хеш, поэтому вернуть его можно один раз.
-    token: String,
+    pub(super) token: String,
 }
 
 fn now() -> u64 {
@@ -135,7 +136,7 @@ impl Devices {
             },
             Err(error) => return Err(error).context("Не удалось прочитать устройства"),
         };
-        Ok(Arc::new(Self { file, state: Mutex::new(state) }))
+        Ok(Arc::new(Self { file, revoke_signal: tokio::sync::watch::channel(0).0, state: Mutex::new(state) }))
     }
 
     /// Выдаёт новый одноразовый код привязки. Действует пять минут и один раз.
@@ -228,6 +229,7 @@ impl Devices {
             .get_mut(id)
             .ok_or_else(|| anyhow::anyhow!("Устройство не найдено"))?;
         device.revoked = true;
+        self.revoke_signal.send_modify(|n| *n=n.wrapping_add(1));
         self.journal(&mut state, now(), "revoked");
         self.persist(&state)?;
         Ok(())

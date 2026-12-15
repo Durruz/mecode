@@ -42,6 +42,11 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
 #pair h2{margin:0}#pair p{max-width:26rem;color:var(--muted);text-align:center}
 #pair input{width:min(20rem,80vw)}
 #pair-status{color:var(--err);min-height:1.2em}
+#pair{background:#101120;overflow:auto;justify-content:safe center;color:#f0edff}
+#pair strong{color:#b9adff}#pair p{color:#b9bdd1;font-size:14px;line-height:1.55}#pair input,#pair button{font:500 16px system-ui;width:min(22rem,100%);background:#191c32;border:1px solid #393d5b;border-radius:12px;padding:13px 15px;flex-shrink:0}
+#pair input:focus{outline:2px solid #b9adff}#pair button,#send{background:#b9adff;color:#121425;font-weight:650}#pair-code{text-transform:uppercase;letter-spacing:2px}#pair-code::placeholder{text-transform:none;letter-spacing:normal}
+#pair img{border-radius:13px}#pair-status{font-size:13px;text-align:center}
+@media (max-width:650px){input,textarea,select{font-size:16px;min-width:0}aside{max-height:34dvh}footer{padding-bottom:max(10px,env(safe-area-inset-bottom))}}
 </style>
 </head>
 <body>
@@ -69,10 +74,10 @@ textarea{flex:1;resize:none;min-height:44px;max-height:200px}#status{color:var(-
   </footer>
 </main>
 <div id="pair" hidden role="dialog" aria-label="Привязка устройства">
-  <h2>Привязка устройства</h2>
-  <p>Этот браузер ещё не привязан к Mecode. Откройте на компьютере «Настройки → Подключение и мобильный доступ», нажмите «Выдать код привязки» и введите код здесь.</p>
+  <img src="/mecode.png" alt="" width="50" height="50"><strong>Mecode · Веб-чат</strong><h2>Вход с устройства</h2>
+  <p>Этот браузер ещё не привязан к Mecode. На основном ПК откройте «Настройки → Компьютеры», нажмите «Выдать код привязки» и введите его здесь. Код действует 5 минут.</p>
   <input id="pair-name" placeholder="Название устройства (например, Телефон)" maxlength="64">
-  <input id="pair-code" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
+  <input id="pair-code" autocapitalize="characters" spellcheck="false" placeholder="Код привязки" maxlength="16" autocomplete="one-time-code">
   <button id="pair-go">Привязать</button>
   <div id="pair-status" role="status"></div>
 </div>
@@ -390,6 +395,7 @@ function showPairing() {
   $('#status').textContent = '';
   $('#pair').hidden = false;
 }
+$('#pair-code').onkeydown=e=>{if(e.key==='Enter')$('#pair-go').click()};
 $('#pair-go').onclick = async () => {
   const code = $('#pair-code').value.trim();
   const name = $('#pair-name').value.trim();
@@ -446,7 +452,10 @@ function connect() {
   };
   ws.onclose = () => {
     for (const draft of $('#log').querySelectorAll('[id^="typing-"]')) draft.remove();
-    setTimeout(connect, 1000);
+    if ($('#pair').hidden) setTimeout(async()=>{
+      try {await api('/api/acp-profiles');} catch(e) {if(e.status===403){location.reload();return;}}
+      connect();
+    }, 2500);
   };
 }
 api('/api/health').then(h=>$('#health').textContent=`claude: ${h.claude||'не найден'}\ncodex: ${h.codex||'не найден'}`).catch(error=>{if(error.status===403)showPairing();else showStatusError(error)});

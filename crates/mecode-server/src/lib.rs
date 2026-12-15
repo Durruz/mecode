@@ -1,6 +1,6 @@
 //! HTTP + WebSocket API Mecode. Используется и отдельным бинарником `mecode`, и Tauri-оболочкой.
 //!
-//! Сервер слушает только 127.0.0.1 и отклоняет запросы с чужих сайтов: агенты выполняют команды
+//! Основной сервер слушает только 127.0.0.1. Отдельный LAN-вход требует TLS и привязку. Агенты выполняют команды
 //! на машине, поэтому любая веб-страница не должна уметь писать в чат.
 
 use std::net::SocketAddr;
@@ -20,6 +20,8 @@ use serde_json::json;
 use tower_http::cors::CorsLayer;
 
 mod devices;
+mod lan;
+pub use lan::{Lan, LanStatus, serve_desktop};
 mod files;
 mod mcp_api;
 mod preferences;
