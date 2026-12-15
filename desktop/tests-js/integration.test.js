@@ -92,3 +92,87 @@ test('Задачи: различает одноимённые папки и уч
   assert.equal(context.taskFolderKey('D:\\NewMe\\'),context.taskFolderKey('d:/newme'));
   assert.notEqual(context.taskFolderKey('D:\\NewMe'),context.taskFolderKey('D:\\dev\\NewMe'));
 });
+
+test('FreeHand: каталог аккаунта больше профиля, выбор, поиск, выключение и возврат профиля', async () => {
+  const code = ui('settings-bb.js');
+  const all = [];
+  function node(tag, cls, text) {
+    const el = {tag, cls, text, isConnected: true, children: [], classList: {remove(){},toggle(){}},
+      append(...items) {this.children.push(...items);}, replaceChildren(){this.children=[];},
+      setAttribute(key, value) {this[key]=value;}, addEventListener(key, run){this[key]=run;}, value: ''};
+    all.push(el);
+    return el;
+  }
+  const opened = [], buttons = new Map(), calls = [];
+  const entries = {};
+  const models = Array.from({length: 45}, (_, i) => ({id: `chat-${i}`, name: `Чат ${i}`}));
+  const ctx = vm.createContext({node, crypto: {randomUUID: () => 'id'}, request: async () => ({acp_profiles: {entries}}),
+    settingsButton: (label, run) => {buttons.set(label,run); return node('button','',label);},
+    settingInvoke: async (method, opts) => {
+      calls.push([method, opts.login]);
+      return method === 'freehand_models' ? models : {version:'0.1.5', chatgpt:true};
+    },
+    openSettingsSection: async id => opened.push(id),
+    saveCoreSettings: async patch => {
+      for (const [id, changes] of Object.entries(patch.acp_profiles.entries)) entries[id] = {...entries[id], ...changes};
+    },
+  });
+  vm.runInContext(code.slice(code.indexOf('function renderExperimentalSettings'), code.indexOf('function applyStreamerMode')), ctx);
+  vm.runInContext(ui('freehand.js'), ctx);
+  await ctx.renderExperimentalSettings(node());
+  assert.deepEqual(calls, [['freehand_setup', false], ['freehand_models', undefined]]);
+  const list = all.find(el => el.cls === 'fh-list');
+  assert.equal(list.children.length, 45);
+  const search = all.find(el => el.cls === 'fh-search');
+  search.value = 'Чат 44'; search.input();
+  assert.equal(list.children.length, 1);
+  list.children[0].click();
+  await all.find(el => el.tag === 'form').submit({preventDefault(){}});
+  const profile = entries['acp-id'];
+  assert.equal(profile.launch.bin, 'mecode:freehand');
+  assert.deepEqual([...profile.launch.args], ['chat-44']);
+  assert.equal(profile.alias, 'freehand');
+  await ctx.renderExperimentalSettings(node());
+  await buttons.get('Отключить FreeHand')();
+  assert.equal(entries['acp-id'].archived, true);
+  await ctx.renderExperimentalSettings(node());
+  await buttons.get('Включить FreeHand')();
+  assert.deepEqual(entries, {'acp-id': {...profile, archived: false}});
+  assert.deepEqual(opened, ['experiments', 'experiments', 'experiments']);
+});
+
+test('Проводник: обычные файлы копируются, большие файлы и папки идут по пути', async () => {
+  const code = ui('composer.js');
+  const events = {}, files = new Map(), sending = new Set();
+  let highlighted, error;
+  const chat = {contains: el => el === 'chat', classList:{toggle(_,v){highlighted=v;}, remove(){highlighted=false;}}};
+  const ctx = vm.createContext({pendingFiles:files, sending, fileLimit:100, resolvingFiles:new Map(), activeId:null, rooms:new Map(),
+    draft:{focus(){}, value:'черновик'}, window: {addEventListener(){}}, $:()=>({hidden:true}),
+    document: {querySelector:s => s === 'main.conversation' ? chat : null, addEventListener:(k,fn)=>events[k]=fn},
+    renderDraftFiles(){}, renderControls(){}, showError:(_,msg)=>{error=msg;}, File});
+  vm.runInContext(code.slice(code.indexOf('function addPickedFiles('), code.indexOf('function handleDraftPaste(')),ctx);
+  ctx.selectedFilePaths = async files => Array.from(files, file=>`D:/test/${file.name}`);
+  ctx.initializeFileDrop();
+  const item = (name,size,isDirectory=false) => ({kind:'file',getAsFile:()=>new File(['a'.repeat(size)], name),webkitGetAsEntry:()=>({isDirectory})});
+  const evt = {target:'chat', preventDefault(){this.prevented=true;}, dataTransfer:{types:['Files'],
+    items:[item('а.txt',100),item('а.txt',2),item('big',101),item('dir',0,true)]}};
+  events.dragover(evt);
+  assert.equal(highlighted,true);
+  assert.equal(evt.dataTransfer.dropEffect,'copy');
+  events.drop(evt);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(highlighted,false);
+  assert.deepEqual(Array.from(files.get(null), e=>e.file.name), ['а.txt','а-2.txt','big','dir']);
+  assert.equal(ctx.draft.value,'черновик');
+  assert.equal(error,null);
+  assert.equal(files.get(null)[2].file.local,'file');
+  assert.equal(files.get(null)[3].file.local,'folder');
+  assert.equal(files.get(null)[3].file.path,'D:/test/dir');
+  events.drop({...evt,target:'outside'});
+  sending.add(null);
+  events.drop(evt);
+  assert.equal(files.get(null).length,4);
+  const move = {...evt, prevented:false, dataTransfer:{types:['text/mecode-room']}};
+  events.dragover(move);
+  assert.equal(move.prevented,false);
+});

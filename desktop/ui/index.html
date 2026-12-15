@@ -12,12 +12,26 @@
   <script src="vendor/xterm.js" defer></script>
   <script src="vendor/xterm-addon-fit.js" defer></script>
   <link rel="stylesheet" href="layouts.css">
+  <link rel="stylesheet" href="inspector.css">
+  <link rel="stylesheet" href="sidebar.css">
+  <link rel="stylesheet" href="motion.css">
+  <script src="motion.js" defer></script>
+  <script src="sidebar.js" defer></script>
+  <script src="inspector.js" defer></script>
+  <link rel="stylesheet" href="setup.css">
+  <link rel="stylesheet" href="brain.css">
+  <script src="brain.js" defer></script>
+  <script src="setup.js" defer></script>
   <script src="layouts.js" defer></script>
+  <script src="freehand.js" defer></script>
+  <script src="chat-tools.js" defer></script>
   <script src="composer.js" defer></script>
   <script src="home.js" defer></script>
   <script src="terminal.js" defer></script>
   <script src="settings-bb.js" defer></script>
   <script src="automations.js" defer></script>
+  <link rel="stylesheet" href="preferences.css">
+  <script src="preferences.js" defer></script>
   <script src="settings.js" defer></script>
   <script src="review.js" defer></script>
   <script src="run-review.js" defer></script>
@@ -63,11 +77,11 @@
     <aside class="sidebar" id="sidebar" aria-label="Чаты проекта">
       <div class="sidebar-inner">
         <div class="sidebar-top">
-          <button type="button" class="new-room" id="new-room"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>Новый чат</button>
+          <button type="button" class="new-room" id="new-room"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>Новый чат<kbd aria-hidden="true" id="sidebar-new-key"></kbd></button>
         </div>
         <nav class="sidebar-nav" aria-label="Навигация">
-          <button type="button" class="sidebar-nav-item" id="nav-projects"><span class="sidebar-nav-icon" aria-hidden="true"><i class="folder-icon"></i></span> Проекты</button>
-          <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false"><span class="sidebar-nav-icon history-icon" aria-hidden="true"></span> Архив</button>
+          <button type="button" class="sidebar-nav-item" id="nav-projects"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a1 1 0 0 1-1-1ZM3 10h18"/></svg> Проекты</button>
+          <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 4h18v5H3zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg> Архив</button>
         </nav>
         <div class="sidebar-section">
           <div class="sidebar-section-head">
@@ -75,8 +89,9 @@
             <button type="button" class="room-sort" id="room-sort" title="Порядок: по последней активности">По активности</button>
           </div>
           <div class="sidebar-search">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21"/></svg>
             <input type="search" class="room-search" id="room-search" aria-label="Поиск чатов" placeholder="Поиск чатов…" autocomplete="off" maxlength="200">
-            <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false" aria-label="Искать в сообщениях" title="Искать в сообщениях"><span class="chat-icon" aria-hidden="true"></span></button>
+            <button type="button" class="search-mode" id="message-search-toggle" aria-pressed="false" aria-label="Искать в сообщениях" title="Искать в сообщениях"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M8 18H6l-3 3V6q0-2 2-2h14q2 0 2 2v10q0 2-2 2H8ZM7.5 9h9m-9 4h6"/></svg></button>
           </div>
           <nav id="room-list" class="room-list sidebar-section-items" aria-label="Список чатов"></nav>
         </div>
@@ -97,7 +112,7 @@
         </div>
       </section>
       <div class="sidebar-bottom">
-        <button type="button" class="sidebar-bottom-item" id="sidebar-settings-toggle" aria-label="Настройки" title="Настройки"><span class="sidebar-bottom-icon" aria-hidden="true">⚙</span> Настройки</button>
+        <button type="button" class="sidebar-bottom-item" id="sidebar-settings-toggle" aria-label="Настройки" title="Настройки"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM19 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg> Настройки<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       </div>
     </aside>
@@ -106,6 +121,7 @@
 
     <main class="conversation" aria-labelledby="room-title">
 
+      <div class="file-drop-hint" aria-hidden="true"><strong>Отпустите файлы или папки, чтобы прикрепить</strong><span>До 100 МиБ — копия · Большие файлы и папки — по пути к оригиналу</span></div>
       <canvas class="home-ripple" aria-hidden="true"></canvas>
       <header class="conversation-header">
         <div class="heading-group">
@@ -159,6 +175,7 @@
           <div class="feed" id="feed" role="log" aria-label="История чата" aria-live="polite"></div>
           <div class="live-drafts feed" id="live-drafts"></div>
         </div>
+        <button id="jump-latest" type="button" title="К последним сообщениям" hidden>↓ К последним</button>
         <nav id="chat-timeline" class="chat-timeline" aria-label="Переход к сообщениям" hidden></nav>
       </div>
 
@@ -186,8 +203,13 @@
             </fieldset>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
+          <div class="draft-bar" id="draft-bar" hidden>
+            <span id="draft-caption"></span>
+            <progress id="draft-progress" aria-label="Загрузка вложений" max="1" hidden></progress>
+            <button type="button" id="draft-action" hidden>Убрать все</button>
+          </div>
           <div class="attachment-list" id="draft-files" hidden></div>
-          <textarea id="draft" rows="2" aria-label="Сообщение" placeholder="Опишите задачу или выберите агента через @" aria-autocomplete="list" aria-controls="mention-list"></textarea>
+          <textarea id="draft" rows="2" aria-label="Сообщение" placeholder="Опишите задачу, перетащите файлы или выберите агента через @" aria-autocomplete="list" aria-controls="mention-list"></textarea>
           <div class="composer-footer">
             <div class="composer-tools">
               <button class="icon-button composer-icon" type="button" id="tools-toggle" aria-controls="composer-tools-panel" aria-expanded="false" aria-label="Инструменты сообщения" title="Инструменты сообщения"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -195,7 +217,7 @@
             </div>
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
-              <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span></button>
+              <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span><span id="context-value" hidden></span></button>
               <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
@@ -203,6 +225,8 @@
           <input type="file" id="attachments-picker" multiple hidden>
           <section class="composer-popover tools-popover" id="composer-tools-panel" aria-label="Инструменты сообщения" hidden>
             <button type="button" id="attach-files"><i aria-hidden="true">↗</i> Прикрепить файлы</button>
+            <button type="button" id="attach-folder" hidden><i aria-hidden="true">▤</i> Прикрепить папки по пути</button>
+            <button type="button" id="open-brain" hidden><i aria-hidden="true">◇</i> Память и карта проекта</button>
             <button type="button" id="attach-project-context" hidden><i aria-hidden="true">◎</i> Контекст проекта</button>
             <button type="button" id="open-skills"><i aria-hidden="true">◇</i> Навыки…</button>
             <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
@@ -223,7 +247,10 @@
             </div>
             <div class="picker-search"><span aria-hidden="true"></span><input type="search" id="model-search" aria-label="Поиск моделей" placeholder="Поиск моделей…" autocomplete="off"></div>
             <div class="picker-models">
-              <div class="section-label">Модели</div>
+              <div class="model-list-head">
+                <span id="model-list-title" role="status">Модели</span>
+                <button type="button" id="model-refresh" title="Загрузить модели FreeHand заново" hidden>↻ Обновить</button>
+              </div>
               <div id="model-options" class="model-options" role="group" aria-label="Модели"></div>
             </div>
             <div class="picker-reasoning">
@@ -271,11 +298,17 @@
     </main>
 
     <aside class="inspector" id="inspector" aria-label="Контекст задачи">
-      <div class="inspector-header">
-        <h2 id="tool-title">Контекст</h2>
-        <button class="icon-button panel-close" type="button" aria-label="Закрыть контекст">×</button>
-      </div>
-      <div class="inspector-body">
+      <div class="inspector-dock">
+        <div class="inspector-header">
+          <div class="inspector-switch">
+            <span id="inspector-symbol" aria-hidden="true"></span>
+            <h2 id="tool-title">Контекст</h2>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            <select id="inspector-section" aria-label="Раздел правой панели" title="Все разделы"></select>
+          </div>
+          <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/></svg></button>
+          <button class="icon-button panel-close" type="button" aria-label="Закрыть правую панель" title="Закрыть панель"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 10 10M13 3 3 13"/></svg></button>
+        </div>
         <div class="workspace-toolbar" role="group" aria-label="Рабочая область">
           <button type="button" class="icon-button" data-panel="activity" aria-label="Активность" title="Активность" aria-pressed="true"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></button>
           <button type="button" class="icon-button" data-panel="workspace" aria-pressed="false" aria-label="Сведения о чате" title="Сведения о чате"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 3a9 9 0 1 0 .1 0M12 11v6M12 7v.3"/></svg></button>
@@ -284,8 +317,9 @@
           <button type="button" class="icon-button" data-panel="terminal" aria-pressed="false" aria-label="Терминал" title="Терминал"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 5l7 7-7 7m10 0h8"/></svg></button>
           <button type="button" class="icon-button" data-panel="browse" aria-pressed="false" aria-label="Открыть сайт или файл" title="Открыть сайт или файл"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M12 3a9 9 0 1 0 .1 0M3 12h18M12 3q-8 9 0 18 8-9 0-18"/></svg></button>
           <button type="button" class="icon-button" data-panel="plugins" id="plugins-panel-toggle" aria-pressed="false" aria-label="Плагины" title="Плагины" hidden><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg></button>
-          <button type="button" class="icon-button" id="expand-inspector" aria-pressed="false" aria-label="Расширить панель" title="Расширить панель"><svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/></svg></button>
         </div>
+      </div>
+      <div class="inspector-body">
         <h3 id="agent-list-title" class="section-label" hidden>Агенты</h3>
         <div class="agent-list" id="agent-list"></div>
         <div class="viewer-tabs" id="viewer-tabs" role="group" aria-label="Открытые вкладки" hidden></div>
@@ -472,17 +506,18 @@
     <div class="settings-layout">
       <aside class="settings-sidebar">
         <header class="settings-header">
-          <h2 id="settings-title">Настройки</h2>
+          <div class="prefs-brand"><img src="mecode-mark.png" alt="" width="26" height="26"><h2 id="settings-title">Настройки</h2><button type="button" id="prefs-version" title="Версия и обновления">Mecode</button></div>
           <div class="settings-search-field">
-            <input id="settings-search" type="search" aria-label="Поиск разделов" placeholder="Поиск разделов…" autocomplete="off">
+            <input id="settings-search" type="search" aria-label="Поиск разделов" placeholder="Поиск настроек…" autocomplete="off">
           </div>
         </header>
+        <select id="prefs-jump" aria-label="Выбрать раздел"></select>
         <nav id="settings-nav" aria-label="Разделы настроек"></nav>
       </aside>
       <section class="settings-main" aria-labelledby="settings-page-title">
         <div class="settings-page">
           <header class="settings-page-header">
-            <p id="settings-page-group"></p>
+            <div class="prefs-trail"><p id="settings-page-group"></p><button id="prefs-help" type="button">Справка</button></div>
             <h3 id="settings-page-title" tabindex="-1"></h3>
             <p id="settings-page-description" hidden>Параметры новых чатов, работы агентов и терминала.</p>
           </header>

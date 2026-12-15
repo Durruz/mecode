@@ -1,0 +1,117 @@
+/* Settings use the shell palette, but never override controls in the inspector. */
+#settings-dialog {
+  --prefs-line:color-mix(in srgb,var(--line-strong) 32%,var(--line));
+  --prefs-fill:color-mix(in srgb,var(--raised) 44%,var(--panel));
+  --prefs-tint:color-mix(in srgb,var(--accent) 11%,var(--panel));
+  --prefs-sub:color-mix(in srgb,var(--text) 13%,var(--muted));
+  font-size:14px;line-height:1.5;color:var(--text);overflow:hidden;
+}
+#settings-dialog .settings-layout {grid-template-columns:clamp(247px,23vw,298px) minmax(0,1fr)}
+#settings-dialog .settings-sidebar {grid-template-rows:auto minmax(0,1fr);padding:21px 10px 0 14px;gap:14px;background:var(--panel);border-color:var(--prefs-line)}
+#settings-dialog .settings-header {gap:18px;padding:0 6px 0 3px}
+.prefs-brand,.prefs-trail,.help-heading {display:flex;align-items:center;gap:10px}
+.prefs-brand img {border-radius:8px}
+.prefs-brand h2 {font:650 18px/1.3 'Segoe UI',sans-serif;letter-spacing:-.3px}
+#prefs-version,#prefs-help,.help-total {margin-left:auto;border-radius:7px;line-height:1.5;font-size:12px;padding:3px 8px;color:var(--prefs-sub);background:var(--prefs-fill);border:1px solid var(--prefs-line)}
+#prefs-version:hover,#prefs-help:hover {background:var(--selected);color:var(--text);border-color:var(--selected-border)}
+#settings-dialog #settings-search {border:1px solid var(--prefs-line);background:var(--prefs-fill);height:38px;border-radius:10px;font-size:13px;color:var(--text)}
+#settings-dialog #settings-search:focus {border-color:var(--accent);outline:2px solid var(--prefs-tint)}
+#prefs-jump {display:none}
+#settings-dialog #settings-nav {grid-template-columns:minmax(0,1fr);gap:12px;scroll-padding-block:20px;padding:3px 5px 16px 0}
+#settings-dialog .settings-nav-group {gap:3px;grid-template-columns:minmax(0,1fr)}
+#settings-dialog .settings-nav-group + .settings-nav-group {padding-top:13px;border-color:var(--prefs-line)}
+#settings-dialog .settings-nav-label {font-size:11.5px;font-weight:600;letter-spacing:.25px;color:var(--muted);margin:0 11px 5px}
+#settings-dialog .settings-nav-item {display:flex;align-items:center;gap:10px;border-radius:9px;min-height:36px;font:500 13px/1.36 'Segoe UI',sans-serif;padding:7px 10px;overflow-wrap:normal;white-space:normal}
+#settings-dialog .settings-nav-item svg {color:var(--prefs-sub);flex:none}
+#settings-dialog .settings-nav-item[aria-current=page] {background:var(--selected);color:var(--text);border-color:color-mix(in srgb,var(--accent) 22%,transparent);box-shadow:none;font-weight:620}
+#settings-dialog .settings-nav-item[aria-current=page] svg {color:var(--accent)}
+#settings-dialog #settings-close {top:18px;right:20px;color:var(--prefs-sub);background:var(--panel);border:1px solid var(--prefs-line);border-radius:9px}
+#settings-dialog #settings-close:hover {background:var(--hover);color:var(--text)}
+#settings-dialog .settings-main {container:prefpane / inline-size;scrollbar-gutter:stable;overscroll-behavior:contain}
+#settings-dialog .settings-page {max-width:970px;padding:32px clamp(22px,5cqw,60px) 50px}
+#settings-dialog .settings-page-header {margin-bottom:20px}
+#settings-dialog #settings-page-group {margin:0;color:var(--accent);font-weight:620}
+.prefs-trail {min-height:28px;margin-bottom:8px}
+#settings-dialog #settings-page-title {font:650 clamp(23px,3.8cqw,30px)/1.22 'Segoe UI',sans-serif;letter-spacing:-.65px;overflow-wrap:anywhere}
+#settings-dialog #settings-page-description {font-size:13px;line-height:1.55;margin-top:7px;color:var(--prefs-sub)}
+#settings-dialog .prefs-links {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:24px}
+#settings-dialog .prefs-link {display:grid;text-align:left;gap:3px;padding:14px;border:1px solid var(--prefs-line);border-radius:13px;background:var(--panel);color:var(--text);white-space:normal;overflow-wrap:anywhere;align-content:start}
+.prefs-link svg {box-sizing:content-box;padding:7px;border-radius:9px;color:var(--accent);background:var(--prefs-tint);margin:0 0 7px}
+.prefs-link strong {font:600 14px/1.4 'Segoe UI',sans-serif}
+.prefs-link small {font-size:12px;color:var(--prefs-sub)}
+#settings-dialog .prefs-link:hover {border-color:var(--accent);background:var(--prefs-fill)}
+#settings-dialog .bb-card {margin-bottom:22px;min-width:0}
+#settings-dialog .bb-card-title,#settings-dialog .help-heading h4 {font-weight:620;font-size:14px;color:var(--text);margin:0 2px 9px}
+#settings-dialog :is(.bb-card-body,.help-topics,.settings-fields,.bb-shortcuts) {background:var(--panel);border:1px solid var(--prefs-line);border-radius:13px;min-width:0}
+#settings-dialog .settings-fields {padding:16px;gap:12px;margin:12px 0 18px;grid-template-columns:minmax(0,1fr)}
+#settings-dialog .settings-fields>label:not(.settings-check) {display:grid;gap:6px;grid-template-columns:minmax(0,1fr);font-size:13px;color:var(--body)}
+#settings-dialog .settings-fields>.send {justify-self:start;min-height:35px;padding:7px 16px;border-radius:9px}
+#settings-dialog .settings-fields .settings-status:empty {display:none}
+#settings-dialog .bb-row {padding:15px 18px;gap:16px;min-height:58px;border-color:var(--prefs-line)}
+#settings-dialog .bb-row-text {gap:4px;line-height:1.43}
+#settings-dialog .bb-row-text strong {font-size:13.5px;font-weight:600}
+#settings-dialog .bb-row-text small {font-size:12.5px;line-height:1.5;color:var(--prefs-sub)}
+#settings-dialog .bb-card-body > :is(p,.settings-row,.setup-release,.bb-provider,.settings-note) {margin:0;padding:14px 18px}
+#settings-dialog #settings-content :is(.bb-button,.plugin-action,select,input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea) {
+  border:1px solid var(--prefs-line);border-radius:9px;background:var(--prefs-fill);color:var(--text);min-height:35px;max-width:100%;font-size:13px;line-height:1.4;
+}
+#settings-dialog #settings-content :is(.bb-button,.plugin-action) {padding:7px 12px;font-weight:550;white-space:normal;overflow-wrap:anywhere}
+#settings-dialog #settings-content :is(.bb-button,.plugin-action):hover:enabled {border-color:var(--selected-border);background:var(--selected)}
+#settings-dialog .bb-switch {width:38px;height:22px;margin:0;background:var(--line-strong);border:0;border-radius:30px}
+#settings-dialog .bb-switch::after {width:16px;height:16px;background:var(--text)}
+#settings-dialog .bb-switch:checked {background:var(--accent)}
+#settings-dialog .bb-switch:checked::after {background:var(--accent-ink)}
+#settings-dialog .settings-status {overflow-wrap:anywhere}
+#settings-dialog .bb-provider {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#settings-dialog .bb-provider+.bb-provider {border-top:1px solid var(--prefs-line)}
+#settings-dialog .bb-provider .bb-row-text {flex:1 1 155px;overflow-wrap:anywhere}
+#settings-dialog :is(.bb-shortcut-actions,.bb-keyrow,.bb-key-controls,.settings-row) {flex-wrap:wrap;max-width:100%}
+#settings-dialog .settings-list {display:grid;gap:7px}
+#settings-dialog .settings-list li {border-radius:10px;padding:12px;background:var(--panel);border:1px solid var(--prefs-line)}
+#settings-dialog .help-search {width:100%;padding:11px 14px;margin:0 0 20px}
+.help-heading {justify-content:space-between;margin-bottom:9px}
+#settings-dialog .help-heading h4 {margin:0}
+.help-topics {margin-bottom:16px}
+.help-topic + .help-topic {border-top:1px solid var(--prefs-line)}
+.help-topic summary {cursor:pointer;display:flex;align-items:center;gap:12px;padding:15px 18px;list-style:none;color:var(--text);font-size:14px;font-weight:550}
+.help-topic svg {flex:none;color:var(--accent)}
+.help-topic summary svg:last-child {margin-left:auto;color:var(--muted)}
+.help-topic summary:hover,.help-topic[open] summary {color:var(--accent)}
+.help-topic[open] summary svg:last-child {transform:rotate(180deg)}
+.help-topic>div {padding:0 30px 17px 46px;font-size:13.5px;line-height:1.6}
+.help-topic p {margin:0 0 10px}
+#settings-dialog .help-link {border:0;background:none;color:var(--accent);font-weight:600;padding:0}
+#settings-dialog .help-link:hover {text-decoration:underline}
+#settings-dialog .settings-empty {padding:13px}
+#settings-dialog :is(#settings-nav,.settings-main) {scrollbar-width:auto;scrollbar-color:auto}
+#settings-dialog ::-webkit-scrollbar {width:7px;height:7px;background:transparent}
+#settings-dialog ::-webkit-scrollbar-button {display:none}
+#settings-dialog ::-webkit-scrollbar-thumb {background:color-mix(in srgb,var(--muted) 55%,transparent);border:2px solid transparent;background-clip:padding-box;border-radius:10px}
+@container prefpane (max-width:1080px) { .prefs-trail {padding-right:36px} }
+@container prefpane (max-width:650px) {
+  #settings-dialog .settings-page {padding:18px 16px 32px}
+  #settings-dialog .prefs-trail {padding-right:48px}
+  #settings-dialog .bb-row:has(> :not(.bb-switch,.bb-row-text)) {flex-wrap:wrap;gap:10px}
+  #settings-dialog .bb-row:has(> :not(.bb-switch,.bb-row-text))>.bb-row-text {flex-basis:100%}
+  #settings-dialog .bb-row>:is(select,input:not([type=checkbox]),.bb-button,textarea,.bb-palette) {width:100%;max-width:100%}
+  #settings-dialog .bb-row {padding:12px 14px}
+  #settings-dialog .ui-button-row,#settings-dialog .configs-map-row {grid-template-columns:minmax(0,1fr)}
+  #settings-dialog .prefs-links {gap:7px}
+  #settings-dialog .prefs-link {padding:11px}
+  .prefs-link small {display:none}
+}
+@container prefpane (max-width:475px) {
+  #settings-dialog .prefs-links {grid-template-columns:minmax(0,1fr)}
+  #settings-dialog .prefs-link {display:flex;gap:10px;align-items:center;padding:8px 10px}
+  .prefs-link svg {margin:0}
+}
+@media (max-width:780px) {
+  #settings-dialog .settings-layout {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  #settings-dialog .settings-sidebar {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto;gap:10px;padding:11px 16px;border-right:none;border-bottom:1px solid var(--prefs-line)}
+  #settings-dialog .settings-header {display:contents}
+  .prefs-brand {grid-column:1/-1;padding-right:47px;min-height:34px}
+  #settings-dialog #settings-close {top:12px;right:16px}
+  #settings-dialog #settings-nav {display:none}
+  #prefs-jump {display:block;width:100%;min-width:0;background:var(--prefs-fill);color:var(--text);border:1px solid var(--prefs-line);border-radius:9px;font-size:13px;padding:5px 7px}
+  #settings-dialog .prefs-trail {padding:0}
+}

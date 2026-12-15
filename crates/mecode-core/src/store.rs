@@ -61,6 +61,7 @@ impl Store {
             name: safe,
             path: std::path::absolute(&path)?,
             size: bytes.len() as u64,
+            local: None,
             is_image: matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"),
         })
     }

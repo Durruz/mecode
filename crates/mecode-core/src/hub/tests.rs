@@ -414,6 +414,97 @@ name" } })).is_err());
         Ok(())
     }
 
+    #[test]
+    fn retry_upload_uses_one_copy_and_keeps_other_draft_files() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-upload-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let a = hub.create_room("A", &dir.to_string_lossy())?;
+        let b = hub.create_room("B", &dir.to_string_lossy())?;
+        let key = uuid::Uuid::new_v4();
+        assert_eq!(hub.pending_upload_id(&a.id, key)?, None);
+        let upload = |name, bytes: &[u8]| hub.upload_attachment(&a.id, name, bytes, Some(key));
+        let original = upload("readme.txt", b"hello")?;
+        assert_eq!(hub.pending_upload_id(&b.id, key)?, None);
+        assert_eq!(upload("readme.txt", b"hello")?, original);
+        assert!(upload("readme.txt", b"world").is_err());
+        assert!(upload("other.txt", b"hello").is_err());
+        assert_eq!(std::fs::read_dir(original.path.parent().unwrap())?.count(), 1);
+        assert_eq!(std::fs::read(&original.path)?, b"hello");
+        for bad in ["missing".to_string(), original.id.clone()] {
+            let options = SendOptions { attachments: vec![original.id.clone(), bad], ..Default::default() };
+            assert!(hub.send(&a.id, "test", options).is_err());
+            assert_eq!(hub.pending_upload_id(&a.id, key)?, Some(original.id.clone()));
+        }
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn freehand_profile_tracks_models_permissions_and_chat() -> anyhow::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("mecode-freehand-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("FreeHand", &dir.to_string_lossy())?;
+        let agent = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let patch = |models: Vec<&str>| serde_json::json!({"acp_profiles":{"entries":{agent.name():{
+            "name":"FreeHand", "alias":"freehand", "launch":{"bin":"mecode:freehand", "args":models}
+        }}}});
+        assert!(hub.patch_preferences(patch(vec![])).is_err());
+        hub.patch_preferences(patch(vec!["first"]))?;
+        hub.patch_preferences(patch(vec!["demo"]))?;
+        let profile = hub.providers().into_iter().find(|p| p.id == agent).unwrap();
+        assert!(profile.enabled && profile.freehand && profile.capabilities.models);
+        assert_eq!(profile.visible_models.unwrap(), ["demo"]);
+        assert_eq!(profile.capabilities.permissions, [Permission::Read, Permission::Full]);
+        hub.set_agent(&room.id, agent, AgentSettings { permission: Permission::Full, model: "from-live-catalog".into(), ..Default::default() })?;
+        hub.set_project_permission(&dir, agent, Some(Permission::Read))?;
+        let wait = || async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !hub.room(&room.id)?.busy.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Ok::<_, anyhow::Error>(())
+            }).await?
+        };
+        hub.send(&room.id, "@freehand проверка", SendOptions::default())?;
+        wait().await?;
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.kind == MessageKind::Error && m.text.contains("Полный доступ")));
+        assert!(!dir.join("freehand").exists());
+        hub.set_project_permission(&dir, agent, Some(Permission::Full))?;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        hub.set_env_var(None, "MECODE_FREEHAND_CHAT_URL", Some(format!("http://{}/v1", server.local_addr()?)))?;
+        hub.set_env_var(None, "MECODE_FREEHAND_API_KEY", Some("offline-test".into()))?;
+        let model = tokio::spawn(async move {
+            let (mut socket, _) = server.accept().await?;
+            let mut request = Vec::new();
+            let mut buf = [0; 4096];
+            loop {
+                let size = socket.read(&mut buf).await?;
+                anyhow::ensure!(size > 0);
+                request.extend_from_slice(&buf[..size]);
+                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
+                    && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[end + 4..]) {
+                    assert_eq!(body["model"], "from-live-catalog");
+                    assert_eq!(body["tools"][0]["function"]["name"], "bash");
+                    break;
+                }
+            }
+            let body = r#"{"choices":[{"message":{"content":"на связи"},"finish_reason":"stop"}]}"#;
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        hub.send(&room.id, "@freehand привет", SendOptions::default())?;
+        wait().await?;
+        let messages = hub.messages(&room.id)?;
+        assert_eq!(messages.last().unwrap().text, "на связи");
+        assert!(hub.room(&room.id)?.room.sessions.contains_key(&agent));
+        model.await??;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn named_acp_profiles_keep_independent_turns_and_sessions() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-profiles-{}", uuid::Uuid::new_v4()));
@@ -531,7 +622,7 @@ for raw in sys.stdin:
             ProjectContext {
                 instructions: "Пиши тесты".into(),
                 folders: vec!["D:\\Shared".into()],
-                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into(), author: String::new(), source_seq: None, updated: None }],
+                memory: vec![MemoryNote { id: "a".into(), text: "Сборка: cargo build".into(), author: String::new(), source_seq: None, pinned: false, updated: None }],
                 github_read: false,
                 setup: String::new(),
             },
@@ -1482,6 +1573,12 @@ for raw in sys.stdin:
             st.room.cursors.insert(AgentId::Claude, 3);
             hub.store.save_room(&st.room)?;
         }
+        let edited = hub.branch_at(&room.id, 1, None, true)?;
+        assert!(hub.messages(&edited.id)?.is_empty());
+        assert!(hub.branch_at(&room.id, 2, None, true).is_err());
+        let later = hub.branch_at(&room.id, 3, None, true)?;
+        assert_eq!(hub.messages(&later.id)?.len(), 2);
+        assert_eq!(hub.messages(&room.id)?.len(), 3);
         let branch = hub.branch(&room.id, 2, None)?;
         assert_eq!(branch.parent_id.as_deref(), Some(room.id.as_str()));
         assert_eq!(branch.branch.as_ref().map(|origin| (origin.room.as_str(), origin.seq)), Some((room.id.as_str(), 2)));

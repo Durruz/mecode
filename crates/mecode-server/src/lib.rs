@@ -95,7 +95,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/agents/{agent}/stop", post(stop_agent))
         .route(
             "/api/rooms/{id}/attachments",
-            post(upload).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)),
+            post(upload).get(upload_status).layer(axum::extract::DefaultBodyLimit::max(mecode_core::model::MAX_ATTACHMENT_BYTES)),
         )
         .route("/api/rooms/{id}/handoff", post(handoff))
         .route("/api/prompts", get(list_prompts).post(save_prompt))
@@ -408,6 +408,8 @@ async fn run_code(
 struct BranchBody {
     seq: u64,
     #[serde(default)]
+    before: bool,
+    #[serde(default)]
     title: Option<String>,
 }
 
@@ -417,7 +419,7 @@ async fn branch(
     Path(id): Path<String>,
     Json(body): Json<BranchBody>,
 ) -> ApiResult<mecode_core::Room> {
-    Ok(Json(hub.branch(&id, body.seq, body.title)?))
+    Ok(Json(hub.branch_at(&id, body.seq, body.title, body.before)?))
 }
 
 /// Повтор сбойного запуска: агент заново обрабатывает те же сообщения.
@@ -608,6 +610,20 @@ async fn send(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): J
 #[derive(Deserialize)]
 struct UploadQuery {
     name: String,
+    key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UploadStatusQuery {
+    key: String,
+}
+
+async fn upload_status(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<UploadStatusQuery>,
+) -> ApiResult<Option<String>> {
+    Ok(Json(hub.pending_upload_id(&id, q.key.parse()?)?))
 }
 
 /// Тело запроса — сырые байты файла, имя — в `?name=`.
@@ -617,7 +633,7 @@ async fn upload(
     axum::extract::Query(q): axum::extract::Query<UploadQuery>,
     body: axum::body::Bytes,
 ) -> ApiResult<mecode_core::Attachment> {
-    Ok(Json(hub.add_attachment(&id, &q.name, &body)?))
+    Ok(Json(hub.upload_attachment(&id, &q.name, &body, q.key.map(|k| k.parse()).transpose()?)?))
 }
 
 #[derive(Deserialize, Default)]
@@ -625,11 +641,12 @@ struct Handoff {
     #[serde(default)]
     title: String,
     model: Option<mecode_core::hub::HandoffModel>,
+    brief: Option<String>,
 }
 
 async fn handoff(State(hub): State<Arc<Hub>>, Path(id): Path<String>, body: Option<Json<Handoff>>) -> ApiResult<mecode_core::Room> {
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    Ok(Json(hub.handoff(&id, &body.title, body.model)?))
+    Ok(Json(hub.handoff_with_brief(&id, &body.title, body.model, body.brief.as_deref())?))
 }
 
 async fn list_prompts(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::SavedPrompt>> {

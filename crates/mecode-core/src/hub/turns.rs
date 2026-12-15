@@ -16,10 +16,15 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "в чате сценария сообщения отправляет сам запуск");
-        let mut attachments = Vec::new();
+        // Ошибка одного ID не должна забирать остальные вложения из черновика.
+        let mut unique = std::collections::HashSet::new();
         for id in &opts.attachments {
-            attachments.push(st.uploads.remove(id).with_context(|| format!("вложение {id} не найдено"))?);
+            anyhow::ensure!(unique.insert(id), "вложение {id} указано дважды");
+            anyhow::ensure!(st.uploads.contains_key(id), "вложение {id} не найдено");
         }
+        let attachments = opts.attachments.iter()
+            .map(|id| st.uploads.remove(id).expect("проверено под блокировкой").attachment)
+            .collect();
         let msg = Message {
             seq: st.next_seq(),
             author: Author::User,
@@ -445,6 +450,7 @@ impl Hub {
         let images = attachments.iter().filter(|a| a.is_image).map(|a| a.path.clone()).collect();
         let extra_dirs = attachments
             .iter()
+            .filter(|a| a.local.is_none())
             .filter_map(|a| a.path.parent().map(|p| p.to_path_buf()))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
@@ -477,12 +483,20 @@ impl Hub {
         }
         let project = crate::model::ProjectContext::merged_for(&preferences.project_context, &st.room.workspace);
         // Заметки памяти подбираются под запрос и бюджет; использованные видны в событии MemoryUsed.
-        let query = fresh.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join("\n");
+        let query = fresh.last().map(|m| m.text.as_str()).unwrap_or_default();
         let budget = if preferences.memory_budget_chars == 0 { 2000 } else { preferences.memory_budget_chars };
-        let notes = crate::model::select_notes(&project.memory, &query, budget);
-        system.push_str(&project.prompt_with(&notes));
+        let notes = crate::model::select_notes(&project.memory, query, budget);
+        let current = project.prompt_with(&notes);
+        if agent == AgentId::Codex && session.is_some() {
+            // Codex resume игнорирует системный промпт нового хода.
+            if !current.is_empty() || !project.memory.is_empty() {
+                prompt = format!("Current project context (replaces previous project notes):\n{current}\n{prompt}");
+            }
+        } else {
+            system.push_str(&current);
+        }
         let note_ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
-        if !note_ids.is_empty() {
+        {
             let notes_text: Vec<String> = notes.iter().map(|note| note.text.chars().take(160).collect()).collect();
             let folders = project.folders.len();
             let instructions = !project.instructions.trim().is_empty();
@@ -567,10 +581,14 @@ impl Hub {
         let (etx, mut erx) = mpsc::unbounded_channel();
         let tok = token.clone();
         let hub = Arc::clone(&self);
+        let is_freehand = matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE;
         let task = tokio::spawn(async move {
             if let Some(api) = claude_api {
                 let key = credential?.context("API-ключ не найден")?;
                 return agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await;
+            }
+            if is_freehand {
+                return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, etx, tok).await;
             }
             if cfg!(windows) && spec.agent == AgentId::Codex
                 && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, &etx, &tok).await
@@ -625,7 +643,7 @@ impl Hub {
                     if let Some(u) = used {
                         c.used = u;
                     }
-                    if window.is_some() {
+                    if window.is_some() || is_freehand {
                         c.window = window;
                     }
                     context_changed = true;

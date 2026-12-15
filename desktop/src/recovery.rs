@@ -12,7 +12,7 @@ use std::{
 };
 use tauri::State;
 static LOCK: Mutex<()> = Mutex::new(());
-const MAX: u64 = 64 * 1024 * 1024;
+const MAX: u64 = mecode_core::model::MAX_TRANSCRIPT_BYTES as u64;
 fn root(hub: &Hub) -> PathBuf {
     hub.data_dir().join("recovery-v1")
 }

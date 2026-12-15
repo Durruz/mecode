@@ -6,6 +6,7 @@ pub mod claude;
 pub mod claude_api;
 pub mod codex;
 pub(crate) mod codex_server;
+pub mod freehand;
 pub mod info;
 
 use std::io;

@@ -1,0 +1,28 @@
+:root { --glide:cubic-bezier(.2,.72,.24,1) }
+/* Only animate surfaces explicitly opened by the user. No list or token-by-token animation. */
+@keyframes ui-arrive { from {opacity:0; translate:0 6px} }
+@keyframes ui-fade { from {opacity:0} }
+@media (prefers-reduced-motion:no-preference) {
+  dialog[open] {animation:ui-arrive 155ms var(--glide)}
+  dialog[open]::backdrop {animation:ui-fade 140ms ease-out}
+  :is(.room-menu,.room-action-list,.launch-menu,.composer-popover):not([hidden]),
+  .profile-overflow[open] .profile-overflow-options {animation:panel-pop 145ms var(--glide)}
+  .room-menu,.room-action-list {transform-origin:top right}
+  #limits-body:not([hidden]), #jump-latest:not([hidden]), .draft-bar:not([hidden]),
+  details.review-section[open] > :not(summary) {animation:ui-arrive 140ms var(--glide)}
+  :is(#sidebar .room-row, .model-row, .settings-nav-item, .top-actions .icon-button,
+      .sidebar-top button, .composer-actions button, .workspace-toolbar button, .room-menu-item) {
+    transition:background-color 100ms ease-out,color 100ms ease-out,border-color 100ms ease-out;
+  }
+  :is(.new-room, .composer .send, .bb-button, .top-actions .icon-button):enabled:active {
+    scale:.97;
+  }
+  :is(.new-room, .composer .send, .bb-button, .top-actions .icon-button) {
+    transition:scale 110ms var(--glide),background-color 110ms ease-out,color 110ms ease-out,border-color 110ms ease-out;
+  }
+}
+:root:is([data-animations=false],[data-animations=off]) dialog::backdrop {animation:none!important}
+:root:is([data-animations=false],[data-animations=off]) .conversation .home-ripple {display:none}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after,dialog::backdrop { animation:none!important;transition:none!important;scroll-behavior:auto!important }
+}

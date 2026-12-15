@@ -61,6 +61,7 @@ function renderGeneralSettings(page) {
   return renderCoreGeneral(page).then(() => {
     page.append(
       bbCard("Чаты и редактирование",
+        rememberDraftsRow(),
         bbToggle("navigateOnCreate", "Переходить в чат при создании", "Открывать новый чат сразу после нажатия «Новый чат»."),
         bbToggle("showBeforeClear", "Показывать сообщения до очистки контекста", "Прежние сообщения остаются в чате для чтения. Агент их не видит.", () => { if (activeId) void navigateHistory(null,"bottom"); }),
         bbToggle("archiveConfirm", "Подтверждение архивации", "Спрашивать перед архивацией чата с неархивными дочерними чатами."),
@@ -114,8 +115,8 @@ async function renderCoreGeneral(page) {
       showError("settings-error", error);
     }
   });
-  page.append(bbCard("Агенты",
-    bbRow("Адресат в новом чате", "Кому уходят сообщения, пока вы не выбрали агента.", target),
+  page.append(preferenceShortcuts(), bbCard("Агенты",
+    bbRow("Адресат в новом чате", "Кто получит первое сообщение, если вы не укажете адресата.", target),
     bbRow("Ответы агентов друг другу", "Сколько раз агенты могут ответить друг другу, прежде чем остановиться.", hops),
     bbRow("Возобновлять прерванные чаты после перезапуска", "Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании.", resume)));
 }
@@ -125,10 +126,10 @@ function renderAppearanceSettings(page) {
   page.append(
     bbCard("Внешний вид",
       bbSelect("colorMode", "Тема", "Системная, светлая или тёмная.", [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]),
-      bbSelect("palette", "Палитра", "Палитры меняют цвета интерфейса. Действуют в тёмной теме.", bbPalettes),
+      bbSelect("palette", "Палитра", "Меняет акцент и цвета темы в классическом дизайне Mecode.", bbPalettes),
       bbSelect("theme", "Фон тёмной темы", "Оттенок поверхностей, когда выбрана палитра «По умолчанию».", [["graphite", "Графит"], ["slate", "Сланец"], ["warm", "Тёплая"]]),
       bbSelect("faviconColor", "Цвет значка", "Красить значок вкладки, чтобы различать копии.", bbFaviconLabels),
-      bbToggle("fadeInactive", "Затемнять неактивные панели", "Панели без фокуса становятся приглушёнными."),
+      bbToggle("fadeInactive", "Затемнять неактивные панели", "Цвета панелей без фокуса становятся менее насыщенными."),
       bbSelect("textSize", "Размер текста", "Размер шрифта в ленте чата.", [["normal", "Обычный"], ["large", "Крупный"]])));
 }
 
@@ -164,8 +165,7 @@ function renderKeyboardSettings(page) {
 }
 
 function renderExperimentalSettings(page) {
-  page.append(
-    node("p", "settings-note", "Ранние функции, выключенные по умолчанию. Сейчас экспериментальных функций нет."));
+  return renderFreehandSettings(page);
 }
 
 function applyStreamerMode() {
@@ -321,7 +321,7 @@ async function renderAcpSettings(page) {
     await saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
     await openSettingsSection("acp-agent");
   };
-  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api);
+  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api && profile.launch.bin !== freehandProfile);
   for (const [id, profile] of profiles) {
     const name = profileField("Имя профиля", "OpenCode", profile.name);
     const alias = profileField("Упоминание профиля", "opencode", profile.alias);
@@ -682,6 +682,7 @@ async function renderMcpSettings(page) {
   env.placeholder = "API_KEY=значение";
   env.setAttribute("aria-label", "Переменные среды MCP-сервера");
   let editing = null;
+  let editingDisabled = false;
   const formCard = bbCard("MCP-сервер");
   const saveServer = async () => {
     status.textContent = "";
@@ -698,7 +699,7 @@ async function renderMcpSettings(page) {
       name: name.value.trim(),
       command: command.value.trim(),
       args: args.value.split("\n").map((arg) => arg.trim()).filter(Boolean),
-      env: environment,
+      env: environment, disabled: !!editing && editingDisabled, freehand: false,
     };
     if (!server.name || !server.command) {
       fail(new Error("Укажите имя и команду MCP-сервера."));
@@ -734,14 +735,15 @@ async function renderMcpSettings(page) {
         }));
         actions.append(settingsButton("Изменить", () => {
           editing = server.id;
+          editingDisabled = !!server.disabled;
           name.value = server.name;
           command.value = server.command;
           args.value = (server.args || []).join("\n");
           env.value = Object.entries(server.env || {}).map(([key, value]) => `${key}=${value}`).join("\n");
-          status.textContent = `Изменяется сервер «${server.name}». «Добавить сервер» сохранит правки.`;
+          status.textContent = `Изменяется сервер «${server.name}». После изменения разрешите сервер в FreeHand заново.`;
         }));
         actions.append(settingsButton("Удалить", async () => {
-          if (!window.confirm(`Удалить MCP-сервер «${server.name}»?`)) return;
+          if (!await confirmChatAction("Удалить MCP-сервер?",server.name,"Удалить")) return;
           try {
             await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "DELETE");
             if (editing === server.id) editing = null;

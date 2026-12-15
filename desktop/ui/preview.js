@@ -19,10 +19,9 @@ function previewStatusText(status) {
 
 function previewStatusLine(status) {
   const line = node("div", "preview-state");
-  line.append(
-    node("strong", "", previewStatusText(status)),
-    node("small", "", status?.url || "Адрес не задан")
-  );
+  line.dataset.state = status?.running ? "running" : status?.error || status?.exit_code ? "failed" : "idle";
+  line.append(node("strong", "", previewStatusText(status)));
+  if (status?.url) line.append(node("small", "", status.url));
   if (status?.error && status.running) line.append(node("small", "preview-error", status.error));
   return line;
 }
@@ -36,7 +35,7 @@ async function renderPreviewPanel(content, room) {
   }
   const page = node("div", "preview-panel");
   page.dataset.previewRoom = room.id;
-  const statusLine = node("div");
+  const statusLine = node("div", "preview-status");
   const logs = node("pre", "preview-logs");
   logs.textContent = "Логи появятся после запуска.";
   const frame = document.createElement("iframe");
@@ -46,15 +45,15 @@ async function renderPreviewPanel(content, room) {
 
   const command = node("input", "bb-input preview-command");
   command.value = previewCommands.get(room.id) || localStorage.getItem(`mecode.preview.command.${room.id}`) || "";
-  command.placeholder = "например, npm run dev";
+  command.placeholder = "npm run dev";
   const port = node("input", "bb-input preview-port");
   port.type = "number";
   port.min = "1";
   port.max = "65535";
-  port.placeholder = "порт";
+  port.placeholder = "Авто";
   port.value = localStorage.getItem(`mecode.preview.port.${room.id}`) || "";
   const url = node("input", "bb-input preview-url");
-  url.placeholder = "http://127.0.0.1:3000";
+  url.placeholder = "http://localhost:3000";
   url.value = localStorage.getItem(`mecode.preview.url.${room.id}`) || "";
 
   const status = node("p", "settings-status");
@@ -72,7 +71,7 @@ async function renderPreviewPanel(content, room) {
   const width = settingsSelect([['','По ширине'],['390','Телефон · 390'],['768','Планшет · 768'],['1280','Ноутбук · 1280']], '');
   width.setAttribute('aria-label','Ширина предпросмотра');
   width.onchange = () => { frame.style.width = width.value ? `${width.value}px` : '100%'; };
-  const refreshFrame = settingsButton('Перезагрузить', () => {
+  const refreshFrame = settingsButton('Обновить', () => {
     if (current?.running && current.url) frame.src = current.url;
   }, 'bb-button');
   const tools = node('div','panel-tools');
@@ -81,13 +80,23 @@ async function renderPreviewPanel(content, room) {
   const apply = (next) => {
     current = next;
     statusLine.replaceChildren(previewStatusLine(next));
-    if (next?.logs?.length) {
+    if (next?.logs) {
       lines = next.logs;
       const text = previewLogLines(lines, search.value);
       if (text !== logs.textContent) logs.textContent = text;
     }
     const running = Boolean(next?.running);
+    start.hidden = running;
     start.disabled = running;
+    stop.hidden = !running;
+    open.hidden = !next?.url;
+    tools.hidden = viewport.hidden = !running || !next.url;
+    search.hidden = !lines.length;
+    logs.dataset.empty = String(!lines.length);
+    logCount.textContent = lines.length ? String(lines.length) : "";
+    form.hidden = running;
+    intro.hidden = running;
+    if (running) status.textContent = "";
     stop.disabled = !running;
     open.disabled = !next?.url;
     refreshFrame.disabled = !running || !next.url;
@@ -123,7 +132,7 @@ async function renderPreviewPanel(content, room) {
       lines = [];
       logs.textContent = previewLogLines(lines, search.value);
       apply(result);
-      status.textContent = "Процесс запущен. Проверьте логи и адрес.";
+      status.textContent = result.running ? "" : previewStatusText(result);
     } catch (error) {
       status.textContent = error?.message || String(error);
       start.disabled = false;
@@ -143,7 +152,7 @@ async function renderPreviewPanel(content, room) {
     } finally { busy = false; }
   }, "bb-button");
 
-  const open = settingsButton("Открыть в браузере", async () => {
+  const open = settingsButton("В браузере", async () => {
     if (!current?.url) return;
     try {
       await settingInvoke("preview_open", { url: current.url });
@@ -152,15 +161,37 @@ async function renderPreviewPanel(content, room) {
     }
   }, "bb-button");
 
+  const launch = node("section", "ins-card preview-launch");
+  const heading = node("div", "ins-heading");
+  heading.append(node("h3", "", "Локальный сервер"), statusLine);
   const form = node("div", "preview-form");
-  form.append(
-    bbRow("Команда запуска", "Выполняется в рабочей папке чата. Порт проверяется до запуска.", command),
-    bbRow("Порт", "Если занят, запуск не начнётся. Оставьте пустым, если порт назначает само приложение.", port),
-    bbRow("Адрес", "Только локальный: http://127.0.0.1 или http://localhost.", url)
-  );
+  const intro = node("p", "ins-help", "Команда выполнится в папке чата.");
+  const field = (label, control) => {
+    const box = node("label", "preview-field");
+    box.append(node("span", "", label), control);
+    return box;
+  };
+  const cmd = field("Команда запуска", command);
+  const address = field("Локальный адрес", url);
+  const portBox = field("Порт", port);
+  const endpoint = node("div", "preview-endpoint");
+  endpoint.append(address,portBox);
+  port.addEventListener("input", () => { url.placeholder = `http://localhost:${port.value || "3000"}`; });
+  const hint = node("p", "ins-hint", "Укажите свободный порт или оставьте его пустым. Для адреса используйте localhost или 127.0.0.1.");
+  form.append(cmd, endpoint, hint);
   const actions = node("div", "preview-actions");
+  start.classList.add("ins-primary");
+  start.prepend(inspectorGlyph("play"));
+  stop.prepend(inspectorGlyph("stop"));
+  open.prepend(inspectorGlyph("external"));
   actions.append(start, stop, open);
-  page.append(form, actions, status, statusLine, tools, viewport, node("h4", "", "Логи"), search, logs);
+  launch.append(heading, intro, form, actions, status);
+  const logPane = node("section", "ins-card preview-output");
+  const logHead = inspectorHeading("terminal", "Журнал запуска");
+  const logCount = node("span", "ins-count");
+  logHead.append(logCount);
+  logPane.append(logHead,search,logs);
+  page.append(launch, tools, viewport, logPane);
   content.replaceChildren(page);
   apply(null);
 

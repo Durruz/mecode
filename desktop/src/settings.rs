@@ -7,6 +7,26 @@ use mecode_core::{AgentId, Hub, agents::claude_api::{CatalogModel, ClaudeApi, su
 use std::sync::Arc;
 
 #[tauri::command]
+pub async fn freehand_setup(hub: tauri::State<'_, Arc<Hub>>, login: bool) -> Result<serde_json::Value, String> {
+    let mut status = mecode_core::agents::freehand::setup(hub.data_dir(), login).await.map_err(|error| format!("{error:#}"))?;
+    for (name, value) in hub.preferences().environment.global {
+        if !value.is_empty() && name.eq_ignore_ascii_case("OPENAI_API_KEY") { status["api_key"] = true.into(); }
+        if !value.is_empty() && name.eq_ignore_ascii_case("MECODE_FREEHAND_CHAT_URL") { status["chat_url"] = true.into(); }
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn freehand_models(hub: tauri::State<'_, Arc<Hub>>, room_id: Option<String>) -> Result<serde_json::Value, String> {
+    let environment = hub.preferences().environment;
+    let env = match room_id {
+        Some(id) => environment.for_workspace(&hub.room(&id).map_err(|error| error.to_string())?.room.workspace),
+        None => environment.global.into_iter().collect(),
+    };
+    mecode_core::agents::freehand::models(hub.data_dir(), env).await.map_err(|error| format!("{error:#}"))
+}
+
+#[tauri::command]
 pub async fn claude_api_models(base_url: String, key: String) -> Result<Vec<CatalogModel>, String> {
     let api = ClaudeApi { base_url, ..Default::default() };
     api.catalog(&key).await.map_err(|error| error.to_string())

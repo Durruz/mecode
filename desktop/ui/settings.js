@@ -40,12 +40,13 @@ const workflowLabels = {
 };
 
 const settingsSections = [
-  ["general", "Основные", "General", renderGeneralSettings],
+  ["general", "Основные", "General чат черновики очередь архив терминал стример приватность Enter", renderGeneralSettings],
+  ["first-setup", "Мастер настройки", "WinGet GitHub языки программирования Python Node.js плагины браузер Browser Use обновления", renderSetupSettings, true],
   ["configs", "Конфиги", "Configs экспорт импорт перенос профили пути команды", (page) => renderConfigsSettings(page), true],
   ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
   ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
-  ["appearance", "Внешний вид", "Appearance палитра тема шрифт", renderAppearanceSettings],
-  ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации панели кнопки", (page) => renderUiConfigEditor(page), true],
+  ["appearance", "Внешний вид", "Appearance палитра тема шрифт дизайн Orbit Studio Paper тёмная светлая", renderAppearanceSettings],
+  ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации анимация уменьшить движение панели кнопки", (page) => renderUiConfigEditor(page), true],
   ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
   ["browser", "Браузер", "Browser ссылки localhost", renderBrowserSettings],
   ["files", "Файлы", "Files папки", renderWorkspaceFiles],
@@ -57,9 +58,9 @@ const settingsSections = [
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
   ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
   ["marketplaces", "Каталоги плагинов", "Plugin marketplaces каталоги расширений", (page) => renderExtensionsSettings(page, true)],
-  ["experiments", "Эксперименты", "Experiments", renderExperimentalSettings],
+  ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP", renderExperimentalSettings, true],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
-  ["guide", "Справка Mecode", "BB guide", renderGuideSettings, true],
+  ["guide", "Справка Mecode", "справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
@@ -73,12 +74,15 @@ const settingsSections = [
   ["pull-requests", "Запросы на слияние", "GitHub PR Status", renderPullRequestSettings, true],
   ["usage", "Лимиты провайдеров", "Provider usage расход", renderUsageSettings, true],
   ["provider-retry", "Повтор запуска провайдера", "Provider retry", renderRetrySettings, true],
-  ["memory", "Память", "Memory заметки", (page) => renderLibrarySettings(page, "memory"), true],
+  ["memory", "Память", "Memory заметки карта проекта общий контекст", (page) => {
+    if (activeId) page.append(bbCard("Текущий проект",bbRow("Общая память агентов", "Заметки, карта проекта и предпросмотр контекста по черновику.",settingsButton("Открыть",()=>openProjectMemory(),"bb-button"))));
+    return renderLibrarySettings(page, "memory");
+  }, true],
   ["workflows", "Рабочие процессы", "Workflows шаблоны", (page) => renderLibrarySettings(page, "workflow"), true]
 ];
 
 const settingsGroups = [
-  ["Приложение", ["general", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
+  ["Приложение", ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
   ["Модели и агенты", ["agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
@@ -86,6 +90,12 @@ const settingsGroups = [
 ];
 
 function applySettingsPreferences() {
+  const keyHint = $("sidebar-new-key");
+  if (keyHint && typeof bbShortcutOf === 'function') {
+    const combo = settingsPreferences.shortcuts ? bbShortcutOf('newChat') : '';
+    keyHint.textContent = combo.length < 10 ? combo : '';
+    $("new-room").title = combo ? `Новый чат · ${combo}` : 'Новый чат';
+  }
   document.documentElement.dataset.theme = settingsPreferences.theme;
   document.documentElement.dataset.textSize = settingsPreferences.textSize;
   document.documentElement.dataset.showActivity = String(settingsPreferences.showActivity);
@@ -189,6 +199,7 @@ function initializeSettings() {
   $("sidebar-settings-toggle")?.addEventListener("click", () => openSettings());
   $("settings-close").addEventListener("click", () => $("settings-dialog").close());
   $("settings-dialog").addEventListener("close", () => bbCapture?.());
+  initPreferenceNavigation();
   $("settings-search").addEventListener("input", renderSettingsNavigation);
   $("settings-search").addEventListener("keydown", (event) => {
     const first = $("settings-nav").querySelector(".settings-nav-item");
@@ -214,7 +225,7 @@ function initializeSettings() {
 function openSettings(section = settingsPage) {
   $("settings-search").value = "";
   renderSettingsNavigation();
-  $("settings-dialog").showModal();
+  if (!$("settings-dialog").open) $("settings-dialog").showModal();
   $("settings-search").focus();
   void openSettingsSection(section);
 }
@@ -223,13 +234,17 @@ function renderSettingsNavigation() {
   const nav = $("settings-nav");
   const query = $("settings-search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
   const terms = query.split(/\s+/);
+  const jump = $("prefs-jump");
+  jump.replaceChildren();
   nav.replaceChildren();
   const sections = settingsSections.filter(([, label, keywords]) => {
     const text = `${label} ${keywords}`.toLocaleLowerCase().replaceAll("ё", "е");
     return terms.every((term) => text.includes(term));
   });
   const appendSection = (parent, [id, label]) => {
-    const button = settingsButton(label, () => void openSettingsSection(id), "settings-nav-item");
+    const button = settingsButton("", () => void openSettingsSection(id), "settings-nav-item");
+    button.append(preferenceIcon(id), node("span", "", label));
+    jump.add(new Option(label, id));
     button.dataset.section = id;
     if (id === settingsPage) button.setAttribute("aria-current", "page");
     parent.append(button);
@@ -251,6 +266,10 @@ function renderSettingsNavigation() {
     }
     for (const section of remaining.values()) appendSection(nav, section);
   }
+  if (!nav.childElementCount) jump.add(new Option("Разделы не найдены", ""));
+  jump.disabled = !nav.childElementCount;
+  if ([...jump.options].some(o => o.value === settingsPage)) jump.value = settingsPage;
+  else if (nav.childElementCount) jump.add(new Option(`Найдено: ${sections.length} · выбрать`, "", false, true), 0);
   if (!nav.childElementCount) {
     const empty = node("p", "settings-empty", "Разделы не найдены");
     empty.setAttribute("role", "status");
@@ -261,6 +280,7 @@ function renderSettingsNavigation() {
 async function openSettingsSection(id) {
   const section = settingsSections.find(([key]) => key === id);
   const revision = ++settingsRevision;
+  const switchingPage = settingsPage !== id;
   settingsPage = id;
   for (const button of $("settings-nav").querySelectorAll("button")) {
     if (button.dataset.section === id) {
@@ -268,16 +288,25 @@ async function openSettingsSection(id) {
       button.scrollIntoView({ block: "nearest", inline: "nearest" });
     } else button.removeAttribute("aria-current");
   }
+  const jump = $("prefs-jump");
+  if (![...jump.options].some(o => o.value === id)) {
+    $("settings-search").value = "";
+    renderSettingsNavigation();
+  }
+  jump.value = id;
+  $("prefs-help").hidden = id === "guide";
   const group = settingsGroups.find(([, ids]) => ids.includes(id));
   $("settings-page-group").textContent = group?.[0] ?? "";
   $("settings-page-title").textContent = section[1];
-  $("settings-page-description").hidden = id !== "general";
+  $("settings-page-description").textContent = preferenceIntro[id] || "";
+  $("settings-page-description").hidden = !preferenceIntro[id];
   $("settings-content").closest(".settings-main").scrollTop = 0;
   showError("settings-error", null);
   const content = node("div");
   $("settings-content").replaceChildren(content);
   try {
     await section[3](content);
+    if (switchingPage && revision === settingsRevision) uiMotion.enter(content);
   } catch (error) {
     if (revision === settingsRevision) showError("settings-error", error);
   }
@@ -681,7 +710,8 @@ async function renderProjects(page) {
     for (const provider of providers) {
       if (!provider.enabled && !rulesAt()[provider.id]) continue;
       const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
-        mode, provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
+        mode, provider.freehand && mode === "read" ? "Запретить запуск"
+          : provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
       ])];
       const select = settingsSelect(options, rulesAt()[provider.id] || "");
       select.setAttribute("aria-label", `Предел разрешений · ${provider.name}`);
@@ -700,7 +730,8 @@ async function renderProjects(page) {
           select.disabled = false;
         }
       });
-      policy.append(bbRow(provider.name, provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
+      policy.append(bbRow(provider.name, provider.freehand ? "FreeHand работает только с полным доступом."
+        : provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
     }
     card.append(policy);
 
@@ -948,7 +979,10 @@ async function renderEnvironmentSettings(page) {
 
 async function renderUpdatesSettings(page) {
   const version = await settingInvoke("settings_version");
-  page.append(node("p", "", "Установлена версия " + version), settingsButton("Релизы Mecode на GitHub", () => void openMecodeUrl("https://github.com/Durruz/mecode/releases")));
+  page.append(bbCard("Mecode для Windows",
+    bbRow(`Установлена версия ${version}`, "Проверка запрашивает последний опубликованный выпуск на GitHub. Установка — вручную.",
+      settingsButton("Все выпуски ↗", () => void openMecodeUrl("https://github.com/Durruz/mecode/releases"), "bb-button")),
+    releaseButtons(version)));
 }
 
 async function renderExtensionsSettings(page, catalogPage) {
@@ -1069,14 +1103,6 @@ function renderCommunitySettings(page) {
   page.append(settingsButton("Предложить улучшение или сообщить об ошибке", () => void openMecodeUrl("https://github.com/Durruz/mecode/issues")));
 }
 
-function renderGuideSettings(page) {
-  page.append(
-    node("p", "", "Создайте чат и укажите рабочую папку. Переключатель над полем ввода задаёт адресата. Упоминания @claude, @codex и @all имеют приоритет."),
-    node("p", "", "Модели, рассуждение и разрешения задаются в каждом чате. Общие настройки провайдеров действуют на новые чаты."),
-    node("p", "", "Кнопка «В новый чат» переносит сводку истории в той же папке.")
-  );
-}
-
 function renderQuestionSettings(page) {
   page.append(node("p", "", "Когда агент предлагает варианты ответа, Mecode показывает их кнопками под вопросом. Выбранный вариант попадёт в поле ввода. Его можно отредактировать перед отправкой."));
 }
@@ -1100,7 +1126,7 @@ async function renderInstructionSettings(page) {
   const editor = node("textarea");
   editor.value = config.custom_instructions;
   editor.maxLength = 12000;
-  settingsForm(page, [settingsField("Общие инструкции для Claude и Codex", editor)], "Сохранить", () => saveCoreSettings({ custom_instructions: editor.value }));
+  settingsForm(page, [settingsField("Общие инструкции агентам", editor)], "Сохранить", () => saveCoreSettings({ custom_instructions: editor.value }));
 }
 
 async function renderRetrySettings(page) {

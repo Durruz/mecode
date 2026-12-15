@@ -2,7 +2,8 @@
 
 const pendingFiles = new Map();
 const plannedRooms = new Set();
-const fileLimit = 25 * 1024 * 1024;
+const fileLimit = 100 * 1024 * 1024;
+const resolvingFiles = new Map();
 const effortLabels = {
   low: "Низкое", medium: "Среднее", high: "Высокое",
   xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод"
@@ -24,7 +25,12 @@ let promptRoom = null;
 let promptsBusy = false;
 
 function modelEntries(agent) {
-  const visible = providerInfo.get(agent)?.visible_models;
+  const provider = providerInfo.get(agent);
+  const visible = provider?.visible_models;
+  if (provider?.freehand) {
+    const edit = modelEdit?.agent === agent ? modelEdit : null;
+    return freehandEntries(visible, edit?.catalog, edit?.model);
+  }
   return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : modelCatalog?.[agent] || [];
 }
 
@@ -45,6 +51,7 @@ function providerPermissions(agent) {
 }
 
 function permissionLabel(agent, mode) {
+  if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
   return !providerPermissions(agent).includes("full") && mode === "edits"
     ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
 }
@@ -63,10 +70,12 @@ function effectivePermission(settings, room) {
 function composerAgentSettings(room, agent = composerAgent) {
   if (!room) return null;
   const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
-  const visible = providerInfo.get(agent)?.visible_models;
-  return visible && settings ? {
-    ...settings, model: visible.includes(settings.model) ? settings.model : visible[0], effort: settings.effort || "", fast: false,
-  } : settings;
+  const provider = providerInfo.get(agent);
+  const visible = provider?.visible_models;
+  if (!visible || !settings) return settings;
+  // Выбор в текущем чате может быть из живого каталога, не из сохранённых ID профиля.
+  const selected = settings.model && (provider.freehand || visible.includes(settings.model));
+  return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
 
 function renderComposerControls(room) {
@@ -99,8 +108,9 @@ function renderComposerControls(room) {
     else closeComposerPopover();
   }
   $("context-toggle").disabled = !room;
+  renderContextPopover(room);
   $("tools-toggle").disabled = !canEdit;
-  $("attach-files").disabled = sending.has(activeId);
+  $("attach-files").disabled = $("attach-folder").disabled = sending.has(activeId);
   $("toggle-plan").disabled = sending.has(activeId);
   const planned = plannedRooms.has(activeId);
   $("plan-chip").hidden = !planned;
@@ -136,9 +146,16 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
     .filter(({ percent }) => percent !== null);
   const largest = measured.reduce((max, entry) => !max || entry.percent > max.percent ? entry : max, null);
   const ring = $("context-ring");
-  ring.className = largest ? `known ${largest.agent}` : "";
-  ring.style.setProperty("--used", `${largest?.percent ?? 0}%`);
-  const summary = measured.map(({ agent, percent }) => `${names[agent]} ${percent}%`).join(" · ");
+  const selected = used.includes(composerAgent) ? composerAgent : largest?.agent || used[0];
+  const usage = room?.context?.[selected];
+  const percent = contextPercent(usage);
+  const indicator = $("context-value");
+  indicator.hidden = usage?.used == null;
+  indicator.textContent = percent != null ? `${percent}%` : usage?.used != null ? tokenNumber.format(usage.used) : "";
+  ring.className = percent != null ? `known ${selected}` : "";
+  ring.style.setProperty("--used", `${percent ?? 0}%`);
+  ring.classList.toggle("nearly-full", percent != null && percent >= 85);
+  const summary = used.map((agent) => `${names[agent]}: ${contextSummary(room.context?.[agent])}`).join(" · ");
   const toggle = $("context-toggle");
   toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
   toggle.setAttribute("aria-label", toggle.title);
@@ -213,7 +230,9 @@ function renderPermissionPicker(settings) {
     button.hidden = !providerPermissions(agent).includes(mode);
     button.querySelector("strong").textContent = permissionLabel(agent, mode);
     button.setAttribute("aria-pressed", String(effective === mode));
-    button.querySelector(".permission-description").textContent = external
+    button.querySelector(".permission-description").textContent = providerInfo.get(agent)?.freehand
+      ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
+      : external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
       : permissions[mode][1];
     button.disabled = disabled || !available.includes(mode);
@@ -260,13 +279,82 @@ async function savePermission(mode) {
   }
 }
 
+// Избранное принадлежит профилю агента, а не сеансу или конкретной рабочей папке.
+// Недоступные ID из localStorage никогда не дополняют каталог провайдера.
+const pinnedModelCache = new Map();
+function pinnedModels(agent) {
+  if (!pinnedModelCache.has(agent)) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(`mecode.model-pins.${agent}`) || "[]"); } catch { /* только в памяти */ }
+    const valid = Array.isArray(saved) ? saved.filter((id) => typeof id === "string" && id.length > 0) : [];
+    pinnedModelCache.set(agent, new Set(valid));
+  }
+  return pinnedModelCache.get(agent);
+}
+
+function toggleModelPin(agent, id) {
+  const pins = pinnedModels(agent);
+  if (pins.has(id)) pins.delete(id);
+  else pins.add(id);
+  try { localStorage.setItem(`mecode.model-pins.${agent}`, JSON.stringify([...pins])); } catch { /* только в памяти */ }
+}
+
+function matchingModels(entries, query, pins) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  const matches = entries.filter(({ id, name }) => {
+    const text = `${name} ${id}`.toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+  // Точный ID из поиска всегда выигрывает у похожего избранного при выборе по Enter.
+  const rank = ({ id }) => id && id.toLowerCase() === query ? 0 : pins.has(id) ? 1 : 2;
+  return matches.sort((a, b) => rank(a) - rank(b));
+}
+
+async function refreshChatModels(edit, force = false) {
+  if (edit !== modelEdit || edit.fetching) return;
+  edit.fetching = true;
+  showError("model-error", null);
+  renderModelPicker();
+  try {
+    edit.catalog = await loadFreehandCatalog(edit.id, force);
+  } catch (error) {
+    if (modelEdit === edit) showError("model-error", error);
+  } finally {
+    edit.fetching = false;
+    if (modelEdit === edit) renderModelPicker();
+  }
+}
+
+function modelPinButton(edit, entry, pinned) {
+  const star = node("button", "model-pin", pinned ? "★" : "☆");
+  star.type = "button";
+  star.dataset.pin = entry.id;
+  star.title = pinned ? "Убрать из избранного" : "В избранное";
+  star.setAttribute("aria-label", `${star.title}: ${entry.name}`);
+  star.setAttribute("aria-pressed", String(pinned));
+  star.addEventListener("click", () => {
+    toggleModelPin(edit.agent, entry.id);
+    renderModelPicker();
+    const list = $("model-options");
+    const next = [...list.querySelectorAll(".model-pin")].find((button) => button.dataset.pin === entry.id);
+    if (next) {
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+    }
+  });
+  return star;
+}
+
 async function loadModelEditor(agent = composerAgent, handoff = false) {
   const room = rooms.get(activeId);
   const settings = composerAgentSettings(room, agent);
   if (!settings) return;
   const localCatalog = Boolean(providerInfo.get(agent)?.visible_models);
+  const freehand = providerInfo.get(agent)?.freehand;
   const edit = { id: activeId, agent, ...settings, loading: !localCatalog, handoff };
   modelEdit = edit;
+  $("model-options").scrollTop = 0;
+  if (freehand) return refreshChatModels(edit);
   showError("model-error", null);
   renderModelPicker();
   if (localCatalog) return;
@@ -315,8 +403,14 @@ function renderModelPicker() {
     tab.disabled = agentWritePending || handoffPending || savingTarget.has(edit.id);
   }
   list.replaceChildren();
-  const matches = entries.filter((entry) => `${entry.name} ${entry.id}`.toLowerCase().includes(search));
-  if (!matches.length) list.append(node("p", "empty-panel", "Модели не найдены"));
+  const pins = pinnedModels(edit.agent);
+  const matches = matchingModels(entries, search, pins);
+  const pinnedCount = matches.filter((entry) => pins.has(entry.id)).length;
+  $("model-list-title").textContent = edit.fetching || edit.loading ? "Загружаем модели…"
+    : `Модели · ${matches.length}` + (pinnedCount ? `   ★ ${pinnedCount}` : "");
+  $("model-refresh").hidden = !providerInfo.get(edit.agent)?.freehand;
+  $("model-refresh").disabled = Boolean(edit.fetching || busy);
+  if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", "Модели не найдены"));
   for (const entry of matches) {
     const item = node("button", "model-option");
     if (entry.description) item.title = entry.description;
@@ -329,13 +423,17 @@ function renderModelPicker() {
     dot.style.background = providerColors[edit.agent] || "#6688ee";
     const check = node("span", "model-check", "✓");
     check.setAttribute("aria-hidden", "true");
+    if (providerInfo.get(edit.agent)?.freehand && entry.name !== entry.id) item.title = entry.id;
     item.append(dot, node("span", "", entry.name), check);
     item.addEventListener("click", () => {
       if (edit.model !== entry.id) {
         void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && entry.fast) }, item);
       }
     });
-    list.append(item);
+    const row = node("div", "model-row");
+    row.append(item);
+    if (entry.id) row.append(modelPinButton(edit, entry, pins.has(entry.id)));
+    list.append(row);
   }
   list.scrollTop = scrollTop;
   const allEfforts = [...new Set(["", ...(activeModel?.efforts || [])])];
@@ -370,13 +468,13 @@ async function changeModelSettings(change, trigger) {
   const { id, agent } = edit;
   const current = composerAgentSettings(rooms.get(id), agent);
   if (!current) return;
-  const parent = trigger.parentElement;
+  const parent = $("model-options");
   const dataKey = trigger.dataset.model !== undefined ? "model" : "effort";
   const value = trigger.dataset[dataKey];
   const restoreFocus = () => {
     if (trigger.id === "reasoning-slider") $("reasoning-slider")?.focus({ preventScroll: true });
     else if (value === undefined) $("fast-mode").focus({ preventScroll: true });
-    else [...parent.children].find((button) => button.dataset[dataKey] === value)?.focus({ preventScroll: true });
+    else [...parent.querySelectorAll(".model-option")].find((button) => button.dataset[dataKey] === value)?.focus({ preventScroll: true });
   };
   Object.assign(edit, change);
   showError("model-error", null);
@@ -417,6 +515,11 @@ async function handoffComposer(edit = null) {
   renderModelPicker();
   showError("model-error", null);
   try {
+    if (edit) {
+      const brief = await handoffBrief(id, edit.agent);
+      if (brief === false || activeId !== id) return;
+      if (brief) body.brief = brief;
+    }
     const room = await request(roomPath(id, "/handoff"), "POST", body);
     applyEvent({ type: "room_updated", room });
     if (activeId === id) {
@@ -433,7 +536,7 @@ async function handoffComposer(edit = null) {
 
 function fileSize(bytes) {
   if (bytes < 1024) return `${bytes} Б`;
-  const unit = bytes < 1024 ** 2 ? [1024, "КиБ"] : [1024 ** 2, "МиБ"];
+  const unit = bytes >= 1024 ** 3 ? [1024 ** 3, "ГиБ"] : bytes < 1024 ** 2 ? [1024, "КиБ"] : [1024 ** 2, "МиБ"];
   return `${new Intl.NumberFormat("ru", { maximumFractionDigits: 1 }).format(bytes / unit[0])} ${unit[1]}`;
 }
 
@@ -475,7 +578,7 @@ function pruneDraftPreviewUrls() {
 function attachmentChip(file, remove) {
   // Чип принадлежит чату, который был активен при построении: активный чат может смениться до клика.
   const roomId = activeId;
-  const image = isImageAttachment(file);
+  const image = !file.local && isImageAttachment(file);
   const chip = node("span", "attachment-chip");
   const icon = node("span", "", "↗");
   const name = node("span", "file-name", file.name);
@@ -501,8 +604,22 @@ function attachmentChip(file, remove) {
     }
   }
   if (!thumb) chip.append(icon);
-  chip.append(name, node("span", "file-size", fileSize(file.size)));
-  if (!remove && file.path) {
+  if (file.local) {
+    chip.classList.add("local-reference");
+    chip.title = name.title = `Оригинал на компьютере, без копирования: ${file.path}`;
+    icon.textContent = file.local === "folder" ? "▤" : "↗";
+  }
+  const size = file.local === "folder" ? "Папка" : fileSize(file.size);
+  chip.append(name, node("span", "file-size", file.local ? `${size} · По пути` : size));
+  if (file.local) {
+    const copy = messageTool("⧉", `Копировать путь: ${file.name}`, async (button) => {
+      await navigator.clipboard.writeText(file.path);
+      button.textContent = "✓";
+      setTimeout(() => { button.textContent = "⧉"; }, 1400);
+    });
+    chip.append(copy);
+  }
+  if (!remove && file.path && !file.local) {
     chip.classList.add("attachment-open");
     chip.tabIndex = 0;
     chip.setAttribute("role", "button");
@@ -525,6 +642,7 @@ function attachmentChip(file, remove) {
 }
 
 function attachmentPreview(file, roomId, remove) {
+  if (file.local) return attachmentChip(file, remove);
   const kind = file.is_image ? "image" : viewerKind(file.name);
   if (!["image", "video", "audio"].includes(kind) || (!remove && (!roomId || !file.path))) {
     return attachmentChip(file, remove);
@@ -541,11 +659,11 @@ function attachmentPreview(file, roomId, remove) {
     if (kind === "video") media.playsInline = true;
   }
   media.addEventListener("error", () => card.replaceWith(attachmentChip(file, remove)), { once: true });
-  if (kind === "image" && !remove) {
+  if (kind === "image") {
     const open = node("button", "attachment-image-button");
     open.type = "button";
-    open.setAttribute("aria-label", `Открыть ${file.name} в панели`);
-    open.addEventListener("click", () => openInViewer(file.path, file.name));
+    open.setAttribute("aria-label", remove ? `Просмотреть ${file.name}` : `Открыть ${file.name} в панели`);
+    open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name));
     open.append(media);
     card.append(open);
   } else {
@@ -572,10 +690,12 @@ function renderDraftFiles() {
   const id = activeId;
   const container = $("draft-files");
   const files = pendingFiles.get(id) || [];
+  drafts.mark(id);
   pruneDraftPreviewUrls();
   container.replaceChildren();
   for (const url of draftMediaUrls.splice(0)) URL.revokeObjectURL(url);
   container.hidden = !files.length;
+  renderDraftBar();
   for (const entry of files) {
     container.append(attachmentPreview(entry.file, id, () => {
       if (sending.has(id)) return;
@@ -587,34 +707,246 @@ function renderDraftFiles() {
   for (const button of container.querySelectorAll("button")) button.disabled = sending.has(id);
 }
 
-async function uploadFiles(id, files) {
-  const ids = [];
-  for (const entry of files) {
-    if (!entry.id) {
-      const query = new URLSearchParams({ name: entry.file.name });
-      const response = await request(roomPath(id, `/attachments?${query}`), "POST", entry.file, "application/octet-stream");
-      entry.id = response.id;
-    }
-    ids.push(entry.id);
+// Состояние отправки принадлежит чату: при переключении комнат чужой прогресс не виден.
+const draftTransfers = new Map();
+function attachmentSummary(files) {
+  const links = files.filter(({ file }) => file.local).length;
+  const bytes = files.reduce((total, { file }) => total + (file.local ? 0 : file.size), 0);
+  return [`Вложения: ${files.length}`, bytes && `Копии: ${fileSize(bytes)}`, links && `По пути: ${links}`]
+    .filter(Boolean).join(" · ");
+}
+
+function renderDraftBar() {
+  const transfer = draftTransfers.get(activeId);
+  const files = pendingFiles.get(activeId) || [];
+  const progress = $("draft-progress");
+  const action = $("draft-action");
+  const caption = $("draft-caption");
+  $("draft-bar").hidden = !files.length;
+  action.hidden = !transfer && (files.length < 2 || sending.has(activeId));
+  action.textContent = transfer ? "Отменить" : "Убрать все";
+  action.disabled = Boolean(transfer?.cancelled);
+  action.title = transfer ? "Отменить отправку и оставить черновик" : "Убрать все вложения из черновика";
+  progress.hidden = !transfer;
+  if (transfer) {
+    const { total, done, loaded, current, index } = transfer;
+    const fraction = total ? (done + loaded) / total : index / files.length;
+    progress.value = Math.min(1, fraction);
+    caption.textContent = transfer.cancelled ? "Отменяем отправку…" :
+      `${index + 1} из ${files.length} · ${Math.floor(progress.value * 100)}% · ${current.name}`;
+  } else {
+    caption.textContent = attachmentSummary(files);
   }
-  return ids;
+  caption.title = caption.textContent;
+}
+
+function draftAttachmentAction() {
+  const transfer = draftTransfers.get(activeId);
+  if (transfer) {
+    transfer.cancelled = true;
+    transfer.request?.abort();
+    renderDraftBar();
+  } else if (!sending.has(activeId)) {
+    pendingFiles.delete(activeId);
+    renderDraftFiles();
+    renderControls();
+    draft.focus();
+  }
+}
+
+// В отличие от fetch, XMLHttpRequest даёт прогресс передачи тела без чтения File в JS-память.
+function uploadCopy(id, file, transfer, key) {
+  return new Promise((resolve, reject) => {
+    const query = new URLSearchParams({ name: file.name, key });
+    const xhr = new XMLHttpRequest();
+    transfer.request = xhr;
+    xhr.open("POST", apiBase + roomPath(id, `/attachments?${query}`));
+    xhr.responseType = "json";
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (event) => {
+      if (transfer.request !== xhr) return;
+      transfer.loaded = Math.min(file.size, event.loaded);
+      if (activeId === id) renderDraftBar();
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
+      else reject(new Error(xhr.response?.error || `Ошибка сервера (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Не удалось загрузить файл. Проверьте подключение."));
+    xhr.onabort = () => reject(new DOMException("Отправка отменена", "AbortError"));
+    xhr.send(file);
+  });
+}
+
+async function uploadFiles(id, files) {
+  const total = files.reduce((size, { file, id: sent }) => size + (sent || file.local ? 0 : file.size), 0);
+  const transfer = { total, done: 0, loaded: 0, cancelled: false };
+  draftTransfers.set(id, transfer);
+  try {
+    for (const [index, entry] of files.entries()) {
+      if (entry.id) continue;
+      const file = entry.file;
+      Object.assign(transfer, { current: file, index, loaded: 0, request: null });
+      if (activeId === id) renderDraftBar();
+      if (file.local) {
+        const response = await settingInvoke("attach_local_reference", { roomId: id, path: file.path });
+        entry.id = response.id;
+      } else {
+        // Отмена могла прийти между записью файла на диск и получением ответа.
+        if (entry.uploadKey) {
+          const query = new URLSearchParams({ key: entry.uploadKey });
+          entry.id = await request(roomPath(id, `/attachments?${query}`));
+          if (transfer.cancelled) return null;
+        } else entry.uploadKey = crypto.randomUUID();
+        if (!entry.id) entry.id = (await uploadCopy(id, file, transfer, entry.uploadKey)).id;
+      }
+      if (transfer.cancelled) return null;
+      if (!file.local) transfer.done += file.size;
+    }
+    return files.map((entry) => entry.id);
+  } catch (error) {
+    if (transfer.cancelled) return null;
+    throw new Error(`${transfer.current.name}: ${error.message || error}`);
+  } finally {
+    draftTransfers.delete(id);
+    if (activeId === id) renderDraftBar();
+  }
 }
 
 function addPickedFiles(event) {
-  const id = pickedForRoom;
   const files = [...event.target.files];
   event.target.value = "";
+  const id = pickedForRoom;
   pickedForRoom = null;
-  if ((id !== null && !rooms.has(id)) || sending.has(id)) return;
-  const accepted = files.filter((file) => file.size <= fileLimit);
-  const previous = pendingFiles.get(id) || [];
-  pendingFiles.set(id, [...previous, ...accepted.map((file) => ({ file }))]);
-  if (activeId === id) {
-    const rejected = files.filter((file) => file.size > fileLimit);
-    showError("inline-error", rejected.length ? `Файлы больше 25 МиБ: ${rejected.map((file) => file.name).join(", ")}` : null);
-    renderDraftFiles();
+  addDraftFiles(id, files);
+}
+
+function canAttachFiles(id) {
+  return !sending.has(id) && (id === null || (rooms.has(id) && !rooms.get(id).workflow));
+}
+
+// HTML5 отдаёт File без абсолютного пути. WebView2 возвращает путь только для
+// объектов, переданных пользователем через Проводник или диалог выбора файлов.
+function selectedFilePaths(files) {
+  const bridge = window.chrome?.webview;
+  if (!bridge?.postMessageWithAdditionalObjects) {
+    return Promise.reject(new Error("Для локальных ссылок нужен актуальный WebView2 в Mecode для Windows."));
+  }
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const fail = () => {
+      finish();
+      reject(new Error("Не удалось получить путь. Выберите локальный файл или папку через «+»."));
+    };
+    function receive({ data }) {
+      if (data?.mecodePaths !== id) return;
+      if (data.paths?.length !== files.length || !data.paths.every(Boolean)) return fail();
+      finish();
+      resolve(data.paths);
+    }
+    function finish() {
+      clearTimeout(timer);
+      bridge.removeEventListener("message", receive);
+    }
+    const timer = setTimeout(fail, 5000);
+    bridge.addEventListener("message", receive);
+    try { bridge.postMessageWithAdditionalObjects(`mecode:paths:${id}`, files); }
+    catch { fail(); }
+  });
+}
+
+function localDraftItem(path, local, size = 0) {
+  const name = path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+  return { name, path, local, size };
+}
+
+function appendDraftItems(id, files) {
+  if (!canAttachFiles(id)) return;
+  const entries = [...(pendingFiles.get(id) || [])];
+  for (const file of files) {
+    if (file.local) {
+      if (!entries.some((entry) => entry.file.local && entry.file.path === file.path)) entries.push({ file });
+      continue;
+    }
+    const name = uniqueAttachmentName(entries, file.name);
+    entries.push({ file: name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }) });
+  }
+  if (entries.length) pendingFiles.set(id, entries);
+  if (activeId !== id) return;
+  renderDraftFiles();
+  renderControls();
+}
+
+async function addDraftFiles(id, files, folders = new Set()) {
+  if (!canAttachFiles(id)) return;
+  if (activeId === id) showError("inline-error", null);
+  const links = files.filter((file) => file.size > fileLimit || folders.has(file));
+  if (!links.length) return appendDraftItems(id, files);
+  resolvingFiles.set(id, (resolvingFiles.get(id) || 0) + 1);
+  renderControls();
+  try {
+    const paths = await selectedFilePaths(links);
+    const items = new Map(links.map((file, i) => [file,
+      localDraftItem(paths[i], folders.has(file) ? "folder" : "file", file.size)]));
+    appendDraftItems(id, files.map((file) => items.get(file) || file));
+  } catch (error) {
+    appendDraftItems(id, files.filter((file) => !links.includes(file)));
+    if (activeId === id) showError("inline-error", error);
+  } finally {
+    const remaining = resolvingFiles.get(id) - 1;
+    if (remaining) resolvingFiles.set(id, remaining);
+    else resolvingFiles.delete(id);
     renderControls();
   }
+}
+
+async function pickDraftFolder() {
+  const id = activeId;
+  if (!canAttachFiles(id)) return;
+  closeComposerPopover(true);
+  try {
+    const paths = await window.__TAURI__.dialog.open({ directory: true, multiple: true, title: "Прикрепить папки по пути" });
+    if (paths) appendDraftItems(id, [paths].flat().map((path) => localDraftItem(path, "folder")));
+  } catch (error) { if (activeId === id) showError("inline-error", error); }
+}
+
+function initializeFileDrop() {
+  const chat = document.querySelector("main.conversation");
+  const clear = () => chat.classList.remove("file-drop-active");
+  const inChat = (event) => chat.contains(event.target) && $("projects-view").hidden &&
+    !document.querySelector("dialog[open]") && !draft.disabled && canAttachFiles(activeId);
+  const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
+  // Не открываем файл вместо приложения, даже если его бросили за пределами чата.
+  const hover = (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    const allowed = inChat(event);
+    event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    chat.classList.toggle("file-drop-active", allowed);
+  };
+  document.addEventListener("dragenter", hover);
+  document.addEventListener("dragover", hover);
+  document.addEventListener("dragleave", (event) => {
+    if (!chat.contains(event.relatedTarget)) clear();
+  });
+  document.addEventListener("dragend", clear);
+  window.addEventListener("blur", clear);
+  document.addEventListener("drop", (event) => {
+    clear();
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (!inChat(event)) return;
+    const data = event.dataTransfer;
+    const items = [...data.items].filter((item) => item.kind === "file");
+    const folders = new Set();
+    const files = items.map((item, index) => {
+      const file = item.getAsFile() || data.files[index];
+      if (file && item.webkitGetAsEntry?.()?.isDirectory) folders.add(file);
+      return file;
+    }).filter(Boolean);
+    void addDraftFiles(activeId, items.length ? files : [...data.files], folders);
+    draft.focus();
+  });
 }
 
 // Длинный вставленный текст не раздувает поле ввода, а прикрепляется файлом paste.txt (как в bb).
@@ -635,7 +967,7 @@ function uniqueAttachmentName(files, wanted) {
 
 function handleDraftPaste(event) {
   const id = activeId;
-  if ((id !== null && (!rooms.has(id) || rooms.get(id).workflow)) || sending.has(id)) return;
+  if (!canAttachFiles(id)) return;
   const data = event.clipboardData;
   if (!data) return;
   const pastedFiles = [...(data.files || [])];
@@ -643,23 +975,14 @@ function handleDraftPaste(event) {
   const longText = text.length >= PASTE_MIN_CHARS || text.split("\n").length >= PASTE_MIN_LINES;
   if (!pastedFiles.length && !longText) return;
   event.preventDefault();
-  const current = pendingFiles.get(id) || [];
   const added = [];
-  const rejected = [];
   for (const file of pastedFiles) {
-    if (file.size > fileLimit) { rejected.push(file.name || "файл"); continue; }
+    if (file.size > fileLimit) { added.push(file); continue; }
     const wanted = file.name && file.name !== "image.png" ? file.name : file.type.startsWith("image/") ? `image.${file.type.slice(6) || "png"}` : "file";
-    added.push({ file: new File([file], uniqueAttachmentName([...current, ...added], wanted), { type: file.type }) });
+    added.push(file.name === wanted ? file : new File([file], wanted, { type: file.type }));
   }
-  if (longText) {
-    const blob = new File([text], uniqueAttachmentName([...current, ...added], "paste.txt"), { type: "text/plain" });
-    if (blob.size > fileLimit) rejected.push("paste.txt");
-    else added.push({ file: blob });
-  }
-  pendingFiles.set(id, [...current, ...added]);
-  showError("inline-error", rejected.length ? `Больше 25 МиБ: ${rejected.join(", ")}` : null);
-  renderDraftFiles();
-  renderControls();
+  if (longText) added.push(new File([text], "paste.txt", { type: "text/plain" }));
+  void addDraftFiles(id, added);
 }
 
 
@@ -906,12 +1229,24 @@ function initializeComposer() {
     $("model-options").scrollTop = 0;
     renderModelPicker();
   });
+  $("model-refresh").addEventListener("click", () => {
+    if (modelEdit) void refreshChatModels(modelEdit, true);
+  });
   $("model-search").addEventListener("keydown", (event) => {
-    if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+    if (event.isComposing || !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    const first = $("model-options").querySelector("button:enabled");
-    if (event.key === "Enter") first?.click();
-    else first?.focus();
+    const options = $("model-options").querySelectorAll(".model-option:enabled");
+    if (event.key === "Enter") options[0]?.click();
+    else options[event.key === "ArrowUp" ? options.length - 1 : 0]?.focus();
+  });
+  $("model-options").addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const options = [...$("model-options").querySelectorAll(".model-option:enabled")];
+    const index = options.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    (options[next] || $("model-search")).focus();
   });
   $("fast-mode").addEventListener("change", (event) => {
     void changeModelSettings({ fast: event.target.checked }, event.target);
@@ -942,11 +1277,17 @@ function initializeComposer() {
   });
   $("toggle-plan").addEventListener("click", togglePlan);
   $("plan-chip").addEventListener("click", togglePlan);
+  $("draft-action").addEventListener("click", draftAttachmentAction);
+  $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
+  $("open-brain").addEventListener("click", () => openProjectMemory());
   $("attach-files").addEventListener("click", () => {
     pickedForRoom = activeId;
     closeComposerPopover(true);
     $("attachments-picker").click();
   });
+  $("attach-folder").hidden = !window.__TAURI__?.dialog?.open;
+  $("attach-folder").addEventListener("click", pickDraftFolder);
+  initializeFileDrop();
   $("attachments-picker").addEventListener("change", addPickedFiles);
   draft.addEventListener("paste", handleDraftPaste);
   $("open-skills").addEventListener("click", () => void openSkills());

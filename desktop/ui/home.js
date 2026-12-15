@@ -88,8 +88,10 @@ function drawRippleGlyph(context, column, row, phase, opacity) {
 }
 
 function paintRippleBase(width, height, scale, color, phase) {
-  rippleBase.width = rippleCanvas.width;
-  rippleBase.height = rippleCanvas.height;
+  if (rippleBase.width !== rippleCanvas.width) rippleBase.width = rippleCanvas.width;
+  if (rippleBase.height !== rippleCanvas.height) rippleBase.height = rippleCanvas.height;
+  rippleBaseContext.resetTransform();
+  rippleBaseContext.clearRect(0, 0, rippleBase.width, rippleBase.height);
   prepareRippleContext(rippleBaseContext, scale, color);
   const columns = Math.ceil(width / rippleColumnWidth);
   const rows = Math.ceil(height / rippleRowHeight);
@@ -107,9 +109,10 @@ function paintRippleBase(width, height, scale, color, phase) {
 
 function paintHomeRipple(now) {
   ripplePaint = 0;
+  if (rippleResize && uiMotion.enabled() && rippleCanvas.clientWidth) return;
   const width = rippleCanvas.clientWidth;
   const height = rippleCanvas.clientHeight;
-  if (!width || !height || reducedComposerMotion.matches || !rippleContext || !rippleBaseContext) {
+  if (!width || !height || !uiMotion.enabled() || !rippleContext || !rippleBaseContext) {
     rippleWaves.length = 0;
     rippleLight = lastRipplePoint = null;
     ripplePalette = null;
@@ -170,20 +173,27 @@ function scheduleRipplePaint() {
   if (!ripplePaint) ripplePaint = requestAnimationFrame(paintHomeRipple);
 }
 
-new ResizeObserver(scheduleRipplePaint).observe(rippleCanvas);
+// Stretch the cached surface during a resize, redraw once at the final size.
+let rippleResize = 0;
+new ResizeObserver(() => {
+  clearTimeout(rippleResize);
+  rippleResize = 0;
+  if (!ripplePalette || !rippleCanvas.clientWidth) { scheduleRipplePaint(); return; }
+  rippleResize = setTimeout(() => { rippleResize = 0; scheduleRipplePaint(); }, 190);
+}).observe(rippleCanvas);
 new MutationObserver(scheduleRipplePaint).observe(document.documentElement, {
-  attributes: true, attributeFilter: ["data-mode"],
+  attributes: true, attributeFilter: ["data-mode", "data-animations"],
 });
 reducedComposerMotion.addEventListener("change", scheduleRipplePaint);
 setInterval(() => {
-  if (document.hidden || reducedComposerMotion.matches || !rippleCanvas.clientWidth || !ripplePalette) return;
+  if (rippleResize || document.hidden || !uiMotion.enabled() || !rippleCanvas.clientWidth || !ripplePalette) return;
   const scale = Math.min(1.5, devicePixelRatio || 1);
   paintRippleBase(rippleCanvas.clientWidth, rippleCanvas.clientHeight, scale, ripplePalette, Math.floor(performance.now() / 650));
   scheduleRipplePaint();
 }, 650);
 
 function addHomeRipple(x, y, press = false) {
-  if (!rippleContext || reducedComposerMotion.matches || !rippleCanvas.clientWidth) return;
+  if (rippleResize || !rippleContext || !uiMotion.enabled() || !rippleCanvas.clientWidth) return;
   const now = performance.now();
   const distance = lastRipplePoint ? Math.hypot(x - lastRipplePoint.x, y - lastRipplePoint.y) : 0;
   const speed = 1000 * distance / Math.max(4, now - lastRippleTime);
@@ -201,7 +211,7 @@ function addHomeRipple(x, y, press = false) {
 }
 
 companionConversation.addEventListener("pointermove", (event) => {
-  if (reducedComposerMotion.matches || !companionConversation.querySelector(".home-idle")) return;
+  if (!uiMotion.enabled() || !companionConversation.querySelector(".home-idle")) return;
   ripplePointer = { x: event.clientX, y: event.clientY };
   if (rippleFrame) return;
   rippleFrame = requestAnimationFrame(() => {

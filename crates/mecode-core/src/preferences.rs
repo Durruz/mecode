@@ -114,6 +114,14 @@ impl AcpProfiles {
             );
             anyhow::ensure!(profile.archived || aliases.insert(alias), "псевдоним @{alias} уже используется");
             profile.launch.validate()?;
+            if profile.launch.bin.trim() == crate::agents::freehand::PROFILE {
+                anyhow::ensure!(profile.launch.bin == crate::agents::freehand::PROFILE && !profile.launch.args.is_empty(),
+                    "укажите хотя бы одну модель FreeHand");
+                for model in &profile.launch.args {
+                    anyhow::ensure!(!model.is_empty(), "пустой ID модели FreeHand");
+                    AgentSettings { model: model.clone(), ..Default::default() }.validate()?;
+                }
+            }
             if let Some(api) = &profile.claude_api {
                 api.validate()?;
                 anyhow::ensure!(profile.launch.bin.is_empty() && profile.launch.args.is_empty(), "профиль Claude Code использует штатный запуск");

@@ -44,6 +44,12 @@ pub struct RoomView {
     pub last_activity: Option<chrono::DateTime<Utc>>,
 }
 
+struct PendingUpload {
+    attachment: Attachment,
+    // Ключ принадлежит только неотправленному файлу и не используется как имя на диске.
+    retry: Option<(uuid::Uuid, [u8; 32])>,
+}
+
 pub(crate) struct RoomState {
     room: Room,
     messages: cache::History,
@@ -51,7 +57,7 @@ pub(crate) struct RoomState {
     /// Сколько раз подряд агенты разбудили друг друга после последнего сообщения пользователя.
     hops: u32,
     /// Загруженные, но ещё не отправленные вложения.
-    uploads: HashMap<String, Attachment>,
+    uploads: HashMap<String, PendingUpload>,
     workflow_turn: Option<WorkflowSignals>,
     /// ID выполняющегося запуска по агенту: журнал связывает старт и завершение.
     run_ids: HashMap<AgentId, String>,
@@ -107,6 +113,7 @@ pub struct ProviderInfo {
     pub alias: String,
     pub enabled: bool,
     pub adapter: Adapter,
+    pub freehand: bool,
     pub capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visible_models: Option<Vec<String>>,
@@ -464,7 +471,10 @@ impl Hub {
             let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
             for (id, profile) in current.acp_profiles.iter() {
                 let updated = next.acp_profiles.get(id).context("архивируйте профиль ACP, чтобы сохранить его имя в истории")?;
-                anyhow::ensure!(updated.launch == profile.launch
+                // У встроенного FreeHand args — список моделей, не параметры внешней программы.
+                let same_runtime = updated.launch == profile.launch || (profile.launch.bin == agents::freehand::PROFILE
+                    && updated.launch.bin == agents::freehand::PROFILE);
+                anyhow::ensure!(same_runtime
                     && updated.claude_api.as_ref().map(|api| &api.base_url) == profile.claude_api.as_ref().map(|api| &api.base_url),
                     "для другой программы или URL создайте новый профиль");
             }
@@ -561,11 +571,12 @@ impl Hub {
     }
 
     pub fn set_project_permission(&self, workspace: &Path, agent: AgentId, maximum: Option<Permission>) -> anyhow::Result<()> {
-        if let Some(maximum) = maximum {
-            anyhow::ensure!(Adapter::from(agent).capabilities().supports_permission(maximum), "режим не поддерживается адаптером");
-        }
         {
             let mut current = self.preferences.lock().unwrap();
+            if let Some(maximum) = maximum {
+                let caps = Self::provider_capabilities(agent, &current);
+                anyhow::ensure!(caps.supports_permission(maximum), "режим не поддерживается адаптером");
+            }
             let mut next = current.clone();
             next.set_project_permission(workspace, agent, maximum)?;
             next.save(&self.data_dir)?;
@@ -596,14 +607,29 @@ impl Hub {
         m
     }
 
+    fn provider_capabilities(id: AgentId, preferences: &Preferences) -> Capabilities {
+        let mut caps = Adapter::from(id).capabilities();
+        if let Some(profile) = preferences.acp_profiles.get(id) {
+            let freehand = profile.launch.bin == agents::freehand::PROFILE;
+            caps.models = freehand || profile.claude_api.is_some();
+            if freehand {
+                caps.permissions = vec![Permission::Read, Permission::Full];
+            }
+        }
+        caps
+    }
+
     pub fn providers(&self) -> Vec<ProviderInfo> {
         let preferences = self.preferences();
         AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id)).map(|id| {
             let profile = preferences.acp_profiles.get(id);
             let adapter = Adapter::from(id);
-            let visible_models = profile.and_then(|entry| entry.claude_api.as_ref()).map(|api| api.visible_models());
-            let mut capabilities = adapter.capabilities();
-            capabilities.models |= visible_models.is_some();
+            let freehand = profile.is_some_and(|entry| entry.launch.bin == agents::freehand::PROFILE);
+            let visible_models = profile.and_then(|entry| {
+                if freehand { Some(entry.launch.args.clone()) }
+                else { entry.claude_api.as_ref().map(|api| api.visible_models()) }
+            });
+            let capabilities = Self::provider_capabilities(id, &preferences);
             ProviderInfo {
                 id,
                 name: profile.map_or_else(|| id.display().into(), |entry| {
@@ -612,6 +638,7 @@ impl Hub {
                 alias: profile.map_or_else(|| id.name(), |entry| entry.alias.clone()),
                 enabled: self.agent_enabled(&preferences, id),
                 adapter,
+                freehand,
                 capabilities,
                 visible_models,
             }

@@ -1,0 +1,215 @@
+"use strict";
+
+// Только текст и только профиль этого окна. File, абсолютные пути вложений и авторизация не сериализуются.
+const draftPrefix = "mecode.draft.v1.";
+const draftSwitch = "mecode.keepDrafts";
+function textDrafts() {
+  const data = new Map();
+  const timers = new Map();
+  const key = (id) => draftPrefix + (id || "home");
+  let enabled = false;
+  try {
+    enabled = localStorage.getItem(draftSwitch) !== "off";
+    if (enabled) {
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i);
+        if (!name?.startsWith(draftPrefix)) continue;
+        const id = name.slice(draftPrefix.length);
+        const value = localStorage.getItem(name);
+        if (value) data.set(id === "home" ? null : id, value);
+      }
+    }
+  } catch { enabled = false; }
+  function flush(id) {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+    try {
+      const text = data.get(id);
+      if (enabled && text?.trim()) localStorage.setItem(key(id), text);
+      else localStorage.removeItem(key(id));
+    } catch {
+      if (enabled) showError("inline-error", "Не удалось сохранить черновик на диске. Он доступен до закрытия окна.");
+    }
+  }
+  function flushAll() { for (const id of timers.keys()) flush(id); }
+  window.addEventListener("pagehide", flushAll);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushAll(); });
+  function mark(id) {
+    if (!id) return;
+    const badge = document.querySelector(`.room-button[data-room="${CSS.escape(id)}"] .room-draft`);
+    if (badge) badge.hidden = !hasRoomDraft(id);
+  }
+  return {
+    get enabled() { return enabled; },
+    remember(value) {
+      try { localStorage.setItem(draftSwitch, value ? "on" : "off"); }
+      catch { showError("settings-error", "Локальное хранилище недоступно."); return; }
+      enabled = value;
+      for (const id of data.keys()) flush(id);
+    },
+    get: (id) => data.get(id),
+    has: (id) => data.has(id),
+    set(id, text) {
+      if (!text) { this.delete(id); return; }
+      const changed = Boolean(data.get(id)?.trim()) !== Boolean(text.trim());
+      data.set(id, text);
+      if (enabled) {
+        clearTimeout(timers.get(id));
+        timers.set(id, setTimeout(() => flush(id), 280));
+      }
+      if (changed) mark(id);
+    },
+    delete(id) { data.delete(id); flush(id); mark(id); },
+    mark,
+  };
+}
+
+function rememberDraftsRow() {
+  const control = node("input", "bb-switch");
+  control.type = "checkbox";
+  control.checked = drafts.enabled;
+  control.setAttribute("role", "switch");
+  control.setAttribute("aria-label", "Сохранять черновики");
+  control.addEventListener("change", () => {
+    drafts.remember(control.checked);
+    control.checked = drafts.enabled;
+  });
+  return bbRow("Сохранять черновики", "Только текст, локально на этом устройстве. Отключение стирает сохранённые копии, но не текущий текст в окне.", control);
+}
+
+// Явный ответ, в том числе при Escape: window.confirm в Tauri может вернуть Promise.
+function confirmChatAction(title, text, label) {
+  return new Promise((resolve) => {
+    const dialog = node("dialog", "chat-confirm");
+    dialog.setAttribute("aria-label", title);
+    const actions = node("div", "chat-confirm-actions");
+    const cancel = node("button", "chat-tool", "Отмена");
+    const accept = node("button", "send", label);
+    cancel.type = accept.type = "button";
+    cancel.addEventListener("click", () => dialog.close());
+    accept.addEventListener("click", () => dialog.close("accept"));
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "accept");
+    }, { once: true });
+    actions.append(cancel, accept);
+    dialog.append(node("strong", "", title), node("p", "", text), actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
+function messageTool(label, title, action) {
+  const button = node("button", "chat-tool", label);
+  button.type = "button";
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try { await action(button); }
+    catch (error) { showError("inline-error", error); }
+    finally { button.disabled = false; }
+  });
+  return button;
+}
+
+async function copyChatText(text, button) {
+  await navigator.clipboard.writeText(text);
+  button.classList.add("copied");
+  button.textContent = "Скопировано";
+  setTimeout(() => { button.classList.remove("copied"); button.textContent = "Копировать"; }, 1400);
+}
+
+function messageTools(message) {
+  const tools = node("div", "chat-tools");
+  const id = activeId;
+  if (message.text) tools.append(messageTool("Копировать", "Копировать исходный текст сообщения", (button) => copyChatText(message.text, button)));
+  if (message.kind !== "chat" || !message.seq) return tools;
+  if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
+    tools.append(messageTool("Запомнить", "Сохранить заметку в памяти проекта", () => openProjectMemory(id, message)));
+  }
+  if (message.author === "user" && message.text && !rooms.get(id)?.workflow) {
+    tools.append(messageTool("Изменить", "Изменить текст в новой ветке", () => editAsBranch(id, message)));
+    if (!message.attachments?.length) tools.append(messageTool("Повторить", "Отправить текст снова в этот чат", async () => {
+      if (id !== activeId || sending.has(id) || !connected) return;
+      if (hasRoomDraft(id) || resolvingFiles.has(id)) throw new Error("Уже есть черновик. Отправьте или очистите его перед повтором.");
+      if (!await confirmChatAction("Повторить сообщение?", "Текст будет отправлен с текущими настройками чата. Агент может снова выполнить действия.", "Повторить")) return;
+      if (id !== activeId || sending.has(id) || hasRoomDraft(id) || !connected) return;
+      prepareDraft(id, message);
+      if (!$("send").disabled) composer.requestSubmit();
+    }));
+  }
+  tools.append(messageTool("Ветка", "Создать ветку до этого сообщения включительно", () => branchFromMessage(message.seq)));
+  return tools;
+}
+
+function prepareDraft(id, message) {
+  drafts.set(id, message.text);
+  if (message.plan) plannedRooms.add(id);
+  if (id !== activeId) return;
+  draft.value = message.text;
+  draft.dispatchEvent(new Event("input", { bubbles: true }));
+  draft.focus();
+  draft.setSelectionRange(draft.value.length, draft.value.length);
+}
+
+async function editAsBranch(id, message) {
+  if (id !== activeId || !rooms.has(id)) return;
+  const note = message.attachments?.length ? " Вложения нужно добавить заново." : "";
+  if (!await confirmChatAction("Изменить в новой ветке?", `Исходный чат не изменится. История будет скопирована до этой реплики. Текст откроется в черновике.${note}`, "Изменить")) return;
+  if (id !== activeId) return;
+  const branch = await request(roomPath(id, "/branch"), "POST", { seq: message.seq, before: true });
+  applyEvent({ type: "room_updated", room: branch });
+  if (id === activeId) {
+    desiredRoom = branch.id;
+    selectRoom(branch.id);
+  }
+  prepareDraft(branch.id, message);
+}
+
+function decorateCodeBlocks(body) {
+  for (const code of body.querySelectorAll("pre > code")) {
+    const pre = code.parentElement;
+    const bar = node("div", "snippet-head");
+    const language = [...code.classList].find((item) => item.startsWith("language-"))?.slice(9);
+    bar.append(node("span", "", language || "Код"), messageTool("Копировать", "Копировать код", (button) => copyChatText(code.textContent, button)));
+    pre.before(bar);
+    pre.classList.add("snippet-body");
+  }
+}
+
+function previewDraftImage(file) {
+  const files = (pendingFiles.get(activeId) || []).map((item) => item.file)
+    .filter((item) => !item.local && isImageAttachment(item));
+  let index = files.indexOf(file);
+  if (index < 0) return;
+  const dialog = node("dialog", "draft-gallery");
+  dialog.setAttribute("aria-label", "Просмотр до отправки");
+  const title = node("strong");
+  title.setAttribute("aria-live", "polite");
+  const image = node("img");
+  const controls = node("div", "gallery-controls");
+  const show = (shift) => {
+    index = (index + files.length + shift) % files.length;
+    const selected = files[index];
+    image.alt = selected.name;
+    image.src = draftPreviewUrl(selected);
+    title.textContent = `${index + 1} / ${files.length} · ${selected.name} · ${fileSize(selected.size)}`;
+  };
+  controls.append(title);
+  if (files.length > 1) controls.append(
+    messageTool("←", "Предыдущее изображение", () => show(-1)),
+    messageTool("→", "Следующее изображение", () => show(1)));
+  controls.append(messageTool("✕", "Закрыть просмотр", () => dialog.close()));
+  dialog.append(controls, image);
+  dialog.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    show(event.key === "ArrowLeft" ? -1 : 1);
+  });
+  dialog.addEventListener("close", () => dialog.remove(), { once:true });
+  document.body.append(dialog);
+  show(0);
+  dialog.showModal();
+}

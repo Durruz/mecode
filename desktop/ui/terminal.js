@@ -107,7 +107,9 @@ function renderTerminalPanel(content, room) {
     return;
   }
   const session = terminalEnsure(room);
-  if (content.firstElementChild !== session.host || content.childElementCount !== 1) content.replaceChildren(session.host);
+  if (content.lastElementChild !== session.host || content.childElementCount !== 2) {
+    content.replaceChildren(terminalSetupBar(session),session.host);
+  }
   requestAnimationFrame(() => {
     if (session.disposed || !session.host.isConnected) return;
     if (!session.opened) {

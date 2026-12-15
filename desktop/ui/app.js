@@ -118,7 +118,7 @@ function applyDisabledAgents(list) {
 const $ = (id) => document.getElementById(id);
 const rooms = new Map();
 const history = new Map();
-const drafts = new Map();
+const drafts = textDrafts();
 const streams = new Map();
 // Состояние хода для строки в ленте: когда начался, что агент делает, когда последний раз подавал признаки жизни.
 const turnInfo = new Map();
@@ -389,9 +389,13 @@ function refreshActivityGroup(group) {
 
 function addActivityToGroup(group, message, previousTs) {
   const item = activityItem(message, previousTs);
+  item.title = clock.format(new Date(message.ts));
   item.dataset.category = activityCategory(message.text.split("\n")[0]);
   group.querySelector(".activity-items").append(item);
   refreshActivityGroup(group);
+  const latest = item.querySelector("summary")?.textContent || item.textContent;
+  group.querySelector(".activity-last").textContent = latest;
+  group.classList.toggle("has-steps", group.querySelector(".activity-items").childElementCount > 1);
 }
 
 // Разбор текста ошибки провайдера: истёкший вход, лимит или прерванный ход.
@@ -429,13 +433,7 @@ function messageNode(message) {
   time.title = date.format(new Date(message.ts));
   meta.append(label, time);
   if (message.plan) meta.append(node("span", "plan-chip", "План"));
-  if (message.kind === "chat" && message.seq) {
-    const branchButton = node("button", "message-branch", "Ветка");
-    branchButton.type = "button";
-    branchButton.title = "Новый чат с историей до этого сообщения";
-    branchButton.addEventListener("click", () => void branchFromMessage(message.seq));
-    meta.append(branchButton);
-  }
+  if (message.kind === "chat" || message.kind === "error") meta.append(messageTools(message));
   article.append(avatar(message.author), content);
   content.append(meta);
 
@@ -446,7 +444,7 @@ function messageNode(message) {
   }
   if (message.kind === "activity") {
     const group = node("details", "activity-group");
-    group.append(node("summary"), node("div", "activity-items"));
+    group.append(node("summary"), node("div", "activity-last"), node("div", "activity-items"));
     addActivityToGroup(group, message, previousMessageTs(message));
     content.append(group);
   } else if (message.kind === "chat" && messageAgents.includes(message.author)) {
@@ -454,6 +452,7 @@ function messageNode(message) {
     if (answer.text) {
       const body = node("div", "markdown");
       body.innerHTML = markdown.render(answer.text);
+      decorateCodeBlocks(body);
       decorateMessageMedia(body);
       content.append(body);
     }
@@ -475,6 +474,16 @@ function messagesFor(id) {
   if (!history.has(id)) history.set(id, new Map());
   return history.get(id);
 }
+
+function updateJumpButton() {
+  $("jump-latest").hidden = !activeId || (historyPages.get(activeId)?.next == null && nearBottom());
+}
+feedScroll.addEventListener("scroll", updateJumpButton, { passive: true });
+$("jump-latest").addEventListener("click", () => {
+  if (historyPages.get(activeId)?.next != null) void navigateHistory(null, "bottom");
+  else feedScroll.scrollTop = feedScroll.scrollHeight;
+});
+new ResizeObserver(updateJumpButton).observe(feed);
 
 function nearBottom() {
   return feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
@@ -498,6 +507,7 @@ function renderFeed(scrollToEnd = false, focus = null) {
   renderStreams();
   if (!messages.length) feedScroll.scrollTop = 0;
   else if (scrollToEnd) feedScroll.scrollTop = feedScroll.scrollHeight;
+  updateJumpButton();
 }
 
 let startPeriod = 7;
@@ -570,12 +580,9 @@ function renderStartScreen() {
     filters.append(filter);
   }
   const toolbar = node("div", "stats-toolbar");
-  let resizeAnimation;
 
   function switchTab(activeTab, refresh = false) {
     if (!refresh && activeTab.getAttribute("aria-pressed") === "true") return;
-    const previousHeight = contentArea.getBoundingClientRect().height;
-    resizeAnimation?.cancel();
     for (const tab of tabs.children) {
       tab.setAttribute("aria-pressed", String(tab === activeTab));
     }
@@ -589,15 +596,6 @@ function renderStartScreen() {
       renderModelsContent(panel);
     } else {
       renderQuotasContent(panel);
-    }
-    if (previousHeight && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const height = contentArea.getBoundingClientRect().height;
-      if (previousHeight !== height) {
-        resizeAnimation = contentArea.animate(
-          [{ height: `${previousHeight}px` }, { height: `${height}px` }],
-          { duration: 200, easing: "cubic-bezier(.18,.8,.24,1)" },
-        );
-      }
     }
   }
 
@@ -1062,7 +1060,7 @@ function renderRoomSort() {
   const button = $("room-sort");
   if (!button) return;
   const created = roomSort === "created";
-  button.textContent = created ? "По созданию" : "По активности";
+  button.replaceChildren(sidebarGlyph('sort'), node('span','', created ? 'По созданию' : 'По активности'));
   button.title = created
     ? "Порядок: по дате создания. Нажмите, чтобы сортировать по последней активности."
     : "Порядок: по последней активности. Нажмите, чтобы сортировать по дате создания.";
@@ -1307,7 +1305,18 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.setAttribute("aria-current", String(room.id === activeId));
   const copy = node('span', 'history-copy');
   const details = node('span', 'history-details');
-  details.append(node('span', 'history-folder', shortWorkspace(room.workspace)));
+  const badge = node("span", "room-draft", "Черновик");
+  badge.hidden = !hasRoomDraft(room.id);
+  details.append(badge);
+  if (room.branch) {
+    const origin = node("span", "room-origin");
+    origin.append(sidebarGlyph("branch"));
+    origin.title = `Ветка: ${rooms.get(room.branch.room)?.title || "исходный чат"} · №${room.branch.seq}`;
+    details.append(origin);
+  }
+  const folder = node('span','history-folder',shortWorkspace(room.workspace));
+  folder.title = room.workspace || 'Без папки';
+  details.append(folder);
   const stamp = roomStamp(room);
   if (stamp) {
     const when = new Date(stamp);
@@ -1320,7 +1329,13 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.append(copy);
   button.title = [room.title, room.workspace].filter(Boolean).join(' · ');
   button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + shortWorkspace(room.workspace));
-  if (room.busy.length || room.queued?.length) button.append(node("span", "room-working", room.busy.length ? "●" : "◷"));
+  if (room.busy.length || room.queued?.length) {
+    const state = node('span','room-working');
+    state.title = room.busy.length ? 'Агент работает' : 'В очереди';
+    state.setAttribute('aria-label',state.title);
+    state.append(sidebarGlyph(room.busy.length ? 'busy' : 'clock'));
+    button.append(state);
+  }
   if (unread) {
     const dot = node("span", "room-unread-dot");
     dot.setAttribute("aria-hidden", "true");
@@ -1342,7 +1357,8 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   pin.setAttribute("aria-label", `${pin.title}: ${room.title}`);
   pin.innerHTML = PIN_ICON;
   pin.addEventListener("click", () => togglePinnedRoom(room.id));
-  const more = node("button", "room-more", "···");
+  const more = node("button", "room-more");
+  more.append(sidebarGlyph("more"));
   more.type = "button";
   more.dataset.room = room.id;
   more.title = "Действия с чатом";
@@ -1395,19 +1411,7 @@ function renderRooms() {
     .filter((room) => Boolean(room.archived) === showArchive)
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
   if (!sorted.length) list.append(node("p", "rooms-empty", query ? "Чаты не найдены" : showArchive ? "Архив пуст" : "Чатов пока нет"));
-  const pinned = sorted.filter((room) => pinnedRooms.has(room.id));
-  const rest = sorted.filter((room) => !pinnedRooms.has(room.id));
-  if (pinned.length) {
-    list.append(node("p", "room-group-title", "Закреплённые"));
-    for (const room of pinned) list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
-  }
-  let previous;
-  for (const room of rest) {
-    const group = roomDayGroup(roomStamp(room));
-    if (group !== previous) list.append(node('p','room-group-title', group));
-    previous = group;
-    list.append(renderRoomRow(room, focusId, focusPinId, focusMoreId));
-  }
+  appendRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
   if (!roomMenu.hidden && roomMenuTarget) {
     roomMenuTrigger = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === roomMenuTarget) || null;
     roomMenuTrigger?.setAttribute("aria-expanded", "true");
@@ -1593,7 +1597,7 @@ async function attachProjectContext(project) {
       const type = attachmentMime(name);
       const blob = new Blob([new Uint8Array(buffer)], { type });
       if (blob.size > fileLimit) {
-        showError("inline-error", `Файл контекста больше 25 МиБ: ${name}`);
+        showError("inline-error", `Файл контекста больше 100 МиБ: ${name}`);
         continue;
       }
       files.push({ file: new File([blob], name, { type }), sourcePath: path });
@@ -1791,7 +1795,7 @@ function renderControls() {
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
     radio.parentElement.classList.toggle("target-running", Boolean(room?.busy.includes(radio.value)));
   }
-  $("send").disabled = targetDisabled || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
+  $("send").disabled = targetDisabled || resolvingFiles.has(activeId) || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
@@ -1821,17 +1825,17 @@ function meter(value, max, label) {
 
 function usedContextAgents(room) {
   if (!room) return [];
-  const used = new Set(agents.filter((agent) => room.sessions?.[agent] || room.context?.[agent]));
-  for (const author of historyPages.get(room.id)?.authors || []) if (agents.includes(author)) used.add(author);
-  if (used.size < agents.length) {
+  const used = new Set(messageAgents.filter((agent) => room.sessions?.[agent] || room.context?.[agent]));
+  for (const author of historyPages.get(room.id)?.authors || []) if (messageAgents.includes(author)) used.add(author);
+  if (used.size < messageAgents.length) {
     for (const message of history.get(room.id)?.values() || []) {
-      if ((message.kind === "chat" || message.kind === "activity") && agents.includes(message.author)) {
+      if ((message.kind === "chat" || message.kind === "activity") && messageAgents.includes(message.author)) {
         used.add(message.author);
-        if (used.size === agents.length) break;
+        if (used.size === messageAgents.length) break;
       }
     }
   }
-  return agents.filter((agent) => used.has(agent));
+  return messageAgents.filter((agent) => used.has(agent));
 }
 
 const toolTitles = {activity:'Активность', workspace:'О чате', changes:'Изменения Git', files:'Открыть файл',
@@ -1839,6 +1843,7 @@ const toolTitles = {activity:'Активность', workspace:'О чате', ch
   tasks:'Задачи', 'project-files':'Файлы проекта'};
 function renderContext() {
   $('tool-title').textContent = toolTitles[panel] || 'Просмотр';
+  syncInspectorSection(panel);
   const room = rooms.get(activeId);
   const used = usedContextAgents(room);
   renderContextPopover(room, used);
@@ -1856,7 +1861,7 @@ function renderContext() {
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
     const working = room.busy.includes(agent);
-    const status = working ? "Работает" : room.queued?.includes(agent) ? "В очереди" : health && !health[agent] ? "CLI недоступен" : "Ожидает";
+    const status = working ? "Работает" : room.queued?.includes(agent) ? "В очереди" : agents.includes(agent) && health && !health[agent] ? "CLI недоступен" : "Ожидает";
     const top = node("div", "agent-card-top");
     top.append(avatar(agent), node("strong", "", names[agent]), node("span", working ? "agent-state working" : "agent-state", status));
     card.append(top, contextLine(agent, room.context?.[agent], "Контекст"));
@@ -2278,7 +2283,8 @@ function selectRoom(id, { load = true } = {}) {
   if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
   setLaunchMenu(false);
-  if (activeId !== id) {
+  const switchingChat = activeId !== id;
+  if (switchingChat) {
     historyRequest = null;
     historySync = null;
     history.clear();
@@ -2300,6 +2306,7 @@ function selectRoom(id, { load = true } = {}) {
   renderControls();
   renderFeed(true);
   renderContext();
+  if (switchingChat && id) uiMotion.enter(feedScroll);
   if (rooms.get(id)?.workflow) void loadWorkflowRuns().catch(() => {});
   if (id && load) loadHistory(id, true).catch((error) => {
     if (activeId === id) showError("inline-error", error);
@@ -2465,7 +2472,7 @@ function applyEvent(event) {
         } else renderFeed();
       }
       renderStreams();
-      if (message.kind !== "chat" || agents.includes(message.author)) renderContext();
+      if (message.kind !== "chat" || messageAgents.includes(message.author)) renderContext();
       if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
     }
   }
@@ -2722,7 +2729,10 @@ composer.addEventListener("submit", async (event) => {
   renderControls();
   try {
     const payload = { text: raw.trim() };
-    if (files.length) payload.attachments = await uploadFiles(id, files);
+    if (files.length) {
+      payload.attachments = await uploadFiles(id, files);
+      if (!payload.attachments) return; // отмена передачи сохраняет текст и список файлов
+    }
     if (plan) payload.plan = true;
     if (steer) payload.steer = true;
     await request(roomPath(id, "/messages"), "POST", payload);
@@ -3171,7 +3181,8 @@ async function branchFromMessage(seq) {
   const room = rooms.get(id);
   if (!room) return;
   const title = `${room.title} (ветка)`;
-  if (!window.confirm(`Создать новый чат с историей до этого сообщения? Текущий чат не изменится.`)) return;
+  if (!await confirmChatAction("Создать ветку?", "В новый чат попадёт история до выбранного сообщения включительно. Текущий чат не изменится.", "Создать ветку")) return;
+  if (id !== activeId) return;
   try {
     const branch = await request(roomPath(id, "/branch"), "POST", { seq, title });
     desiredRoom = branch.id;
@@ -3455,7 +3466,11 @@ function syncPanelLayout(drawer) {
   const label = panelToggleLabels[drawer.id][open ? "open" : "closed"];
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
-  if (drawer.id === "inspector") $("open-changes").setAttribute("aria-expanded", String(open && panel === "changes"));
+  if (drawer.id === "inspector") {
+    for (const [section,button] of Object.entries({changes:'open-changes',review:'open-run-review',preview:'open-preview',tasks:'open-tasks','project-files':'open-project-files'})) {
+      $(button).setAttribute('aria-expanded', String(open && panel === section));
+    }
+  }
 }
 
 function setDrawer(drawer, open, trigger = null) {
@@ -3505,6 +3520,7 @@ $("message-search-toggle").addEventListener("click", () => {
   $("message-search-toggle").setAttribute("aria-pressed", String(searchingMessages));
   const query = $("room-search");
   const label = searchingMessages ? "Поиск сообщений" : "Поиск чатов";
+  $("message-search-toggle").title = searchingMessages ? "Искать по названию чата" : "Искать в сообщениях";
   query.setAttribute("aria-label", label);
   query.placeholder = label + "…";
   query.focus();
@@ -3545,6 +3561,8 @@ document.querySelector(".panel-close").addEventListener("click", () => setPanelV
 function selectPanel(next) {
   if (panel === "plugins" && next !== "plugins") cleanupPluginFrames();
   if (panel === "preview" && next !== "preview") window.dispatchEvent(new Event("mecode-preview-panel-closed"));
+  const switching = panel !== next;
+  if (switching) $("inspector").scrollTop = 0;
   panel = next;
   const shown = $("inspector-toggle").getAttribute("aria-expanded") === "true";
   $("open-changes").setAttribute("aria-expanded", String(shown && panel === "changes"));
@@ -3556,6 +3574,7 @@ function selectPanel(next) {
     tab.setAttribute("aria-pressed", String(tab.dataset.panel === next));
   }
   renderContext();
+  if (switching && shown) uiMotion.enter($("panel-content"));
 }
 
 for (const button of document.querySelectorAll("button[data-panel]")) {
@@ -3571,7 +3590,10 @@ $("refresh-limits").addEventListener("click", () => void loadLimits(true));
 function setLimitsCollapsed(collapsed) {
   $("limits-body").hidden = collapsed;
   $("sidebar-limits").classList.toggle("collapsed", collapsed);
-  $("limits-collapse").setAttribute("aria-expanded", String(!collapsed));
+  const toggle = $("limits-collapse");
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.title = collapsed ? "Показать лимиты" : "Свернуть лимиты";
+  toggle.setAttribute("aria-label", toggle.title);
 }
 $("limits-collapse").addEventListener("click", () => setLimitsCollapsed(!$("limits-body").hidden));
 setLimitsCollapsed(true);
@@ -3634,3 +3656,5 @@ document.addEventListener("click", (event) => {
   if (window.__TAURI__) settingInvoke("settings_open_url", { url: url.href }).catch((error) => showError("inline-error", error));
   else window.open(url.href, "_blank", "noopener");
 });
+
+initializeFirstSetup();

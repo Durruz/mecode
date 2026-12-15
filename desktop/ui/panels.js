@@ -54,13 +54,34 @@
     return { sidebar: Math.round(sidebar), inspector: Math.round(inspector) };
   }
 
-  function render() {
+  const feedViewport = document.getElementById("feed-scroll");
+  const centered = shell.querySelectorAll(".composer-area, #feed-scroll, .conversation-header");
+  function render(shift = false) {
     const widths = effective();
+    const before = name => px(style.getPropertyValue(limits[name].eff)) ?? 0;
+    const left = before("sidebar"), right = before("inspector");
+    const moved = widths.sidebar !== left || widths.inspector !== right;
+    const anchorBottom = moved && feedViewport && feedViewport.clientHeight > 0
+      && feedViewport.scrollHeight - feedViewport.scrollTop - feedViewport.clientHeight <= 2;
+    const animate = moved && shift === true && shell.classList.contains("panels-ready") && uiMotion.enabled();
     for (const name of Object.keys(limits)) {
       const key = limits[name].eff;
       const value = widths[name];
+      const previous = before(name);
+      if (!value && previous && !overlay(name)) {
+        document.getElementById(name).style.setProperty("--rest-width", `${previous}px`);
+      }
       if (Math.round(px(style.getPropertyValue(key)) ?? -1) !== value) style.setProperty(key, `${value}px`);
     }
+    if (animate) {
+      // Slide the reading column, not the full backdrop. Never scale the glyphs.
+      const offset = (left - widths.sidebar - right + widths.inspector) / 2;
+      for (const element of centered) uiMotion.shift(element, offset);
+      if (right && widths.inspector && widths.inspector !== right) {
+        uiMotion.shift(document.getElementById("inspector"), widths.inspector - right);
+      }
+    }
+    if (anchorBottom) feedViewport.scrollTop = feedViewport.scrollHeight;
   }
 
   // Ширина из CSS-переменной, а не из анимированного rect: при клавиатурном
@@ -125,10 +146,18 @@
       dragging = true;
       shell.classList.remove("panels-ready", "inspector-wide");
       shell.classList.add("is-resizing");
+      let frame = 0, pendingWidth;
+      const flush = () => {
+        frame = 0;
+        apply(name, pendingWidth);
+      };
       const move = (e) => {
-        apply(name, startWidth + sign * (e.clientX - startX));
+        pendingWidth = startWidth + sign * (e.clientX - startX);
+        if (!frame) frame = requestAnimationFrame(flush);
       };
       const stop = () => {
+        if (frame) { cancelAnimationFrame(frame); flush(); }
+        handle.removeEventListener("lostpointercapture", stop);
         handle.removeEventListener("pointermove", move);
         handle.removeEventListener("pointerup", stop);
         handle.removeEventListener("pointercancel", stop);
@@ -142,6 +171,7 @@
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", stop);
       handle.addEventListener("pointercancel", stop);
+      handle.addEventListener("lostpointercapture", stop);
     });
     handle.addEventListener("dblclick", () => {
       delete saved[name];
@@ -161,7 +191,7 @@
     });
   }
 
-  window.addEventListener("resize", render);
+  window.addEventListener("resize", () => render());
   // Ширины приходят и из localStorage, и из ui-config/настроек (--*-user),
   // и меняются при скрытии/показе панелей: пересчитываем эффективные значения.
   // Собственные классы перетаскивания уже отражены в ширинах — их не пересчитываем.
@@ -170,7 +200,7 @@
     if (dragging || shell.className === lastClass) return;
     lastClass = shell.className;
     lastUsers = userSignature();
-    render();
+    render(true);
   }).observe(shell, { attributes: true, attributeFilter: ["class"] });
   new MutationObserver(() => {
     if (dragging) return;

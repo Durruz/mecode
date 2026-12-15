@@ -561,6 +561,7 @@ mod tests {
         before.mcp_servers.servers.insert(
             "keep".into(),
             McpServer {
+                freehand: false,
                 name: "Keep".into(),
                 command: "C:/keep.exe".into(),
                 args: vec![],
@@ -589,6 +590,7 @@ mod tests {
         changed.mcp_servers.servers.insert(
             "added".into(),
             McpServer {
+                freehand: false,
                 name: "Added".into(),
                 command: "C:/added.exe".into(),
                 args: vec![],

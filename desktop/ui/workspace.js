@@ -75,7 +75,7 @@ async function launchWorkspace(app) {
 function jumpToChatMessage(message) {
   message.tabIndex = -1;
   message.focus({ preventScroll: true });
-  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion = !uiMotion.enabled();
   message.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
 }
 

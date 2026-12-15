@@ -350,6 +350,7 @@ impl PortableSettings {
             next.mcp_servers.servers.insert(
                 id.clone(),
                 McpServer {
+                    freehand: false,
                     name: server.name.clone(),
                     command: remap_command(&server.command, &options.command_map),
                     args: server.args.clone(),
@@ -1037,6 +1038,7 @@ mod tests {
             servers: BTreeMap::from([(
                 "srv1".into(),
                 McpServer {
+                    freehand: false,
                     name: "Filesystem".into(),
                     command: r"C:\tools\node.exe".into(),
                     args: vec!["server.js".into()],

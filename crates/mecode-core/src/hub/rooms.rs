@@ -317,17 +317,67 @@ impl Hub {
         Ok(())
     }
 
-    /// Сохраняет приложенный файл. Он уйдёт агентам с ближайшим сообщением, где указан его `id`.
-    pub fn add_attachment(&self, room_id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<Attachment> {
-        const MAX: usize = 25 * 1024 * 1024;
-        anyhow::ensure!(!bytes.is_empty(), "пустой файл");
-        anyhow::ensure!(bytes.len() <= MAX, "файл больше 25 МБ");
+    /// Только локальный клиент: произвольный путь нельзя передать через HTTP-загрузку.
+    /// Не копируем оригинал, не обходим дерево и не даём доступ ко всей родительской папке.
+    pub fn add_local_reference(&self, room_id: &str, path: PathBuf) -> anyhow::Result<Attachment> {
+        use crate::model::{LocalReference, MAX_ATTACHMENT_BYTES};
+        anyhow::ensure!(path.is_absolute(), "Нужен абсолютный путь");
+        let meta = path.metadata().context("Проверьте, что файл или папка ещё доступны")?;
+        let (kind, size) = if meta.is_dir() {
+            (LocalReference::Folder, 0)
+        } else {
+            anyhow::ensure!(meta.is_file() && meta.len() > MAX_ATTACHMENT_BYTES as u64,
+                "По пути прикрепляются папки и файлы больше 100 МиБ. Выберите объект заново.");
+            (LocalReference::File, meta.len())
+        };
+        let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let att = Attachment { id: id.clone(), name, path, size, is_image: false, local: Some(kind) };
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "вложения в чате запуска недоступны");
+        st.uploads.insert(id, PendingUpload { attachment: att.clone(), retry: None });
+        Ok(att)
+    }
+
+    /// Сохраняет приложенный файл. Он уйдёт агентам с ближайшим сообщением, где указан его `id`.
+    pub fn add_attachment(&self, room_id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<Attachment> {
+        self.upload_attachment(room_id, name, bytes, None)
+    }
+
+    /// Если окно прервало запрос до получения ответа, не передаём уже сохранённые байты заново.
+    pub fn pending_upload_id(&self, room_id: &str, key: uuid::Uuid) -> anyhow::Result<Option<String>> {
+        let rooms = self.rooms.lock().unwrap();
+        let st = rooms.get(room_id).context("комната не найдена")?;
+        Ok(st.uploads.values().find(|p| p.retry.is_some_and(|(k, _)| k == key))
+            .map(|p| p.attachment.id.clone()))
+    }
+
+    pub fn upload_attachment(&self, room_id: &str, name: &str, bytes: &[u8], key: Option<uuid::Uuid>) -> anyhow::Result<Attachment> {
+        use sha2::{Digest, Sha256};
+        const MAX: usize = crate::model::MAX_ATTACHMENT_BYTES;
+        anyhow::ensure!(!bytes.is_empty(), "пустой файл");
+        anyhow::ensure!(bytes.len() <= MAX, "файл больше 100 МиБ");
+        let retry = key.map(|key| {
+            let mut hash = Sha256::new();
+            hash.update((name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(bytes);
+            (key, <[u8; 32]>::from(hash.finalize()))
+        });
+        let mut rooms = self.rooms.lock().unwrap();
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(!st.room.workflow, "вложения в чате запуска недоступны");
+        // Проверка и запись под одной блокировкой: первый POST мог ещё выполняться при проверке статуса.
+        if let Some((key, _)) = retry
+            && let Some(previous) = st.uploads.values().find(|p| p.retry.is_some_and(|(k, _)| k == key))
+        {
+            anyhow::ensure!(previous.retry == retry, "ключ загрузки уже занят другим файлом");
+            return Ok(previous.attachment.clone());
+        }
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
         let att = self.store.save_attachment(room_id, &id, name, bytes)?;
-        st.uploads.insert(id, att.clone());
+        st.uploads.insert(id, PendingUpload { attachment: att.clone(), retry });
         Ok(att)
     }
 
@@ -380,10 +430,17 @@ impl Hub {
     /// Новый чат в той же папке, куда переносится история текущего (как «Hand off to new thread»).
     /// Агенты начинают новые сессии и получают историю первым сообщением.
     pub fn handoff(&self, room_id: &str, title: &str, model: Option<HandoffModel>) -> anyhow::Result<Room> {
+        self.handoff_with_brief(room_id, title, model, None)
+    }
+
+    pub fn handoff_with_brief(&self, room_id: &str, title: &str, model: Option<HandoffModel>, brief: Option<&str>) -> anyhow::Result<Room> {
+        if let Some(text) = brief {
+            anyhow::ensure!(!text.trim().is_empty() && text.chars().count() <= 6000, "Сводка должна содержать от 1 до 6000 символов");
+        }
         let (workspace, old_title, mut agents, transcript) = {
             let rooms = self.rooms.lock().unwrap();
             let st = rooms.get(room_id).context("комната не найдена")?;
-            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), handoff_transcript(&st.messages))
+            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), brief.map(str::to_owned).unwrap_or_else(|| handoff_transcript(&st.messages)))
         };
         let title = if title.trim().is_empty() { format!("{old_title} (продолжение)") } else { title.to_string() };
         let mut room = self.new_room(&title, workspace)?;
@@ -410,6 +467,34 @@ impl Hub {
             );
         }
         Ok(st.room.clone())
+    }
+
+    /// One shared set of notes per working folder. Reuse an existing spelling of Windows paths.
+    pub fn memory_scope(&self, workspace: &Path) -> String {
+        let path = workspace.to_string_lossy().into_owned();
+        let key = |p: &str| p.replace('\\', "/").trim_start_matches("//?/").trim_end_matches('/').to_lowercase();
+        self.preferences.lock().unwrap().project_context.keys().find(|p| key(p)==key(&path)).cloned().unwrap_or(path)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_project_note(&self, room_id: &str, scope: String, id: String, text: Option<String>, pinned: bool,
+                               source: Option<u64>, expected: Option<String>) -> anyhow::Result<()> {
+        let room = self.room(room_id)?.room;
+        anyhow::ensure!(scope == self.memory_scope(&room.workspace), "Папка проекта изменилась. Откройте память заново.");
+        let mut current = self.preferences.lock().unwrap();
+        let mut next = current.clone();
+        let notes = &mut next.project_context.entry(scope).or_default().memory;
+        let old = notes.iter().position(|n| n.id == id);
+        anyhow::ensure!(old.map(|i| notes[i].text.as_str()) == expected.as_deref(), "Заметку уже изменили. Откройте память заново.");
+        if let Some(text) = text {
+            let text = text.trim().to_owned();
+            anyhow::ensure!(!notes.iter().any(|n| n.text.trim() == text && n.id != id), "Такая заметка уже есть");
+            let note = crate::model::MemoryNote { id, text, pinned, source_seq: source, author: "user".into(), updated: Some(Utc::now()) };
+            if let Some(i) = old { notes[i] = note; } else { notes.push(note); }
+        } else if let Some(i) = old { notes.remove(i); }
+        next.save(&self.data_dir)?;
+        *current = next;
+        Ok(())
     }
 
     pub fn prompts(&self) -> Vec<SavedPrompt> {
@@ -455,17 +540,28 @@ impl Hub {
     /// Ветка от сообщения: новый чат с копией истории до `seq` и без сессий агентов.
     /// Агенты получают скопированную историю в первом же ходе.
     pub fn branch(&self, room_id: &str, seq: u64, title: Option<String>) -> anyhow::Result<Room> {
-        let (workspace, origin_title, agents, messages) = {
+        self.branch_at(room_id, seq, title, false)
+    }
+
+    /// Редактирование: предыдущие реплики остаются в ветке, выбранная становится черновиком в UI.
+    pub fn branch_at(&self, room_id: &str, seq: u64, title: Option<String>, before: bool) -> anyhow::Result<Room> {
+        let (workspace, origin_title, agents, target, messages) = {
             let rooms = self.rooms.lock().unwrap();
             let st = rooms.get(room_id).context("комната не найдена")?;
             let last = st.messages.last().map_or(0, |message| message.seq);
             anyhow::ensure!(seq > 0 && seq <= last, "сообщение для ветки не найдено");
-            let messages: Vec<Message> = st.messages.iter().filter(|message| message.seq <= seq).cloned().collect();
-            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), messages)
+            let history = st.messages.read();
+            if before {
+                anyhow::ensure!(history.iter().any(|m| m.seq == seq && m.author == Author::User && m.kind == MessageKind::Chat),
+                    "для редактирования выберите сообщение пользователя");
+            }
+            let messages: Vec<Message> = history.iter().take_while(|m| m.seq < seq || (!before && m.seq == seq)).cloned().collect();
+            (st.room.workspace.clone(), st.room.title.clone(), st.room.agents.clone(), st.room.default_target, messages)
         };
         let title = title.filter(|value| !value.trim().is_empty()).unwrap_or_else(|| format!("{origin_title} (ветка)"));
         let mut room = self.new_room(&title, workspace)?;
         room.parent_id = Some(room_id.to_string());
+        room.default_target = target;
         room.branch = Some(crate::model::BranchOrigin { room: room_id.to_string(), seq });
         room.agents = agents;
         room.auto_title = false;

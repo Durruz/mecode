@@ -1,5 +1,6 @@
 //! Portable transcripts only. Never accept workspace paths, running jobs or agent sessions from a snapshot.
 use super::*;
+use crate::model::{MAX_ATTACHMENT_BYTES, MAX_TRANSCRIPT_BYTES as MAX};
 use anyhow::ensure;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -8,7 +9,7 @@ use std::{
     io::{BufWriter, Read, Write},
 };
 use uuid::Uuid;
-const MAX: usize = 64 * 1024 * 1024;
+
 #[derive(Serialize, Deserialize)]
 struct Transcript {
     title: String,
@@ -19,7 +20,7 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn decode(bytes: &[u8]) -> anyhow::Result<Transcript> {
-    ensure!(bytes.len() <= MAX, "Архив больше 64 МиБ");
+    ensure!(bytes.len() <= MAX, "Архив больше 160 МиБ");
     let (header, body) = bytes.split_at_checked(75).context("Неполная копия")?;
     ensure!(
         header == format!("MECODE-V1 {}\n", digest(body)).as_bytes(),
@@ -38,11 +39,13 @@ fn decode(bytes: &[u8]) -> anyhow::Result<Transcript> {
             == data.files.len(),
         "Не совпадает количество вложений"
     );
+    ensure!(data.messages.iter().flat_map(|m| &m.attachments).all(|a| a.local.is_none()),
+        "Локальные ссылки нельзя импортировать");
     Ok(data)
 }
 fn attachment(encoded: &str, size: u64) -> anyhow::Result<Vec<u8>> {
     ensure!(
-        (1..=25 * 1024 * 1024).contains(&size),
+        (1..=MAX_ATTACHMENT_BYTES as u64).contains(&size),
         "Неверный размер файла"
     );
     let content = STANDARD.decode(encoded)?;
@@ -71,6 +74,15 @@ impl Hub {
             );
             (st.room.title.clone(), snapshot.into_owned())
         };
+        // Переносимый архив не должен читать оригиналы или восстанавливать ссылки на чужом ПК.
+        for message in &mut messages {
+            message.attachments.retain(|a| {
+                if a.local.is_none() { return true; }
+                if !message.text.is_empty() { message.text.push('\n'); }
+                message.text.push_str(&format!("[Локальная ссылка не перенесена: {}]", a.name));
+                false
+            });
+        }
         let root = self.data_dir.join("rooms").canonicalize()?;
         let mut files = vec![];
         let mut total = 0;
@@ -86,11 +98,11 @@ impl Hub {
             );
             let mut bytes = Vec::new();
             fs::File::open(path)?
-                .take(25 * 1024 * 1024 + 1)
+                .take(MAX_ATTACHMENT_BYTES as u64 + 1)
                 .read_to_end(&mut bytes)?;
             total += bytes.len();
             ensure!(
-                bytes.len() <= 25 * 1024 * 1024
+                bytes.len() <= MAX_ATTACHMENT_BYTES
                     && bytes.len() as u64 == a.size
                     && total <= MAX * 3 / 4,
                 "Размер вложений изменился или превышен лимит"
@@ -104,7 +116,7 @@ impl Hub {
             files,
         };
         let body = serde_json::to_vec(&data)?;
-        ensure!(body.len() + 75 <= MAX, "Архив больше 64 МиБ");
+        ensure!(body.len() + 75 <= MAX, "Архив больше 160 МиБ");
         let mut out = format!("MECODE-V1 {}\n", digest(&body)).into_bytes();
         out.extend(body);
         decode(&out)?;
@@ -170,6 +182,44 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_references_are_not_copied_or_exported() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_quick_room("", None)?;
+        let folder = dir.join("originals");
+        fs::create_dir(&folder)?;
+        let file = folder.join("archive.bin");
+        let original = fs::File::create(&file)?;
+        original.set_len(MAX_ATTACHMENT_BYTES as u64)?;
+        assert!(hub.add_local_reference(&room.id, file.clone()).is_err());
+        original.set_len(MAX_ATTACHMENT_BYTES as u64 + 1)?;
+        drop(original);
+        let a = hub.add_local_reference(&room.id, file.clone())?;
+        let d = hub.add_local_reference(&room.id, folder.clone())?;
+        assert_eq!(a.local, Some(crate::model::LocalReference::File));
+        assert_eq!(d.local, Some(crate::model::LocalReference::Folder));
+        assert!(!a.is_image && !d.is_image);
+        assert!(!dir.join("rooms").join(&room.id).join("attachments").exists());
+        let message = Message {
+            seq: 1, text: "test".into(), kind: MessageKind::Chat, author: Author::User,
+            ts: Utc::now(), attachments: vec![a, d], plan: false,
+        };
+        assert!(format_prompt(AgentId::Codex, &[&message]).contains(&*file.to_string_lossy()));
+        hub.rooms.lock().unwrap().get_mut(&room.id).unwrap().messages.push(message);
+        fs::remove_dir_all(&folder)?;
+        let archive = hub.transcript(&room.id)?;
+        assert!(!String::from_utf8_lossy(&archive).contains(&dir.file_name().unwrap().to_string_lossy()[..]));
+        let copy = hub.restore_transcript(&archive)?;
+        let history = hub.messages(&copy.id)?;
+        assert!(history[0].attachments.is_empty());
+        assert!(history[0].text.contains("Локальная ссылка не перенесена: archive.bin"));
+        drop(hub);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[test]
     fn transcript_survives_restart_and_tampering_is_rejected() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());

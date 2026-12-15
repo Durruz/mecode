@@ -41,7 +41,12 @@ pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
         if !m.attachments.is_empty() {
             s.push_str("Вложения (прочитай с диска):\n");
             for a in &m.attachments {
-                s.push_str(&format!("- {}: {}\n", a.name, a.path.display()));
+                let label = match a.local {
+                    Some(crate::model::LocalReference::Folder) => "локальная папка, оригинал: ",
+                    Some(crate::model::LocalReference::File) => "локальный файл, оригинал: ",
+                    None => "",
+                };
+                s.push_str(&format!("- {label}{}: {}\n", a.name, a.path.display()));
             }
         }
         s.push('\n');

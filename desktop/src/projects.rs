@@ -13,7 +13,7 @@ const MAX_NAME_CHARS: usize = 120;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 const MAX_CONTEXT_FILES: usize = 8;
 /// Тот же предел, что у вложения в композере: файл контекста прикладывается к сообщению.
-const MAX_CONTEXT_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_CONTEXT_BYTES: u64 = mecode_core::model::MAX_ATTACHMENT_BYTES as u64;
 const MAX_REGISTRY_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -161,7 +161,7 @@ fn validate_context_file(file: &Path) -> Result<PathBuf, String> {
         .map_err(|_| "Не удалось прочитать файл контекста".to_string())?
         .len();
     if size > MAX_CONTEXT_BYTES {
-        return Err("Файл контекста больше 25 МиБ".into());
+        return Err("Файл контекста больше 100 МиБ".into());
     }
     Ok(resolved)
 }
@@ -208,7 +208,7 @@ fn read_context_file(project: &Project, index: usize) -> Result<Vec<u8>, String>
         .read_to_end(&mut bytes)
         .map_err(|_| "Не удалось прочитать файл контекста".to_string())?;
     if bytes.len() as u64 > MAX_CONTEXT_BYTES {
-        return Err("Файл контекста больше 25 МиБ".into());
+        return Err("Файл контекста больше 100 МиБ".into());
     }
     Ok(bytes)
 }

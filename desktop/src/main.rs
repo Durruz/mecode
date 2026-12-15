@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
+mod attachments;
+mod brain;
 mod automations;
 mod configs;
 mod recovery;
@@ -17,6 +19,7 @@ mod project_files;
 mod projects;
 mod run_review;
 mod settings;
+mod setup;
 mod tasks;
 mod terminal;
 mod ui_config;
@@ -49,6 +52,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
+            attachments::attach_local_reference,
+            brain::project_map,
+            brain::project_memory,
+            brain::update_project_note,
             automations::automations_list,
             automations::automations_save,
             automations::automations_delete,
@@ -100,6 +107,11 @@ fn main() {
             notifications::show_windows_notification,
             settings::settings_open_url,
             settings::settings_version,
+            setup::setup_inventory,
+            setup::setup_tool,
+            setup::setup_release,
+            settings::freehand_setup,
+            settings::freehand_models,
             settings::claude_api_models,
             settings::claude_api_profile_models,
             settings::claude_api_check,
@@ -191,7 +203,9 @@ fn main() {
                     window = window.additional_browser_args(&arguments);
                 }
             }
-            window.build()?;
+            let _main_window = window.build()?;
+            #[cfg(windows)]
+            attachments::install(&_main_window)?;
             {
                 let background = hub.clone();
                 tauri::async_runtime::spawn(async move {

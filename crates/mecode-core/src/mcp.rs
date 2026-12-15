@@ -26,6 +26,9 @@ pub struct McpServer {
     /// Отключён пользователем — инструменты не передаются агенту.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub disabled: bool,
+    /// FreeHand получает доступ только после отдельного согласия.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub freehand: bool,
 }
 
 
@@ -98,6 +101,8 @@ pub struct McpServerView {
 /// Формат передачи MCP-сервера в ACP-протокол (`mcpServers`).
 #[derive(Clone, Debug, Serialize)]
 pub struct McpServerConfig {
+    pub name: String,
+    pub freehand: bool,
     pub command: String,
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -107,6 +112,8 @@ pub struct McpServerConfig {
 impl From<&McpServer> for McpServerConfig {
     fn from(server: &McpServer) -> Self {
         McpServerConfig {
+            name: server.name.clone(),
+            freehand: server.freehand,
             command: server.command.clone(),
             args: server.args.clone(),
             env: server.env.clone(),
@@ -129,6 +136,7 @@ mod tests {
                     args: vec!["-y".into(), "@modelcontextprotocol/server-filesystem".into(), "/tmp".into()],
                     env: BTreeMap::new(),
                     disabled: false,
+                    freehand: false,
                 },
             )]),
         };
@@ -163,6 +171,7 @@ mod tests {
             args: vec!["server.py".into()],
             env: BTreeMap::from([("API_KEY".into(), "secret".into())]),
             disabled: false,
+            freehand: false,
         };
         let config: McpServerConfig = (&server).into();
         assert_eq!(config.command, "python");
