@@ -41,6 +41,8 @@ pub enum AgentEvent {
     Activity(String),
     /// Live tool status, never appended as a second history entry.
     Progress(String),
+    /// Non-fatal provider diagnostic, never a failed workflow step.
+    Warning(String),
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },

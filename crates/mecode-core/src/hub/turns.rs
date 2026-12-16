@@ -692,6 +692,16 @@ impl Hub {
                     self.note_activity(st, agent, &a);
                     self.push(st, agent.into(), MessageKind::Activity, a);
                 }
+                AgentEvent::Warning(text) => {
+                    let text = redact(text);
+                    // Repeated CLI launches in one conversation can emit this on every turn.
+                    let author = Author::from(agent);
+                    if !st.messages.iter().rev().take_while(|m| m.kind != MessageKind::Clear)
+                        .any(|m| m.author == author && m.kind == MessageKind::Activity && m.text == text)
+                    {
+                        self.push(st, author, MessageKind::Activity, text);
+                    }
+                }
                 AgentEvent::Error(e) => {
                     let e = redact(e);
                     provider_error = Some(e.clone());

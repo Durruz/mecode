@@ -1751,6 +1751,33 @@ for raw in sys.stdin:
     }
 
     #[test]
+    fn old_codex_notices_collapse_without_rewriting_history() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-notices-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_quick_room("", None)?;
+        let warning = "Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.\nuser (config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.";
+        for (i, text) in ["401 Unauthorized", warning, warning].iter().enumerate() {
+            let mut row = msg(i as u64 + 1, Author::Codex, text);
+            row.kind = MessageKind::Error;
+            hub.store.append_message(&room.id, &row)?;
+        }
+        drop(hub);
+        let path = dir.join("rooms").join(&room.id).join("messages.jsonl");
+        let raw = std::fs::read(&path)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        let history = hub.messages(&room.id)?;
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].kind, MessageKind::Error);
+        assert_eq!(history[1].kind, MessageKind::Activity);
+        assert_eq!(history[1].seq, 3);
+        assert_eq!(hub.rooms.lock().unwrap()[&room.id].next_seq(), 4);
+        assert_eq!(std::fs::read(&path)?, raw);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn damaged_message_does_not_hide_other_history_on_restart() -> anyhow::Result<()> {
         use std::io::Write;
         let dir = std::env::temp_dir().join(format!("mecode-history-{}", uuid::Uuid::new_v4()));

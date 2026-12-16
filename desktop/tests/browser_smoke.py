@@ -153,7 +153,7 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
-def run():
+def run(*, codex_fixture=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
@@ -162,7 +162,12 @@ def run():
         folder.mkdir()
         data=Path(tmp)/"profile"
         data.mkdir()
-        (data/"config.json").write_text(json.dumps({a:{"bin":"disabled-test"} for a in ["codex","claude"]}))
+        config={a:{"bin":"disabled-test"} for a in ["codex","claude"]}
+        if codex_fixture is not None:
+            import sys
+            (folder/"exec").write_text(codex_fixture,encoding="utf8")
+            config["codex"]={"bin":sys.executable,"extra_args":["--fixture"]}
+        (data/"config.json").write_text(json.dumps(config))
         env={**os.environ,"MECODE_WEBVIEW2_ARGS":f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"}
         for k in ["MECODE_FREEHAND_API_KEY","OPENAI_API_KEY","ANTHROPIC_API_KEY"]:
             env.pop(k,None)

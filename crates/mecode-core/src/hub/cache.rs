@@ -12,7 +12,31 @@ pub(super) struct History {
     tail: Option<DateTime<Utc>>,
 }
 impl From<Vec<Message>> for History {
-    fn from(rows: Vec<Message>) -> Self {
+    fn from(mut rows: Vec<Message>) -> Self {
+        // Old clients persisted the notification as two errors. Only change
+        // the in-memory view and keep the latest sequence for next_seq().
+        let mut converted = false;
+        for row in &mut rows {
+            if row.author == Author::Codex && row.kind == MessageKind::Error
+                && let Some(text) = agents::codex::config_notice(&row.text)
+            {
+                row.kind = MessageKind::Activity;
+                row.text = text;
+                converted = true;
+            }
+        }
+        if converted {
+            rows.dedup_by(|later, earlier| {
+                let duplicate = later.author == Author::Codex && earlier.author == later.author
+                    && later.kind == MessageKind::Activity && earlier.kind == later.kind
+                    && later.text.starts_with(agents::codex::CONFIG_NOTICE)
+                    && earlier.text == later.text;
+                if duplicate {
+                    std::mem::swap(earlier, later);
+                }
+                duplicate
+            });
+        }
         let mut h = Self {
             hot: OnceLock::from(rows),
             ..Self::default()
