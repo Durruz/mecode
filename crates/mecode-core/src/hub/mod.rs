@@ -114,6 +114,9 @@ pub struct ProviderInfo {
     pub enabled: bool,
     pub adapter: Adapter,
     pub freehand: bool,
+    pub chat_api: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_names: BTreeMap<String, String>,
     pub capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visible_models: Option<Vec<String>>,
@@ -475,6 +478,7 @@ impl Hub {
                 let same_runtime = updated.launch == profile.launch || (profile.launch.bin == agents::freehand::PROFILE
                     && updated.launch.bin == agents::freehand::PROFILE);
                 anyhow::ensure!(same_runtime
+                    && updated.chat_api.as_ref().map(|api| &api.base_url) == profile.chat_api.as_ref().map(|api| &api.base_url)
                     && updated.claude_api.as_ref().map(|api| &api.base_url) == profile.claude_api.as_ref().map(|api| &api.base_url),
                     "для другой программы или URL создайте новый профиль");
             }
@@ -611,7 +615,10 @@ impl Hub {
         let mut caps = Adapter::from(id).capabilities();
         if let Some(profile) = preferences.acp_profiles.get(id) {
             let freehand = profile.launch.bin == agents::freehand::PROFILE;
-            caps.models = freehand || profile.claude_api.is_some();
+            caps.models = freehand || profile.claude_api.is_some() || profile.chat_api.is_some();
+            if profile.chat_api.is_some() {
+                caps.permissions = vec![Permission::Read];
+            }
             if freehand {
                 caps.permissions = vec![Permission::Read, Permission::Full];
             }
@@ -625,7 +632,9 @@ impl Hub {
             let profile = preferences.acp_profiles.get(id);
             let adapter = Adapter::from(id);
             let freehand = profile.is_some_and(|entry| entry.launch.bin == agents::freehand::PROFILE);
+            let chat = profile.and_then(|p| p.chat_api.as_ref());
             let visible_models = profile.and_then(|entry| {
+                if let Some(api) = chat { return Some(api.model_ids()); }
                 if freehand { Some(entry.launch.args.clone()) }
                 else { entry.claude_api.as_ref().map(|api| api.visible_models()) }
             });
@@ -639,6 +648,8 @@ impl Hub {
                 enabled: self.agent_enabled(&preferences, id),
                 adapter,
                 freehand,
+                chat_api: chat.is_some(),
+                model_names: chat.map(|api| api.model_names()).unwrap_or_default(),
                 capabilities,
                 visible_models,
             }

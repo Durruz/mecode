@@ -27,6 +27,7 @@ let promptsBusy = false;
 function modelEntries(agent) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
+  if (provider?.chat_api) return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts:[]}));
   if (provider?.freehand) {
     const edit = modelEdit?.agent === agent ? modelEdit : null;
     return freehandEntries(visible, edit?.catalog, edit?.model);
@@ -51,6 +52,7 @@ function providerPermissions(agent) {
 }
 
 function permissionLabel(agent, mode) {
+  if (providerInfo.get(agent)?.chat_api) return "Только текст";
   if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
   return !providerPermissions(agent).includes("full") && mode === "edits"
     ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
@@ -75,6 +77,7 @@ function composerAgentSettings(room, agent = composerAgent) {
   if (!visible || !settings) return settings;
   // Выбор в текущем чате может быть из живого каталога, не из сохранённых ID профиля.
   const selected = settings.model && (provider.freehand || visible.includes(settings.model));
+  if (provider.chat_api) return {...settings, model:selected?settings.model:visible[0], effort:"", permission:"read", fast:false};
   return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
 
@@ -230,7 +233,9 @@ function renderPermissionPicker(settings) {
     button.hidden = !providerPermissions(agent).includes(mode);
     button.querySelector("strong").textContent = permissionLabel(agent, mode);
     button.setAttribute("aria-pressed", String(effective === mode));
-    button.querySelector(".permission-description").textContent = providerInfo.get(agent)?.freehand
+    button.querySelector(".permission-description").textContent = providerInfo.get(agent)?.chat_api
+      ? "Модель получает текст и контекст чата. Доступа к файлам, командам и MCP нет."
+      : providerInfo.get(agent)?.freehand
       ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
       : external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")

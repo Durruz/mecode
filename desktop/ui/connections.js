@@ -1,0 +1,230 @@
+"use strict";
+
+const modelServices = [
+  ["Ollama", "http://127.0.0.1:11434/v1", "ollama"],
+  ["LM Studio", "http://127.0.0.1:1234/v1", "lmstudio"],
+  ["llama.cpp", "http://127.0.0.1:8080/v1", "llama"],
+  ["vLLM", "http://127.0.0.1:8000/v1", "vllm"],
+  ["DeepSeek", "https://api.deepseek.com/v1", "deepseek"],
+  ["Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini"],
+  ["OpenRouter", "https://openrouter.ai/api/v1", "openrouter"],
+  ["OpenAI", "https://api.openai.com/v1", "openai"],
+  ["Свой сервер", "", "model"]
+];
+
+function connectionAlias(base, entries) {
+  const aliases = new Set(entries.filter(p=>!p.archived).map(p=>p.alias));
+  let candidate=base;
+  for(let n=2;aliases.has(candidate);n++) candidate=base+"_"+n;
+  return candidate;
+}
+
+function connectionModels(first, available) {
+  const model=first.trim();
+  if(!model) throw Error("Выберите модель из каталога или введите ID вручную.");
+  return [...new Set([model,...available])].slice(0,2048);
+}
+
+async function renderConnections(page,localOnly=false) {
+  const config=await request("/api/settings");
+  const profiles=config.acp_profiles?.entries || {};
+  const saved=Object.entries(profiles).filter(([,p])=>p.chat_api);
+  const el=(tag,cls,text)=>node(tag,cls,text);
+  const button=(label,fn)=>settingsButton(label,fn,"bb-button");
+  const hint=text=>el("p","cx-note",text);
+  const list=el("div","cx-list"),editor=el("div","cx-editor");
+  const heading=el("div","cx-line");
+  heading.append(el("strong","","Мои подключения · "+saved.length),button("Добавить",()=>show()));
+  if(!localOnly) page.append(button("Открыть локальные сервисы",openServiceWindow));
+  page.append(heading,list,editor);
+  for (const [id,p] of saved) {
+    const row=el("div","cx-line cx-saved");
+    const info=el("div","cx-info");
+    info.append(el("strong","",p.name+" · @"+p.alias),hint(p.chat_api.models[0]+" · "+p.chat_api.base_url));
+    const state=el("span","cx-state",p.archived?"Отключён":"Включён");
+    state.classList.toggle("enabled",!p.archived);
+    const toggle=button(p.archived?"Включить":"Отключить",async()=>{
+      toggle.disabled=true;
+      try {
+        await saveCoreSettings({acp_profiles:{entries:{[id]:{archived:!p.archived}}}});
+        await loadAcpProfiles();
+        if (page.isConnected) await openSettingsSection("connections");
+      } catch(e) {showError("settings-error",e);toggle.disabled=false;}
+    });
+    row.append(info,state,button("Настроить",()=>show(id)),toggle);
+    list.append(row);
+  }
+  if (!saved.length) show();
+  page.append(hint("Профиль доступен в чате, команде и автопилоте. В режиме «Все» и по упоминанию включённый провайдер тоже получает сообщения. Серверу передаются текст чата, инструкции и контекст проекта. У модели нет доступа к диску и терминалу."));
+  if(localOnly)return;
+  page.append(bbCard("Другие подключения",
+    bbRow("Claude Code и Anthropic API","Профили агентов с инструментами",prefsLink("Агенты","agents")),
+    bbRow("Codex и Claude Code","Штатные модели и разрешения",prefsLink("Провайдеры","providers")),
+    bbRow("FreeHand","Встроенный агент",prefsLink("Настроить","experiments")),
+    bbRow("ACP","Внешние агенты и инструменты",prefsLink("ACP и MCP","acp-agent"))));
+
+  function show(id=null) {
+    const prior=profiles[id], api=prior?.chat_api;
+    const card=el("section","cx-card");
+    const title=el("div","cx-line");
+    title.append(el("strong","",prior?"Настройка · "+prior.name:"Новое подключение"));
+    if(saved.length) title.append(button("Закрыть",()=>editor.replaceChildren()));
+    const presets=el("div","cx-presets");
+    const form=el("fieldset","cx-fields");
+    const input=(label,placeholder,type="text")=>{
+      const control=el("input","bb-input");
+      control.type=type;
+      control.autocomplete="off";
+      control.placeholder=placeholder;
+      control.setAttribute("aria-label",label);
+      return control;
+    };
+    const name=input("Название","Имя в чате"), alias=input("Упоминание","Без @");
+    name.maxLength=100;
+    alias.maxLength=32;
+    alias.pattern="[a-z][a-z0-9_]{0,31}";
+    const base=input("Базовый URL","https://example.org/v1","url");
+    base.readOnly=!!prior;
+    const key=input("API-ключ",api?.keyed?"Ключ сохранён. Введите новый для замены":"Для локального сервера обычно не нужен","password");
+    key.autocomplete="new-password";
+    const remove=el("input");remove.type="checkbox";
+    const forget=el("label","cx-forget");
+    forget.append(remove,document.createTextNode("Удалить сохранённый ключ при сохранении"));
+    remove.onchange=()=>{key.value="";key.disabled=remove.checked;};
+    const model=input("Модель по умолчанию","Введите ID модели или загрузите каталог");
+    const result=el("div","cx-catalog");
+    let available=api?.models.slice() || [];
+    const badge=el("span","cx-note");
+    const status=el("p","cx-status");
+    status.setAttribute("role","status");
+    function report(text,error=false){
+      status.classList.toggle("failed",error);
+      status.textContent=text;
+    }
+    function drawCatalog(){
+      const q=model.value.trim().toLowerCase();
+      const items=!q || available.includes(model.value) ? available : available.filter(m=>m.toLowerCase().includes(q));
+      result.replaceChildren();
+      badge.textContent=available.length?"В каталоге · "+available.length:"";
+      for(const value of items.slice(0,100)){
+        const option=button(value,()=>{model.value=value;drawCatalog();report("");});
+        option.title=value;
+        option.setAttribute("aria-pressed",String(model.value===value));
+        result.append(option);
+      }
+      if(items.length>100) result.append(hint("Уточните поиск в поле модели. Показаны первые 100."));
+    }
+    function resetCatalog(){
+      available=[];model.value="";drawCatalog();report("");
+    }
+    const ports=el("div","cx-ports");
+    for(let port=8080;port<=8084;port++){
+      ports.append(button(String(port),()=>{
+        base.value="http://127.0.0.1:"+port+"/v1";
+        key.value="";
+        resetCatalog();
+        markPort();
+      }));
+    }
+    function markPort(){
+      for(const entry of ports.children)entry.setAttribute("aria-pressed",String(base.value==="http://127.0.0.1:"+entry.textContent+"/v1"));
+    }
+    function choose(index){
+      const [service,url,tag]=modelServices[index];
+      name.value=service;
+      alias.value=connectionAlias(tag,Object.values(profiles));
+      base.value=url;
+      ports.hidden=tag!=="llama";
+      markPort();
+      key.value="";
+      resetCatalog();
+      for(const entry of presets.children) entry.setAttribute("aria-pressed",String(+entry.dataset.preset===index));
+    }
+    if(api){
+      name.value=prior.name;alias.value=prior.alias;base.value=api.base_url;model.value=available[0];
+      drawCatalog();
+    }else{
+      (localOnly?modelServices.slice(0,4):modelServices).forEach(([label],i)=>{
+        const tab=button(label,()=>choose(i));
+        tab.dataset.preset=i;
+        presets.append(tab);
+      });
+      choose(0);
+    }
+    base.oninput=()=>{
+      markPort();
+      key.value="";
+      resetCatalog();
+      for(const entry of presets.children) entry.setAttribute("aria-pressed",String(!ports.hidden ? modelServices[+entry.dataset.preset][2]==="llama" : modelServices[+entry.dataset.preset][1]===base.value.trim()));
+    };
+    model.oninput=()=>{drawCatalog();report("");};
+    key.oninput=()=>report("");
+    function args(){
+      if(!base.value.trim()||!base.reportValidity())throw Error("Укажите базовый URL API.");
+      if(localOnly && !["localhost","127.0.0.1","[::1]"].includes(new URL(base.value.trim()).hostname))throw Error("Здесь доступны только локальные адреса. Для удалённого сервера используйте настройки подключений.");
+      return {id,baseUrl:base.value.trim(),key:key.value.trim()||null};
+    }
+    let busy=false;
+    const task=async fn=>{
+      if(busy)return;
+      busy=true;
+      showError("settings-error",null);
+      try {await fn();}
+      catch(e){report(e.message||String(e),true);}
+      finally{form.disabled=false;busy=false;}
+    };
+    const load=button("Загрузить модели",()=>task(async()=>{
+      if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
+      const data=args();
+      form.disabled=true;
+      report("Загружаю список моделей…");
+      const models=await settingInvoke("chat_catalog",data);
+      available=models;
+      if(!available.includes(model.value))model.value=available[0];
+      drawCatalog();
+      report("Каталог получен. Для проверки ответа нажмите «Проверить модель».");
+    }));
+    const probe=button("Проверить модель",()=>task(async()=>{
+      if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
+      const data=args();
+      const selected=connectionModels(model.value,[])[0];
+      if(!await confirmChatAction("Проверить модель?",selected+" · "+data.baseUrl+"\nСервер получит короткий тестовый запрос без истории чата. Возможен расход токенов.","Отправить"))return;
+      form.disabled=true;
+      report("Жду ответа модели…");
+      await settingInvoke("chat_probe",{...data,model:selected});
+      report("Модель ответила. Подключение работает.");
+    }));
+    const save=settingsButton("Сохранить профиль",()=>task(async()=>{
+      const data=args();
+      if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error("Укажите название и псевдоним строчными латинскими буквами без @.");
+      const models=connectionModels(model.value,available);
+      if(remove.checked && !await confirmChatAction("Удалить ключ?","Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново.","Удалить"))return;
+      form.disabled=true;
+      const savedId=await settingInvoke("chat_save",{connection:{
+        id,name:name.value.trim(),alias:alias.value.trim(),base_url:data.baseUrl,
+        models,key:data.key,remove_key:remove.checked
+      }});
+      key.value="";
+      if(!savedId)return;
+      try {await loadAcpProfiles();} catch {report("Профиль сохранён. Откройте настройки заново для обновления списка.");return;}
+      if(page.isConnected)await openSettingsSection("connections");
+    }),"send");
+    const actions=el("div","cx-line");
+    actions.append(probe,save);
+    const pair=el("div","cx-pair");
+    pair.append(settingsField("Название",name),settingsField("Упоминание",alias));
+    const tools=el("div","cx-line");
+    tools.append(load,badge);
+    if(!prior)form.append(presets);
+    form.append(pair,settingsField("Базовый URL",base));
+    if(!prior)form.append(ports);
+    form.append(
+      hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальный сервер нужно запустить отдельно."),
+      settingsField("API-ключ",key),hint("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается."));
+    if(api?.keyed)form.append(forget);
+    form.append(tools,settingsField("Модель по умолчанию",model),result,status,actions);
+    card.append(title,form);
+    editor.replaceChildren(card);
+    if(saved.length)card.scrollIntoView({block:"start"});
+  }
+}

@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod claude;
+pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
 pub(crate) mod codex_server;

@@ -6,6 +6,8 @@ use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
 mod mcp_check;
+mod chat_api;
+mod local_services;
 mod monitor;
 mod mobile;
 mod attachments;
@@ -63,6 +65,13 @@ fn main() {
     };
     builder
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(services) = window.app_handle().get_webview_window("services") {
+                    let _ = services.destroy();
+                }
+            }
+        })
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             attachments::attach_local_reference,
@@ -125,6 +134,9 @@ fn main() {
             setup::setup_inventory,
             setup::setup_tool,
             setup::setup_release,
+            chat_api::chat_catalog,
+            chat_api::chat_probe,
+            chat_api::chat_save,
             settings::freehand_setup,
             settings::freehand_models,
             settings::claude_api_models,
@@ -168,6 +180,12 @@ fn main() {
             workflows::cancel_workflow,
             workflows::resume_workflow,
             github::github_issues,
+            local_services::open_local_services,
+            local_services::local_profiles,
+            local_services::local_archive,
+            local_services::comfy_request,
+            local_services::save_comfy_image,
+            local_services::whisper_request,
             monitor::resource_snapshot,
         ])
         .setup(move |app| {

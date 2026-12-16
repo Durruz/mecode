@@ -83,6 +83,8 @@ pub struct AcpProfile {
     pub launch: AcpLaunch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_api: Option<crate::agents::claude_api::ClaudeApi>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_api: Option<crate::agents::chat_api::ChatApi>,
     #[serde(default)]
     pub archived: bool,
 }
@@ -122,7 +124,11 @@ impl AcpProfiles {
                     AgentSettings { model: model.clone(), ..Default::default() }.validate()?;
                 }
             }
-            if let Some(api) = &profile.claude_api {
+            if let Some(api) = &profile.chat_api {
+                api.validate()?;
+                anyhow::ensure!(profile.claude_api.is_none() && profile.launch.bin.is_empty() && profile.launch.args.is_empty(),
+                    "У профиля Chat Completions не может быть внешней команды");
+            } else if let Some(api) = &profile.claude_api {
                 api.validate()?;
                 anyhow::ensure!(profile.launch.bin.is_empty() && profile.launch.args.is_empty(), "профиль Claude Code использует штатный запуск");
             } else {
@@ -485,7 +491,7 @@ mod tests {
         assert!(name.chars().count() <= 100 && name.len() > 100, "имя длиннее 100 байт, но короче 100 символов");
         prefs.acp_profiles.entries.insert(
             AgentId::AcpProfile(uuid::Uuid::new_v4()),
-            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, archived: false },
+            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, archived: false },
         );
         assert!(prefs.validate().is_ok(), "кириллическое имя до 100 символов допустимо");
     }

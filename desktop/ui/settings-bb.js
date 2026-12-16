@@ -319,7 +319,7 @@ async function renderAcpSettings(page) {
     await saveCoreSettings({ acp_profiles: { entries: { [id]: patch } } });
     await openSettingsSection("acp-agent");
   };
-  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api && profile.launch.bin !== freehandProfile);
+  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api && !profile.chat_api && profile.launch.bin !== freehandProfile);
   for (const [id, profile] of profiles) {
     const name = profileField("Имя профиля", "OpenCode", profile.name);
     const alias = profileField("Упоминание профиля", "opencode", profile.alias);
@@ -601,9 +601,10 @@ function claudeApiForm(initial, action, submit) {
 async function renderClaudeApiSettings(page) {
   const config = await request("/api/settings");
   const profiles=Object.values(config.acp_profiles?.entries || {});
-  const rows=[bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
+  const rows=[bbRow("Локальные модели и облачные API","Chat Completions · чат, команда и автопилот",prefsLink("Подключить","connections")),
+    bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
     bbRow("FreeHand",profiles.some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
-    bbRow("Внешние агенты",`Профилей ACP: ${profiles.filter(p=>!p.archived&&!p.claude_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
+    bbRow("Внешние агенты",`Профилей ACP: ${profiles.filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
   page.append(bbCard("Подключения", ...rows));
   for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
     if (!profile.claude_api) continue;

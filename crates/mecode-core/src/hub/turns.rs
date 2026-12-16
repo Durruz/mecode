@@ -3,6 +3,7 @@ use super::*;
 // Snapshot the provider at dispatch, not at completion after a possible rename.
 struct TurnProvider {
     api: Option<agents::claude_api::ClaudeApi>,
+    chat: Option<agents::chat_api::ChatApi>,
     name: String,
 }
 
@@ -434,6 +435,12 @@ impl Hub {
         }
         self.maybe_auto_compact(st, agent, preferences, pending);
         let last = st.messages.last().map_or(0, |m| m.seq);
+        let chat = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
+        let mut fresh = fresh;
+        // The text adapter cannot open local attachments. Do not send local file paths.
+        if chat.is_some() {
+            for message in &mut fresh { message.attachments.clear(); }
+        }
         let fresh: Vec<&Message> = fresh.iter().collect();
         let plan = fresh.iter().any(|m| m.plan);
         let session = st.room.sessions.get(&agent).cloned();
@@ -441,6 +448,12 @@ impl Hub {
         let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten();
         let mut prompt =
             format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.map(|c| c.summary.as_str()));
+        if chat.is_some() {
+            let history = agents::chat_api::history(&st.messages, fresh[0].seq);
+            if !history.is_empty() {
+                prompt = format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}");
+            }
+        }
         if plan {
             prompt.push_str(
                 "\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.",
@@ -553,7 +566,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.effective_config_for(preferences, agent);
-        let provider = TurnProvider { api: claude_api, name: provider_name };
+        let provider = TurnProvider { api: claude_api, chat, name: provider_name };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -567,12 +580,16 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, name: provider_name } = provider;
+        let TurnProvider { api: claude_api, chat, name: provider_name } = provider;
         let agent = spec.agent;
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
         let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
-        let credential = claude_api.as_ref().map(|api| api.load_key(agent)).transpose();
+        let credential = if let Some(api) = &chat {
+            api.key(agent)
+        } else {
+            claude_api.as_ref().map(|api| api.load_key(agent)).transpose()
+        };
         let mut secrets: Vec<String> = spec.env.iter().map(|(_, value)| value.clone()).filter(|value| value.len() >= 4).collect();
         if let Ok(Some(key)) = &credential {
             secrets.push(key.clone());
@@ -583,6 +600,9 @@ impl Hub {
         let hub = Arc::clone(&self);
         let is_freehand = matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE;
         let task = tokio::spawn(async move {
+            if let Some(api) = chat {
+                return api.run(spec, credential?, etx, tok).await;
+            }
             if let Some(api) = claude_api {
                 let key = credential?.context("API-ключ не найден")?;
                 return agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await;

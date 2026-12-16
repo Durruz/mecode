@@ -389,8 +389,12 @@ impl ClaudeApi {
 
     #[cfg(windows)]
     pub fn store_key(&self, id: AgentId, key: &str) -> anyhow::Result<()> {
+        Self::write_key(self.credential_target(id)?, key)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn write_key(mut target: Vec<u16>, key: &str) -> anyhow::Result<()> {
         use windows_sys::Win32::Security::Credentials::*;
-        let mut target = self.credential_target(id)?;
         let mut blob = key.as_bytes().to_vec();
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -405,7 +409,7 @@ impl ClaudeApi {
     }
 
     #[cfg(windows)]
-    fn read_key(target: &[u16]) -> anyhow::Result<String> {
+    pub(super) fn read_key(target: &[u16]) -> anyhow::Result<String> {
         use windows_sys::Win32::Security::Credentials::*;
         let mut credential = std::ptr::null_mut();
         ensure!(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0,

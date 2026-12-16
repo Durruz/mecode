@@ -555,6 +555,7 @@ mod tests {
                     args: vec![],
                 },
                 claude_api: None,
+                chat_api: None,
                 archived: false,
             },
         );
@@ -584,6 +585,7 @@ mod tests {
                     args: vec![],
                 },
                 claude_api: None,
+                chat_api: None,
                 archived: false,
             },
         );
