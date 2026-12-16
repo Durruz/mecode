@@ -55,10 +55,18 @@ class LocalServer(BaseHTTPRequestHandler):
             assert b'filename="speech.wav"' in raw
             with wave.open(io.BytesIO(raw[raw.index(b"RIFF"):])) as audio:
                 assert audio.getnchannels()==1 and audio.getframerate()==16000 and audio.getsampwidth()==2
-                assert audio.getnframes()==16000
+                assert audio.getnframes()==16000 if calls.count(self.path)==1 else audio.getnframes()>0
             self.send({"text":"Тест распознавания"})
         else:
             self.send({},404)
+
+
+def wait_for(page, expr, timeout=16000):
+    for _ in range(timeout//200):
+        if page.evaluate(expr):
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError(expr)
 
 
 def check(page, folder, _url):
@@ -86,16 +94,16 @@ def check(page, folder, _url):
     child.set_default_timeout(12000)
     child.on("pageerror",lambda e: errors.append(str(e)))
     def snap(name):
-        child.screenshot(path="target/services095-"+name+".png",full_page=True)
+        child.screenshot(path="target/services096-"+name+".png",full_page=True)
 
     try:
-        child.get_by_text("llama.cpp",exact=True).click()
+        child.locator("#models").get_by_text("llama.cpp",exact=True).click()
         child.get_by_text("8083",exact=True).click()
         url=child.get_by_label("Базовый URL")
         assert url.input_value()=="http://127.0.0.1:8083/v1"
         assert child.locator(".cx-presets button").count()==4
         for service,port in (("Ollama",11434),("LM Studio",1234),("vLLM",8000)):
-            child.get_by_text(service,exact=True).click()
+            child.locator("#models").get_by_text(service,exact=True).click()
             assert url.input_value()==f"http://127.0.0.1:{port}/v1"
         url.fill("https://example.org/v1")
         child.get_by_text("Загрузить модели",exact=True).click()
@@ -107,18 +115,22 @@ def check(page, folder, _url):
         snap("models")
         child.get_by_text("Сохранить профиль",exact=True).click()
         child.get_by_text("Отключить",exact=True).wait_for()
-        page.wait_for_function("[...providerInfo.values()].some(p=>p.chat_api && p.enabled)")
+        wait_for(page,"[...providerInfo.values()].some(p=>p.chat_api && p.enabled)")
         child.get_by_text("Отключить",exact=True).click()
         child.get_by_text("Включить",exact=True).wait_for()
-        page.wait_for_function("![...providerInfo.values()].some(p=>p.chat_api && p.enabled)")
+        wait_for(page,"![...providerInfo.values()].some(p=>p.chat_api && p.enabled)")
         page.evaluate("settingInvoke('open_local_services')")
         assert len([p for p in page.context.pages if "services.html" in p.url])==1
         print("PASS native window reuse, four local presets, port, loopback restriction and profile sync")
-        child.locator("[data-target=images]").click()
+        page.evaluate("""text=>messageTools({text,author:"codex",kind:"chat",seq:2})
+          .querySelector('[aria-label*="ComfyUI"]').click()""","Описание\n```mecode-image\nТест сервиса\n```")
+        child.locator("#positive").wait_for()
+        assert child.locator("#positive").input_value()=="Тест сервиса"
+        assert "/prompt" not in calls
+        print("PASS agent image proposal requires review before generation")
         child.locator("#comfy-url").fill(root)
         child.locator("#comfy-check").click()
         child.get_by_text("ComfyUI подключён",exact=False).wait_for()
-        child.locator("#positive").fill("Тест сервиса")
         child.locator("#generate").click()
         child.locator("#preview").wait_for()
         assert child.locator("#preview").evaluate("el=>el.naturalWidth>0")
@@ -158,14 +170,46 @@ def check(page, folder, _url):
         child.locator("#mic.active").wait_for()
         child.wait_for_timeout(750)
         child.locator("[data-target=models]").click()
-        child.wait_for_function("window.testMic.getTracks().every(t=>t.readyState==='ended') && recorder===null")
+        wait_for(child,"window.testMic.getTracks().every(t=>t.readyState==='ended') && recorder===null")
         child.locator("[data-target=speech]").click()
         child.locator("#track-name").filter(has_text="Запись с микрофона").wait_for()
         child.evaluate("window.testAudioContext.close()")
         print("PASS synthetic microphone recording, track cleanup and automatic stop on tab change")
+        page.evaluate("""()=>{
+          const ctx=new AudioContext(),dest=ctx.createMediaStreamDestination();
+          const oscillator=ctx.createOscillator();
+          oscillator.connect(dest);oscillator.start();
+          window.testMic=dest.stream;window.testAudioContext=ctx;
+          navigator.mediaDevices.getUserMedia=async()=>dest.stream;
+          return ctx.resume();
+        }""")
+        page.locator("#voice-input").click()
+        page.locator("#voice-input[aria-pressed=true]").wait_for()
+        page.wait_for_timeout(1700)
+        page.locator("#voice-input").click()
+        wait_for(page,"document.getElementById('draft').value.endsWith('распознавания Тест распознавания')")
+        assert page.evaluate("window.testMic.getTracks().every(t=>t.readyState==='ended')")
+        page.evaluate("window.testAudioContext.close()")
+        assert calls.count("/inference")==2
+        print("PASS composer dictation with synthetic microphone and shared endpoint")
+        child.locator("[data-target=servers]").click()
+        child.locator("#runtime-program").wait_for()
+        assert child.locator("#runtime-list button").count()==6
+        child.locator("[data-kind=whisper]").click()
+        child.locator("#runtime-port").fill(str(server.server_port))
+        child.locator("#runtime-link").click()
+        assert child.locator("#whisper-url").input_value()==root
+        child.locator("[data-target=servers]").click()
+        child.locator("[data-kind=llama]").click()
+        child.locator("#runtime-port").fill(str(server.server_port))
+        child.locator("#runtime-link").click()
+        assert url.input_value()==root+"/v1"
+        assert child.locator(".cx-presets [aria-pressed=true]").inner_text()=="llama.cpp"
+        print("PASS server manager and connection handoff")
         assert not errors,errors
         print("PASS whisper.cpp resampling, multipart, editable transcript, draft preserved without sending")
     except Exception:
+        print("Composer",page.locator("#inline-error").inner_text())
         print("Errors",errors,"Requests",calls,"UI",child.locator("body").inner_text()[:1400])
         snap("failure")
         raise

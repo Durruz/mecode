@@ -127,6 +127,9 @@ function messageTools(message) {
   if (message.text) tools.append(messageTool("Копировать", "Копировать исходный текст сообщения", (button) => copyChatText(message.text, button)));
   if (message.kind !== "chat" || !message.seq) return tools;
   if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
+    if(message.author!=="user" && typeof proposeLocalImage==="function"){
+      tools.append(messageTool("Изображение", "Открыть описание из ответа в ComfyUI", ()=>proposeLocalImage(message.text)));
+    }
     tools.append(messageTool("Запомнить", "Сохранить заметку в памяти проекта", () => openProjectMemory(id, message)));
   }
   if (message.author === "user" && message.text && !rooms.get(id)?.workflow) {

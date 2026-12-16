@@ -488,6 +488,7 @@ impl Hub {
             settings.permission = Permission::Read;
         }
         let mut system = system_prompt(agent);
+        system.push_str("\nIf asked to generate an image in ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.");
         if let Some(profile) = preferences.acp_profiles.get(agent) {
             system.push_str(&format!("\nYour agent profile is {} (@{}, author ID {}).", profile.name, profile.alias, agent.name()));
         }

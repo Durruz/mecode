@@ -37,7 +37,41 @@
 .services dialog {border:1px solid var(--line-strong);border-radius:15px;background:var(--raised);color:var(--text);max-width:415px;padding:22px}
 .services dialog p {white-space:pre-line}
 .services dialog::backdrop {background:#0009}
+#servers .runtime-head,#servers .runtime-controls,#servers .runtime-file,.runtime-path {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#servers .runtime-controls {flex-wrap:wrap;justify-content:flex-start}
+#runtime-link {margin-left:auto}
+#servers .runtime-layout {display:grid;grid-template-columns:198px minmax(0,1fr);gap:14px;align-items:start}
+#servers .runtime-card,#runtime-library {padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;display:grid;gap:13px;grid-template-columns:minmax(0,1fr)}
+#runtime-list,#runtime-paths {display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
+#runtime-list button {display:grid;gap:5px;text-align:left;background:var(--panel);border-color:var(--line);border-radius:11px;padding:12px}
+#runtime-list strong {font-size:14px;font-weight:600}
+#runtime-list small {font-size:12px;color:var(--muted)}
+#runtime-list small::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:7px}
+#runtime-list button[data-up=yes] small::before {background:#62c09b}
+#runtime-list button[aria-pressed=true] {border-color:var(--accent);background:var(--selected)}
+#runtime-live {color:var(--accent-hover);font-size:12px}
+#runtime-options {grid-template-columns:repeat(auto-fit,minmax(98px,1fr));border:0;gap:8px;margin:0;padding:0;min-width:0}
+#runtime-options label {font-size:12px}
+.runtime-path label {flex:1}
+.runtime-path button {align-self:end}
+#runtime-servers input,#runtime-paths input {text-overflow:ellipsis}
+#runtime-failure pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+#runtime-gpu:empty,#runtime-footprint:empty {display:none}
+#runtime-gpu {display:grid;gap:6px}
+#runtime-gpu>div {display:flex;gap:10px;align-items:center;background:var(--raised);border-radius:10px;padding:11px 15px}
+#runtime-gpu progress {accent-color:var(--accent);min-width:46px;flex:1;height:9px}
+#runtime-gpu span,#runtime-footprint {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#runtime-library input {max-width:215px}
+#runtime-files {max-height:300px;overflow:auto}
+#servers .runtime-file {padding:10px 0;border-top:1px solid var(--line)}
+#servers .runtime-file>div {min-width:0;overflow-wrap:anywhere}
+#servers .runtime-file>button {flex:none}
+#servers .runtime-file p {font-size:12px}
 @media(max-width:740px){
+ #servers .runtime-layout{grid-template-columns:minmax(0,1fr)}
+ #runtime-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #runtime-list button{padding:9px}
+ .services nav svg{display:none}
  .services .studio{grid-template-columns:minmax(0,1fr)}
  .services header,.services main{padding-inline:16px}
  .services nav button{gap:4px;padding-inline:5px}

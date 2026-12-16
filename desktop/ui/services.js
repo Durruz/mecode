@@ -162,6 +162,9 @@ action("image-chat","image",()=>{
 });
 
 let audio=null,recorder=null,recordTimer=null;
+const languageSelect=byId("language");
+languageSelect.value=localStorage.getItem("mecode.local.language")||"ru";
+languageSelect.onchange=()=>localStorage.setItem("mecode.local.language",languageSelect.value);
 const player=byId("player"),mic=byId("mic"),transcript=byId("transcript");
 function setAudio(blob,name){
   if(!blob?.size || blob.size>40*1024*1024)throw Error("Выберите непустое аудио до 40 МБ.");
@@ -249,3 +252,19 @@ function speechText(){
 }
 action("copy","speech",async()=>{await navigator.clipboard.writeText(speechText());return "Текст скопирован.";});
 action("speech-chat","speech",()=>sendToDraft({text:speechText()}));
+
+let lastOffer="";
+channel.addEventListener("message",async({data})=>{
+  if(data?.type!=="image-offer"||typeof data.prompt!=="string"||data.prompt.length>8000||data.id===lastOffer)return;
+  lastOffer=data.id;
+  const busy=byId("image-params").disabled||byId("question").open;
+  channel.postMessage({type:"image-received",id:data.id,error:busy?"Окно занято. Завершите текущее действие.":""});
+  if(busy)return;
+  const field=byId("positive");
+  if(field.value.trim() && field.value!==data.prompt &&
+    !await confirmChatAction("Заменить текущее описание?",data.prompt.slice(0,350),"Заменить"))return;
+  document.querySelector("[data-target=images]").click();
+  field.value=data.prompt;
+  field.focus();
+  report("image","Описание из чата. Проверьте его, выберите модель и нажмите «Создать изображение».");
+});

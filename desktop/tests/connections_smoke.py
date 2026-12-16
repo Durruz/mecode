@@ -88,7 +88,11 @@ def check(page, folder, _url):
     pane.get_by_text("Проверить модель",exact=True).click()
     page.locator(".chat-confirm .send").click()
     pane.get_by_text("Модель ответила",exact=False).wait_for()
-    page.locator("#settings-dialog").screenshot(path="target/connections095.png")
+    page.locator("#settings-dialog").screenshot(path="target/connections096.png")
+    pane.locator(".cx-generation summary").click()
+    pane.locator(".cx-generation input[type=checkbox]").check()
+    pane.get_by_label("Температура").fill("0.45")
+    pane.get_by_label("Лимит токенов ответа").fill("128")
     pane.get_by_text("Сохранить профиль",exact=True).click()
     pane.get_by_text("Отключить",exact=True).click()
     pane.get_by_text("Включить",exact=True).click()
@@ -100,7 +104,9 @@ def check(page, folder, _url):
         catch(e){return String(e).includes("другого адреса")}}""",[pid,root+"/wrong"])
     assert len(calls)==4 and calls[-1][2]["model"]=="Qwen Local"
     print("PASS catalog, probe, profile toggle, address binding and text-only access",flush=True)
-    temporary={"id":pid,"base_url":root+"/v1","name":"llama.cpp","alias":"llama",
+    saved=page.evaluate("async id=>(await request('/api/settings')).acp_profiles.entries[id].chat_api",pid)
+    assert saved["generation"]=={"max_tokens":128,"temperature_percent":45,"top_p_percent":95}
+    temporary={"generation":saved["generation"],"id":pid,"base_url":root+"/v1","name":"llama.cpp","alias":"llama",
                "models":["Qwen Local","provider/demo:free"],"key":demo_token}
     page.evaluate("connection=>settingInvoke('chat_save',{connection})",temporary)
     try:
@@ -125,6 +131,8 @@ def check(page, folder, _url):
         page.locator("#send").click()
         wait("!rooms.get(activeId).busy.length && document.querySelector('#feed').innerText.includes('"+answer+"')")
     assert calls[-1][2]["model"]=="provider/demo:free"
+    assert calls[-1][2]["max_tokens"]==128 and calls[-1][2]["temperature"]==.45 and calls[-1][2]["top_p"]==.95
+    print("PASS saved sampling options delivered to Chat Completions")
     log=folder.parent/"profile"/"tokens.jsonl"
     entries=[json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
     assert len(entries)==2 and all(t["profile"]==pid and t["exact"] and t["input_tokens"]==20

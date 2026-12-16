@@ -54,6 +54,7 @@ async function renderConnections(page,localOnly=false) {
     row.append(info,state,button("Настроить",()=>show(id)),toggle);
     list.append(row);
   }
+  if(localOnly)page.configureServer=(index,url,modelId)=>{show();page.onpreset({index,url,modelId});};
   if (!saved.length) show();
   page.append(hint("Профиль доступен в чате, команде и автопилоте. В режиме «Все» и по упоминанию включённый провайдер тоже получает сообщения. Серверу передаются текст чата, инструкции и контекст проекта. У модели нет доступа к диску и терминалу."));
   if(localOnly)return;
@@ -87,6 +88,23 @@ async function renderConnections(page,localOnly=false) {
     base.readOnly=!!prior;
     const key=input("API-ключ",api?.keyed?"Ключ сохранён. Введите новый для замены":"Для локального сервера обычно не нужен","password");
     key.autocomplete="new-password";
+    const generation=el("details","cx-generation");
+    const enabled=el("input");enabled.type="checkbox";
+    enabled.checked=!!api?.generation;
+    const generationLabel=el("label","cx-forget");
+    generationLabel.append(enabled,document.createTextNode("Передавать параметры серверу"));
+    const options=el("div","cx-pair");
+    function number(label,min,max,value,step=1){
+      const field=input(label,"","number");
+      Object.assign(field,{min,max,value,step,required:true,disabled:!enabled.checked});
+      options.append(settingsField(label,field));
+      return field;
+    }
+    const temp=number("Температура",0,2,(api?.generation?.temperature_percent??70)/100,0.01);
+    const top=number("Top P",0.01,1,(api?.generation?.top_p_percent??95)/100,0.01);
+    const limit=number("Лимит токенов ответа",1,131072,api?.generation?.max_tokens??2048);
+    enabled.onchange=()=>{for(const f of [temp,top,limit])f.disabled=!enabled.checked;};
+    generation.append(el("summary","","Параметры генерации"),generationLabel,options,hint("Если выключено, используются настройки сервера. Проверочный запрос выполняется без этих параметров."));
     const remove=el("input");remove.type="checkbox";
     const forget=el("label","cx-forget");
     forget.append(remove,document.createTextNode("Удалить сохранённый ключ при сохранении"));
@@ -140,6 +158,14 @@ async function renderConnections(page,localOnly=false) {
       resetCatalog();
       for(const entry of presets.children) entry.setAttribute("aria-pressed",String(+entry.dataset.preset===index));
     }
+    if(localOnly)page.onpreset=({index,url,modelId})=>{
+      if(prior||busy)return;
+      choose(index);
+      base.value=url;
+      model.value=modelId||"";
+      markPort();
+      load.focus();
+    };
     if(api){
       name.value=prior.name;alias.value=prior.alias;base.value=api.base_url;model.value=available[0];
       drawCatalog();
@@ -199,10 +225,12 @@ async function renderConnections(page,localOnly=false) {
       if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error("Укажите название и псевдоним строчными латинскими буквами без @.");
       const models=connectionModels(model.value,available);
       if(remove.checked && !await confirmChatAction("Удалить ключ?","Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново.","Удалить"))return;
+      if(enabled.checked && ![temp,top,limit].every(f=>f.reportValidity()))return;
+      const params=enabled.checked?{temperature_percent:Math.round(temp.valueAsNumber*100),top_p_percent:Math.round(top.valueAsNumber*100),max_tokens:limit.valueAsNumber}:null;
       form.disabled=true;
       const savedId=await settingInvoke("chat_save",{connection:{
         id,name:name.value.trim(),alias:alias.value.trim(),base_url:data.baseUrl,
-        models,key:data.key,remove_key:remove.checked
+        models,generation:params,key:data.key,remove_key:remove.checked
       }});
       key.value="";
       if(!savedId)return;
@@ -219,10 +247,10 @@ async function renderConnections(page,localOnly=false) {
     form.append(pair,settingsField("Базовый URL",base));
     if(!prior)form.append(ports);
     form.append(
-      hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальный сервер нужно запустить отдельно."),
+      hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы»."),
       settingsField("API-ключ",key),hint("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается."));
     if(api?.keyed)form.append(forget);
-    form.append(tools,settingsField("Модель по умолчанию",model),result,status,actions);
+    form.append(tools,settingsField("Модель по умолчанию",model),result,generation,status,actions);
     card.append(title,form);
     editor.replaceChildren(card);
     if(saved.length)card.scrollIntoView({block:"start"});

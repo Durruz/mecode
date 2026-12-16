@@ -61,6 +61,7 @@
   <link rel="stylesheet" href="monitor.css">
   <script src="monitor.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="services-media.js" defer></script>
   <script src="services-main.js" defer></script>
   <script src="artifacts.js" defer></script>
   <script src="checkpoints.js" defer></script>
@@ -240,6 +241,7 @@
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
               <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span><span id="context-value" hidden></span></button>
+              <button type="button" class="icon-button composer-icon" id="voice-input" title="Диктовка через whisper.cpp" aria-label="Диктовка через whisper.cpp" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
               <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
@@ -310,6 +312,7 @@
             <div id="composer-context"></div>
           </section>
         </form>
+        <div id="voice-note" hidden role="status"><span></span><button type="button" id="voice-cancel">Отменить</button></div>
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
         <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>

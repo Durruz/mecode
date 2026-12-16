@@ -78,6 +78,7 @@ pub struct Connection {
     key: Option<String>,
     #[serde(default)]
     remove_key: bool,
+    generation: Option<chat_api::Generation>,
 }
 
 #[tauri::command]
@@ -90,6 +91,7 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
         alias,
         key,
         remove_key,
+        generation,
     } = connection;
     let base_url = chat_api::endpoint(&base_url).map_err(|e| e.to_string())?;
     let old = id.map(|id| saved(&hub, id, &base_url)).transpose()?;
@@ -101,6 +103,7 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
     let api = ChatApi {
         base_url,
         models,
+        generation,
         keyed: !remove_key && (keyed || key.is_some()),
     };
     api.validate().map_err(|e| e.to_string())?;

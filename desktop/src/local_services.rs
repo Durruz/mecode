@@ -115,7 +115,7 @@ async fn read(req: RequestBuilder, max: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn client(secs: u64) -> Result<Client, String> {
+pub(super) fn client(secs: u64) -> Result<Client, String> {
     Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -125,7 +125,7 @@ fn client(secs: u64) -> Result<Client, String> {
         .map_err(|_| "Не удалось создать клиент HTTP".into())
 }
 
-async fn response(req: RequestBuilder) -> Result<Value, String> {
+pub(super) async fn response(req: RequestBuilder) -> Result<Value, String> {
     serde_json::from_slice(&read(req, 8 * 1024 * 1024).await?)
         .map_err(|_| "Сервер не вернул JSON".into())
 }

@@ -18,6 +18,30 @@ pub struct ChatApi {
     pub base_url: String,
     pub models: Vec<String>,
     pub keyed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<Generation>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Generation {
+    pub temperature_percent: u16,
+    pub top_p_percent: u8,
+    pub max_tokens: u32,
+}
+impl Generation {
+    fn apply(&self, body: &mut Value) -> Result<()> {
+        ensure!(
+            self.temperature_percent <= 200
+                && (1..=100).contains(&self.top_p_percent)
+                && (1..=131072).contains(&self.max_tokens),
+            "Проверьте параметры генерации"
+        );
+        body["temperature"] = json!(f64::from(self.temperature_percent) / 100.);
+        body["top_p"] = json!(f64::from(self.top_p_percent) / 100.);
+        body["max_tokens"] = json!(self.max_tokens);
+        Ok(())
+    }
 }
 
 pub fn endpoint(raw: &str) -> Result<String> {
@@ -74,6 +98,9 @@ impl ChatApi {
             (1..=2048).contains(&self.models.len()),
             "Выберите от 1 до 2048 моделей"
         );
+        if let Some(g) = &self.generation {
+            g.apply(&mut json!({}))?;
+        }
         let mut seen = HashSet::new();
         ensure!(
             self.models.iter().all(|m| valid_model(m) && seen.insert(m)),
@@ -167,7 +194,7 @@ impl ChatApi {
         let result = tokio::select! {
             biased;
             _=cancel.cancelled()=>bail!("Запрос остановлен"),
-            data=complete(&self.base_url,key.as_deref(),model,messages)=>data?,
+            data=complete(&self.base_url,key.as_deref(),model,messages,self.generation.as_ref())=>data?,
         };
         if let Some(usage) = usage(&result, model) {
             let _ = tx.send(AgentEvent::Usage(usage));
@@ -284,14 +311,19 @@ pub async fn catalog(base: &str, key: Option<&str>) -> Result<Vec<String>> {
     Ok(models)
 }
 
-async fn complete(base: &str, key: Option<&str>, model: &str, messages: Value) -> Result<Value> {
+async fn complete(
+    base: &str,
+    key: Option<&str>,
+    model: &str,
+    messages: Value,
+    generation: Option<&Generation>,
+) -> Result<Value> {
     ensure!(valid_model(model), "Укажите ID модели");
-    request(
-        base,
-        key,
-        Some(json!({"model":model,"messages":messages,"stream":false})),
-    )
-    .await
+    let mut body = json!({"model":model,"messages":messages,"stream":false});
+    if let Some(g) = generation {
+        g.apply(&mut body)?;
+    }
+    request(base, key, Some(body)).await
 }
 
 pub async fn probe(base: &str, key: Option<&str>, model: &str) -> Result<()> {
@@ -300,6 +332,7 @@ pub async fn probe(base: &str, key: Option<&str>, model: &str) -> Result<()> {
         key,
         model,
         json!([{"role":"user","content":"Reply with OK only."}]),
+        None,
     )
     .await?;
     reply(&result)?;
@@ -362,6 +395,7 @@ mod tests {
         let api = ChatApi {
             base_url: "https://example.org/v1".into(),
             keyed: false,
+            generation: None,
             models: vec!["Qwen 3.8 27B".into(), "vendor/model:free".into()],
         };
         assert!(api.validate().is_ok());
@@ -369,6 +403,22 @@ mod tests {
         assert_eq!(api.select(&ids[0]).unwrap(), "Qwen 3.8 27B");
         assert_eq!(ids[1], "vendor/model:free");
         assert!(api.select("unknown").is_err());
+    }
+    #[test]
+    fn generation_ranges() {
+        let mut params = Generation {
+            temperature_percent: 65,
+            top_p_percent: 90,
+            max_tokens: 100,
+        };
+        let mut body = json!({});
+        params.apply(&mut body).unwrap();
+        assert_eq!(
+            body,
+            json!({"temperature":0.65,"top_p":0.9,"max_tokens":100})
+        );
+        params.max_tokens = 0;
+        assert!(params.apply(&mut body).is_err());
     }
     #[test]
     fn usage_cache_and_interrupted_output() {

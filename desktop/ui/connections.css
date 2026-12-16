@@ -1,5 +1,11 @@
+#voice-input[aria-pressed=true] {color:#ef776e;background:var(--hover)}
+#voice-note {display:flex;align-items:center;gap:8px;justify-content:center;color:var(--text);font-size:12px;padding:4px 8px;overflow-wrap:anywhere}
+#voice-note button {flex:none}
 [data-pane=connections] .cx-line {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px}
 [data-pane=connections] .cx-ports:not([hidden]) {display:flex;gap:6px;flex-wrap:wrap}
+[data-pane=connections] .cx-generation {font-size:13px}
+[data-pane=connections] .cx-generation summary {cursor:pointer;color:var(--body)}
+[data-pane=connections] .cx-generation>*+* {margin-top:10px}
 [data-pane=connections] .cx-list {display:grid;gap:9px}
 [data-pane=connections] .cx-list:empty,[data-pane=connections] .cx-editor:empty,[data-pane=connections] .cx-catalog:empty,[data-pane=connections] .cx-status:empty {display:none}
 [data-pane=connections] .cx-saved,[data-pane=connections] .cx-card {background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px}

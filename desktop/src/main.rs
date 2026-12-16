@@ -8,6 +8,7 @@ use tauri::{Manager, WebviewWindowBuilder};
 mod mcp_check;
 mod chat_api;
 mod local_services;
+mod local_runtime;
 mod monitor;
 mod mobile;
 mod attachments;
@@ -67,11 +68,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<local_runtime::Servers>().shutdown();
                 if let Some(services) = window.app_handle().get_webview_window("services") {
                     let _ = services.destroy();
                 }
             }
         })
+        .manage(local_runtime::Servers::default())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             attachments::attach_local_reference,
@@ -180,6 +183,10 @@ fn main() {
             workflows::cancel_workflow,
             workflows::resume_workflow,
             github::github_issues,
+            local_runtime::runtime_inventory,
+            local_runtime::runtime_status,
+            local_runtime::runtime_manage,
+            local_runtime::runtime_pick,
             local_services::open_local_services,
             local_services::local_profiles,
             local_services::local_archive,
