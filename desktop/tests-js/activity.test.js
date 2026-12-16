@@ -1,0 +1,92 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const ui=name=>fs.readFileSync(path.resolve(__dirname,'../ui',name+'.js'),'utf8');
+const app=ui('app');
+function fixture(){
+  const ctx=vm.createContext({});
+  vm.runInContext(ui('activity')+'\n'+app.slice(app.indexOf('const turnInfo ='),app.indexOf('setInterval(refreshLiveTurns')),ctx);
+  return ctx;
+}
+test('Текущая операция, результат и код выхода не дублируют команду',()=>{
+  const ctx=fixture(),entry=ctx.turnEntry('r','codex',true);
+  ctx.rememberAction(entry,'$ cargo test',true);
+  assert.equal(entry.action.label,'Запускает тесты');
+  ctx.turnSignal('r','codex','$ cargo test → 101');
+  assert.equal(entry.action.failed,true);
+  assert.equal(entry.recent.length,1);
+  assert.equal(entry.recent[0].detail,'cargo test');
+  assert.equal(ctx.describeActivity('$ cargo test → 0').failed,false);
+});
+test('Различает чтение, запись, поиск и описания FreeHand',()=>{
+  const {describeActivity:d}=fixture();
+  assert.equal(d('Read: D:/Проект/a.rs').label,'Читает файл');
+  assert.equal(d('файлы: update app.js, add b').detail,'~ app.js, + b');
+  assert.equal(d('Bash: git diff\nСверяет изменения').label,'Сверяет изменения');
+  assert.equal(d('Edit: x').detail,'x');
+  assert.equal(d('$ rg test src',true).label,'Ищет по проекту');
+  assert.equal(d('$ cat README',true).label,'Читает файл');
+  assert.equal(d('Размышление').detail,'');
+});
+test('Чувствительные параметры не попадают в карточку и список недавних действий',()=>{
+  const {rememberAction}=fixture(),entry={};
+  for(const s of ['$ cmd --token demo','Bash: git fetch https://a:demo@host','Authorization: Bearer demo','Bash: test\npassword=demo']){
+    rememberAction(entry,s,true);
+    assert.ok(!JSON.stringify(entry).includes('demo'));
+  }
+});
+test('Таймер хода, отсутствие событий, поток ответа и ограничение списка',()=>{
+  const ctx=fixture(),entry=ctx.turnEntry('r','codex',true),room={id:'r',busy:['codex']};
+  for(let i=0;i<9;i++)ctx.turnSignal('r','codex','Read: '+i);
+  assert.equal(entry.recent.length,5);
+  assert.equal(entry.recent[0].detail,'4');
+  entry.start=0;entry.last=30000;
+  assert.equal(ctx.liveTurn(room,'codex',61000).elapsed,'1 мин 1 с');
+  assert.equal(ctx.liveTurn(room,'codex',61000).warn,true);
+  ctx.turnSignal('r','codex');
+  assert.equal(ctx.liveTurn(room,'codex').label,'Пишет ответ');
+  assert.equal(ctx.liveTurn(room,'codex').warn,false);
+  assert.equal(ctx.liveTurn(room,'claude').label,'В очереди');
+});
+test('Командные действия видны участникам и в исходном чате, чужая команда не смешивается',()=>{
+  const a={id:'a',busy:['claude']},parent={id:'t',workflow:true,parent_id:'a'},one={id:'1',workflow:true,parent_id:'t',busy:['codex']};
+  const two={id:'2',workflow:true,parent_id:'t',queued:['codex']},other={id:'b',workflow:true,parent_id:'q',busy:['acp']};
+  const all=new Map([a,parent,one,two,other].map(r=>[r.id,r]));
+  const ids=r=>Array.from(fixture().activeParticipants(r,all),x=>x.room.id);
+  assert.deepEqual(ids(a),['a','1','2']);
+  assert.deepEqual(ids(parent),['1','2']);
+  assert.deepEqual(ids(one),['1']);
+  one.busy=[];two.queued=[];assert.deepEqual(ids(a),['a']);
+});
+
+test('Цель команды видна и при запуске через PowerShell или Bash',()=>{
+  const {commandPurpose:purpose}=fixture();
+  assert.equal(purpose('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command "Get-Content app.js"'),'Читает файл');
+  assert.equal(purpose("/bin/bash -lc 'git status -sb'"),'Проверяет изменения Git');
+  assert.equal(purpose("pwsh -Command npm run build"),'Собирает проект');
+  assert.equal(purpose('echo cargo test'),'');
+});
+
+test('Многострочная команда Codex сохраняет код завершения и все строки',()=>{
+  const ctx=fixture(),entry={};
+  const command='$ pwsh -Command "cd src\ncargo test"';
+  ctx.rememberAction(entry,command,true);
+  assert.equal(entry.action.label,'Выполняет команду');
+  ctx.rememberAction(entry,command+' → 101',false);
+  assert.equal(entry.recent.length,1);
+  assert.equal(entry.action.failed,true);
+  assert.ok(entry.action.detail.endsWith('cargo test"'));
+});
+test('Восстановление хода не перезаписывает новые действия при переподключении',async()=>{
+  const ctx=fixture(),room={id:'r',busy:['codex','claude']};
+  ctx.roomPath=()=>'/runs';
+  ctx.refreshLiveTurns=()=>{};
+  ctx.request=()=>Promise.resolve(room.busy.map(agent=>({agent,status:'running',activities:['Read: old'],created:'2026-01-01T04:05:06Z'})));
+  ctx.restoreLiveTurns(room);
+  ctx.turnSignal('r','codex','Edit: new');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(ctx.turnEntry('r','claude').action.detail,'old');
+  assert.equal(ctx.turnEntry('r','codex').action.detail,'new');
+  assert.equal(ctx.turnEntry('r','codex').start,Date.parse('2026-01-01T04:05:06Z'));
+});

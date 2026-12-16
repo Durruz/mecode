@@ -1,0 +1,147 @@
+"use strict";
+
+// Only provider events are shown. No guess about completion time or hidden reasoning.
+function commandPurpose(cmd) {
+  // Match a single shell invocation without interpreting or evaluating its arguments.
+  const body=cmd.replace(/^(?:"[^"]*[\\/](?:powershell|pwsh|bash)(?:\.exe)?"|(?:[^\s]*[\\/])?(?:powershell|pwsh|bash|sh|zsh)(?:\.exe)?)\s+(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*-(?:command|lc|c)\s+/i,"")
+    .replace(/^(["'])(.*)\1$/,"$2").trim();
+  if (/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i.test(body)) return "Запускает тесты";
+  if (/^(?:rg|grep|findstr|Select-String)\s/i.test(body)) return "Ищет по проекту";
+  if (/^(?:cat|type|Get-Content|head|tail)\s/i.test(body)) return "Читает файл";
+  if (/^(?:ls|dir|Get-ChildItem|tree)\b/i.test(body)) return "Изучает структуру проекта";
+  if (/^git\s+(?:diff|status|show|log)\b/i.test(body)) return "Проверяет изменения Git";
+  if (/^(?:cargo build|npm run build|pnpm build|yarn build)\b/i.test(body)) return "Собирает проект";
+  if (/^(?:cargo (check|clippy)|npm run lint|eslint)\b/i.test(body)) return "Проверяет код";
+  return "";
+}
+
+function describeActivity(raw, starting=false) {
+  const value=String(raw || "").trim();
+  const [first, note] = value.split(/\r?\n/);
+  const hidden = /(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|private key|--auth|(?:sk-|ghp_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@)/i.test(raw);
+  if (hidden) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты"};
+  if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:""};
+  const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
+  if (file) {
+    const read=/read/i.test(file[1]);
+    const changes=file[2].replace(/(^|, )(update|add|delete|edit) /g,(_,p,k)=>p+({update:"~ ",add:"+ ",delete:"− ",edit:"~ "})[k]);
+    return {label:read?"Читает файл":file[1]==="файлы"&&!starting?"Изменения файлов":"Редактирует файлы",detail:changes};
+  }
+  if (/^(Grep|Glob|ToolSearch|WebSearch|WebFetch|поиск):/i.test(first)) {
+    return {label:/^Web|^поиск/i.test(first)?"Поиск в интернете":"Поиск по проекту",detail:first.slice(first.indexOf(":")+1).trim()};
+  }
+  if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
+    // Only Bash tool summaries use a second line for a human description.
+    const bash=/^Bash:/i.test(first);
+    const cmd=(bash?first:value).replace(/^(?:Bash:|PowerShell:|\$ )\s*/i,"");
+    const result=cmd.match(/ → (-?\d+)$/);
+    const detail=cmd.replace(/ → -?\d+$/,"");
+    if (result) return {label:result[1]==="0"?"Команда завершена · код 0":"Команда завершилась с кодом "+result[1],detail,failed:result[1]!=="0"};
+    return {label:(bash&&note?.trim().slice(0,120))||commandPurpose(detail)||"Выполняет команду",detail};
+  }
+  return {label:"Действие агента",detail:first.slice(0,240)};
+}
+
+function liveTurn(room, agent, now=Date.now()) {
+  const entry=turnEntry(room.id,agent);
+  if(!room.busy?.includes(agent))return {label:"В очереди",detail:"",elapsed:"",warn:false};
+  const action=entry?.action;
+  const phase=entry?.writing ? {label:"Пишет ответ",detail:""} : action || {label:entry?.reply?"Завершает работу":"Начинает работу",detail:""};
+  const idle=entry?Math.max(0,Math.floor((now-entry.last)/1000)):0;
+  return {...phase,elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
+    warning:idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
+}
+
+function rememberAction(entry,text,starting) {
+  entry.writing=false;
+  entry.lastAction=(entry.lastAction||0)+1;
+  entry.action=describeActivity(text,starting);
+  const event=entry.action;
+  if (!event.detail) return;
+  const recent=entry.recent ||= [];
+  const prev=recent.at(-1);
+  if(prev?.starting && !starting && prev.detail===event.detail) recent.pop();
+  recent.push({...event,starting});
+  if(recent.length>5) recent.shift();
+}
+
+function activeParticipants(source, allRooms) {
+  const result=[];
+  const append=(room,team)=>{
+    for(const agent of new Set([...(room.busy||[]),...(room.queued||[])])){
+      result.push({room,agent,team});
+    }
+  };
+  append(source,null);
+  for(const child of allRooms.values()){
+    if(!child.workflow || child.id===source.id || (!child.busy?.length&&!child.queued?.length))continue;
+    const parent=allRooms.get(child.parent_id);
+    if(parent?.workflow && (parent.id===source.id || parent.parent_id===source.id))append(child,parent);
+  }
+  return result;
+}
+
+function refreshLiveTurns(){
+  const mount=$("turn-activity");
+  const source=rooms.get(activeId);
+  const rows=source&&connected?activeParticipants(source,rooms):[];
+  mount.hidden=!rows.length;
+  const ids=new Set();
+  for(const {room,agent,team} of rows){
+    const id=room.id+"/"+agent;
+    ids.add(id);
+    let card=Array.from(mount.children).find(el=>el.dataset.id===id);
+    if(!card){
+      card=node("section","turn-card");card.dataset.id=id;
+      const head=node("div","turn-head");
+      const spinner=node("span","agent-spinner");spinner.setAttribute("aria-hidden","true");
+      head.append(spinner,node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("time","turn-time"));
+      if(team){
+        const link=node("button","turn-board","Доска");link.type="button";link.onclick=()=>openTeam(rooms.get(team.id));
+        head.append(link);
+      }
+      const recent=node("details","turn-recent");
+      recent.append(node("summary"),node("ol"));
+      card.append(head,node("code","turn-detail"),node("small","turn-warning"),recent);
+      mount.append(card);
+    }
+    const state=liveTurn(room,agent),entry=turnEntry(room.id,agent);
+    const set=(cls,text)=>{
+      const el=card.querySelector(cls);
+      if(el.textContent!==text)el.textContent=text;
+      el.hidden=!text;
+    };
+    set(".turn-phase",(team?room.title+" · ":"")+state.label);
+    set(".turn-detail",state.detail);
+    set(".turn-time",state.elapsed);
+    set(".turn-warning",state.warning||"");
+    card.classList.toggle("turn-failed",!!state.failed);
+    const details=card.querySelector("details");
+    const recent=entry?.recent||[];
+    details.hidden=recent.length<2&&!(recent.length&&entry.writing);
+    if(!details.hidden&&details.dataset.changes!==String(entry.lastAction)){
+      details.dataset.changes=String(entry.lastAction);
+      details.querySelector("summary").textContent="Последние действия · "+recent.length;
+      details.querySelector("ol").replaceChildren(...recent.map(x=>{
+        const item=node("li");item.append(node("span","",x.label),node("code","",x.detail));return item;
+      }));
+    }
+  }
+  for(const card of Array.from(mount.children))if(!ids.has(card.dataset.id))card.remove();
+}
+
+function restoreLiveTurns(room) {
+  if(!room.busy?.length)return;
+  const pending=new Map(room.busy.map(agent=>[agent,turnEntry(room.id,agent,true)]));
+  void request(roomPath(room.id,"/runs?limit=50")).then(runs=>{
+    for(const run of runs){
+      const entry=pending.get(run.agent);
+      if(run.status!=="running"||!entry||turnEntry(room.id,run.agent)!==entry)continue;
+      entry.start=Date.parse(run.created)||entry.start;
+      if(!entry.action&&!entry.writing&&!entry.reply){
+        for(const text of run.activities||[])rememberAction(entry,text,false);
+      }
+    }
+    refreshLiveTurns();
+  }).catch(()=>{});
+}

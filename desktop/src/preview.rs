@@ -66,19 +66,14 @@ fn validate_url(raw: &str) -> Result<String, String> {
     if url.len() > 2_048 || url.chars().any(char::is_control) {
         return Err("Некорректный адрес предпросмотра".into());
     }
-    let rest = url
-        .strip_prefix("http://")
-        .or_else(|| url.strip_prefix("https://"))
-        .ok_or("Адрес предпросмотра должен начинаться с http:// или https://")?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = host.rsplit('@').next().unwrap_or(host);
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim_matches(['[', ']']);
-    if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-        return Err("Разрешены только локальные адреса: 127.0.0.1 или localhost".into());
+    let parsed = tauri::Url::parse(url).map_err(|_| "Проверьте адрес предпросмотра")?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || url.contains('\\')
+    {
+        return Err("Для сервера укажите HTTP или HTTPS на localhost или 127.0.0.1 без учётных данных".into());
     }
     Ok(url.to_owned())
 }
@@ -367,6 +362,10 @@ mod tests {
             "http://localhost:5173"
         );
         assert!(validate_url("https://example.com").is_err());
+        assert!(validate_url("http://user:pass@localhost").is_err());
+        assert!(validate_url("http://localhost:bad").is_err());
+        assert!(validate_url("http://localhost.example.com").is_err());
+        assert!(validate_url("http://localhost@external.test").is_err());
         assert!(validate_url("file:///C:/secret").is_err());
     }
 

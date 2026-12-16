@@ -1,0 +1,20 @@
+.turn-activity{display:grid;gap:6px;max-height:min(30vh,250px);overflow:auto;margin:0 0 9px;overscroll-behavior:contain}
+.turn-activity[hidden],.turn-card [hidden]{display:none!important}
+.turn-card{min-width:0;background:color-mix(in srgb,var(--accent) 5%,var(--page));border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:12px;padding:10px 13px;font-size:12px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+.turn-head{display:flex;align-items:center;gap:8px;min-width:0}
+.turn-phase{min-width:0;font-weight:500;overflow-wrap:anywhere}
+.turn-name{color:var(--accent);max-width:30%}
+.turn-time{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
+.turn-card code{display:block;font:12px/1.5 Consolas,monospace;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.turn-detail{padding-top:5px;max-height:4.9em;overflow:auto}
+.turn-warning,.turn-failed .turn-phase{display:block;color:light-dark(#964600,#ffc07a);font-size:12px;margin-top:3px}
+.turn-recent{margin-top:5px;color:var(--muted)}
+.turn-recent summary{cursor:pointer;width:fit-content}
+.turn-recent ol{margin:6px 0 0;padding-left:22px}
+.turn-recent li+li{margin-top:6px}
+.turn-board{background:var(--page);border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px;color:var(--text);cursor:pointer}
+.turn-board:hover{border-color:var(--accent)}
+@media(max-width:720px){.turn-head{flex-wrap:wrap}.turn-phase{order:4;flex-basis:100%}.turn-card{padding:7px 10px}.turn-activity{max-height:24vh}}
+.composer-area:has(.turn-activity:not([hidden])) .composer-companions{display:none}
+.turn-card .turn-phase,.turn-card .turn-name{font-size:13px}
+.turn-card .turn-recent li{margin-bottom:5px}

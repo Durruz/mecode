@@ -209,6 +209,7 @@ fn main() {
                 .and_then(|url| notifications::activation_room(&app.config().identifier, url));
             let initial_room = serde_json::to_string(&initial_room)?;
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .initialization_script_for_all_frames(include_str!("browser_frame.js"))
                 .initialization_script(format!(
                     "window.MECODE_API = 'http://{address}';window.MECODE_OPEN_ROOM={initial_room};"
                 ));

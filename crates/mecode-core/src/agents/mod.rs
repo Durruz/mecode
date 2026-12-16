@@ -38,6 +38,8 @@ pub enum AgentEvent {
     Text(String),
     /// Действие: команда, правка файла, инструмент.
     Activity(String),
+    /// Live tool status, never appended as a second history entry.
+    Progress(String),
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },

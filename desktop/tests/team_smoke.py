@@ -16,7 +16,13 @@ for line in sys.stdin:
     if method=='session/prompt':
         prompt=str(msg['params']['prompt'])
         if 'SLOW_TEST' in prompt: time.sleep(20)
-        if 'LEADER_TEST' in prompt.split('Отчёт участника')[0]:
+        if 'ACTIVITY_TEST' in prompt:
+            for title in ['Read: src/main.rs','Edit: src/lib.rs','PowerShell: cargo test --workspace']:
+                print(json.dumps({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'dev','update':{'sessionUpdate':'tool_call','title':title}}}),flush=True)
+                time.sleep(.2)
+            time.sleep(4)
+            text='RESULT_ACTIVITY'
+        elif 'LEADER_TEST' in prompt.split('Отчёт участника')[0]:
             text=json.dumps([{'step':2,'instruction':'WORK_A'},{'step':3,'instruction':'WORK_B'}])
         elif 'WORK_A' in prompt.split('Отчёт участника')[0]:
             Path('a.txt').write_text('alpha')
@@ -68,6 +74,7 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
             if not context.pages:context.wait_for_event('page',timeout=15000)
             page=context.pages[0]
             page.set_default_timeout(30000)
+            page.locator('#chat-mode').wait_for(state='attached')
             page.on('pageerror',lambda e: print('UI ERROR',str(e)[:300],flush=True))
             def wait(expr):
                 for _ in range(400):
@@ -79,6 +86,17 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
             page.evaluate('(folder)=>createQuickChat(folder)',str(folder))
             page.evaluate("async x=>{await saveCoreSettings({acp_agent:{bin:x[0],args:['-I','-B','-X','utf8',x[1]]}});await loadAcpProfiles()}",[sys.executable,str(script)])
             page.evaluate("chooseDesign('orbit')")
+            mount=page.locator('#turn-activity')
+            page.evaluate("()=>changeComposerTarget('acp')")
+            page.locator('#draft').fill('ACTIVITY_TEST')
+            page.locator('#send').click()
+            wait("document.querySelector('.turn-phase')?.innerText.includes('Запускает тесты')")
+            mount.locator('summary').click()
+            wait("document.querySelector('.turn-time')?.innerText !== '0 с'")
+            assert 'src/main.rs' in mount.inner_text() and 'src/lib.rs' in mount.inner_text()
+            assert 'cargo test --workspace' in mount.inner_text()
+            wait("document.querySelector('#turn-activity').hidden")
+            print('PASS: live activity, recent actions, timer and cleanup',flush=True)
             page.locator('#chat-mode').select_option('team')
             board=page.locator('#team-dialog')
             board.locator('textarea').first.fill('Подготовить каталог товаров и проверить фильтры')
@@ -92,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
                     card.locator('.team-files').fill(path)
                     card.locator('summary').click()
             board.locator('.brain-body').evaluate('el=>el.scrollTop=0')
-            board.screenshot(path='target/team085-editor.png')
+            board.screenshot(path='target/team086-editor.png')
             if desktop:=os.getenv('MECODE_TEST_DESKTOP'):
                 windows=json.loads(subprocess.check_output([desktop,'list-windows','--app','mecode'],encoding='utf8'))
                 items=windows.get('data',{})
@@ -107,7 +125,8 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
             page.locator('.chat-confirm .send').click()
             wait("document.querySelectorAll('.team-running').length===2 || document.querySelector('#team-dialog .inline-error').textContent.length>0")
             assert board.locator('.team-running').count()==2,board.inner_text()
-            board.screenshot(path='target/team085-board.png')
+            page.wait_for_function("document.querySelectorAll('#turn-activity .turn-board').length===2",timeout=6000)
+            board.screenshot(path='target/team086-board.png')
             board.get_by_text('Пауза',exact=True).click()
             wait("document.querySelector('#team-title').textContent.includes('На паузе') || document.querySelector('.team-blocked')")
             print(board.inner_text(),flush=True)

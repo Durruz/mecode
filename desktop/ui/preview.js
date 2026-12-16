@@ -38,11 +38,7 @@ async function renderPreviewPanel(content, room) {
   const statusLine = node("div", "preview-status");
   const logs = node("pre", "preview-logs");
   logs.textContent = "Логи появятся после запуска.";
-  const frame = document.createElement("iframe");
-  frame.className = "preview-frame";
-  frame.title = `Предпросмотр ${room.title}`;
-  frame.hidden = true;
-
+  const browser = projectBrowser(room);
   const command = node("input", "bb-input preview-command");
   command.value = previewCommands.get(room.id) || localStorage.getItem(`mecode.preview.command.${room.id}`) || "";
   command.placeholder = "npm run dev";
@@ -66,18 +62,8 @@ async function renderPreviewPanel(content, room) {
   search.placeholder = 'Фильтр логов';
   search.setAttribute('aria-label', search.placeholder);
   search.oninput = () => { logs.textContent = previewLogLines(lines, search.value); };
-  const viewport = node('div', 'preview-viewport');
-  viewport.append(frame);
-  const width = settingsSelect([['','По ширине'],['390','Телефон · 390'],['768','Планшет · 768'],['1280','Ноутбук · 1280']], '');
-  width.setAttribute('aria-label','Ширина предпросмотра');
-  width.onchange = () => { frame.style.width = width.value ? `${width.value}px` : '100%'; };
-  const refreshFrame = settingsButton('Обновить', () => {
-    if (current?.running && current.url) frame.src = current.url;
-  }, 'bb-button');
-  const tools = node('div','panel-tools');
-  tools.append(width,refreshFrame);
-
   const apply = (next) => {
+    const wasRunning = current?.running;
     current = next;
     statusLine.replaceChildren(previewStatusLine(next));
     if (next?.logs) {
@@ -90,26 +76,21 @@ async function renderPreviewPanel(content, room) {
     start.disabled = running;
     stop.hidden = !running;
     open.hidden = !next?.url;
-    tools.hidden = viewport.hidden = !running || !next.url;
+    if (running && !wasRunning && next.url && !browser.current) browser.navigate(next.url,3);
     search.hidden = !lines.length;
     logs.dataset.empty = String(!lines.length);
+    logPane.hidden = !lines.length && !running;
     logCount.textContent = lines.length ? String(lines.length) : "";
     form.hidden = running;
     intro.hidden = running;
-    if (running) status.textContent = "";
+    if (running && !wasRunning) status.textContent = "";
     stop.disabled = !running;
     open.disabled = !next?.url;
-    refreshFrame.disabled = !running || !next.url;
+    show.hidden = !running || !next.url;
     command.disabled = running;
     port.disabled = running;
     url.disabled = running;
-    if (running && next.url) {
-      if (frame.getAttribute("src") !== next.url) frame.src = next.url;
-      frame.hidden = false;
-    } else {
-      frame.hidden = true;
-      frame.removeAttribute("src");
-    }
+    if (!running && wasRunning && next?.url && browser.current === new URL(next.url).href) browser.unload();
   };
 
   const start = settingsButton("Запустить", async () => {
@@ -129,6 +110,7 @@ async function renderPreviewPanel(content, room) {
         port: port.value ? Number(port.value) : null,
         url: url.value.trim() || null
       });
+      if (result.url && browser.current) browser.navigate(result.url,3);
       lines = [];
       logs.textContent = previewLogLines(lines, search.value);
       apply(result);
@@ -152,7 +134,8 @@ async function renderPreviewPanel(content, room) {
     } finally { busy = false; }
   }, "bb-button");
 
-  const open = settingsButton("В браузере", async () => {
+  const show = settingsButton("На панели", () => browser.navigate(current.url), "bb-button");
+  const open = settingsButton("Внешний", async () => {
     if (!current?.url) return;
     try {
       await settingInvoke("preview_open", { url: current.url });
@@ -184,14 +167,14 @@ async function renderPreviewPanel(content, room) {
   start.prepend(inspectorGlyph("play"));
   stop.prepend(inspectorGlyph("stop"));
   open.prepend(inspectorGlyph("external"));
-  actions.append(start, stop, open);
+  actions.append(start, stop, show, open);
   launch.append(heading, intro, form, actions, status);
   const logPane = node("section", "ins-card preview-output");
   const logHead = inspectorHeading("terminal", "Журнал запуска");
   const logCount = node("span", "ins-count");
   logHead.append(logCount);
   logPane.append(logHead,search,logs);
-  page.append(launch, tools, viewport, logPane);
+  page.append(browser.root, launch, logPane);
   content.replaceChildren(page);
   apply(null);
 
@@ -214,7 +197,7 @@ async function renderPreviewPanel(content, room) {
     generation++;
     window.clearInterval(timer);
     window.removeEventListener('mecode-preview-panel-closed',closePreview);
-    frame.removeAttribute('src');
+    browser.dispose();
     closePreview = null;
   };
   window.addEventListener('mecode-preview-panel-closed', closePreview);

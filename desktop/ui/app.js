@@ -120,7 +120,7 @@ const rooms = new Map();
 const history = new Map();
 const drafts = textDrafts();
 const streams = new Map();
-// Состояние хода для строки в ленте: когда начался, что агент делает, когда последний раз подавал признаки жизни.
+// Состояние хода для карточки в чате: когда начался, что агент делает, когда последний раз подавал признаки жизни.
 const turnInfo = new Map();
 const STALL_SECONDS = 30;
 
@@ -133,7 +133,7 @@ function turnEntry(roomId, agent, create = false) {
   }
   let entry = byAgent.get(agent);
   if (!entry && create) {
-    entry = { start: Date.now(), last: Date.now(), activity: "" };
+    entry = { start: Date.now(), last: Date.now() };
     byAgent.set(agent, entry);
   }
   return entry || null;
@@ -143,7 +143,9 @@ function turnSignal(roomId, agent, activity) {
   const entry = turnEntry(roomId, agent);
   if (!entry) return;
   entry.last = Date.now();
-  if (activity !== undefined) entry.activity = activity;
+  entry.writing = activity === undefined;
+  if (activity) rememberAction(entry,activity,false);
+  else if(activity==="")entry.action=null;
 }
 
 function formatElapsed(ms) {
@@ -152,27 +154,10 @@ function formatElapsed(ms) {
 }
 
 function agentStatusText(room, agent) {
-  const entry = turnEntry(room.id, agent);
-  if (!room.busy.includes(agent)) return { text: "в очереди", warn: false };
-  const streaming = streams.get(room.id)?.has(agent);
-  const now = Date.now();
-  const phase = streaming ? "пишет ответ" : entry?.activity ? entry.activity : "думает";
-  const silent = entry ? Math.floor((now - entry.last) / 1000) : 0;
-  const elapsed = entry ? ` · ${formatElapsed(now - entry.start)}` : "";
-  if (silent >= STALL_SECONDS) return { text: `${phase}${elapsed} · нет новых событий ${silent} с`, warn: true };
-  return { text: `${phase}${elapsed}`, warn: false };
+  const state=liveTurn(room,agent);
+  return {text:[state.label,state.detail,state.elapsed,state.warning].filter(Boolean).join(" · "),warn:state.warn};
 }
-
-function tickAgentStatus() {
-  const room = rooms.get(activeId);
-  if (!room) return;
-  for (const row of document.querySelectorAll(".agent-status-row[data-agent]")) {
-    const state = agentStatusText(room, row.dataset.agent);
-    row.querySelector(".agent-status-text").textContent = state.text;
-    row.classList.toggle("stalled", state.warn);
-  }
-}
-setInterval(tickAgentStatus, 1000);
+setInterval(refreshLiveTurns, 1000);
 const sending = new Set();
 const savingTarget = new Map();
 const stopping = new Set();
@@ -919,24 +904,7 @@ function renderStreams() {
     message.append(avatar(author), content);
     live.append(message);
   }
-  const room = rooms.get(activeId);
-  if (!room) return;
-  for (const agent of messageAgents) {
-    const busy = room.busy.includes(agent);
-    if (!busy && !room.queued?.includes(agent)) continue;
-    const entry = turnEntry(room.id, agent);
-    // После опубликованного ответа CLI ещё может закрывать процесс и сохранять контекст.
-    // Возвращаем индикатор, если агент прислал новое действие или начал дописывать ответ.
-    if (busy && entry?.reply && !entry.activity && !current?.has(agent)) continue;
-    const state = agentStatusText(room, agent);
-    const row = node("div", `agent-status-row ${agent}${state.warn ? " stalled" : ""}`);
-    row.dataset.agent = agent;
-    row.setAttribute("role", "status");
-    const spinner = node("span", "agent-spinner");
-    spinner.setAttribute("aria-hidden", "true");
-    row.append(spinner, node("strong", "", names[agent]), node("span", "agent-status-text", state.text));
-    live.append(row);
-  }
+  refreshLiveTurns();
 }
 
 let showArchive = false;
@@ -1804,10 +1772,7 @@ function renderControls() {
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
-  $("queue-status").textContent = [
-    ...(room?.busy || []).map((agent) => `${names[agent]} работает…`),
-    ...(room?.queued || []).filter((agent) => !room.busy.includes(agent)).map((agent) => `${names[agent]} в очереди`)
-  ].join(" · ") || (workflow ? workflowLabels[workflow.status] : "");
+  $("queue-status").textContent = workflow ? workflowLabels[workflow.status] : "";
   renderAgentStops(room);
   renderComposerControls(room);
 }
@@ -1844,7 +1809,7 @@ function usedContextAgents(room) {
 }
 
 const toolTitles = {activity:'Активность', workspace:'О чате', changes:'Изменения Git', files:'Открыть файл',
-  terminal:'Терминал', browse:'Просмотр', plugins:'Плагины', review:'Проверка', preview:'Предпросмотр',
+  terminal:'Терминал', browse:'Просмотр', plugins:'Плагины', review:'Проверка', preview:'Браузер проекта',
   tasks:'Задачи', 'project-files':'Файлы проекта'};
 function renderContext() {
   $('tool-title').textContent = toolTitles[panel] || 'Просмотр';
@@ -2349,7 +2314,17 @@ function forgetRoom(id) {
 function applyEvent(event) {
   const id = event.room_id;
   const room = rooms.get(id);
-  if (event.type === "project_permissions_changed") {
+  if(event.type==="run_updated" && event.run.status==="running"){
+    const run=event.run;
+    const entry=turnEntry(run.room_id,run.agent,true);
+    entry.start=Date.parse(run.created)||entry.start;
+    entry.last=Date.now();
+  } else if(event.type==="agent_progress" && room?.busy.includes(event.agent)){
+    const entry=turnEntry(id,event.agent,true);
+    entry.last=Date.now();
+    rememberAction(entry,event.text,true);
+    refreshLiveTurns();
+  } else if (event.type === "project_permissions_changed") {
     void refreshProjectPermissions().catch((error) => showError("inline-error", error));
   } else if (event.type === "acp_profiles_changed") {
     void loadAcpProfiles().then(() => {
@@ -2387,6 +2362,7 @@ function applyEvent(event) {
     if (event.queued) queued.add(event.agent);
     else queued.delete(event.agent);
     room.queued = [...queued];
+    refreshLiveTurns();
     renderRooms();
     if (activeId === id) {
       renderControls();
@@ -2406,6 +2382,7 @@ function applyEvent(event) {
       void notifyTurnFinished(id, event.agent, reply);
     }
     room.busy = [...busy];
+    refreshLiveTurns();
     renderRooms();
     if (activeId === id) {
       renderControls();
@@ -2442,12 +2419,12 @@ function applyEvent(event) {
     const isReply = message.kind === "chat" || message.kind === "error";
     if (isReply) streams.get(id)?.delete(message.author);
     if (messageAgents.includes(message.author)) {
-      turnSignal(id, message.author, message.kind === "activity" ? message.text.split(String.fromCharCode(10))[0].slice(0, 90) : isReply ? "" : undefined);
+      turnSignal(id, message.author, message.kind === "activity" ? message.text : isReply ? "" : undefined);
       if (room.busy.includes(message.author) && isReply) {
         turnEntry(id, message.author, true).reply = message;
       }
     }
-    if (activeId !== id) return;
+    if (activeId !== id) { if(room.workflow && message.kind==="activity")refreshLiveTurns(); return; }
     if (historyRequest?.id === id) historyRequest.updates.push(message);
     const page = historyPages.get(id);
     updateHistoryPage(page,message);
@@ -2522,7 +2499,11 @@ function connect() {
       const [snapshot] = await Promise.all([request("/api/rooms"), loadAcpProfiles()]);
       if (socket.readyState !== WebSocket.OPEN) return;
       rooms.clear();
-      for (const room of snapshot) rooms.set(room.id, room);
+      turnInfo.clear();
+      for (const room of snapshot) {
+        rooms.set(room.id, room);
+        restoreLiveTurns(room);
+      }
       // Первый снимок задаёт стартовое состояние прочтения: неизвестные чаты считаются прочитанными.
       if (typeof roomReadState !== "undefined") {
         for (const room of snapshot) {
@@ -2547,6 +2528,7 @@ function connect() {
         else applyEvent(event);
       }
       setConnection(true);
+      refreshLiveTurns();
       void refreshProjects();
       renderRooms();
       renderContext();

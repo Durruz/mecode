@@ -663,6 +663,9 @@ impl Hub {
                     }
                     self.push(st, agent.into(), MessageKind::Chat, t);
                 }
+                AgentEvent::Progress(a) => {
+                    self.emit(Event::AgentProgress { room_id: room_id.clone(), agent, text: redact(a) });
+                }
                 AgentEvent::Activity(a) => {
                     let a = redact(a);
                     self.note_activity(st, agent, &a);

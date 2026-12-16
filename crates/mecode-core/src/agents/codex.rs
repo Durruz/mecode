@@ -85,6 +85,17 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                 out.push(AgentEvent::Session(id.to_string()));
             }
         }
+        Some("item.started") => {
+            let item=&v["item"];
+            // Share the completed-item formatting but never stream assistant text or reasoning here.
+            if matches!(item["type"].as_str(), Some("command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "reasoning")) {
+                for event in parse_line(&serde_json::json!({"type":"item.completed","item":item})) {
+                    if let AgentEvent::Activity(label)=event {
+                        out.push(AgentEvent::Progress(label));
+                    }
+                }
+            }
+        }
         Some("item.completed") => {
             let item = &v["item"];
             match item["type"].as_str() {
@@ -104,7 +115,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .map(|c| format!("{} {}", c["kind"].as_str().unwrap_or("edit"), c["path"].as_str().unwrap_or("?")))
+                        .map(|c| format!("{} {}", c["kind"].as_str().or_else(|| c["kind"]["type"].as_str()).unwrap_or("edit"), c["path"].as_str().unwrap_or("?")))
                         .collect();
                     out.push(AgentEvent::Activity(format!("файлы: {}", files.join(", "))));
                 }

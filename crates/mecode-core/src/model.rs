@@ -720,6 +720,7 @@ pub enum Event {
     AcpProfilesChanged,
     ProjectPermissionsChanged,
     Message { room_id: String, message: Message },
+    AgentProgress { room_id: String, agent: AgentId, text: String },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
     AgentQueued { room_id: String, agent: AgentId, queued: bool },
     RoomUpdated { room: Box<Room> },

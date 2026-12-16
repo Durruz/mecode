@@ -463,7 +463,7 @@ fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
                 window: usage["modelContextWindow"].as_u64(),
             }]
         }
-        "item/completed" => {
+        "item/started" | "item/completed" => {
             let mut item = params["item"].clone();
             let kind = match item["type"].as_str() {
                 Some("agentMessage") => "agent_message",
@@ -478,7 +478,8 @@ fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
             if kind == "command_execution" {
                 item["exit_code"] = item["exitCode"].take();
             }
-            codex::parse_line(&json!({"type":"item.completed", "item":item}))
+            let event = if method == "item/started" { "item.started" } else { "item.completed" };
+            codex::parse_line(&json!({"type":event, "item":item}))
         }
         _ => Vec::new(),
     }
@@ -489,6 +490,18 @@ mod tests {
     use super::*;
     use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
     use tokio::sync::mpsc;
+
+    #[test]
+    fn live_progress_is_transient_and_message_text_is_emitted_once() {
+        let cmd=json!({"item":{"type":"commandExecution","command":"cargo test"}});
+        assert_eq!(turn_events("item/started",&cmd),[AgentEvent::Progress("$ cargo test".into())]);
+        let done=json!({"item":{"type":"commandExecution","command":"cargo test","exitCode":1}});
+        assert_eq!(turn_events("item/completed",&done),[AgentEvent::Activity("$ cargo test → 1".into())]);
+        let file=json!({"item":{"type":"fileChange","changes":[{"kind":{"type":"add"},"path":"readme.md"}]}});
+        assert_eq!(turn_events("item/started",&file),[AgentEvent::Progress("файлы: add readme.md".into())]);
+        assert!(turn_events("item/started",&json!({"item":{"type":"agentMessage","text":"partial"}})).is_empty());
+        assert_eq!(turn_events("item/started",&json!({"item":{"type":"reasoning","text":"private"}})),[AgentEvent::Progress(super::super::claude::THINKING.into())]);
+    }
 
     fn pair() -> (TestProtocol, TestProtocol) {
         let (client, server) = tokio::io::duplex(8192);
