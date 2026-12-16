@@ -1,6 +1,6 @@
 [package]
 name = "mecode"
-version = "0.9.3"
+version = "0.9.4"
 edition = "2021"
 
 [build-dependencies]
@@ -26,5 +26,6 @@ webview2-com = "0.39"
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell"] }
 windows-core = "0.62"
 winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [workspace]

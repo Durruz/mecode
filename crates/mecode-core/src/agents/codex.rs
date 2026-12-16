@@ -80,6 +80,19 @@ pub(super) fn prompt(spec: &TurnSpec) -> String {
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     match v["type"].as_str() {
+        Some("turn.completed") => {
+            let usage = &v["usage"];
+            if let (Some(input), Some(output)) = (usage["input_tokens"].as_u64(), usage["output_tokens"].as_u64()) {
+                let read = usage["cached_input_tokens"].as_u64().unwrap_or(0).min(input);
+                out.push(AgentEvent::Usage(crate::tokens::TurnUsage {
+                    input_tokens: input - read,
+                    output_tokens: output,
+                    cache_read_tokens: read,
+                    model: v["model"].as_str().map(str::to_owned),
+                    ..Default::default()
+                }));
+            }
+        }
         Some("thread.started") => {
             if let Some(id) = v["thread_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
@@ -229,6 +242,15 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn completed_turn_counts_cached_input_once() {
+        let events = parse_line(&json!({"type":"turn.completed","usage":{
+            "input_tokens":120,"cached_input_tokens":80,"output_tokens":5
+        }}));
+        let AgentEvent::Usage(u) = &events[0] else { panic!("missing usage") };
+        assert_eq!((u.total_input(),u.cache_read_tokens,u.output_tokens),(120,80,5));
+    }
 
     #[test]
     fn parses_real_sample() {

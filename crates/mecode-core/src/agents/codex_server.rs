@@ -187,6 +187,8 @@ struct Protocol<R, W> {
     next_id: u64,
     /// Сколько интерактивных запросов отклонено: они видны в журнале хода.
     rejected: usize,
+    model: Option<String>,
+    last_total: Option<u64>,
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
@@ -196,6 +198,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             writer,
             next_id: 0,
             rejected: 0,
+            model: None,
+            last_total: None,
         }
     }
 
@@ -311,6 +315,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             session.is_none_or(|session| session == id),
             "Codex вернул другую сессию"
         );
+        self.model = result["model"].as_str().map(str::to_owned);
         Ok(id.to_owned())
     }
 
@@ -388,6 +393,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             .context("Codex не вернул ID хода")?;
         *turn = Some(id.to_owned());
         let _ = tx.send(AgentEvent::Session(session.to_owned()));
+        let mut usage = crate::tokens::TurnUsage { model: self.model.clone(), ..Default::default() };
 
         loop {
             let v = match pending.pop_front() {
@@ -428,6 +434,11 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 };
             }
             if p["turnId"] == id {
+                if v["method"] == "thread/tokenUsage/updated"
+                    && add_usage(&mut usage, &mut self.last_total, &p["tokenUsage"])
+                {
+                    let _ = tx.send(AgentEvent::Usage(usage.clone()));
+                }
                 for event in turn_events(v["method"].as_str().unwrap_or(""), p) {
                     let _ = tx.send(event);
                 }
@@ -447,6 +458,45 @@ fn response(mut message: Value, id: u64) -> anyhow::Result<Option<Value>> {
         );
     }
     Ok(Some(message["result"].take()))
+}
+
+// "total" spans the thread, including turns before resume. Use it only to
+// identify repeated notifications. "last" describes a single model call.
+fn add_usage(u: &mut crate::tokens::TurnUsage, previous: &mut Option<u64>, value: &Value) -> bool {
+    let last = &value["last"];
+    let (Some(total), Some(input), Some(output)) = (
+        value["total"]["totalTokens"].as_u64(),
+        last["inputTokens"].as_u64(),
+        last["outputTokens"].as_u64(),
+    ) else {
+        return false;
+    };
+    if previous.is_some_and(|n| n >= total) || (input == 0 && output == 0) {
+        return false;
+    }
+    *previous = Some(total);
+    let read = last["cachedInputTokens"].as_u64().unwrap_or(0).min(input);
+    u.input_tokens = u.input_tokens.saturating_add(input - read);
+    u.cache_read_tokens = u.cache_read_tokens.saturating_add(read);
+    u.output_tokens = u.output_tokens.saturating_add(output);
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn usage_deduplicates_thread_updates_and_resets_each_turn() {
+    let mut previous = None;
+    let mut usage = crate::tokens::TurnUsage::default();
+    let update = |total| json!({"total":{"totalTokens":total},
+        "last":{"inputTokens":90,"cachedInputTokens":30,"outputTokens":10}});
+    assert!(add_usage(&mut usage, &mut previous, &update(500)));
+    assert!(!add_usage(&mut usage, &mut previous, &update(500)));
+    assert!(add_usage(&mut usage, &mut previous, &update(600)));
+    assert_eq!((usage.total_input(),usage.cache_read_tokens,usage.output_tokens),(180,60,20));
+    usage = Default::default();
+    assert!(!add_usage(&mut usage, &mut previous, &update(600)));
+    assert!(add_usage(&mut usage, &mut previous, &update(700)));
+    assert_eq!(usage.total_input(),90);
 }
 
 fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {

@@ -6,6 +6,7 @@ use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
 mod mcp_check;
+mod monitor;
 mod mobile;
 mod attachments;
 mod brain;
@@ -167,6 +168,7 @@ fn main() {
             workflows::cancel_workflow,
             workflows::resume_workflow,
             github::github_issues,
+            monitor::resource_snapshot,
         ])
         .setup(move |app| {
             #[cfg(windows)]

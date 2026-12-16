@@ -360,13 +360,12 @@ function previousMessageTs(message) {
   return null;
 }
 
-function refreshActivityGroup(group) {
+const activityCounts = new WeakMap();
+function refreshActivityGroup(group, category) {
   const items = group.querySelector(".activity-items");
-  const counts = new Map();
-  for (const item of items.children) {
-    const category = item.dataset.category;
-    counts.set(category, (counts.get(category) || 0) + 1);
-  }
+  let counts = activityCounts.get(group);
+  if (!counts) activityCounts.set(group, counts = new Map());
+  counts.set(category, (counts.get(category) || 0) + 1);
   const summary = group.querySelector(":scope > summary");
   if (items.children.length === 1) {
     summary.textContent = items.firstElementChild.querySelector("summary")?.textContent || items.firstElementChild.textContent;
@@ -380,7 +379,7 @@ function addActivityToGroup(group, message, previousTs) {
   item.title = clock.format(new Date(message.ts));
   item.dataset.category = activityCategory(message.text.split("\n")[0]);
   group.querySelector(".activity-items").append(item);
-  refreshActivityGroup(group);
+  refreshActivityGroup(group, item.dataset.category);
   const latest = item.querySelector("summary")?.textContent || item.textContent;
   group.querySelector(".activity-last").textContent = latest;
   group.classList.toggle("has-steps", group.querySelector(".activity-items").childElementCount > 1);
@@ -480,6 +479,7 @@ function nearBottom() {
 function renderFeed(scrollToEnd = false, focus = null) {
   const messages = [...(history.get(activeId)?.values() || [])].sort((a, b) => a.seq - b.seq);
   feed.replaceChildren();
+  renderedMessages = 0;
   if (!messages.length) {
     renderStartScreen();
   }
@@ -854,7 +854,9 @@ function renderQuotasContent(area) {
   area.append(heading, cards);
 }
 
+let renderedMessages = 0;
 function appendMessage(message) {
+  renderedMessages++;
   if (message.kind === "activity") {
     const last = feed.lastElementChild;
     const group = last?.classList.contains("activity") && last.classList.contains(message.author) ? last.querySelector(".activity-group") : null;
@@ -889,14 +891,36 @@ function scheduleFinishedMarks() {
   });
 }
 
+let streamFrame = 0;
+function scheduleStreams() {
+  if (streamFrame) return;
+  streamFrame = requestAnimationFrame(() => {
+    streamFrame = 0;
+    const follow = nearBottom();
+    renderStreams();
+    if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
+  });
+}
+
 function renderStreams() {
+  if (streamFrame) cancelAnimationFrame(streamFrame);
+  streamFrame = 0;
   const live = $("live-drafts");
-  live.replaceChildren();
   const current = streams.get(activeId);
+  const existing = new Map([...live.children].map(el => [el.dataset.author,el]));
   for (const author of messageAgents) {
     const output = current?.get(author);
     if (output === undefined) continue;
+    const row = existing.get(author);
+    if (row && row.dataset.room === activeId) {
+      existing.delete(author);
+      const body = row.querySelector(".message-body");
+      if (body.textContent !== output) body.textContent = output;
+      continue;
+    }
     const message = node("article", `message ${author} live-message`);
+    message.dataset.author = author;
+    message.dataset.room = activeId;
     const content = node("div", "message-content");
     const meta = node("div", "message-meta");
     meta.append(node("strong", "", names[author]), node("span", "destination", "печатает…"));
@@ -904,6 +928,7 @@ function renderStreams() {
     message.append(avatar(author), content);
     live.append(message);
   }
+  for (const row of existing.values()) row.remove();
   refreshLiveTurns();
 }
 
@@ -2404,11 +2429,7 @@ function applyEvent(event) {
     if (!streams.has(id)) streams.set(id, new Map());
     streams.get(id).set(event.agent, event.text);
     turnSignal(id, event.agent);
-    if (activeId === id) {
-      const follow = nearBottom();
-      renderStreams();
-      if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
-    }
+    if (activeId === id) scheduleStreams();
   } else if (event.type === "message" && room) {
     const message = event.message;
     if (message.kind !== "clear" && message.kind !== "compact") {
@@ -2443,6 +2464,18 @@ function applyEvent(event) {
     }
     const messages = messagesFor(id);
     const exists = messages.has(message.seq);
+    // Keep an older viewport stable when the agent produces a long run of actions.
+    // The full history is available through the existing server-side pager.
+    if (!exists && page && renderedMessages >= 240 && !nearBottom()) {
+      page.next = message.seq;
+      pageControl("Следующие сообщения →",page.next);
+      pageControl("К последним ↓",null);
+      updateJumpButton();
+      renderChatTimeline();
+      renderContext();
+      renderStreams();
+      return;
+    }
     messages.set(message.seq, message);
     if (messages.size > 240) {
       const oldest = messages.keys().next().value;
@@ -2455,7 +2488,7 @@ function applyEvent(event) {
         const last = Number(feed.lastElementChild?.dataset.seq);
         if (feed.lastElementChild?.matches("button")) {
           renderChatTimeline();
-        } else if (follow && feed.childElementCount>240) {
+        } else if (renderedMessages >= 240) {
           renderFeed(true);
         } else if (last < message.seq) {
           appendMessage(message);

@@ -1,0 +1,83 @@
+"""Mecode 0.9.4 Windows regression checks. Uses only synthetic data and a new test profile."""
+from datetime import datetime, timedelta, timezone
+import json
+import browser_smoke
+
+
+def check(page, folder, _url):
+    def wait(expr):
+        for _ in range(160):
+            if page.evaluate(expr):
+                return
+            page.wait_for_timeout(200)
+        raise AssertionError(expr)
+
+    page.set_default_timeout(30000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)[:250]))
+    page.locator("#chat-mode").wait_for(state="attached")
+    wait("typeof connected!=='undefined' && connected")
+    page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
+    page.evaluate("folder=>createQuickChat(folder)", str(folder))
+    wait("activeId && historyPages.has(activeId)")
+    today = datetime.now().astimezone()
+    journal = folder.parent / "profile" / "tokens.jsonl"
+    with journal.open("x", encoding="utf8") as f:
+        for age,agent,n in [(0,"codex",100000),(3,"claude",25000),(20,"acp",3500),(32,"acp",111111)]:
+            entry = dict(ts=(today-timedelta(days=age)).astimezone(timezone.utc).isoformat(),
+                         agent=agent,room_id="test",prompt_tokens=n,response_tokens=500,after_compaction=False)
+            if agent == "codex":
+                entry.update(exact=True,input_tokens=90000,cache_read_tokens=10000,output_tokens=500)
+            f.write(json.dumps(entry)+"\n")
+    page.locator("#open-monitor").click()
+    panel=page.locator("#monitor")
+    wait("document.querySelectorAll('.monitor-row').length===2 && document.querySelectorAll('.monitor-tile').length>=4")
+    assert panel.locator("progress:visible").count()>=2,panel.inner_text()
+    print("System:",panel.locator(".monitor-grid").inner_text(),flush=True)
+    limit=panel.get_by_label("Одновременно")
+    limit.fill("1")
+    panel.get_by_text("Сохранить",exact=True).click()
+    panel.get_by_text("Лимит сохранён",exact=False).wait_for()
+    assert page.evaluate("async()=> (await request('/api/settings')).max_concurrent_agents") == 1
+    prefs=json.loads((journal.parent/"preferences.json").read_text(encoding="utf8"))
+    assert prefs["max_concurrent_agents"]==1
+    panel.get_by_text("Сегодня",exact=True).click()
+    assert panel.locator(".monitor-row").count()==1
+    panel.locator(".monitor-row summary").click()
+    for field,value in zip(panel.locator(".monitor-rates input").all(),["2","10","1","2"]):
+        field.fill(value)
+    panel.get_by_text("Сохранить тариф",exact=True).click()
+    assert "0,195" in panel.locator(".monitor-total").inner_text(),panel.inner_text()
+    panel.get_by_text("30 дней",exact=True).click()
+    assert panel.locator(".monitor-row").count()==3
+    assert "1 из 3" in panel.locator(".monitor-total").inner_text()
+    assert "130000" in "".join(panel.locator(".monitor-total").inner_text().split())
+    panel.screenshot(path="target/monitor094.png")
+    panel.get_by_text("Закрыть",exact=True).click()
+    page.reload()
+    wait("typeof connected!=='undefined' && connected")
+    page.locator("#open-monitor").click()
+    wait("document.querySelector('.monitor-total')?.innerText.includes('0,195') && !document.querySelector('.monitor-flex input').disabled")
+    assert limit.input_value()=="1"
+    panel.get_by_text("Закрыть",exact=True).click()
+    print("PASS Windows metrics, three periods, missing rates, cache, persistent tariff and global limit",flush=True)
+    page.evaluate("folder=>createQuickChat(folder)",str(folder))
+    wait("activeId && historyPages.has(activeId) && !historyRequest")
+    page.evaluate("""()=>{
+        for(let i=1;i<=280;i++)applyEvent({type:'message',room_id:activeId,
+          message:{seq:i,ts:new Date().toISOString(),kind:'activity',author:'codex',text:'Read: item'+i}});
+        for(let i=1;i<=1000;i++)applyEvent({type:'delta',room_id:activeId,agent:'codex',text:'Reply '+i});
+    }""")
+    wait("document.querySelector('#live-drafts .message-body')?.textContent==='Reply 1000'")
+    assert 0<page.locator("#feed .activity-items > *").count()<=240
+    assert page.evaluate("messagesFor(activeId).size<=240")
+    page.evaluate("""()=>applyEvent({type:'message',room_id:activeId,
+      message:{seq:281,ts:new Date().toISOString(),kind:'chat',author:'codex',text:'Done'}})""")
+    assert page.locator("#live-drafts .message-body").count()==0
+    assert not errors,errors
+    print("PASS bounded activity log, 1000 deltas, final reply and stream cleanup",flush=True)
+
+
+if __name__=="__main__":
+    browser_smoke.check=check
+    browser_smoke.run()
