@@ -909,6 +909,8 @@ function renderStreams() {
 
 let showArchive = false;
 async function notifyTurnFinished(roomId, agent, last) {
+  if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
+  if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;
   if (!last || level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (document.hasFocus() && !document.hidden) return;
@@ -1763,7 +1765,7 @@ function renderControls() {
     radio.disabled = targetDisabled;
   }
   renderProfileTargets(target, targetDisabled);
-  $("chat-mode").value=workflow?.team?'team':target==='all'?'all':'single';
+  $("chat-mode").value=workflow?.team?.autopilot?"autopilot":workflow?.team?'team':target==='all'?'all':'single';
   $("chat-mode").disabled=targetDisabled;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
     radio.parentElement.classList.toggle("target-running", Boolean(room?.busy.includes(radio.value)));
@@ -2334,6 +2336,7 @@ function applyEvent(event) {
       renderContext();
     }).catch((error) => showError("inline-error", error));
   } else if (event.type === "room_updated") {
+    if(event.room.workflow) scheduleInboxScan();
     const previous = rooms.get(event.room.id);
     const sameWorkspace = previous?.workspace === event.room.workspace;
     rooms.set(event.room.id, {
@@ -2528,6 +2531,7 @@ function connect() {
         else applyEvent(event);
       }
       setConnection(true);
+      scheduleInboxScan();
       refreshLiveTurns();
       void refreshProjects();
       renderRooms();
@@ -2671,6 +2675,7 @@ composer.addEventListener("change", async (event) => {
 
 $("chat-mode").onchange=async event=>{
   const mode=event.target.value;
+  if(mode==="autopilot"){renderControls();return openTeam(rooms.get(activeId),true);}
   if(mode==='team'||workflowRunsByRoom.get(activeId)?.team){renderControls();return openTeam(rooms.get(activeId));}
   const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
   if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}

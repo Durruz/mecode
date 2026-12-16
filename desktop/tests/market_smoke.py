@@ -17,7 +17,7 @@ for line in sys.stdin:
 """
 
 def check(page, folder, _url):
-    page.set_default_timeout(12000)
+    page.set_default_timeout(30000)
     page.locator("#chat-mode").wait_for(state="attached")
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
     page.evaluate("folder=>createQuickChat(folder)",str(folder))

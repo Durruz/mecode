@@ -26,7 +26,12 @@ function teamSummary(run){
   return [n+' / '+total+'  ·  '+Math.round(n*100/total)+'%',(t.turns||0)+' / '+(t.max_turns||16)+' ходов',
     (t.estimated?'≈ ':'')+(t.tokens||0).toLocaleString('ru')+(t.max_tokens?' / '+t.max_tokens:'')+' токенов'].join('     ·     ');
 }
-function openTeam(room) {
+function pilotSteps(raw,target,settings) {
+  const lines=raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!lines.length || lines.length>8 || lines.some(s=>s.length>2000)) throw Error("Укажите от 1 до 8 шагов до 2000 символов каждый.");
+  return lines.map((instruction,i)=>({target,role:"Этап "+(i+1),instruction,settings:{...settings}}));
+}
+function openTeam(room,pilot=false) {
   if(!room?.workspace)return showError('inline-error','Сначала откройте чат в папке проекта.');
   closeComposerPopover();
   const dialog=node('dialog','brain team-dialog');dialog.id='team-dialog';
@@ -91,6 +96,55 @@ function openTeam(room) {
     if(rows.some(r=>!r.role.trim()||!r.instruction.trim()))throw Error('Заполните роль и задание каждого шага.');
     if(rows.some(r=>providerInfo.get(r.target)?.freehand && r.settings.permission!=='full'))throw Error('FreeHand требует полного доступа. Выберите его только для доверенного проекта или смените агента.');
   }
+  function pilotEditor(){
+    title.textContent="Автопилот · согласование плана";
+    const goal=node("textarea","brain-text");
+    goal.setAttribute("aria-label","Цель автопилота");
+    goal.placeholder="Какой результат нужен?";
+    goal.value=draft.value.slice(0,4000);
+    goal.maxLength=4000;
+    const steps=node("textarea","brain-text pilot-steps");
+    steps.setAttribute("aria-label","Шаги автопилота");
+    steps.value="Изучи проект и определи необходимые изменения.\nВыполни задачу в пределах разрешений.\nПроверь результат и перечисли изменения и ограничения.";
+    const selected=providers.find(p=>p.id===composerAgent)||providers[0];
+    const agent=settingsSelect(providers.map(p=>[p.id,p.name]),selected.id);
+    agent.setAttribute("aria-label","Агент автопилота");
+    const prefs=node("div","team-options");
+    let settings;
+    function configure(){
+      const id=agent.value;
+      settings={model:"",effort:"",fast:false,...composerAgentSettings(room,id)};
+      const permissions=availablePermissions(id,room);
+      if(!permissions.includes(settings.permission)) settings.permission=permissions[0]||"read";
+      const permission=settingsSelect(permissions.map(k=>[k,permissionLabel(id,k)]),settings.permission);
+      permission.onchange=()=>settings.permission=permission.value;
+      prefs.replaceChildren(field("Исполнитель",agent),field("Модель чата",node("strong","",modelLabel(id,settings.model))),field("Доступ",permission));
+    }
+    agent.onchange=configure;configure();
+    const [gitBox,git]=checkbox("Изолировать в Git Worktree",true);
+    const turns=number("Ходы",8,1,40),tokens=number("Токены",0,0,100000000),minutes=number("Минут на шаг",30,1,1440);
+    const limits=node("div","team-options");
+    limits.append(field("Ходы с повторами",turns),field("Токены · 0 без лимита",tokens),field("Минут на шаг",minutes));
+    body.append(field("Цель",goal),prefs,field("По одному шагу на строку · до 8",steps),limits,gitBox,
+      node("p","brain-scope","Шаги выполняются по порядку. Вопрос, ошибка или достигнутый лимит остановят переход к следующему шагу. Бюджет проверяется между ходами. Изменения из Git переносятся только после просмотра."));
+    const start=btn("Согласовать план",()=>act(async()=>{
+      if(!goal.value.trim()) throw Error("Укажите цель автопилота.");
+      if([turns,tokens,minutes].some(el=>!el.value||!el.reportValidity())) return;
+      const tasks=pilotSteps(steps.value,agent.value,settings);
+      validate(tasks);
+      const team={autopilot:true,goal:goal.value.trim(),tasks,isolated:git.checked,max_turns:+turns.value,max_tokens:+tokens.value,minutes:+minutes.value};
+      const review=[team.goal,(names[agent.value]||agent.value)+" · "+modelLabel(agent.value,settings.model)+" · "+permissionLabel(agent.value,settings.permission),
+        ...tasks.map((t,i)=>(i+1)+". "+t.instruction),
+        git.checked?"Изолированная копия Git.":"Прямая работа в папке проекта.",
+        "До "+team.max_turns+" ходов, "+team.minutes+" мин на шаг. "+(team.max_tokens?"Бюджет "+team.max_tokens+" токенов.":"Расход токенов не ограничен."),
+        settings.permission==="full"?"Полный доступ позволяет работать вне папки проекта.":""].join("\n");
+      if(!await confirmChatAction("Запустить автопилот?",review,"Запустить"))return;
+      if(dialog.open) board(await settingInvoke("start_team",{roomId:room.id,team}));
+    }),"send");
+    actions.append(start);
+    goal.focus();
+  }
+
   function editor(runs){
     reset('Команда · новый запуск');
     if(runs.length){
@@ -100,7 +154,8 @@ function openTeam(room) {
       history.append(select,btn('Доска',()=>board(runs.find(r=>r.id===select.value))));body.append(history);
     }
     if(room.workflow || !providers.length){body.append(node('p','brain-scope',room.workflow?'Для нового запуска откройте обычный чат проекта.':'Включите агента в настройках.'));return;}
-    const goal=node('textarea','brain-text');goal.placeholder='Какой результат нужно получить?';goal.maxLength=4000;goal.setAttribute('aria-label','Общая цель');goal.value=draft.value.slice(0,4000);
+    if(pilot)return pilotEditor();
+    const goal=node("textarea","brain-text");goal.placeholder='Какой результат нужно получить?';goal.maxLength=4000;goal.setAttribute('aria-label','Общая цель');goal.value=draft.value.slice(0,4000);
     const cards=node('div','brain-list'),rows=teamDefaults(providers);
     const [iso,isolated]=checkbox('Git Worktree',true),[parallelBox,parallel]=checkbox('Параллельно'),[leaderBox,leader]=checkbox('Руководитель распределяет задания');
     const limits=node('div','team-options'),turns=number('Ходы',16,1,40),tokens=number('Токены',0,0,100000000),minutes=number('Минут на шаг',30,0,1440);
@@ -183,10 +238,11 @@ function openTeam(room) {
     }
   }
   function board(run){
+    trackWorkflow(run);
     const t=run.team,active=isActiveWorkflow(run),editable=run.status!=='completed'&&providers.length;
     const scroll=boardId===run.id?body.scrollTop:0;
     boardId=run.id;last=JSON.stringify(run);workflowRunsByRoom.set(run.room_id,run);
-    title.textContent='Команда · '+(t.pause&&active?'Пауза после текущих шагов':workflowLabels[run.status]);
+    title.textContent=(t.autopilot?"Автопилот · ":"Команда · ")+(t.pause&&active?'Пауза после текущих шагов':workflowLabels[run.status]);
     const meter=node('progress');meter.value=run.completed_steps;meter.max=run.total_steps;meter.setAttribute('aria-label','Готово');
     body.replaceChildren(node('h3','team-goal',t.goal),node('p','brain-scope',teamSummary(run)),meter);
     if(run.error)body.append(node('p','inline-error',run.error));
@@ -214,7 +270,7 @@ function openTeam(room) {
         if(res?.room)tools.append(btn('Чат',()=>act(()=>openChat(res.room))));
         if(res?.end)tools.append(btn('Файлы · '+res.changed.length,()=>act(()=>review(run,i))));
         if(state==='running')tools.append(btn(res?.stopped?'Остановка…':'Остановить агента',()=>act(async()=>board(await change(run,'stop',i)))));
-        if(stage==='waiting'&&editable){
+        if(stage==='waiting'&&editable&&!t.autopilot){
           tools.append(btn('Изменить',()=>editTask(run,i)));
           const move=from=>act(async()=>board(await change(run,'move',from,{to:i,revision:t.revision})));
           if(!t.leader||i>0){
@@ -230,19 +286,31 @@ function openTeam(room) {
     }
     showActivity();body.scrollTop=scroll;
     actions.replaceChildren(btn('Открыть чат',()=>act(()=>openChat(run.room_id))),btn(journal?'Скрыть журнал':'Журнал',()=>{journal=!journal;board(run);}));
-    if(editable&&run.total_steps<8)actions.append(btn('+ Задача',()=>editTask(run)));
+    if(editable&&!t.autopilot&&run.total_steps<8)actions.append(btn('+ Задача',()=>editTask(run)));
     if(editable)actions.append(btn('Лимиты',()=>limits(run)));
     if(!room.workflow)actions.append(btn('Другой запуск',()=>act(init)));
     if(t.isolated&&t.head!==t.base)actions.append(btn(t.applied?'Перенесено · просмотр':'Просмотреть изменения',()=>act(()=>review(run,null))));
+    if(t.awaiting&&!active){
+      const question=t.tasks[run.completed_steps]?.result?.answer||"Нужно уточнение";
+      const reply=node("textarea","brain-text");reply.maxLength=2000;
+      reply.setAttribute("aria-label","Ответ автопилоту");
+      reply.placeholder="Ответьте, чтобы продолжить шаг";
+      body.prepend(node("strong","","Требуется ваше решение"),node("p","",question.replace(/^MECODE_INPUT:\s*/,"")),reply);
+      actions.append(btn("Сохранить ответ",()=>act(async()=>{
+        if(!reply.value.trim())throw Error("Введите ответ.");
+        board(await change(run,"answer",null,{answer:reply.value.trim(),revision:t.revision}));
+      }),"send"));
+      return;
+    }
     if(active){
       if(!t.pause)actions.append(btn('Пауза',()=>act(async()=>board(await change(run,'pause')))));
       actions.append(btn('Остановить',()=>act(async()=>board(await settingInvoke('cancel_workflow',{runId:run.id})))));
     }else if(run.completed_steps<run.total_steps)actions.append(btn('Продолжить',()=>act(async()=>{
-      if(await confirmChatAction('Продолжить команду?','Незавершённые шаги запустятся заново. Проверьте задания, расходы и уже внесённые изменения.','Продолжить'))board(await settingInvoke('resume_workflow',{runId:run.id}));
+      if(await confirmChatAction(t.autopilot?"Продолжить автопилот?":"Продолжить команду?",'Незавершённые шаги запустятся заново. Проверьте задания, расходы и уже внесённые изменения.','Продолжить'))board(await settingInvoke('resume_workflow',{runId:run.id}));
     }),'send'));
   }
   async function init(){
-    const runs=await list();if(!dialog.open)return;
+    const runs=(await list()).filter(r=>room.workflow||Boolean(r.team.autopilot)===pilot);if(!dialog.open)return;
     providers=[...providerInfo.values()].filter(p=>p.enabled);
     const own=runs.find(r=>r.room_id===room.id||r.team.tasks.some(t=>t.result?.room===room.id));
     if(own)board(own);else editor(runs);
