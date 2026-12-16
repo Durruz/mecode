@@ -108,6 +108,8 @@ struct Installed {
     code_source: Option<String>,
     #[serde(default)]
     code_enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    commands_enabled: bool,
 }
 
 fn validate_id(id: &str) -> Result<(), String> {
@@ -353,6 +355,7 @@ impl ExtensionsSnapshot {
             installed.code_source = package.code_source.clone();
             // Обновление кода не включает его автоматически: нужно явное действие.
             installed.code_enabled = false;
+            installed.commands_enabled = false;
             return Ok(true);
         }
         if self.installed.len() >= MAX_INSTALLED {
@@ -364,6 +367,7 @@ impl ExtensionsSnapshot {
             enabled: true,
             code_source: package.code_source.clone(),
             code_enabled: false,
+            commands_enabled: false,
         });
         Ok(true)
     }
@@ -378,7 +382,19 @@ impl ExtensionsSnapshot {
         installed.enabled = enabled;
         if !enabled {
             installed.code_enabled = false;
+            installed.commands_enabled = false;
         }
+        Ok(changed)
+    }
+
+    fn set_commands(&mut self, plugin_id: &str, enabled: bool) -> Result<bool, String> {
+        let installed = self.installed.iter_mut().find(|i| i.plugin.id == plugin_id)
+            .ok_or("Плагин не установлен")?;
+        if enabled && (!installed.enabled || !installed.plugin.commands.iter().any(|c| matches!(c.action, Action::Command { .. }))) {
+            return Err("Не найден включённый плагин с системными командами".into());
+        }
+        let changed = installed.commands_enabled != enabled;
+        installed.commands_enabled = enabled;
         Ok(changed)
     }
 
@@ -573,6 +589,9 @@ impl Extensions {
         if !installed.enabled {
             return Err("Плагин отключён".into());
         }
+        if !installed.commands_enabled {
+            return Err("Разрешите системные команды в настройках расширения".into());
+        }
         installed
             .plugin
             .commands
@@ -685,6 +704,15 @@ pub async fn extensions_uninstall(
     .map_err(|_| "Не удалось удалить расширение".to_string())?
 }
 
+#[tauri::command]
+pub async fn extensions_set_commands(
+    extensions: State<'_, Extensions>, plugin_id: String, enabled: bool,
+) -> Result<ExtensionsSnapshot, String> {
+    let store = extensions.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || store.change(|state| state.set_commands(&plugin_id, enabled)))
+        .await.map_err(|_| "Не удалось изменить права плагина".to_string())?
+}
+
 /// Выполняет команду плагина, объявленную в манифесте. Произвольный код
 /// интерфейса плагина сюда не попадает: принимается только ID команды.
 #[tauri::command]
@@ -744,6 +772,27 @@ mod tests {
         let mut value = serde_json::to_value(catalog).unwrap();
         value["plugins"][0]["entry"] = serde_json::json!("plugin.js");
         assert!(serde_json::from_value::<Catalog>(value).is_err());
+    }
+
+    #[test]
+    fn command_permission_is_opt_in_and_resets_on_upgrade_and_disable() {
+        let mut state = ExtensionsSnapshot::default();
+        for version in ["1.0.0", "1.1.0"] {
+            let mut catalog = example("mecode-local", version);
+            catalog.plugins[0].commands.push(PluginCommand {
+                id: "status".into(),
+                title: "Status".into(),
+                action: Action::Command { program: "git".into(), args: vec!["status".into()], cwd: None },
+            });
+            state.import(catalog).unwrap();
+            state.install("mecode-local", "review").unwrap();
+            assert!(!state.installed[0].commands_enabled);
+            state.set_commands("review", true).unwrap();
+            assert!(state.installed[0].commands_enabled);
+        }
+        state.set_enabled("review", false).unwrap();
+        assert!(!state.installed[0].commands_enabled);
+        assert!(state.set_commands("review", true).is_err());
     }
 
     #[test]

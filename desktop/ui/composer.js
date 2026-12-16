@@ -993,7 +993,7 @@ function drawSkills() {
   const list = $("skills-list");
   const query = $("skills-search").value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  const labels = { claude: "Claude", codex: "Codex", project: "Проект" };
+  const labels = { claude: "Claude", codex: "Codex", project: "Проект", mecode:"Mecode" };
   const matches = (skillsCache || []).filter((skill) => !query || `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(query));
   for (const skill of matches) {
     const button = node("button", "skill-item");
@@ -1001,7 +1001,7 @@ function drawSkills() {
     button.append(node("strong", "", skill.name), node("small", "", labels[skill.source] || skill.source));
     if (skill.description) button.append(node("span", "skill-description", skill.description));
     button.addEventListener("click", () => {
-      const text = `Используй навык «${skill.name}»: `;
+      const text = skill.source==="mecode" ? skill.text+"\n" : `Используй навык «${skill.name}»: `;
       draft.value = draft.value ? `${draft.value.trimEnd()}\n${text}` : text;
       draft.dispatchEvent(new Event("input", { bubbles: true }));
       $("skills-dialog").close();
@@ -1020,6 +1020,8 @@ async function openSkills() {
   $("skills-list").replaceChildren(node("p", "settings-empty", "Загружаем…"));
   try {
     skillsCache = await request(`/api/skills${activeId ? `?room=${encodeURIComponent(activeId)}` : ""}`);
+    const own=await settingInvoke("list_library",{kind:"skill"});
+    skillsCache.unshift(...own.map(entry=>({name:entry.title,description:entry.text.slice(0,120),text:entry.text,source:"mecode"})));
     drawSkills();
   } catch (error) {
     $("skills-list").replaceChildren();
@@ -1296,14 +1298,7 @@ function initializeComposer() {
   $("close-skills").addEventListener("click", () => $("skills-dialog").close());
   $("skills-search").addEventListener("input", drawSkills);
   $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
-  $("open-plugins").addEventListener("click", async () => {
-    let page = "extensions";
-    try {
-      const snapshot = await window.__TAURI__.core.invoke("extensions_list");
-      if (!snapshot.installed.length) page = "marketplaces";
-    } catch { /* откроем список установленных */ }
-    openSettingsPage(page, "Раздел плагинов недоступен");
-  });
+  $("open-plugins").addEventListener("click", () => openSettingsPage("marketplaces", "Магазин расширений недоступен"));
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

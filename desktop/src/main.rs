@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
+mod mcp_check;
 mod mobile;
 mod attachments;
 mod brain;
@@ -71,6 +72,8 @@ fn main() {
             automations::automations_save,
             automations::automations_delete,
             automations::automations_run_now,
+            mcp_check::check_mcp_server,
+            extensions::extensions_set_commands,
             extensions::extensions_list,
             extensions::extensions_import_catalog,
             extensions::extensions_install,

@@ -761,6 +761,7 @@ async function renderMcpSettings(page) {
             await reload();
           } catch (error) { fail(error); }
         }));
+        addMcpCheck(card,actions,server);
         card.append(actions);
         list.append(card);
       }

@@ -57,7 +57,7 @@ const settingsSections = [
   ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
   ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
-  ["marketplaces", "Каталоги плагинов", "Plugin marketplaces каталоги расширений", (page) => renderExtensionsSettings(page, true)],
+  ["marketplaces", "Магазин расширений", "Plugin marketplaces каталоги расширений Skills навыки MCP", renderMarket],
   ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP", renderExperimentalSettings, true],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
   ["guide", "Справка Mecode", "справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики", renderGuideSettings, true],
@@ -1174,6 +1174,7 @@ async function renderUpdatesSettings(page) {
 async function renderExtensionsSettings(page, catalogPage) {
   const list = node("ul", "settings-list");
   let snapshot = await settingInvoke("extensions_list");
+  const matches=catalogPage ? marketFilters(page,draw) : null;
   const run = async (button, command, args) => {
     button.disabled = true;
     try {
@@ -1203,17 +1204,24 @@ async function renderExtensionsSettings(page, catalogPage) {
         for (const plugin of catalog.plugins) {
           const item = describe(plugin);
           const installed = snapshot.installed.find((entry) => entry.plugin.id === plugin.id);
-          const install = settingsButton(installed ? "Обновить" : "Установить", () => {
+          if(!matches(plugin,installed)) continue;
+          const state=packageStatus(installed,catalog,plugin);
+          const features=node("div","market-tags");
+          for(const label of packageFeatures(plugin)) features.append(node("span","",label));
+          item.append(features);
+          const install = settingsButton(state, () => {
             void run(install, "extensions_install", { catalogId: catalog.id, pluginId: plugin.id });
           });
-          install.disabled = installed?.plugin.version === plugin.version || (installed && installed.catalog_id !== catalog.id);
+          install.className="bb-button";
+          install.disabled = !["Обновить","Установить"].includes(state);
           item.append(install);
           plugins.append(item);
         }
+        if(!plugins.childElementCount) continue;
         group.append(plugins);
         list.append(group);
       }
-      if (!snapshot.catalogs.length) list.append(node("li", "settings-empty", "Каталогов пока нет."));
+      if (!list.childElementCount) list.append(node("li", "settings-empty", "Нет подходящих расширений."));
       return;
     }
     for (const entry of snapshot.installed) {
@@ -1250,6 +1258,13 @@ async function renderExtensionsSettings(page, catalogPage) {
         }
         if (plugin.commands?.length) {
           item.append(node("p", "settings-note", `Команды: ${plugin.commands.map((command) => command.title).join(", ")}`));
+        }
+        if(plugin.commands?.some(c=>c.action.kind==="command")) {
+          const rights=settingsButton(entry.commands_enabled?"Запретить команды":"Разрешить команды",async()=>{
+            if(!entry.commands_enabled && !await confirmChatAction("Разрешить запуск программ?",plugin.name+" · каждый запуск по-прежнему требует подтверждения.","Разрешить"))return;
+            await run(rights,"extensions_set_commands",{pluginId:plugin.id,enabled:!entry.commands_enabled});
+          },"bb-button");
+          item.append(rights);
         }
         const codeSource = entry.code_source || plugin.code_source;
         if (codeSource) {
@@ -1513,7 +1528,7 @@ async function renderLibrarySettings(page, kind) {
       row.append(settingsButton("Удалить", async () => {
         if (!await confirmChatAction("Удалить запись?",entry.title,"Удалить")) return;
         try {
-          await settingInvoke("delete_library_entry", { id: entry.id });
+          await settingInvoke("delete_library_entry", { id: entry.id, kind });
           if (record?.id === entry.id) edit(null);
           await refresh();
         } catch (error) {
@@ -1532,6 +1547,11 @@ async function renderLibrarySettings(page, kind) {
   if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому."));
   search.placeholder="Поиск по названию и тексту";
   search.setAttribute("aria-label",search.placeholder);
+  if(kind==="skill") {
+    title.placeholder="Название навыка";
+    editor.placeholder="Инструкции для агента";
+    skillImport(page,edit);
+  }
   const toolbar=node("div","settings-row library-controls");toolbar.append(search,clear);
   page.append(toolbar,list);
   settingsForm(page, [settingsField("Название", title), settingsField("Текст", editor)], "Сохранить", async () => {

@@ -107,6 +107,10 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
     return;
   }
   if (action.kind !== "command") return;
+  if (!entry.commands_enabled) {
+    pluginDisplayStatus("Разрешите команды в настройках установленного расширения.",true);
+    return;
+  }
   const declared = command || (entry.plugin.commands || []).find((item) => JSON.stringify(item.action) === JSON.stringify(action));
   if (!declared) {
     pluginDisplayStatus("Команда не объявлена в манифесте плагина", true);

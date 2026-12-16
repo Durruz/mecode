@@ -17,6 +17,7 @@ pub struct Library {
 pub enum LibraryKind {
     Memory,
     Workflow,
+    Skill,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -129,6 +130,9 @@ impl Library {
 
         let _lock = self.lock_file().map_err(|error| error.to_string())?;
         let mut library = self.read_file()?;
+        if draft.kind == LibraryKind::Skill && crate::workspace::looks_sensitive(&draft.text) {
+            return Err("Проверьте инструкции и удалите возможные ключи доступа".into());
+        }
         let mut entry = LibraryEntry {
             id: String::new(),
             kind: draft.kind,
@@ -176,6 +180,10 @@ pub fn list_library(
     query: Option<String>,
     kind: Option<LibraryKind>,
 ) -> Result<Vec<LibraryEntry>, String> {
+    if kind == Some(LibraryKind::Skill) {
+        return Library::new(library.path.with_file_name("skills.json"))
+            .list(query.as_deref().unwrap_or_default(), kind);
+    }
     library.list(query.as_deref().unwrap_or_default(), kind)
 }
 
@@ -184,11 +192,17 @@ pub fn save_library_entry(
     library: tauri::State<'_, Library>,
     entry: LibraryDraft,
 ) -> Result<LibraryEntry, String> {
+    if entry.kind == LibraryKind::Skill {
+        return Library::new(library.path.with_file_name("skills.json")).save(entry);
+    }
     library.save(entry)
 }
 
 #[tauri::command]
-pub fn delete_library_entry(library: tauri::State<'_, Library>, id: String) -> Result<(), String> {
+pub fn delete_library_entry(library: tauri::State<'_, Library>, id: String, kind: Option<LibraryKind>) -> Result<(), String> {
+    if kind == Some(LibraryKind::Skill) {
+        return Library::new(library.path.with_file_name("skills.json")).delete(&id);
+    }
     library.delete(&id)
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "mecode"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 
 [build-dependencies]
@@ -17,7 +17,7 @@ mecode-server = { path = "../crates/mecode-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "process", "io-util"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
