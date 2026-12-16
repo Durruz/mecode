@@ -101,8 +101,8 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
                     if item.get('pid')==proc.pid:
                         wid=item.get('window_id',item.get('id'))
                         if wid:
-                            tree=json.loads(subprocess.check_output([desktop,'snapshot','--window-id',str(wid),'--compact','--max-depth','32'],encoding='utf8'))
-                            print('Windows UIA',tree['ok'],'Команда' in str(tree),flush=True)
+                            tree=json.loads(subprocess.run([desktop,'snapshot','--window-id',str(wid),'--compact','--max-depth','16'],capture_output=True,encoding='utf8').stdout)
+                            print('Windows UIA',tree['ok'],tree.get('error',{}).get('code'),'Команда' in str(tree),flush=True)
             board.get_by_text('Проверить и запустить',exact=True).click()
             page.locator('.chat-confirm .send').click()
             wait("document.querySelectorAll('.team-running').length===2 || document.querySelector('#team-dialog .inline-error').textContent.length>0")

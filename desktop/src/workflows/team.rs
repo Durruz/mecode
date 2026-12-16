@@ -779,7 +779,7 @@ pub fn team_review(
     } else {
         (&team.base, &team.head)
     };
-    let bytes = team_git::patch(&run.workspace, base, end)?;
+    let bytes = team_git::reviewable(&run.workspace, base, end)?;
     Ok(
         json!({"head":end,"patch":String::from_utf8_lossy(&bytes),"files":team_git::files(&run.workspace,base,end)?}),
     )

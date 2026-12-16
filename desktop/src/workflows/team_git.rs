@@ -201,6 +201,29 @@ pub(super) fn patch(dir: &Path, base: &str, end: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+/// Use the same disclosure rules as the Git inspector for team changes.
+/// Never allow blind application of a patch the renderer could not show.
+pub(super) fn reviewable(dir: &Path, base: &str, end: &str) -> Result<Vec<u8>> {
+    let diff = patch(dir, base, end)?;
+    let names = files(dir, base, end)?;
+    if names
+        .iter()
+        .any(|name| crate::workspace::is_sensitive_path(Path::new(name)))
+        || crate::workspace::looks_sensitive(&String::from_utf8_lossy(&diff))
+    {
+        return Err("Возможны секреты в изменениях. Просмотр и перенос отключены. Проверьте рабочую копию вручную.".into());
+    }
+    if diff
+        .windows(b"GIT binary patch".len())
+        .any(|part| part == b"GIT binary patch")
+        || std::str::from_utf8(&diff).is_err()
+    {
+        return Err(
+            "Есть двоичные данные. Проверьте и перенесите их из рабочей копии вручную.".into(),
+        );
+    }
+    Ok(diff)
+}
 pub(super) fn combine(
     dir: &Path,
     root: &Path,
@@ -228,7 +251,7 @@ pub(super) fn apply(dir: &Path, base: &str, end: &str) -> Result<()> {
     if clean_base(dir)? != base {
         return Err("HEAD изменился. Автоматический перенос запрещён.".into());
     }
-    let diff = patch(dir, base, end)?;
+    let diff = reviewable(dir, base, end)?;
     if diff.is_empty() {
         return Err("Нет изменений".into());
     }
@@ -278,6 +301,10 @@ mod tests {
         let end = combine(&repo, &trees, &a, &base, &b).unwrap();
         assert_eq!(files(&repo, &base, &end).unwrap(), ["a.txt", "b.txt"]);
         let next = checkout(&repo, &trees, &end).unwrap();
+        fs::write(next.join("config.txt"), "PASSWORD=synthetic-value").unwrap();
+        let hidden = snapshot(&next, &trees, &end).unwrap();
+        assert!(reviewable(&repo, &end, &hidden).is_err());
+        assert!(apply(&repo, &base, &hidden).is_err());
         assert!(fs::read_to_string(next.join("a.txt"))
             .unwrap()
             .starts_with("new"));
