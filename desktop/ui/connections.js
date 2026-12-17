@@ -237,7 +237,15 @@ async function renderConnections(page,localOnly=false) {
       if(anthropicBase!==nextAnthropicBase){
         anthropicBase=nextAnthropicBase;
         anthropic.replaceChildren();
-        if(anthropicBase) anthropic.append(createClaudeApiProfile("connections",anthropicBase));
+        if(anthropicBase){
+          // CCode настраивается автоматически вместе с обходом: остаётся вставить только ключ.
+          const host=new URL(anthropicBase).hostname;
+          const preset=host==="ccode.si"||host==="api.ccode.si"
+            ?{name:name.value.trim()||"CCode",alias:alias.value.trim()||"ccode"}:undefined;
+          const card=createClaudeApiProfile("connections",anthropicBase,preset);
+          anthropic.append(card);
+          if(preset) card.querySelector('input[type="password"]')?.focus();
+        }
       }
     }
     format.onchange=syncFormat;
