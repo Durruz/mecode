@@ -61,7 +61,7 @@ pub struct AccountBalance {
 
 /// Identify Mecode on CCode hosts.
 pub(crate) fn ccode_client_header(host: &str) -> Option<(&'static str, &'static str)> {
-    (host == "ccode.si" || host.ends_with(".ccode.si")).then(|| ("x-ccode-client", "mecode"))
+    (host == "ccode.si" || host.ends_with(".ccode.si")).then_some(("x-ccode-client", "mecode"))
 }
 
 impl ClaudeApi {

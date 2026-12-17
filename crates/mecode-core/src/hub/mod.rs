@@ -522,7 +522,8 @@ impl Hub {
                 "Подключение занято. Остановите ответ или дождитесь его завершения.");
             next.acp_profiles.removed_names.insert(id, profile.name.clone());
             if let Some(other) = linked {
-                if let Some(tools) = next.acp_profiles.entries.remove(&other) {
+                let tools = next.acp_profiles.entries.remove(&other);
+                if let Some(tools) = tools {
                     next.acp_profiles.removed_names.insert(other, tools.name);
                 }
             }
