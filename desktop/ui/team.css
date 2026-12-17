@@ -15,7 +15,16 @@
 .team-launch small{color:var(--muted);display:block;font-size:12px;margin-top:3px}
 .team-launch .bb-button{font-size:13px}
 @media (max-width:720px){.team-dialog .team-grid{grid-template-columns:1fr}.team-dialog .team-fields{gap:4px}}
-#chat-mode{max-width:116px;font:inherit;font-size:12px;color:var(--text);background:var(--page);border:1px solid var(--line);border-radius:8px;padding:5px 6px;cursor:pointer}
+.chat-mode-picker {position:relative;flex:none}
+#chat-mode {display:inline-flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px;padding:4px 9px;border:1px solid transparent;border-radius:6px;color:var(--body);background:transparent;font:inherit;font-size:13px}
+#chat-mode:hover:enabled,#chat-mode[aria-expanded=true] {background:var(--hover);color:var(--text)}
+#chat-mode-menu {left:0;bottom:calc(100% + 6px);width:152px;max-width:none;padding:5px;z-index:6}
+#chat-mode-menu.below {top:calc(100% + 6px);bottom:auto}
+#chat-mode-menu button {display:flex;align-items:center;justify-content:space-between;width:100%;padding:7px 10px;border:0;border-radius:6px;font:inherit;font-size:13px;color:var(--body);background:transparent}
+#chat-mode-menu button[aria-checked=true] {color:var(--accent);background:var(--selected)}
+#chat-mode-menu button[aria-checked=true]::after {content:"✓"}
+#chat-mode-menu button:hover,#chat-mode-menu button:focus-visible {background:var(--hover);color:var(--text)}
+#chat-mode-menu button:focus-visible {outline:1px solid var(--accent);outline-offset:-1px}
 .team-dialog{width:min(980px,calc(100vw - 28px));max-height:92vh}
 .team-dialog .brain-actions,.team-tools,.team-switches{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .team-dialog .brain-actions>span{flex:1}

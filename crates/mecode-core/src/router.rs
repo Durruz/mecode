@@ -18,11 +18,16 @@ fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
     if all || has(&["acp"]) {
         out.push(AgentId::Acp);
     }
-    out.extend(profiles.iter().filter_map(|(id, profile)| {
+    for (id, profile) in profiles.iter() {
         let alias_reused = profile.archived &&
             profiles.iter().any(|(_, active)| !active.archived && active.alias == profile.alias);
-        (all || (!alias_reused && has_mention(&lower, &profile.alias))).then_some(id)
-    }));
+        if (all && profile.freehand_source.is_none()) || (!alias_reused && has_mention(&lower, &profile.alias)) {
+            let id = profile.freehand_source.unwrap_or(id);
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
     out
 }
 
@@ -49,8 +54,20 @@ fn has_mention(lower: &str, name: &str) -> bool {
     false
 }
 
+pub(crate) fn is_local(agent: AgentId, profiles: &AcpProfiles) -> bool {
+    let Some(p) = profiles.get(agent) else { return false };
+    let base = p.chat_api.as_ref().map(|api| &api.base_url)
+        .or_else(|| p.claude_api.as_ref().map(|api| &api.base_url));
+    base.and_then(|s| url::Url::parse(s).ok())
+        .is_some_and(|url| crate::agents::claude_api::ClaudeApi::loopback(&url))
+}
+
 /// Кому уходит сообщение пользователя.
 pub fn user_targets(text: &str, default: Target, profiles: &AcpProfiles) -> Vec<AgentId> {
+    // A quoted mention in a local chat must not change the destination.
+    if let Some(selected) = default.agent().filter(|&id| is_local(id, profiles)) {
+        return vec![selected];
+    }
     let m = mentions(text, profiles);
     if !m.is_empty() {
         return m;
@@ -63,12 +80,33 @@ pub fn user_targets(text: &str, default: Target, profiles: &AcpProfiles) -> Vec<
 
 /// Кого будит ответ агента: только другого агента, если тот упомянут.
 pub fn agent_targets(from: AgentId, text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
+    if is_local(from, profiles) {
+        return Vec::new();
+    }
     mentions(text, profiles).into_iter().filter(|a| *a != from).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_profiles_do_not_forward_mentions() {
+        let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        for (api, base) in [("chat_api","http://127.0.0.1:47831/v1"),("claude_api","http://localhost:47831"),("chat_api","https://[::1]:8000")] {
+            let mut profiles = AcpProfiles::default();
+            let profile = serde_json::json!({"name":"Local","alias":"local","launch":{},
+                (api):{"base_url":base,"models":["test"],"keyed":false}});
+            let mut data = profile;
+            if api == "claude_api" { data[api] = serde_json::json!({"base_url":base,"model":"test"}); }
+            profiles.entries.insert(id,serde_json::from_value(data).unwrap());
+            for text in ["@claude", "@кодекс", "@all", "@все", "пример: @claude проверь"] {
+                assert_eq!(user_targets(text, id.into(), &profiles), [id]);
+                assert!(agent_targets(id, text, &profiles).is_empty());
+            }
+            assert!(user_targets("привет", Target::All, &profiles).contains(&AgentId::Claude));
+        }
+    }
 
     #[test]
     fn parses_mentions() {

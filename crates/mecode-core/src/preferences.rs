@@ -68,11 +68,14 @@ pub struct AcpLaunch {
 pub struct AcpProfiles {
     pub version: u8,
     pub entries: BTreeMap<AgentId, AcpProfile>,
+    /// Только подписи старых сообщений. Адрес, модели и ключи здесь не хранятся.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub removed_names: BTreeMap<AgentId, String>,
 }
 
 impl Default for AcpProfiles {
     fn default() -> Self {
-        Self { version: 1, entries: BTreeMap::new() }
+        Self { version: 1, entries: BTreeMap::new(), removed_names: BTreeMap::new() }
     }
 }
 
@@ -83,6 +86,10 @@ pub struct AcpProfile {
     pub launch: AcpLaunch,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_api: Option<crate::agents::claude_api::ClaudeApi>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_api: Option<crate::agents::chat_api::ChatApi>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freehand_source: Option<AgentId>,
     #[serde(default)]
     pub archived: bool,
 }
@@ -99,6 +106,7 @@ impl AcpProfiles {
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.version == 1, "неподдерживаемая версия профилей ACP");
         let mut aliases = HashSet::new();
+        let mut linked_connections = HashSet::new();
         for (id, profile) in &self.entries {
             anyhow::ensure!(matches!(id, AgentId::AcpProfile(_)), "недопустимый ID профиля ACP");
             anyhow::ensure!(
@@ -115,14 +123,27 @@ impl AcpProfiles {
             anyhow::ensure!(profile.archived || aliases.insert(alias), "псевдоним @{alias} уже используется");
             profile.launch.validate()?;
             if profile.launch.bin.trim() == crate::agents::freehand::PROFILE {
-                anyhow::ensure!(profile.launch.bin == crate::agents::freehand::PROFILE && !profile.launch.args.is_empty(),
+                anyhow::ensure!(profile.launch.bin == crate::agents::freehand::PROFILE
+                    && (profile.freehand_source.is_some() || !profile.launch.args.is_empty()),
                     "укажите хотя бы одну модель FreeHand");
                 for model in &profile.launch.args {
                     anyhow::ensure!(!model.is_empty(), "пустой ID модели FreeHand");
                     AgentSettings { model: model.clone(), ..Default::default() }.validate()?;
                 }
             }
-            if let Some(api) = &profile.claude_api {
+            if let Some(source) = profile.freehand_source {
+                anyhow::ensure!(
+                    profile.launch.bin == crate::agents::freehand::PROFILE
+                        && self.get(source).is_some_and(|entry| entry.chat_api.is_some()),
+                    "Для агента с инструментами выберите сохранённое подключение Chat Completions"
+                );
+                anyhow::ensure!(linked_connections.insert(source), "У этого подключения уже есть агент с инструментами");
+            }
+            if let Some(api) = &profile.chat_api {
+                api.validate()?;
+                anyhow::ensure!(profile.claude_api.is_none() && profile.launch.bin.is_empty() && profile.launch.args.is_empty(),
+                    "У профиля Chat Completions не может быть внешней команды");
+            } else if let Some(api) = &profile.claude_api {
                 api.validate()?;
                 anyhow::ensure!(profile.launch.bin.is_empty() && profile.launch.args.is_empty(), "профиль Claude Code использует штатный запуск");
             } else {
@@ -161,6 +182,18 @@ impl AgentDefaults {
 }
 
 impl Preferences {
+    pub(crate) fn room_agent_defaults(&self, agent: AgentId) -> AgentSettings {
+        if self.acp_profiles.get(agent).is_some_and(|profile| profile.chat_api.is_some()) {
+            return AgentSettings { permission: Permission::Read, ..Default::default() };
+        }
+        self.agent_defaults.get(agent).clone()
+    }
+
+    pub(crate) fn resolve_chat_target(&self, target: Target) -> Target {
+        target.agent().and_then(|id| self.acp_profiles.get(id)?.freehand_source)
+            .map_or(target, Target::from)
+    }
+
     pub(crate) fn load(data_dir: &Path, cfg: &Config) -> anyhow::Result<Self> {
         let path = data_dir.join("preferences.json");
         let bytes = match std::fs::read(&path) {
@@ -485,7 +518,7 @@ mod tests {
         assert!(name.chars().count() <= 100 && name.len() > 100, "имя длиннее 100 байт, но короче 100 символов");
         prefs.acp_profiles.entries.insert(
             AgentId::AcpProfile(uuid::Uuid::new_v4()),
-            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, archived: false },
+            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, freehand_source: None, archived: false },
         );
         assert!(prefs.validate().is_ok(), "кириллическое имя до 100 символов допустимо");
     }

@@ -35,7 +35,8 @@
 [data-text-size="large"] { font-size: 16px; }
 [data-text-size="large"] .markdown,
 [data-text-size="large"] .message-body { font-size: 1rem; }
-[data-show-activity="false"] #feed .message.activity { display: none; }
+[data-show-activity="false"] #feed .reply-steps:not(.search-reveal),
+[data-show-activity="false"] #feed .agent-reply:not(.chat):not(:has(.search-reveal)) { display:none; }
 .top-actions { display: flex; align-items: center; gap: 7px; }
 .settings-toggle { display: grid; place-items: center; width: 24px; height: 23px; padding: 0; border-color: transparent; font: 16px/1 "Segoe UI Symbol", system-ui, sans-serif; }
 .settings-toggle:focus-visible { outline-offset: -2px; }
@@ -138,7 +139,6 @@
 :root[data-mode="dark"][data-palette="solarized"] { --page:#002b36; --panel:#073642; --raised:#0d4452; --hover:#134f5e; --line:#1d5563; --line-strong:#586e75; --text:#eee8d5; --body:#d9d2bd; --muted:#93a1a1; --accent:#2aa198; --accent-hover:#4fc3b9; --accent-ink:#002b36; --selected:#0b4a52; --selected-border:#2aa198; }
 :root[data-mode="dark"][data-palette="gruvbox"] { --page:#282828; --panel:#1d2021; --raised:#32302f; --hover:#3c3836; --line:#3c3836; --line-strong:#665c54; --text:#ebdbb2; --body:#d5c4a1; --muted:#a89984; --accent:#fabd2f; --accent-hover:#ffd866; --accent-ink:#282828; --selected:#3a3420; --selected-border:#8f7a2a; }
 :root[data-mode="dark"][data-palette="catppuccin"] { --page:#1e1e2e; --panel:#181825; --raised:#313244; --hover:#45475a; --line:#313244; --line-strong:#585b70; --text:#cdd6f4; --body:#bac2de; --muted:#a6adc8; --accent:#cba6f7; --accent-hover:#e0c8fb; --accent-ink:#1e1e2e; --selected:#3a3454; --selected-border:#7c6aa8; }
-[data-hide-claude="true"] #feed .message.claude.activity.turn-finished, [data-hide-codex="true"] #feed .message.codex.activity.turn-finished { display: none; }
 :root[data-mode="light"] .inline-error, :root[data-mode="light"] .settings-main .inline-error { color: #b3261e; }
 :root[data-mode="light"] .room-action-list #delete-room { color: #b3261e; }
 :root[data-mode="light"] .markdown code { color: #9a3d1f; }

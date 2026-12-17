@@ -20,6 +20,10 @@ async function loadAcpProfiles() {
   const providers = await request("/api/providers");
   providerInfo = new Map(providers.map((provider) => [provider.id, provider]));
   acpProfiles = providers.filter((provider) => provider.adapter === "acp" && provider.id !== "acp");
+  messageAgents.splice(0, messageAgents.length, ...agents, "acp");
+  if (composerAgent.startsWith("acp-") && !providerInfo.has(composerAgent)) {
+    composerAgent = agents.find(id => providerInfo.get(id)?.enabled) || agents[0];
+  }
   for (const profile of acpProfiles) {
     names[profile.id] = profile.name;
     initials[profile.id] = Array.from(profile.name).slice(0, 2).join("");
@@ -224,9 +228,19 @@ let messageMatches = null;
 let messageSearchError = "";
 
 // Agent output stays in the chat. Render link text and image captions without loading remote content.
+function markdownWorkspacePath(href) {
+  let path;
+  try { path = decodeURIComponent(href); } catch { return ""; }
+  if (!/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path) || /[\u0000-\u001f]/.test(path)) return "";
+  return path.replace(/:\d+$/, "");
+}
+
 markdown.renderer.rules.link_open = (tokens, index) => {
-  const url = markdown.utils.escapeHtml(tokens[index].attrGet("href") || "");
-  const open = /^https?:\/\//i.test(tokens[index].attrGet("href") || "") ? ` data-href="${url}" role="link" tabindex="0"` : "";
+  const href = tokens[index].attrGet("href") || "";
+  const url = markdown.utils.escapeHtml(href);
+  const path = window.__TAURI__ && markdownWorkspacePath(href);
+  const open = /^https?:\/\//i.test(href) ? ` data-href="${url}" role="link" tabindex="0"`
+    : path ? ` data-workspace-path="${markdown.utils.escapeHtml(path)}" role="link" tabindex="0"` : "";
   return `<span class="markdown-link" title="${url}"${open}>`;
 };
 markdown.renderer.rules.link_close = () => "</span>";
@@ -291,7 +305,7 @@ function showAgentQuestion(card, author) {
   const options = node("div", "settings-row");
   const profile = acpProfiles.find(({ id }) => id === author);
   for (const option of card.options) {
-    if (!agentAnswerButtons() || rooms.get(activeId)?.workflow || (profile && !profile.enabled)) {
+    if (!agentAnswerButtons() || rooms.get(activeId)?.workflow || (author.startsWith("acp-") && !profile?.enabled)) {
       options.append(node("span", "", option));
       continue;
     }
@@ -360,30 +374,81 @@ function previousMessageTs(message) {
   return null;
 }
 
-function refreshActivityGroup(group) {
-  const items = group.querySelector(".activity-items");
-  const counts = new Map();
-  for (const item of items.children) {
-    const category = item.dataset.category;
-    counts.set(category, (counts.get(category) || 0) + 1);
-  }
-  const summary = group.querySelector(":scope > summary");
-  if (items.children.length === 1) {
-    summary.textContent = items.firstElementChild.querySelector("summary")?.textContent || items.firstElementChild.textContent;
-  } else {
-    summary.textContent = activityOrder.filter((category) => counts.has(category)).map((category) => activityCountText(counts.get(category), category)).join(" · ");
-  }
+// В сохранённой истории нет ID хода. Объединяем только соседние записи
+// одного агента с действиями между репликами, не меняя сами сообщения.
+const replyGroups = new WeakMap();
+function canExtendReply(group, message, day) {
+  return Boolean(group && !group.complete && group.author === message.author && group.day === day
+    && group.lastSeq + 1 === message.seq && !message.plan
+    && (message.kind === "activity" || (message.kind === "chat" && group.lastKind === "activity")));
 }
 
-function addActivityToGroup(group, message, previousTs) {
-  const item = activityItem(message, previousTs);
-  item.title = clock.format(new Date(message.ts));
-  item.dataset.category = activityCategory(message.text.split("\n")[0]);
-  group.querySelector(".activity-items").append(item);
-  refreshActivityGroup(group);
-  const latest = item.querySelector("summary")?.textContent || item.textContent;
-  group.querySelector(".activity-last").textContent = latest;
-  group.classList.toggle("has-steps", group.querySelector(".activity-items").childElementCount > 1);
+function appendReplyPart(article, group, message) {
+  const content = article.querySelector(".message-content");
+  if (message.kind === "activity") {
+    if (!group.steps) {
+      group.steps = node("details", "reply-steps");
+      group.steps.open = (message.author === "claude" && !settingsPreferences.collapseClaude)
+        || (message.author === "codex" && !settingsPreferences.collapseCodex);
+      group.summary = node("summary");
+      group.breakdown = node("div", "step-breakdown");
+      group.items = node("div", "activity-items");
+      group.steps.append(group.summary, group.breakdown, group.items);
+      group.steps.addEventListener("toggle", () => {
+        if (!group.steps.open) group.steps.classList.remove("search-reveal");
+      });
+      content.querySelector(".message-meta").after(group.steps);
+    }
+    const item = activityItem(message, previousMessageTs(message));
+    item.title = clock.format(new Date(message.ts));
+    item.dataset.seq = message.seq;
+    const category = activityCategory(message.text.split("\n")[0]);
+    item.dataset.category = category;
+    group.items.append(item);
+    if (group.answer && !group.afterAnswer) group.afterAnswer = item;
+    group.counts.set(category, (group.counts.get(category) || 0) + 1);
+    const count = ++group.count;
+    const form = activityPlural.select(count);
+    group.summary.textContent = "Ход работы · " + count + (form === "one" ? " шаг" : form === "few" ? " шага" : " шагов");
+    group.breakdown.textContent = activityOrder.filter(key => group.counts.has(key))
+      .map(key => activityCountText(group.counts.get(key), key)).join(" · ");
+  } else {
+    // Пока нет следующего текста, предыдущий остаётся видимым даже при остановке.
+    if (group.answer) {
+      group.items.insertBefore(group.answer, group.afterAnswer);
+      group.afterAnswer = null;
+    }
+    const answer = splitAgentQuestion(message.text);
+    const part = node("div", "reply-part");
+    part.dataset.seq = message.seq;
+    if (answer.text) {
+      const body = node("div", "markdown");
+      body.innerHTML = markdown.render(answer.text);
+      decorateCodeBlocks(body);
+      decorateMessageMedia(body);
+      part.append(body);
+    }
+    if (answer.question) part.append(showAgentQuestion(answer, message.author));
+    appendMessageFiles(part, message);
+    part.append(messageTools(message));
+    content.append(part);
+    group.answer = part;
+    group.complete = Boolean(answer.question || message.attachments?.length || message.plan);
+    article.classList.add("chat");
+    const time = content.querySelector(".message-meta time");
+    time.dateTime = message.ts;
+    time.textContent = clock.format(new Date(message.ts));
+  }
+  group.lastKind = message.kind;
+  group.lastSeq = message.seq;
+  article.dataset.lastSeq = message.seq;
+}
+
+function appendMessageFiles(parent, message) {
+  if (!message.attachments?.length) return;
+  const files = node("div", "attachment-list");
+  for (const item of message.attachments) files.append(attachmentPreview(item, message.room_id || activeId));
+  parent.append(files);
 }
 
 // Разбор текста ошибки провайдера: истёкший вход, лимит или прерванный ход.
@@ -411,17 +476,18 @@ function issueHint(message) {
   return hint;
 }
 
-function messageNode(message) {
-  const article = node("article", `message ${message.author} ${message.kind}`);
+function messageNode(message, day) {
+  const agentReply = (message.kind === "chat" || message.kind === "activity")
+    && (messageAgents.includes(message.author) || message.author.startsWith("acp-"));
+  const article = node("article", `message ${message.author} ${agentReply ? "agent-reply" : message.kind}`);
   const content = node("div", "message-content");
   const meta = node("div", "message-meta");
-  const label = node("strong", "", names[message.author]);
+  const label = node("strong", "", names[message.author] || "Удалённое подключение");
   const time = node("time", "", clock.format(new Date(message.ts)));
   time.dateTime = message.ts;
   time.title = date.format(new Date(message.ts));
   meta.append(label, time);
   if (message.plan) meta.append(node("span", "plan-chip", "План"));
-  if (message.kind === "chat" || message.kind === "error") meta.append(messageTools(message));
   article.append(avatar(message.author), content);
   content.append(meta);
 
@@ -430,31 +496,19 @@ function messageNode(message) {
     divider.dataset.day = date.format(new Date(message.ts));
     return divider;
   }
-  if (message.kind === "activity") {
-    const group = node("details", "activity-group");
-    group.append(node("summary"), node("div", "activity-last"), node("div", "activity-items"));
-    addActivityToGroup(group, message, previousMessageTs(message));
-    content.append(group);
-  } else if (message.kind === "chat" && messageAgents.includes(message.author)) {
-    const answer = splitAgentQuestion(message.text);
-    if (answer.text) {
-      const body = node("div", "markdown");
-      body.innerHTML = markdown.render(answer.text);
-      decorateCodeBlocks(body);
-      decorateMessageMedia(body);
-      content.append(body);
-    }
-    if (answer.question) content.append(showAgentQuestion(answer, message.author));
-  } else if (message.text) {
+  if (agentReply) {
+    const group = {author:message.author, day, count:0, counts:new Map()};
+    replyGroups.set(article, group);
+    appendReplyPart(article, group, message);
+    return article;
+  }
+  if (message.text) {
     content.append(node("p", "message-body", message.text));
     const hint = issueHint(message);
     if (hint) content.append(hint);
   }
-  if (message.attachments?.length) {
-    const files = node("div", "attachment-list");
-    for (const item of message.attachments) files.append(attachmentPreview(item, message.room_id || activeId));
-    content.append(files);
-  }
+  appendMessageFiles(content, message);
+  if (message.kind === "chat" || message.kind === "error") content.append(messageTools(message));
   return article;
 }
 
@@ -479,7 +533,11 @@ function nearBottom() {
 
 function renderFeed(scrollToEnd = false, focus = null) {
   const messages = [...(history.get(activeId)?.values() || [])].sort((a, b) => a.seq - b.seq);
+  const expanded = new Map(feed.dataset.room === activeId
+    ? [...feed.querySelectorAll(".reply-steps")].map(el => [el.closest("article").dataset.firstSeq, el.open]) : []);
+  feed.dataset.room = activeId || "";
   feed.replaceChildren();
+  renderedMessages = 0;
   if (!messages.length) {
     renderStartScreen();
   }
@@ -490,6 +548,9 @@ function renderFeed(scrollToEnd = false, focus = null) {
   const next = local.next ?? page?.next ?? null;
   if(previous!==null)pageControl('← Предыдущие сообщения',previous,true);
   for(const message of rows)appendMessage(message);
+  if (expanded.size) for (const steps of feed.querySelectorAll(".reply-steps")) {
+    steps.open = expanded.get(steps.closest("article").dataset.firstSeq) ?? steps.open;
+  }
   if(next!==null){pageControl('Следующие сообщения →',next);pageControl('К последним ↓',null);}
   renderChatTimeline();
   renderStreams();
@@ -854,61 +915,83 @@ function renderQuotasContent(area) {
   area.append(heading, cards);
 }
 
+let renderedMessages = 0;
 function appendMessage(message) {
-  if (message.kind === "activity") {
-    const last = feed.lastElementChild;
-    const group = last?.classList.contains("activity") && last.classList.contains(message.author) ? last.querySelector(".activity-group") : null;
-    if (group) {
-      addActivityToGroup(group, message, previousMessageTs(message));
-      last.dataset.seq = String(message.seq);
-      scheduleFinishedMarks();
-      return;
-    }
-  }
+  renderedMessages++;
   const day = date.format(new Date(message.ts));
-  if (feed.lastElementChild?.dataset.day !== day) feed.append(node("div", "day-divider", day));
-  const article = messageNode(message);
+  const last = feed.lastElementChild;
+  const group = replyGroups.get(last);
+  if (canExtendReply(group, message, day)) {
+    appendReplyPart(last, group, message);
+    return;
+  }
+  if (last?.dataset.day !== day) feed.append(node("div", "day-divider", day));
+  const article = messageNode(message, day);
   article.dataset.day = day;
-  article.dataset.seq = String(message.seq);
+  if (replyGroups.has(article)) article.dataset.firstSeq = message.seq;
+  else article.dataset.seq = message.seq;
   feed.append(article);
-  scheduleFinishedMarks();
 }
 
-let finishedMarkFrame = 0;
-function scheduleFinishedMarks() {
-  if (finishedMarkFrame) return;
-  finishedMarkFrame = requestAnimationFrame(() => {
-    finishedMarkFrame = 0;
-    const answered = new Set();
-    for (const article of [...feed.querySelectorAll(".message")].reverse()) {
-      const agent = messageAgents.find((name) => article.classList.contains(name));
-      if (!agent) continue;
-      if (article.classList.contains("chat")) answered.add(agent);
-      else if (article.classList.contains("activity")) article.classList.toggle("turn-finished", answered.has(agent));
-    }
+let streamFrame = 0;
+const renderedStreams = new WeakMap();
+
+function renderStreamBody(body, output) {
+  if (renderedStreams.get(body) === output) return;
+  body.innerHTML = markdown.render(output);
+  renderedStreams.set(body, output);
+}
+
+function scheduleStreams() {
+  if (streamFrame) return;
+  streamFrame = requestAnimationFrame(() => {
+    streamFrame = 0;
+    const follow = nearBottom();
+    renderStreams();
+    if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
   });
 }
 
 function renderStreams() {
+  if (streamFrame) cancelAnimationFrame(streamFrame);
+  streamFrame = 0;
   const live = $("live-drafts");
-  live.replaceChildren();
   const current = streams.get(activeId);
+  const existing = new Map([...live.children].map(el => [el.dataset.author,el]));
   for (const author of messageAgents) {
     const output = current?.get(author);
     if (output === undefined) continue;
+    const tail = replyGroups.get(feed.lastElementChild);
+    const continuing = tail?.author === author && tail.lastKind === "activity" && current.size === 1
+      && (settingsPreferences.showActivity || tail.answer);
+    const row = existing.get(author);
+    if (row && row.dataset.room === activeId) {
+      existing.delete(author);
+      row.classList.toggle("reply-continuation", continuing);
+      renderStreamBody(row.querySelector(".markdown"), output);
+      continue;
+    }
     const message = node("article", `message ${author} live-message`);
+    message.classList.toggle("reply-continuation", continuing);
+    message.dataset.author = author;
+    message.dataset.room = activeId;
     const content = node("div", "message-content");
     const meta = node("div", "message-meta");
     meta.append(node("strong", "", names[author]), node("span", "destination", "печатает…"));
-    content.append(meta, node("p", "message-body", output));
+    const body = node("div", "markdown");
+    renderStreamBody(body, output);
+    content.append(meta, body);
     message.append(avatar(author), content);
     live.append(message);
   }
+  for (const row of existing.values()) row.remove();
   refreshLiveTurns();
 }
 
 let showArchive = false;
 async function notifyTurnFinished(roomId, agent, last) {
+  if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
+  if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;
   if (!last || level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
   if (document.hasFocus() && !document.hidden) return;
@@ -1763,12 +1846,13 @@ function renderControls() {
     radio.disabled = targetDisabled;
   }
   renderProfileTargets(target, targetDisabled);
-  $("chat-mode").value=workflow?.team?'team':target==='all'?'all':'single';
-  $("chat-mode").disabled=targetDisabled;
+  renderChatMode(workflow?.team?.autopilot?"autopilot":workflow?.team?"team":target==="all"?"all":"single",targetDisabled);
+  const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
+  $("missing-target").hidden = !missingTarget;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
     radio.parentElement.classList.toggle("target-running", Boolean(room?.busy.includes(radio.value)));
   }
-  $("send").disabled = targetDisabled || resolvingFiles.has(activeId) || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
+  $("send").disabled = missingTarget || targetDisabled || resolvingFiles.has(activeId) || choosingWorkspace || (!draft.value.trim() && !pendingFiles.get(activeId)?.length);
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
@@ -1917,6 +2001,15 @@ function resetText(epoch) {
   return [hours && `${hours}ч`, rest && `${rest}м`].filter(Boolean).join(" ");
 }
 
+function remainingPercent(used) {
+  return Number.isFinite(used) ? Math.max(0, Math.min(100, 100 - used)) : null;
+}
+
+function expiredClaude(agent, limits) {
+  return agent === "claude" && limits?.error === "Claude не вернул лимиты" &&
+    limits.windows?.length > 0 && limits.windows.every(w => w.resets_at > 0 && w.resets_at * 1000 <= Date.now());
+}
+
 function mergeQuotas(next) {
   quotas ||= {};
   // Профили приходят отдельной картой; подписки Claude/Codex — верхними полями.
@@ -1931,10 +2024,11 @@ function mergeQuotas(next) {
     }
   }
   const usage = agents.flatMap((agent) => {
-    const percent = quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent;
+    if (expiredClaude(agent, quotas[agent])) return [];
+    const percent = remainingPercent( quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent);
     return Number.isFinite(percent) ? [`${initials[agent]} ${Math.round(percent)}%`] : [];
   });
-  $("status-limits").textContent = usage.length ? `5h · ${usage.join(" / ")}` : "";
+  $("status-limits").textContent = usage.length ? `Осталось за 5ч · ${usage.join(" / ")}` : "";
   renderLimits();
 }
 
@@ -2001,8 +2095,8 @@ function renderLimits() {
     tab.setAttribute("aria-selected", String(tab.dataset.filter === limitsFilter));
   }
   const visibleProviders = ids.filter((agent) => limitsFilter === "all" || limitsFilter === agent);
-  const failed = visibleProviders.filter((agent) => failedLimitProviders.has(agent));
-  const exhausted = visibleProviders.filter((agent) =>
+  const failed = visibleProviders.filter((agent) => failedLimitProviders.has(agent) && !expiredClaude(agent, quotas?.[agent]));
+  const exhausted = visibleProviders.filter((agent) => !expiredClaude(agent, quotas?.[agent]) &&
     quotas?.[agent]?.windows?.some((window) => Number.isFinite(window.used_percent) && window.used_percent >= 100));
   const warnings = [
     limitsRequestError?.message || limitsRequestError,
@@ -2032,6 +2126,11 @@ function renderQuotaCards(content, providers) {
     const title = node("strong", "quota-account", limits?.account || providerLabel(agent));
     title.prepend(providerIcon(agent));
     heading.append(title);
+    if (expiredClaude(agent, limits)) {
+      group.append(heading, node("small", "quota-last", "Подписка истекла"));
+      content.append(group);
+      continue;
+    }
     if (!isProfile) {
       const plan = limits?.plan;
       heading.append(node("span", "quota-plan", plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : "—"));
@@ -2044,14 +2143,14 @@ function renderQuotaCards(content, providers) {
     } else {
       for (const id of ["5h", "7d"]) {
         const window = limits.windows.find((item) => item.id === id);
-        const value = Number.isFinite(window?.used_percent) ? window.used_percent : null;
+        const value = remainingPercent(window?.used_percent);
         const row = node("div", "quota-window");
         const used = node("span", "quota-used", value === null ? "—" : `${Math.round(value)}%`);
-        used.title = "Использовано";
+        used.title = "Осталось";
         const reset = node("span", "quota-reset", resetText(window?.resets_at));
         reset.title = window?.resets_at ? `Сброс: ${new Date(window.resets_at * 1000).toLocaleString()}` : "Время сброса неизвестно";
         if (window?.resets_at) reset.dataset.reset = String(window.resets_at);
-        row.append(node("span", "", id), meter(value, 100, `${providerLabel(agent)}, ${id}`), used, reset);
+        row.append(node("span", "", id), meter(value, 100, `${providerLabel(agent)}, ${id}, осталось`), used, reset);
         group.append(row);
       }
     }
@@ -2111,9 +2210,9 @@ function renderProviderLimit(group, limit) {
     group.append(row);
   }
   if (limit.limit > 0 && limit.used != null) {
-    const percent = Math.min(100, Math.max(0, (limit.used / limit.limit) * 100));
-    group.append(meter(percent, 100, `Использовано ${Math.round(percent)}% лимита ключа`));
-    group.append(node("small", "quota-last", `Использовано ${Math.round(percent)}% лимита ключа`));
+    const percent = remainingPercent((limit.used / limit.limit) * 100);
+    group.append(meter(percent, 100, `Осталось ${Math.round(percent)}% лимита ключа`));
+    group.append(node("small", "quota-last", `Осталось ${Math.round(percent)}% лимита ключа`));
   }
   const parts = [];
   const period = resetPeriod(limit.reset_label);
@@ -2126,38 +2225,24 @@ function renderProviderLimit(group, limit) {
 function renderProfileUsage(group, limits) {
   const providerLimit = limits?.provider;
   if (providerLimit) renderProviderLimit(group, providerLimit);
-  else if (limits && !limits.error) group.append(node("p", "quota-note", "Провайдер не сообщает лимит."));
   const usage = limits?.accounted;
   if (!usage?.turns) {
-    group.append(node("p", "empty-panel", "Ходов через этот профиль ещё не было — расход появится после первого хода."));
-  } else {
-    const rows = [
-      ["Вход", usage.input_tokens, "Вход: некэшированный плюс записанный и прочитанный кэш"],
-      ["Выход", usage.output_tokens, ""],
-    ];
-    if (usage.cache_read_tokens) rows.push(["из них из кэша", usage.cache_read_tokens, "Прочитано из кэша; уже входит во вход и отдельно не суммируется"]);
-    for (const [label, value, title] of rows) {
-      const row = node("div", "quota-usage-row");
-      const name = node("span", "", label);
-      if (title) name.title = title;
-      row.append(name, node("span", "quota-usage-value", Number(value).toLocaleString("ru")));
-      group.append(row);
-    }
-    const turns = node("div", "quota-usage-row");
-    turns.append(
-      node("span", "", "Ходы"),
-      node("span", "quota-usage-value", usage.estimated_turns ? `${usage.turns} · оценка ${usage.estimated_turns}` : String(usage.turns)),
-    );
-    if (usage.estimated_turns) turns.lastChild.title = "Часть ходов без точного usage: токены оценены по тексту.";
-    group.append(turns);
-    if (usage.last_at) {
-      const last = new Date(usage.last_at);
-      if (!Number.isNaN(last.getTime())) {
-        group.append(node("small", "quota-last", `Последний ход: ${date.format(last)} · ${clock.format(last)}`));
-      }
-    }
+    if (!providerLimit && !limits?.error) group.append(node("small", "quota-last", "Нет запросов"));
+    return;
   }
-  if (limits?.note && !limits?.error) group.append(node("small", "quota-note", limits.note));
+  const format = n => Number(n || 0).toLocaleString("ru");
+  const total = Number(usage.input_tokens || 0) + Number(usage.output_tokens || 0);
+  const row = node("div", "quota-usage-row");
+  row.append(node("span", "", "Запросы · " + format(usage.turns)),
+    node("span", "quota-usage-value", (usage.estimated_turns ? "≈ " : "") + format(total) + " ток."));
+  row.title = [
+    "Вход: " + format(usage.input_tokens),
+    "Из кэша: " + format(usage.cache_read_tokens),
+    "Выход: " + format(usage.output_tokens),
+    usage.estimated_turns && "Запросов с оценкой: " + format(usage.estimated_turns),
+    usage.last_at && "Последний запрос: " + new Date(usage.last_at).toLocaleString("ru"),
+  ].filter(Boolean).join("\n");
+  group.append(row);
 }
 
 async function loadLimits(refresh = false, filter = limitsFilter) {
@@ -2334,6 +2419,7 @@ function applyEvent(event) {
       renderContext();
     }).catch((error) => showError("inline-error", error));
   } else if (event.type === "room_updated") {
+    if(event.room.workflow) scheduleInboxScan();
     const previous = rooms.get(event.room.id);
     const sameWorkspace = previous?.workspace === event.room.workspace;
     rooms.set(event.room.id, {
@@ -2401,11 +2487,7 @@ function applyEvent(event) {
     if (!streams.has(id)) streams.set(id, new Map());
     streams.get(id).set(event.agent, event.text);
     turnSignal(id, event.agent);
-    if (activeId === id) {
-      const follow = nearBottom();
-      renderStreams();
-      if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
-    }
+    if (activeId === id) scheduleStreams();
   } else if (event.type === "message" && room) {
     const message = event.message;
     if (message.kind !== "clear" && message.kind !== "compact") {
@@ -2440,6 +2522,18 @@ function applyEvent(event) {
     }
     const messages = messagesFor(id);
     const exists = messages.has(message.seq);
+    // Keep an older viewport stable when the agent produces a long run of actions.
+    // The full history is available through the existing server-side pager.
+    if (!exists && page && renderedMessages >= 240 && !nearBottom()) {
+      page.next = message.seq;
+      pageControl("Следующие сообщения →",page.next);
+      pageControl("К последним ↓",null);
+      updateJumpButton();
+      renderChatTimeline();
+      renderContext();
+      renderStreams();
+      return;
+    }
     messages.set(message.seq, message);
     if (messages.size > 240) {
       const oldest = messages.keys().next().value;
@@ -2449,10 +2543,11 @@ function applyEvent(event) {
     if (activeId === id) {
       const follow = nearBottom();
       if (!exists) {
-        const last = Number(feed.lastElementChild?.dataset.seq);
+        const tail = feed.lastElementChild?.dataset;
+        const last = Number(tail?.lastSeq ?? tail?.seq);
         if (feed.lastElementChild?.matches("button")) {
           renderChatTimeline();
-        } else if (follow && feed.childElementCount>240) {
+        } else if (renderedMessages >= 240) {
           renderFeed(true);
         } else if (last < message.seq) {
           appendMessage(message);
@@ -2528,6 +2623,7 @@ function connect() {
         else applyEvent(event);
       }
       setConnection(true);
+      scheduleInboxScan();
       refreshLiveTurns();
       void refreshProjects();
       renderRooms();
@@ -2669,13 +2765,13 @@ composer.addEventListener("change", async (event) => {
   await changeComposerTarget(event.target.value);
 });
 
-$("chat-mode").onchange=async event=>{
-  const mode=event.target.value;
+async function changeChatMode(mode) {
+  if(mode==="autopilot"){renderControls();return openTeam(rooms.get(activeId),true);}
   if(mode==='team'||workflowRunsByRoom.get(activeId)?.team){renderControls();return openTeam(rooms.get(activeId));}
   const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
   if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}
   await changeComposerTarget(mode==='all'?'all':single);
-};
+}
 async function changeComposerTarget(target) {
   const id = activeId;
   if (!id) {
@@ -3426,6 +3522,13 @@ roomForm.addEventListener("submit", async (event) => {
 });
 
 request("/api/settings").then((config) => {
+  const removed = Object.entries(config.acp_profiles?.removed_names || {});
+  for (const [id, name] of removed) {
+    if (providerInfo.has(id)) continue;
+    names[id] = name;
+    initials[id] = Array.from(name).slice(0, 2).join("");
+  }
+  if (removed.length && activeId) renderFeed(false);
   acpDefaults = config.agent_defaults?.acp || acpDefaults;
   setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
 }).catch(() => {});
@@ -3643,7 +3746,19 @@ if (apiBase) {
   $("connection-text").textContent = "Сервер недоступен";
 }
 
+function revealChatFile(event) {
+  const link = event.target.closest?.("#feed [data-workspace-path]");
+  if (!link || event.defaultPrevented || !activeId || !window.__TAURI__) return;
+  event.preventDefault();
+  settingInvoke("workspace_reveal_file", { roomId: activeId, path: link.dataset.workspacePath })
+    .catch((error) => showError("inline-error", error));
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.repeat) revealChatFile(event);
+});
 document.addEventListener("click", (event) => {
+  revealChatFile(event);
   const link = event.target.closest?.("#feed [data-href]");
   if (!link || event.defaultPrevented) return;
   let url;

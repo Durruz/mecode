@@ -59,6 +59,11 @@ pub struct AccountBalance {
     pub topped_up: f64,
 }
 
+/// Identify Mecode on CCode hosts.
+pub(crate) fn ccode_client_header(host: &str) -> Option<(&'static str, &'static str)> {
+    (host == "ccode.si" || host.ends_with(".ccode.si")).then(|| ("x-ccode-client", "mecode"))
+}
+
 impl ClaudeApi {
     pub fn provider_name(&self) -> String {
         let domain = self.endpoint().ok().and_then(|url| url.host_str().map(str::to_owned));
@@ -78,14 +83,18 @@ impl ClaudeApi {
         if saved == legacy_default { self.provider_name() } else { saved.to_owned() }
     }
 
-    pub fn endpoint(&self) -> anyhow::Result<Url> {
-        let url = Url::parse(&self.base_url).context("Укажите полный URL провайдера")?;
-        let loopback = match url.host() {
+    pub(crate) fn loopback(url: &Url) -> bool {
+        match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
             Some(url::Host::Domain(host)) => host == "localhost",
             None => false,
-        };
+        }
+    }
+
+    pub fn endpoint(&self) -> anyhow::Result<Url> {
+        let url = Url::parse(&self.base_url).context("Укажите полный URL провайдера")?;
+        let loopback = Self::loopback(&url);
         ensure!(url.scheme() == "https" || url.scheme() == "http" && loopback,
             "Используйте HTTPS или локальный HTTP");
         ensure!(url.host().is_some() && url.username().is_empty() && url.password().is_none()
@@ -152,6 +161,13 @@ impl ClaudeApi {
         self.gateway_base()
     }
 
+    /// Identify Mecode on CCode hosts.
+    pub fn ccode_client_header(&self) -> Option<(&'static str, &'static str)> {
+        let host = self.endpoint().ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase));
+        ccode_client_header(host.as_deref().unwrap_or_default())
+    }
+
     /// ID моделей в порядке каталога. Сначала идут модели, совместимые с чатом,
     /// поэтому первая видимая модель — безопасный выбор по умолчанию.
     pub async fn models(&self, key: &str) -> anyhow::Result<Vec<String>> {
@@ -170,6 +186,9 @@ impl ClaudeApi {
         let mut after = None;
         loop {
             let mut request = client.get(&url).bearer_auth(key).header("anthropic-version", "2023-06-01");
+            if let Some((name, value)) = self.ccode_client_header() {
+                request = request.header(name, value);
+            }
             if let Some(cursor) = after.as_deref() {
                 request = request.query(&[("after_id", cursor)]);
             }
@@ -209,8 +228,12 @@ impl ClaudeApi {
         self.validate()?;
         let model = self.selected_model("");
         let url = self.route("messages")?;
-        let response = Self::client(key)?.post(&url)
-            .bearer_auth(key).header("anthropic-version", "2023-06-01")
+        let mut request = Self::client(key)?.post(&url)
+            .bearer_auth(key).header("anthropic-version", "2023-06-01");
+        if let Some((name, value)) = self.ccode_client_header() {
+            request = request.header(name, value);
+        }
+        let response = request
             .json(&serde_json::json!({
                 "model": model, "max_tokens": 16,
                 "messages": [{"role": "user", "content": "Reply OK."}]
@@ -260,10 +283,14 @@ impl ClaudeApi {
 
     async fn get_json(&self, url: &str, key: &str) -> Result<serde_json::Value, String> {
         let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
-        let response = client
+        let mut request = client
             .get(url)
             .bearer_auth(key)
-            .header("accept", "application/json")
+            .header("accept", "application/json");
+        if let Some((name, value)) = self.ccode_client_header() {
+            request = request.header(name, value);
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
@@ -350,10 +377,14 @@ impl ClaudeApi {
     pub async fn probe(&self, key: &str) -> Result<(), String> {
         let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
         let url = self.route("models").map_err(|error| format!("{error:#}"))?;
-        let response = client
+        let mut request = client
             .get(&url)
             .bearer_auth(key)
-            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-version", "2023-06-01");
+        if let Some((name, value)) = self.ccode_client_header() {
+            request = request.header(name, value);
+        }
+        let response = request
             .send()
             .await
             .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
@@ -389,8 +420,12 @@ impl ClaudeApi {
 
     #[cfg(windows)]
     pub fn store_key(&self, id: AgentId, key: &str) -> anyhow::Result<()> {
+        Self::write_key(self.credential_target(id)?, key)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn write_key(mut target: Vec<u16>, key: &str) -> anyhow::Result<()> {
         use windows_sys::Win32::Security::Credentials::*;
-        let mut target = self.credential_target(id)?;
         let mut blob = key.as_bytes().to_vec();
         let credential = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -405,7 +440,7 @@ impl ClaudeApi {
     }
 
     #[cfg(windows)]
-    fn read_key(target: &[u16]) -> anyhow::Result<String> {
+    pub(super) fn read_key(target: &[u16]) -> anyhow::Result<String> {
         use windows_sys::Win32::Security::Credentials::*;
         let mut credential = std::ptr::null_mut();
         ensure!(unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut credential) } != 0,
@@ -524,7 +559,7 @@ impl ClaudeApi {
         if url.contains("ccode.si") {
             message.push_str(
                 " CCode: для формата Anthropic базовый URL — https://api.ccode.si, каталог — https://api.ccode.si/v1/models; \
-                 ключ Free-тарифа работает только в приложении CCode, внешним инструментам нужен Starter или Pro."
+                 для внешнего API нужен платный тариф."
             );
         } else {
             message.push_str(" Можно ввести ID модели вручную.");
@@ -542,8 +577,8 @@ impl ClaudeApi {
                  Выберите ID из каталога GET /models или проверьте, что модель доступна на вашем тарифе."
             ),
             (403, "plan_required") => String::from(
-                "Провайдер требует платный тариф для внешних инструментов (HTTP 403, plan_required). \
-                 У CCode Free-тариф работает только в приложении CCode; нужен Starter или Pro."
+                "Провайдер отклонил Free-ключ для внешнего инструмента (HTTP 403, plan_required). \
+                 Для внешнего API нужен платный тариф."
             ),
             (403, "model_not_allowed") => format!(
                 "Модель «{model}» недоступна на вашем тарифе (HTTP 403, model_not_allowed). Выберите другую модель из каталога."
@@ -909,6 +944,20 @@ mod tests {
         assert!(message.contains("Starter") && message.contains("Pro"), "{message}");
     }
 
+    #[test]
+    fn ccode_client_header_is_added_only_for_ccode_hosts() {
+        let api = |url: &str| ClaudeApi { base_url: url.into(), model: "m".into(), ..Default::default() };
+        let header = Some(("x-ccode-client", "mecode"));
+        assert_eq!(api("https://api.ccode.si").ccode_client_header(), header);
+        assert_eq!(api("https://api.ccode.si/v1").ccode_client_header(), header);
+        assert_eq!(api("https://ccode.si").ccode_client_header(), header);
+        assert_eq!(api("https://API.CCODE.si").ccode_client_header(), header);
+        assert_eq!(api("https://sub.ccode.si").ccode_client_header(), header);
+        assert_eq!(api("https://api.example.com").ccode_client_header(), None);
+        assert_eq!(api("https://notccode.si").ccode_client_header(), None);
+        assert_eq!(api("https://ccode.si.example.com").ccode_client_header(), None);
+    }
+
     #[tokio::test]
     async fn check_sends_the_selected_default_model_and_explains_404() {
         let server = mock_server(vec![
@@ -932,5 +981,7 @@ mod tests {
         assert!(requests[0].starts_with("POST /v1/messages "), "{}", requests[0]);
         assert!(requests[0].contains("\"model\":\"chat-b\""), "{}", requests[0]);
         assert!(requests[1].contains("\"model\":\"chat-a\""), "{}", requests[1]);
+        // Не-ccode провайдер не получает заголовок x-ccode-client.
+        assert!(!requests[0].to_ascii_lowercase().contains("x-ccode-client"), "{}", requests[0]);
     }
 }

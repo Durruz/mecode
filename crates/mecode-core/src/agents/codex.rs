@@ -77,9 +77,50 @@ pub(super) fn prompt(spec: &TurnSpec) -> String {
     }
 }
 
+pub(crate) const CONFIG_NOTICE: &str = "Codex · пропущено настроек";
+
+// Codex CLI can emit the same config diagnostic as both an error event and
+// an error item. Only downgrade this exact notice, never a failed turn.
+pub(crate) fn config_notice(message: &str) -> Option<String> {
+    let header = message.trim().lines().next()?.trim();
+    let (count, rest) = header.strip_prefix("Codex is ignoring ")?.split_once(' ')?;
+    let count = count.parse::<u32>().ok()?;
+    if count == 0 || !matches!(rest,
+        "unrecognized configuration setting. Check for typos or deprecated settings." |
+        "unrecognized configuration settings. Check for typos or deprecated settings."
+    ) {
+        return None;
+    }
+    let details = message.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    Some(format!("{CONFIG_NOTICE} — {count}\n{}", details.trim()))
+}
+
+fn diagnostic(kind: &str, message: &str) -> AgentEvent {
+    if let Some(notice) = config_notice(message) {
+        AgentEvent::Warning(notice)
+    } else if kind == "warning" {
+        AgentEvent::Warning(format!("Предупреждение Codex\n{}", message.trim()))
+    } else {
+        AgentEvent::Error(message.to_owned())
+    }
+}
+
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     match v["type"].as_str() {
+        Some("turn.completed") => {
+            let usage = &v["usage"];
+            if let (Some(input), Some(output)) = (usage["input_tokens"].as_u64(), usage["output_tokens"].as_u64()) {
+                let read = usage["cached_input_tokens"].as_u64().unwrap_or(0).min(input);
+                out.push(AgentEvent::Usage(crate::tokens::TurnUsage {
+                    input_tokens: input - read,
+                    output_tokens: output,
+                    cache_read_tokens: read,
+                    model: v["model"].as_str().map(str::to_owned),
+                    ..Default::default()
+                }));
+            }
+        }
         Some("thread.started") => {
             if let Some(id) = v["thread_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
@@ -128,8 +169,8 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                     out.push(AgentEvent::Activity(format!("поиск: {}", item["query"].as_str().unwrap_or(""))));
                 }
                 Some("reasoning") => out.push(AgentEvent::Activity(super::claude::THINKING.into())),
-                Some("error") => {
-                    out.push(AgentEvent::Error(item["message"].as_str().unwrap_or("ошибка Codex").to_string()));
+                Some(kind @ ("error" | "warning")) => {
+                    out.push(diagnostic(kind, item["message"].as_str().unwrap_or("ошибка Codex")));
                 }
                 _ => {}
             }
@@ -138,8 +179,8 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             let msg = v["error"]["message"].as_str().unwrap_or("ход Codex не удался");
             out.push(AgentEvent::Error(msg.to_string()));
         }
-        Some("error") => {
-            out.push(AgentEvent::Error(v["message"].as_str().unwrap_or("ошибка Codex").to_string()));
+        Some(kind @ ("error" | "warning")) => {
+            out.push(diagnostic(kind, v["message"].as_str().unwrap_or("ошибка Codex")));
         }
         _ => {}
     }
@@ -229,6 +270,28 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn config_diagnostics_are_nonfatal_but_turn_failures_are_not() {
+        let msg = "Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.\n  user (config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.";
+        let warning = parse_line(&json!({"type":"error","message":msg}));
+        assert!(matches!(warning.as_slice(), [AgentEvent::Warning(text)] if text.contains("always_allowed_app_ids")));
+        assert_eq!(warning, parse_line(&json!({"type":"item.completed","item":{"type":"error","message":msg.replace("\n  ", "\r\n")}})));
+        assert_eq!(warning, parse_line(&json!({"type":"warning","message":msg})));
+        assert_eq!(parse_line(&json!({"type":"turn.failed","error":{"message":msg}})), [AgentEvent::Error(msg.into())]);
+        for error in ["401 Unauthorized", "Failed to parse config.toml", "Codex is ignoring 1 invalid argument", "invalid setting is ignored."] {
+            assert_eq!(parse_line(&json!({"type":"error","message":error})), [AgentEvent::Error(error.into())]);
+        }
+    }
+
+    #[test]
+    fn completed_turn_counts_cached_input_once() {
+        let events = parse_line(&json!({"type":"turn.completed","usage":{
+            "input_tokens":120,"cached_input_tokens":80,"output_tokens":5
+        }}));
+        let AgentEvent::Usage(u) = &events[0] else { panic!("missing usage") };
+        assert_eq!((u.total_input(),u.cache_read_tokens,u.output_tokens),(120,80,5));
+    }
 
     #[test]
     fn parses_real_sample() {

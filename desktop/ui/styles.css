@@ -301,7 +301,7 @@ h1 { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 5px; overf
 .issue-hint[data-issue="interrupted"] { color: var(--codex); }
 .live-drafts { padding-top: 0; padding-bottom: 0; }
 .live-drafts:empty { display: none; }
-.live-message .message-body { border-left: 2px solid var(--line-strong); padding-left: 9px; }
+.live-message .markdown { border-left: 2px solid var(--line-strong); padding-left: 9px; }
 .activity-details { background: var(--panel); color: var(--muted); border: 1px solid var(--line); font-size: 11px; padding: 6px 9px; border-radius: 7px; }
 .activity-details summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-details pre { font: 11px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin: 7px 0 2px; }
@@ -317,6 +317,7 @@ h1 { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 5px; overf
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
 .markdown td, .markdown th { padding: 4px 8px; border: 1px solid var(--line); }
 .markdown-link { color: var(--codex); text-decoration: underline; }
+.markdown-link[data-workspace-path] { cursor: pointer; }
 .composer-area { width: min(100%, var(--reading-width)); margin: 0 auto; padding: 6px 24px 10px; }
 .composer {
   position: relative;
@@ -1073,8 +1074,6 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .agent-status-row.acp .agent-spinner { border-top-color: var(--acp, #7bc4a0); }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .agent-spinner { animation-duration: 3s; } }
-.activity-group { background: var(--panel); color: var(--muted); border: 1px solid var(--line); font-size: 11px; padding: 6px 9px; border-radius: 7px; }
-.activity-group > summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-items { display: grid; gap: 4px; margin-top: 7px; }
 .activity-items .activity-details { background: transparent; border: 0; padding: 2px 0; }
 .activity-thought { padding: 2px 0; color: var(--muted); font-style: italic; }

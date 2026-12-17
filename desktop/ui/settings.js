@@ -57,13 +57,14 @@ const settingsSections = [
   ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
   ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
-  ["marketplaces", "Каталоги плагинов", "Plugin marketplaces каталоги расширений", (page) => renderExtensionsSettings(page, true)],
+  ["marketplaces", "Магазин расширений", "Plugin marketplaces каталоги расширений Skills навыки MCP", renderMarket],
   ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP", renderExperimentalSettings, true],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
   ["guide", "Справка Mecode", "справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
+  ["connections", "Подключения моделей", "Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter CCode OpenAI Chat Completions API ключ локальные модели", renderConnections, true],
   ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
   ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
@@ -80,7 +81,7 @@ const settingsSections = [
 
 const settingsGroups = [
   ["Приложение", ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
-  ["Модели и агенты", ["agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Модели и агенты", ["connections", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
   ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
@@ -415,11 +416,15 @@ async function renderProviderSettings(page) {
   if (!page.isConnected) return;
   const catalog = models || {};
   if (!status || !models) page.append(settingsHint("Часть данных недоступна", "Настройки доступны. Проверьте подключение и повторите загрузку каталога.",prefsLink("Повторить","providers")));
+  page.append(bbCard("Подключения моделей",bbRow("Локальные модели и облачные API","Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, Gemini, OpenRouter, CCode и OpenAI",prefsLink("Настроить","connections"))));
   page.append(providerListCard(config, status || {}));
   page.append(bbCard("Общие",
     await bbFastToggle(config),
-    bbToggle("collapseClaude", "Сворачивать завершённые ходы Claude", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны."),
-    bbToggle("collapseCodex", "Сворачивать завершённые ходы Codex", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны.")));
+    ...["claude", "codex"].map(agent => bbToggle(agent === "claude" ? "collapseClaude" : "collapseCodex",
+      "Сворачивать ход работы " + names[agent], "Показывать шаги и промежуточные сообщения по нажатию на «Ход работы».",
+      collapse => {
+        for (const steps of feed.querySelectorAll(".agent-reply." + agent + " .reply-steps")) steps.open = !collapse;
+      }))));
   for (const agent of agents) {
     const saved = { ...config.agent_defaults[agent] };
     const options = [["", "По умолчанию"], ...(catalog[agent] || []).filter((model) => model.id).map((model) => [model.id, model.name || model.id])];
@@ -798,7 +803,7 @@ async function renderProjects(page) {
     for (const provider of providers) {
       if (!provider.enabled && !rulesAt()[provider.id]) continue;
       const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
-        mode, provider.freehand && mode === "read" ? "Запретить запуск"
+        mode, provider.chat_api && mode === "read" ? "Только текст" : provider.freehand && mode === "read" ? "Запретить запуск"
           : provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
       ])];
       const select = settingsSelect(options, rulesAt()[provider.id] || "");
@@ -818,7 +823,7 @@ async function renderProjects(page) {
           select.disabled = false;
         }
       });
-      policy.append(bbRow(provider.name, provider.freehand ? "FreeHand работает только с полным доступом."
+      policy.append(bbRow(provider.name, provider.chat_api ? "Без доступа к файлам, командам и MCP." : provider.freehand ? "FreeHand работает только с полным доступом."
         : provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
     }
     card.append(policy);
@@ -1174,6 +1179,7 @@ async function renderUpdatesSettings(page) {
 async function renderExtensionsSettings(page, catalogPage) {
   const list = node("ul", "settings-list");
   let snapshot = await settingInvoke("extensions_list");
+  const matches=catalogPage ? marketFilters(page,draw) : null;
   const run = async (button, command, args) => {
     button.disabled = true;
     try {
@@ -1203,17 +1209,24 @@ async function renderExtensionsSettings(page, catalogPage) {
         for (const plugin of catalog.plugins) {
           const item = describe(plugin);
           const installed = snapshot.installed.find((entry) => entry.plugin.id === plugin.id);
-          const install = settingsButton(installed ? "Обновить" : "Установить", () => {
+          if(!matches(plugin,installed)) continue;
+          const state=packageStatus(installed,catalog,plugin);
+          const features=node("div","market-tags");
+          for(const label of packageFeatures(plugin)) features.append(node("span","",label));
+          item.append(features);
+          const install = settingsButton(state, () => {
             void run(install, "extensions_install", { catalogId: catalog.id, pluginId: plugin.id });
           });
-          install.disabled = installed?.plugin.version === plugin.version || (installed && installed.catalog_id !== catalog.id);
+          install.className="bb-button";
+          install.disabled = !["Обновить","Установить"].includes(state);
           item.append(install);
           plugins.append(item);
         }
+        if(!plugins.childElementCount) continue;
         group.append(plugins);
         list.append(group);
       }
-      if (!snapshot.catalogs.length) list.append(node("li", "settings-empty", "Каталогов пока нет."));
+      if (!list.childElementCount) list.append(node("li", "settings-empty", "Нет подходящих расширений."));
       return;
     }
     for (const entry of snapshot.installed) {
@@ -1250,6 +1263,13 @@ async function renderExtensionsSettings(page, catalogPage) {
         }
         if (plugin.commands?.length) {
           item.append(node("p", "settings-note", `Команды: ${plugin.commands.map((command) => command.title).join(", ")}`));
+        }
+        if(plugin.commands?.some(c=>c.action.kind==="command")) {
+          const rights=settingsButton(entry.commands_enabled?"Запретить команды":"Разрешить команды",async()=>{
+            if(!entry.commands_enabled && !await confirmChatAction("Разрешить запуск программ?",plugin.name+" · каждый запуск по-прежнему требует подтверждения.","Разрешить"))return;
+            await run(rights,"extensions_set_commands",{pluginId:plugin.id,enabled:!entry.commands_enabled});
+          },"bb-button");
+          item.append(rights);
         }
         const codeSource = entry.code_source || plugin.code_source;
         if (codeSource) {
@@ -1513,7 +1533,7 @@ async function renderLibrarySettings(page, kind) {
       row.append(settingsButton("Удалить", async () => {
         if (!await confirmChatAction("Удалить запись?",entry.title,"Удалить")) return;
         try {
-          await settingInvoke("delete_library_entry", { id: entry.id });
+          await settingInvoke("delete_library_entry", { id: entry.id, kind });
           if (record?.id === entry.id) edit(null);
           await refresh();
         } catch (error) {
@@ -1532,6 +1552,11 @@ async function renderLibrarySettings(page, kind) {
   if (kind === "workflow") page.append(node("p", "", "Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому."));
   search.placeholder="Поиск по названию и тексту";
   search.setAttribute("aria-label",search.placeholder);
+  if(kind==="skill") {
+    title.placeholder="Название навыка";
+    editor.placeholder="Инструкции для агента";
+    skillImport(page,edit);
+  }
   const toolbar=node("div","settings-row library-controls");toolbar.append(search,clear);
   page.append(toolbar,list);
   settingsForm(page, [settingsField("Название", title), settingsField("Текст", editor)], "Сохранить", async () => {

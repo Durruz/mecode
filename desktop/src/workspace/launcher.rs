@@ -1,4 +1,4 @@
-use super::{locate_command, room_workspace};
+use super::{locate_command, room_workspace, storage::checked_file};
 use mecode_core::Hub;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,52 @@ pub async fn workspace_open_app(
     })
     .await
     .map_err(|_| "Не удалось открыть рабочую папку".to_string())?
+}
+
+#[tauri::command]
+pub async fn workspace_reveal_file(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    path: String,
+) -> Result<(), String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = room_workspace(&hub, &room_id)?;
+        reveal_file(&checked_reveal_path(&root, Path::new(&path))?)
+    })
+    .await
+    .map_err(|_| "Не удалось показать файл".to_string())?
+}
+
+fn checked_reveal_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let display_root = normal_windows_path(root);
+    #[cfg(not(windows))]
+    let display_root = root;
+    let relative = path
+        .strip_prefix(&display_root)
+        .map_err(|_| "Файл находится вне рабочей папки чата")?;
+    checked_file(root, relative)
+}
+
+#[cfg(windows)]
+fn reveal_file(file: &Path) -> Result<(), String> {
+    use std::{ffi::OsString, os::windows::process::CommandExt};
+    let windows = std::env::var_os("SystemRoot").ok_or("Не найден путь к Windows")?;
+    let file = normal_windows_path(file);
+    let mut argument = OsString::from("/select,\"");
+    argument.push(file.as_os_str());
+    argument.push("\"");
+    Command::new(PathBuf::from(windows).join("explorer.exe"))
+        .raw_arg(argument)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Не удалось открыть Проводник: {error}"))
+}
+
+#[cfg(not(windows))]
+fn reveal_file(file: &Path) -> Result<(), String> {
+    show_folder(file.parent().ok_or("Не найдена папка файла")?)
 }
 
 fn open_app(root: &Path, app: WorkspaceApp) -> Result<(), String> {

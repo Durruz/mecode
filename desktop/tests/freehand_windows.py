@@ -19,6 +19,8 @@ class Model(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == '/redirected':
+            self.server.redirect_followed = True
         if self.headers.get('Authorization') or self.path != '/v1/models':
             return self.send_error(403)
         self.send_response(200)
@@ -30,13 +32,20 @@ class Model(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers['content-length'])))
         self.server.requests.append(data)
         last = data['messages'][-1]
-        if self.headers.get('Authorization') or self.path != '/v1/chat/completions':
+        if self.headers.get('Authorization') != self.server.expected_auth or self.path != '/v1/chat/completions':
             return self.send_error(403)
+        if self.server.redirect:
+            self.send_response(302)
+            self.send_header('Location', '/redirected')
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         if len(self.server.requests) == 1:
             command = 'printf "привет" > result.txt; test -f "$FREEHAND_SESSION/transcript.json"'
+            if self.server.expected_auth:
+                command += '; test -z "$MECODE_FREEHAND_CONNECTION_KEY"'
             if 'cancel' in str(last) or 'timeout' in str(last):
                 command = 'touch started; sleep 2; touch leaked'
             args = {'command': command, 'timeout_s': 1 if 'timeout' in str(last) else 12, 'description': 'Проверка'}
@@ -57,12 +66,15 @@ class FreehandWindows(unittest.TestCase):
         self.root = Path(temp.name)
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Model)
         self.server.requests = []
+        self.server.expected_auth = None
+        self.server.redirect = self.server.redirect_followed = False
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = dict(os.environ, FREEHAND_HOME=str(self.root / 'home'), OPENAI_API_KEY='not-a-real-key',
                         MECODE_FREEHAND_CHAT_URL=f'http://127.0.0.1:{self.server.server_port}/v1')
         self.env.pop('MECODE_FREEHAND_API_KEY', None)
+        self.env.pop('MECODE_FREEHAND_CONNECTION_KEY', None)
 
     def request(self, text, session=None):
         return json.dumps(dict(workspace=str(self.root), session=session, model='demo',
@@ -104,6 +116,18 @@ class FreehandWindows(unittest.TestCase):
         self.assertIn('timeout]', next(m['content'] for m in self.server.requests[-1]['messages'] if m['role'] == 'tool'))
         time.sleep(2)
         self.assertFalse((self.root / 'leaked').exists())
+
+    def test_linked_key_is_not_in_shell_or_redirect(self):
+        self.env['MECODE_FREEHAND_CONNECTION_KEY'] = 'linked-test-key'
+        self.server.expected_auth = 'Bearer linked-test-key'
+        self.assertEqual(self.turn('проверка')[-1]['type'], 'text')
+        result = next(m['content'] for m in self.server.requests[-1]['messages'] if m['role'] == 'tool')
+        self.assertIn('[exit 0', result)
+        self.server.redirect = True
+        events = self.turn('проверка перенаправления')
+        self.assertEqual(events[-1]['type'], 'error')
+        self.assertIn('302', events[-1]['text'])
+        self.assertFalse(self.server.redirect_followed)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows job object')
     def test_stop(self):

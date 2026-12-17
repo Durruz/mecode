@@ -1,0 +1,16 @@
+#settings-dialog .market-tabs,#settings-dialog .market-filters,.market-tags {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#settings-dialog .market-tabs {margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:12px}
+#settings-dialog .market-tabs button[aria-pressed=true] {background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.market-view {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.market-view>button {justify-self:start}
+#settings-dialog .market-filters input {flex:1 1 190px;min-width:0}
+#settings-dialog .market-filters select {width:auto;max-width:100%}
+#settings-dialog .market-view .settings-list .settings-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:10px;padding:0}
+#settings-dialog .market-view .settings-list .settings-list>li {background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;overflow-wrap:anywhere;min-width:0}
+#settings-dialog .market-view .settings-list .settings-list p {font-size:13px;color:var(--muted);margin:0}
+.market-tags {margin-top:auto}
+.market-tags span {font-size:11px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel));border-radius:6px;padding:3px 7px}
+.market-tools {color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:12px/1.6 var(--mono)}
+.market-tools:empty {display:none}
+.market-view .settings-row {flex-wrap:wrap}
+.market-view textarea {min-height:110px;resize:vertical}

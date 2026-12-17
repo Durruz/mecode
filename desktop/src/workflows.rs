@@ -425,7 +425,11 @@ struct RunPlan {
 fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
              room_id: String, plan: RunPlan) -> Result<WorkflowRun, String> {
     let RunPlan { workflow_id, title, target, steps, team } = plan;
-    let prefix = if team.is_some() { "Команда" } else { "Запуск" };
+    let prefix = match &team {
+        Some(plan) if plan.autopilot => "Автопилот",
+        Some(_) => "Команда",
+        None => "Запуск",
+    };
     let room = hub
         .create_workflow_room(&format!("{prefix} · {title}"), &room_id, target)
         .map_err(|error| error.to_string())?;

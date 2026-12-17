@@ -10,6 +10,9 @@ pub struct TeamPlan {
     pub(super) isolated: bool,
     pub(super) base: String,
     pub(super) head: String,
+    pub(super) autopilot: bool,
+    awaiting: bool,
+    clarification: String,
     parallel: bool,
     leader: bool,
     max_turns: usize,
@@ -49,6 +52,11 @@ struct TaskResult {
     started: u64,
 }
 
+fn needs_clarification(answer: &str) -> bool {
+    let text = answer.trim();
+    text.starts_with("MECODE_INPUT:") || text.contains("```mecode-question") || text.ends_with('?')
+}
+
 fn path_key(path: &str) -> Result<String, String> {
     if path.len() > 260
         || path.contains(['\\', ':', '*', '?', '\n', '\r', '\0'])
@@ -70,6 +78,7 @@ impl TeamPlan {
             goal: std::mem::take(&mut self.goal),
             tasks: std::mem::take(&mut self.tasks),
             isolated: self.isolated,
+            autopilot: self.autopilot,
             parallel: self.parallel,
             leader: self.leader,
             max_turns: self.max_turns,
@@ -98,6 +107,15 @@ impl TeamPlan {
         if self.max_turns > 40 || self.max_tokens > 100_000_000 || self.minutes > 1440 {
             return Err("Проверьте лимиты команды".into());
         }
+        if self.autopilot {
+            let first = &self.tasks[0];
+            if self.leader || self.parallel || self.minutes == 0 || self.max_turns == 0
+                || first.settings.is_none()
+                || self.tasks.iter().any(|t| t.target != first.target || t.settings != first.settings)
+            {
+                return Err("Для автопилота выберите одного агента с одинаковыми правами, временем и лимитом ходов".into());
+            }
+        }
         if self.parallel && !self.isolated {
             return Err("Параллельная работа требует Git Worktree".into());
         }
@@ -115,6 +133,13 @@ impl TeamPlan {
                 self.goal.trim(),i+1,self.tasks.len(),task.role.trim(),task.instruction.trim());
             if !task.files.is_empty() {text.push_str(&format!("\nРазрешены изменения только этих файлов: {}",task.files.join(", ")));}
             if self.isolated {text.push_str("\nРаботай только внутри текущего worktree. Не меняй ветки и не публикуй изменения.");}
+            if self.autopilot {
+                text.push_str("\nВыполни только согласованный шаг. Не меняй права. Если нужно решение пользователя, начни ответ с MECODE_INPUT: и задай вопрос. Иначе дай краткий отчёт.");
+                if !self.clarification.is_empty() {
+                    text.push_str("\nУточнение пользователя к текущему шагу:\n");
+                    text.push_str(&self.clarification);
+                }
+            }
             if i==0 && self.leader {
                 text.push_str("\nРазбей цель на задания и распредели по участникам. Верни только JSON: [{\"step\":2,\"instruction\":\"конкретное задание\"}]. Ровно по заданию на каждого участника. Участники:\n");
                 for (j,t) in self.tasks.iter().enumerate().skip(1) {text.push_str(&format!("{}: {} — {}. Файлы: {:?}\n",j+1,t.role,t.instruction,t.files));}
@@ -448,6 +473,9 @@ impl WorkflowRuns {
                     _ => Err("Участник остановлен".into()),
                 };
                 match status {
+                    Ok(()) if run.team.as_ref().unwrap().awaiting => {
+                        run.steps[i].status = StepStatus::Queued;
+                    }
                     Ok(()) => {
                         run.steps[i].status = StepStatus::Completed;
                         run.completed_steps += 1;
@@ -512,6 +540,15 @@ impl WorkflowRuns {
                 &result.base,
                 &result.end,
             )?;
+        }
+        if team.autopilot {
+            if needs_clarification(answer) {
+                team.pause = true;
+                team.awaiting = true;
+                team.note("Автопилот ждёт вашего решения. Откройте вопрос на доске.".into());
+                return Ok(());
+            }
+            team.clarification.clear();
         }
         let role = task.role.clone();
         team.note(format!("{role}: шаг завершён"));
@@ -583,6 +620,9 @@ impl WorkflowRuns {
         }
         if team.applied {
             return Err("Изменения уже перенесены".into());
+        }
+        if team.awaiting {
+            return Err("Сначала ответьте на вопрос автопилота".into());
         }
         team.pause = false;
         team.note("Продолжение".into());
@@ -672,7 +712,21 @@ impl WorkflowRuns {
                 team.max_tokens = tokens;
                 team.note(format!("Лимиты: {turns} ходов, токены {tokens}"));
             }
+            "answer" if team.autopilot && team.awaiting && !run.status.active() => {
+                let answer = payload["answer"].as_str().unwrap_or("").trim();
+                if answer.is_empty() || answer.chars().count() > 2000 {
+                    return Err("Добавьте уточнение до 2000 символов".into());
+                }
+                let task = team.tasks.get(run.completed_steps).ok_or("Нет шага для уточнения")?;
+                let question: String = task.result.answer.chars().take(1000).collect();
+                team.clarification = format!("Вопрос агента: {question}\nОтвет пользователя: {answer}");
+                team.awaiting = false;
+                team.note("Уточнение сохранено. Для повтора шага нажмите «Продолжить».".into());
+            }
             "edit" | "add" | "move" => {
+                if team.autopilot {
+                    return Err("План автопилота зафиксирован. Для изменений начните новый запуск.".into());
+                }
                 if team.leader && run.steps[0].status == StepStatus::Running {
                     return Err("Дождитесь плана руководителя".into());
                 }
@@ -850,6 +904,30 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn autopilot_locks_agent_and_limits_and_resets_runtime() {
+        let mut p = plan();
+        p.autopilot = true;
+        p.minutes = 5;
+        p.max_turns = 5;
+        p.awaiting = true;
+        p.clarification = "old".into();
+        p.reset_runtime();
+        assert!(p.autopilot && !p.awaiting && p.clarification.is_empty());
+        assert!(p.steps().is_err());
+        p.parallel = false;
+        for task in &mut p.tasks {
+            task.target = AgentId::Codex;
+            task.settings = Some(AgentSettings::default());
+        }
+        assert!(p.steps().is_ok());
+        p.tasks[1].settings.as_mut().unwrap().fast = true;
+        assert!(p.steps().is_err());
+        assert!(needs_clarification("MECODE_INPUT: clarify"));
+        assert!(needs_clarification("What next?"));
+        assert!(!needs_clarification("Done."));
+    }
+
     #[test]
     fn scheduling_respects_overlaps_and_budget() {
         let mut p = plan();

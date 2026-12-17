@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod claude;
+pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
 pub(crate) mod codex_server;
@@ -40,6 +41,8 @@ pub enum AgentEvent {
     Activity(String),
     /// Live tool status, never appended as a second history entry.
     Progress(String),
+    /// Non-fatal provider diagnostic, never a failed workflow step.
+    Warning(String),
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },
@@ -291,6 +294,12 @@ pub(crate) async fn run_claude_api_turn(
     }
     cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
         .env("ANTHROPIC_AUTH_TOKEN", key);
+    // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
+    // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
+    // ANTHROPIC_CUSTOM_HEADERS.
+    if let Some((name, value)) = api.ccode_client_header() {
+        cmd.env("ANTHROPIC_CUSTOM_HEADERS", format!("{name}: {value}"));
+    }
     run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
 }
 
