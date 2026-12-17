@@ -102,7 +102,9 @@ def run(request):
     config = dict(workdir=str(cwd), model=request['model'], reasoning_effort=request['effort'] or 'high',
                   shell_environment_policy={'ignore_default_excludes': False}, unbounded_connection_retries=False)
     if chat_url:
-        config.update(provider='openai-chat', api_base=chat_url.rstrip('/'), api_key_env='MECODE_FREEHAND_API_KEY')
+        key_env = ('MECODE_FREEHAND_CONNECTION_KEY' if 'MECODE_FREEHAND_CONNECTION_KEY' in os.environ
+                   else 'MECODE_FREEHAND_API_KEY')
+        config.update(provider='openai-chat', api_base=chat_url.rstrip('/'), api_key_env=key_env)
     elif not (auth.Store().has_login() or providers.api_key('OPENAI_API_KEY')):
         raise ValueError('Войдите в ChatGPT в настройках FreeHand или задайте OPENAI_API_KEY.')
     if not chat_url and auth.Store().has_login():

@@ -8,6 +8,7 @@ const modelServices = [
   ["DeepSeek", "https://api.deepseek.com/v1", "deepseek"],
   ["Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini"],
   ["OpenRouter", "https://openrouter.ai/api/v1", "openrouter"],
+  ["CCode", "https://api.ccode.si", "ccode"],
   ["OpenAI", "https://api.openai.com/v1", "openai"],
   ["Свой сервер", "", "model"]
 ];
@@ -25,10 +26,34 @@ function connectionModels(first, available) {
   return [...new Set([model,...available])].slice(0,2048);
 }
 
+function connectionEndpoint(raw, override = "") {
+  const pending = { format: override, base: raw.trim() };
+  let url;
+  try { url = new URL(pending.base); } catch { return pending; }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) return pending;
+
+  const path = url.pathname.replace(/\/+$/, "");
+  const messages = /\/v1\/messages(?:\/count_tokens)?$/;
+  const completions = /\/chat\/completions$/;
+  const anthropicHost = ["api.anthropic.com", "api.ccode.si", "ccode.si"].includes(url.hostname);
+  const cloudBase = url.hostname === "api.cerebras.ai" ? "/v1" :
+    modelServices.slice(4, -1).map(([, value]) => new URL(value))
+      .find(endpoint => endpoint.origin === url.origin)?.pathname;
+  const localPreset = modelServices.slice(0, 4)
+    .map(([, value]) => new URL(value)).some(endpoint => endpoint.origin === url.origin);
+  const detected = messages.test(path) ? "anthropic" : completions.test(path) ? "openai" :
+    anthropicHost || /\/anthropic(?:\/v1)?$/.test(path) ? "anthropic" :
+    cloudBase || localPreset ? "openai" : "";
+  const format = override || detected;
+  let basePath = path.replace(messages, "").replace(completions, "");
+  if (format === "openai" && !basePath) basePath = cloudBase || (localPreset ? "/v1" : "");
+  return { format, base: url.origin + basePath };
+}
+
 async function renderConnections(page,localOnly=false) {
   const config=await request("/api/settings");
   const profiles=config.acp_profiles?.entries || {};
-  const saved=Object.entries(profiles).filter(([,p])=>p.chat_api);
+  const saved=Object.entries(profiles).filter(([,p])=>p.chat_api || (!localOnly && p.claude_api));
   const el=(tag,cls,text)=>node(tag,cls,text);
   const button=(label,fn)=>settingsButton(label,fn,"bb-button");
   const hint=text=>el("p","cx-note",text);
@@ -40,7 +65,9 @@ async function renderConnections(page,localOnly=false) {
   for (const [id,p] of saved) {
     const row=el("div","cx-line cx-saved");
     const info=el("div","cx-info");
-    info.append(el("strong","",p.name+" · @"+p.alias),hint(p.chat_api.models[0]+" · "+p.chat_api.base_url));
+    const api=p.chat_api || p.claude_api;
+    const protocol=p.chat_api?"OpenAI Chat Completions":"Anthropic Messages";
+    info.append(el("strong","",p.name+" · @"+p.alias),hint(protocol+" · "+(api.model || api.models?.[0] || "")+" · "+api.base_url));
     const state=el("span","cx-state",p.archived?"Отключён":"Включён");
     state.classList.toggle("enabled",!p.archived);
     const toggle=button(p.archived?"Включить":"Отключить",async()=>{
@@ -51,21 +78,43 @@ async function renderConnections(page,localOnly=false) {
         if (page.isConnected) await openSettingsSection("connections");
       } catch(e) {showError("settings-error",e);toggle.disabled=false;}
     });
-    row.append(info,state,button("Настроить",()=>show(id)),toggle);
+    const removeProfile=button("Удалить",async()=>{
+      const description="Будут удалены настройки подключения и сохранённый ключ. История чатов останется. В чатах с этим получателем нужно будет выбрать другого агента.";
+      if(!await confirmChatAction("Удалить подключение «"+p.name+"»?",description,"Удалить"))return;
+      removeProfile.disabled=toggle.disabled=true;
+      try {
+        await settingInvoke("delete_connection",{id});
+        await loadAcpProfiles();
+        if(page.isConnected)await openSettingsSection("connections");
+      } catch(e) {
+        showError("settings-error",e);
+        removeProfile.disabled=toggle.disabled=false;
+      }
+    });
+    removeProfile.classList.add("cx-delete");
+    removeProfile.setAttribute("aria-label","Удалить подключение "+p.name);
+    const actions=el("div","cx-actions");
+    actions.append(button("Настроить",()=>show(id)),toggle,removeProfile);
+    row.append(info,state,actions);
     list.append(row);
   }
   if(localOnly)page.configureServer=(index,url,modelId)=>{show();page.onpreset({index,url,modelId});};
   if (!saved.length) show();
-  page.append(hint("При выборе локального профиля упоминания @агентов в чате не переключают получателя. Для отправки другим агентам выберите их вручную. В режиме «Все» запрос получат и включённые облачные агенты. Серверу передаются текст чата, инструкции и контекст проекта. У модели нет доступа к диску и терминалу."));
+  page.append(hint("Режим работы подключения выбирается в разрешениях модели в чате. Для работы инструментов нужны Python 3.10+ и Git Bash. При выборе локального профиля упоминания @агентов в чате не переключают получателя."));
   if(localOnly)return;
   page.append(bbCard("Другие подключения",
-    bbRow("Claude Code и Anthropic API","Профили агентов с инструментами",prefsLink("Агенты","agents")),
     bbRow("Codex и Claude Code","Штатные модели и разрешения",prefsLink("Провайдеры","providers")),
     bbRow("FreeHand","Встроенный агент",prefsLink("Настроить","experiments")),
     bbRow("ACP","Внешние агенты и инструменты",prefsLink("ACP и MCP","acp-agent"))));
 
   function show(id=null) {
     const prior=profiles[id], api=prior?.chat_api;
+    if(prior?.claude_api){
+      editor.replaceChildren(editClaudeApiProfile(id,prior,"connections"));
+      editor.scrollIntoView({block:"start"});
+      return;
+    }
+    const unified=!localOnly && !prior;
     const card=el("section","cx-card");
     const title=el("div","cx-line");
     title.append(el("strong","",prior?"Настройка · "+prior.name:"Новое подключение"));
@@ -142,6 +191,7 @@ async function renderConnections(page,localOnly=false) {
         key.value="";
         resetCatalog();
         markPort();
+        syncFormat();
       }));
     }
     function markPort(){
@@ -157,7 +207,40 @@ async function renderConnections(page,localOnly=false) {
       key.value="";
       resetCatalog();
       for(const entry of presets.children) entry.setAttribute("aria-pressed",String(+entry.dataset.preset===index));
+      if(unified){
+        format.value="auto";
+        syncFormat();
+      }
     }
+    const format=el("select","bb-input");
+    const formats={auto:"Автоматически",openai:"OpenAI Chat Completions",anthropic:"Anthropic Messages"};
+    for(const [value,label] of Object.entries(formats)){
+      const option=el("option","",label);
+      option.value=value;
+      format.append(option);
+    }
+    const formatStatus=hint("");
+    formatStatus.setAttribute("role","status");
+    const anthropic=el("div","");
+    let anthropicBase, effective;
+    function syncFormat(){
+      if(!unified)return;
+      const auto=format.value==="auto";
+      const endpoint=connectionEndpoint(base.value,auto?"":format.value);
+      effective=endpoint.format;
+      form.hidden=effective!=="openai";
+      anthropic.hidden=effective!=="anthropic";
+      formatStatus.textContent=effective
+        ? (effective==="openai"?"OpenAI Chat Completions":"Anthropic Messages · агент Claude Code с инструментами")
+        : "Вставьте URL. Если формат по адресу не определяется, выберите его вручную.";
+      const nextAnthropicBase=effective==="anthropic"?endpoint.base:undefined;
+      if(anthropicBase!==nextAnthropicBase){
+        anthropicBase=nextAnthropicBase;
+        anthropic.replaceChildren();
+        if(anthropicBase) anthropic.append(createClaudeApiProfile("connections",anthropicBase));
+      }
+    }
+    format.onchange=syncFormat;
     if(localOnly)page.onpreset=({index,url,modelId})=>{
       if(prior||busy)return;
       choose(index);
@@ -175,29 +258,33 @@ async function renderConnections(page,localOnly=false) {
         tab.dataset.preset=i;
         presets.append(tab);
       });
-      choose(0);
+      if(unified) syncFormat();
+      else choose(0);
     }
     base.oninput=()=>{
       markPort();
       key.value="";
       resetCatalog();
       for(const entry of presets.children) entry.setAttribute("aria-pressed",String(!ports.hidden ? modelServices[+entry.dataset.preset][2]==="llama" : modelServices[+entry.dataset.preset][1]===base.value.trim()));
+      syncFormat();
     };
     model.oninput=()=>{drawCatalog();report("");};
     key.oninput=()=>report("");
     function args(){
       if(!base.value.trim()||!base.reportValidity())throw Error("Укажите базовый URL API.");
       if(localOnly && !["localhost","127.0.0.1","[::1]"].includes(new URL(base.value.trim()).hostname))throw Error("Здесь доступны только локальные адреса. Для удалённого сервера используйте настройки подключений.");
-      return {id,baseUrl:base.value.trim(),key:key.value.trim()||null};
+      const baseUrl=unified?connectionEndpoint(base.value,"openai").base:base.value.trim();
+      return {id,baseUrl,key:key.value.trim()||null};
     }
     let busy=false;
     const task=async fn=>{
       if(busy)return;
       busy=true;
+      if(unified)controls.disabled=true;
       showError("settings-error",null);
       try {await fn();}
       catch(e){report(e.message||String(e),true);}
-      finally{form.disabled=false;busy=false;}
+      finally{if(unified)controls.disabled=false;form.disabled=false;busy=false;}
     };
     const load=button("Загрузить модели",()=>task(async()=>{
       if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
@@ -243,15 +330,28 @@ async function renderConnections(page,localOnly=false) {
     pair.append(settingsField("Название",name),settingsField("Упоминание",alias));
     const tools=el("div","cx-line");
     tools.append(load,badge);
-    if(!prior)form.append(presets);
-    form.append(pair,settingsField("Базовый URL",base));
-    if(!prior)form.append(ports);
+    const controls=el("fieldset","cx-fields");
+    if(unified){
+      controls.append(presets,settingsField("Базовый URL",base),ports,settingsField("Формат API",format),formatStatus);
+      ports.hidden=true;
+      base.placeholder="https://api.cerebras.ai/v1";
+      name.value="Свой сервер";
+      alias.value=connectionAlias("model",Object.values(profiles));
+    }else{
+      if(!prior)form.append(presets);
+      form.append(settingsField("Базовый URL",base));
+      if(!prior)form.append(ports);
+    }
+    form.append(pair);
     form.append(
       hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы»."),
       settingsField("API-ключ",key),hint("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается."));
     if(api?.keyed)form.append(forget);
     form.append(tools,settingsField("Модель по умолчанию",model),result,generation,status,actions);
-    card.append(title,form);
+    card.append(title);
+    if(unified)card.append(controls);
+    card.append(form);
+    if(unified)card.append(anthropic);
     editor.replaceChildren(card);
     if(saved.length)card.scrollIntoView({block:"start"});
   }

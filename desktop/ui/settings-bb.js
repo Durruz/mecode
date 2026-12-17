@@ -447,7 +447,7 @@ function claudeApiDocsHint(url) {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return ""; }
   if (host === "ccode.si" || host.endsWith(".ccode.si")) {
-    return "CCode: для формата Anthropic базовый URL — https://api.ccode.si, каталог — GET /v1/models, чат — POST /v1/messages. Ключ передаётся в заголовке Authorization (Bearer или x-api-key). Free-тариф работает только в приложении CCode: внешним инструментам нужен Starter или Pro (403 plan_required).";
+    return "CCode · Anthropic Messages. Для внешнего API нужен платный тариф. Free работает только в приложении CCode.";
   }
   return "";
 }
@@ -473,7 +473,7 @@ function claudeApiAliasHint(name, url) {
   return base || "agent";
 }
 
-function claudeApiForm(initial, action, submit) {
+function claudeApiForm(initial, action, submit, embedded = false) {
   const models = claudeApiModelList();
   models.update(initial.catalog || [], initial.hidden || []);
   const name = claudeApiInput("Имя провайдера", initial.name || "", "Например, CCode");
@@ -574,18 +574,20 @@ function claudeApiForm(initial, action, submit) {
       }
     }, 700);
   };
-  key.addEventListener("input", scheduleDiscover);
-  baseUrl.addEventListener("input", scheduleDiscover);
+  if (!embedded) {
+    key.addEventListener("input", scheduleDiscover);
+    baseUrl.addEventListener("input", scheduleDiscover);
+  }
   name.addEventListener("input", () => {
     if (!alias.value.trim()) alias.placeholder = `Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
   });
 
-  const card = bbCard(initial.id ? (initial.name || "Claude Code со своим API") : "Claude Code со своим API");
+  const card = embedded ? node("div", "cx-anthropic") : bbCard(initial.name || "Claude Code со своим API");
   if (initial.id) {
     card.append(bbRow("ID профиля", "История MeCode остаётся привязанной к этому профилю при смене адреса.", node("code", "", initial.id)));
   }
   settingsForm(card, [
-    bbRow("Базовый URL", "Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si.", baseUrl),
+    ...(!embedded ? [bbRow("Базовый URL", "Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si.", baseUrl)] : []),
     bbRow(initial.id ? "Новый API-ключ" : "API-ключ", "Хранится в Windows Credential Manager и не показывается.", key),
     bbRow("Модель по умолчанию", "Список каталога или ручной ID. Первая совместимая выбирается автоматически.", model.wrap),
     bbRow("Имя провайдера", "Отображается в чате. Можно изменить.", name),
@@ -598,53 +600,46 @@ function claudeApiForm(initial, action, submit) {
   return { card, models, payload, discover, name, alias, key, baseUrl, catalogStatus, chatStatus, urlNote };
 }
 
-async function renderClaudeApiSettings(page) {
-  const config = await request("/api/settings");
-  const profiles=Object.values(config.acp_profiles?.entries || {});
-  const rows=[bbRow("Локальные модели и облачные API","Chat Completions · чат, команда и автопилот",prefsLink("Подключить","connections")),
-    bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
-    bbRow("FreeHand",profiles.some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
-    bbRow("Внешние агенты",`Профилей ACP: ${profiles.filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
-  page.append(bbCard("Подключения", ...rows));
-  for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
-    if (!profile.claude_api) continue;
-    const api = profile.claude_api;
-    const ui = claudeApiForm({
+function editClaudeApiProfile(id, profile, section) {
+  const api = profile.claude_api;
+  const ui = claudeApiForm({
+    id,
+    name: profile.name,
+    alias: profile.alias,
+    base_url: api.base_url,
+    model: api.model,
+    catalog: [api.model, ...(api.catalog || [])].filter(Boolean),
+    hidden: api.hidden || [],
+  }, "Сохранить профиль", async () => {
+    const data = ui.payload();
+    if (!data.model) throw new Error("Выберите модель из каталога или введите ID.");
+    if (!ui.urlNote.hidden && !ui.key.value.trim()) {
+      throw new Error("Для нового адреса введите ключ: старый ключ на новый адрес не отправляется.");
+    }
+    await settingInvoke("claude_api_profile_update", {
       id,
-      name: profile.name,
-      alias: profile.alias,
-      base_url: api.base_url,
-      model: api.model,
-      catalog: [api.model, ...(api.catalog || [])].filter(Boolean),
-      hidden: api.hidden || [],
-    }, "Сохранить профиль", async () => {
-      const data = ui.payload();
-      if (!data.model) throw new Error("Выберите модель из каталога или введите ID.");
-      if (!ui.urlNote.hidden && !ui.key.value.trim()) {
-        throw new Error("Для нового адреса введите ключ: старый ключ на новый адрес не отправляется.");
-      }
-      await settingInvoke("claude_api_profile_update", {
-        id,
-        api: data,
-        name: ui.name.value.trim(),
-        alias: ui.alias.value.trim(),
-        key: ui.key.value.trim() || null,
-      });
-      ui.key.value = "";
-      await openSettingsSection("agents");
+      api: data,
+      name: ui.name.value.trim(),
+      alias: ui.alias.value.trim(),
+      key: ui.key.value.trim() || null,
     });
-    ui.card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
-      try {
-        await saveCoreSettings({ acp_profiles: { entries: { [id]: { archived: !profile.archived } } } });
-        await openSettingsSection("agents");
-      } catch (error) {
-        showError("settings-error", error);
-      }
-    }));
-    page.append(ui.card);
-  }
+    ui.key.value = "";
+    await openSettingsSection(section);
+  });
+  ui.card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+    try {
+      await saveCoreSettings({ acp_profiles: { entries: { [id]: { archived: !profile.archived } } } });
+      await openSettingsSection(section);
+    } catch (error) {
+      showError("settings-error", error);
+    }
+  }));
+  return ui.card;
+}
 
-  const create = claudeApiForm({ catalog: [], hidden: [] }, "Добавить агента", async () => {
+function createClaudeApiProfile(section, baseUrl) {
+  const create = claudeApiForm({ base_url: baseUrl }, "Сохранить профиль", async () => {
+    const key = create.key.value.trim();
     if (!create.payload().catalog.length) {
       try {
         await create.discover();
@@ -652,6 +647,7 @@ async function renderClaudeApiSettings(page) {
         if (!create.payload().model) throw error;
       }
     }
+    if (!create.card.isConnected) return false;
     const data = create.payload();
     if (!data.model) {
       create.catalogStatus.textContent = "Каталог недоступен. Введите ID модели вручную.";
@@ -659,14 +655,28 @@ async function renderClaudeApiSettings(page) {
     }
     await settingInvoke("claude_api_save", {
       api: data,
-      key: create.key.value.trim(),
+      key,
       name: create.name.value.trim(),
       alias: create.alias.value.trim(),
     });
     create.key.value = "";
-    await openSettingsSection("agents");
-  });
-  page.append(create.card);
+    await loadAcpProfiles();
+    if (create.card.isConnected) await openSettingsSection(section);
+  }, true);
+  return create.card;
+}
+
+async function renderClaudeApiSettings(page) {
+  const config = await request("/api/settings");
+  const profiles=config.acp_profiles?.entries || {};
+  const rows=[bbRow("Подключения моделей","OpenAI Chat Completions и Anthropic Messages",prefsLink("Подключить","connections")),
+    bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
+    bbRow("FreeHand",Object.values(profiles).some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
+    bbRow("Внешние агенты",`Профилей ACP: ${Object.values(profiles).filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
+  page.append(bbCard("Подключения", ...rows));
+  for (const [id, profile] of Object.entries(profiles)) {
+    if (profile.claude_api) page.append(editClaudeApiProfile(id, profile, "agents"));
+  }
 }
 
 // Реестр MCP-серверов: внешние инструменты для ACP-агентов.

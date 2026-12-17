@@ -18,11 +18,16 @@ fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
     if all || has(&["acp"]) {
         out.push(AgentId::Acp);
     }
-    out.extend(profiles.iter().filter_map(|(id, profile)| {
+    for (id, profile) in profiles.iter() {
         let alias_reused = profile.archived &&
             profiles.iter().any(|(_, active)| !active.archived && active.alias == profile.alias);
-        (all || (!alias_reused && has_mention(&lower, &profile.alias))).then_some(id)
-    }));
+        if (all && profile.freehand_source.is_none()) || (!alias_reused && has_mention(&lower, &profile.alias)) {
+            let id = profile.freehand_source.unwrap_or(id);
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
     out
 }
 

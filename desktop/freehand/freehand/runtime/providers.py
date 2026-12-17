@@ -632,7 +632,7 @@ class _StallWatch:
             raise self.error() from None
 
 
-def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
+def _abortable_opener(tracker: _SocketTracker, allow_redirects: bool = True) -> urllib.request.OpenerDirector:
     def wrap_create(orig: Any) -> Any:
         def create(*args: Any, **kwargs: Any) -> Any:
             return tracker.track(orig(*args, **kwargs))
@@ -659,7 +659,14 @@ def _abortable_opener(tracker: _SocketTracker) -> urllib.request.OpenerDirector:
             # check_hostname argument (the context carries it), and passing either fails every HTTPS call there.
             return self.do_open(_HTTPSConn, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler(), _HTTPSHandler())
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+            return None
+
+    handlers = [_HTTPHandler(), _HTTPSHandler()]
+    if not allow_redirects:
+        handlers.append(_NoRedirect())
+    return urllib.request.build_opener(*handlers)
 
 
 class _TrackedNetStream:
@@ -709,7 +716,8 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
         req.add_header("User-Agent", agent.user_agent)
     try:
         with _SocketTracker(agent) as tracker:
-            with _abortable_opener(tracker).open(req, timeout=response_timeout(agent)) as resp:
+            allow_redirects = agent.cfg.get("api_key_env") != "MECODE_FREEHAND_CONNECTION_KEY"
+            with _abortable_opener(tracker, allow_redirects).open(req, timeout=response_timeout(agent)) as resp:
                 agent._response_started = True
                 agent._resp = resp
                 try:
@@ -1054,8 +1062,12 @@ class Chat:
         headers = {"Content-Type": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        if "openrouter.ai" in (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower():
+        hostname = (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower()
+        if "openrouter.ai" in hostname:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
+        if hostname == "ccode.si" or hostname.endswith(".ccode.si"):
+            # Identify the calling application.
+            headers["x-ccode-client"] = "mecode"
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         agent.sending(body, "messages")
@@ -1236,9 +1248,13 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     the model in the path and the API version in the body."""
     import anthropic
     kwargs: dict[str, Any] = {"base_url": base_url, "max_retries": max_retries, "timeout": timeout}
-    if urllib.parse.urlsplit(base_url).hostname in ("127.0.0.1", "localhost", "::1"):
+    hostname = urllib.parse.urlsplit(base_url).hostname
+    if hostname in ("127.0.0.1", "localhost", "::1"):
         kwargs["http_client"] = anthropic.DefaultHttpxClient(
             mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
+    if hostname and (hostname == "ccode.si" or hostname.endswith(".ccode.si")):
+        # Identify the calling application.
+        kwargs["default_headers"] = {"x-ccode-client": "mecode"}
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
@@ -1915,6 +1931,8 @@ def api_key(env_name: str | None) -> str | None:
     <provider>` (auth.json)."""
     if not env_name:
         return None
+    if env_name == "MECODE_FREEHAND_CONNECTION_KEY":
+        return os.environ.get(env_name) or None
     if os.environ.get(env_name):
         return os.environ[env_name]
     try:

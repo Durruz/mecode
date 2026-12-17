@@ -5,9 +5,16 @@ impl Hub {
     pub fn set_agent(&self, room_id: &str, agent: AgentId, settings: AgentSettings) -> anyhow::Result<Room> {
         self.check_profile(agent)?;
         settings.validate()?;
+        let is_chat_api = self.preferences().acp_profiles.get(agent).is_some_and(|p| p.chat_api.is_some());
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let mut room = st.room.clone();
+        if is_chat_api {
+            room.chat_tools.retain(|&id| id != agent);
+            if settings.permission == Permission::Full {
+                room.chat_tools.push(agent);
+            }
+        }
         room.agents.insert(agent, settings);
         self.store.save_room(&room)?;
         st.room = room.clone();
@@ -131,6 +138,9 @@ impl Hub {
                 && state.uploads.is_empty()
             {
                 let mut updated = state.room.clone();
+                if updated.workspace != room.workspace {
+                    updated.chat_tools.clear();
+                }
                 updated.workspace = room.workspace;
                 self.store.save_room(&updated)?;
                 state.room = updated.clone();
@@ -204,6 +214,7 @@ impl Hub {
             return Ok(room);
         }
         room.workspace = workspace;
+        room.chat_tools.clear();
         // Сессии Claude Code хранятся по папке: в новом проекте он получит историю чата заново.
         let keep = |agent: &AgentId| *agent == AgentId::Codex;
         room.sessions.retain(|agent, _| keep(agent));
@@ -275,11 +286,12 @@ impl Hub {
             workflow: false,
             workspace,
             created: Utc::now(),
-            default_target: preferences.default_target,
+            default_target: preferences.resolve_chat_target(preferences.default_target),
             sessions: HashMap::new(),
             cursors: HashMap::new(),
             agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
-                .map(|a| (a, preferences.agent_defaults.get(a).clone())).collect(),
+                .map(|a| (a, preferences.room_agent_defaults(a))).collect(),
+            chat_tools: Vec::new(),
             context: HashMap::new(),
             compact: None,
             branch: None,
@@ -304,6 +316,7 @@ impl Hub {
     }
 
     pub fn set_target(&self, room_id: &str, target: Target) -> anyhow::Result<()> {
+        let target = self.preferences().resolve_chat_target(target);
         if let Some(agent) = target.agent() {
             self.check_profile(agent)?;
         }
@@ -490,7 +503,7 @@ impl Hub {
         room.parent_id = Some(room_id.to_owned());
         if let Some(selection) = model {
             self.check_profile(selection.agent)?;
-            let settings = agents.entry(selection.agent).or_insert_with(|| self.preferences().agent_defaults.get(selection.agent).clone());
+            let settings = agents.entry(selection.agent).or_insert_with(|| self.preferences().room_agent_defaults(selection.agent));
             settings.model = selection.model;
             settings.effort = selection.effort;
             settings.fast = selection.fast;

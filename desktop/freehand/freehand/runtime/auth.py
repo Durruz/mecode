@@ -123,6 +123,10 @@ def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    hostname = urllib.parse.urlparse(url).hostname or ""
+    if hostname == "ccode.si" or hostname.endswith(".ccode.si"):
+        # Identify the calling application.
+        headers["x-ccode-client"] = "mecode"
     with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
         return json.loads(resp.read())
 

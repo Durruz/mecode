@@ -4,6 +4,7 @@ use super::*;
 struct TurnProvider {
     api: Option<agents::claude_api::ClaudeApi>,
     chat: Option<agents::chat_api::ChatApi>,
+    chat_tools: Option<agents::chat_api::ChatApi>,
     name: String,
 }
 
@@ -17,6 +18,10 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "в чате сценария сообщения отправляет сам запуск");
+        if let Some(agent @ AgentId::AcpProfile(_)) = st.room.default_target.agent() {
+            anyhow::ensure!(self.preferences.lock().unwrap().acp_profiles.get(agent).is_some(),
+                "Подключение удалено. Выберите получателя сообщения.");
+        }
         // Ошибка одного ID не должна забирать остальные вложения из черновика.
         let mut unique = std::collections::HashSet::new();
         for id in &opts.attachments {
@@ -435,20 +440,35 @@ impl Hub {
         }
         self.maybe_auto_compact(st, agent, preferences, pending);
         let last = st.messages.last().map_or(0, |m| m.seq);
-        let chat = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
+        let api = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
+        let plan = fresh.iter().any(|m| m.plan);
+        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.room_agent_defaults(agent));
+        if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent)
+            && maximum.strictness() < settings.permission.strictness() {
+                settings.permission = maximum;
+        }
+        if plan {
+            settings.permission = Permission::Read;
+        }
+        let (chat, chat_tools) = if settings.permission == Permission::Full && st.room.chat_tools.contains(&agent) {
+            (None, api)
+        } else {
+            (api, None)
+        };
         let mut fresh = fresh;
         // The text adapter cannot open local attachments. Do not send local file paths.
         if chat.is_some() {
             for message in &mut fresh { message.attachments.clear(); }
+            settings.permission = Permission::Read;
+            st.room.sessions.remove(&agent);
         }
         let fresh: Vec<&Message> = fresh.iter().collect();
-        let plan = fresh.iter().any(|m| m.plan);
         let session = st.room.sessions.get(&agent).cloned();
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
         let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten();
         let mut prompt =
             format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.map(|c| c.summary.as_str()));
-        if chat.is_some() {
+        if chat.is_some() || (chat_tools.is_some() && session.is_none()) {
             let history = agents::chat_api::history(&st.messages, fresh[0].seq);
             if !history.is_empty() {
                 prompt = format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}");
@@ -479,14 +499,6 @@ impl Hub {
         let retry_of = st.retry.remove(&agent);
         self.begin_run(st, agent, cursor, retry_of);
 
-        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.agent_defaults.get(agent).clone());
-        if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent)
-            && maximum.strictness() < settings.permission.strictness() {
-                settings.permission = maximum;
-            }
-        if plan {
-            settings.permission = Permission::Read;
-        }
         let mut system = system_prompt(agent);
         system.push_str("\nIf asked to generate an image in ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.");
         if let Some(profile) = preferences.acp_profiles.get(agent) {
@@ -567,7 +579,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.effective_config_for(preferences, agent);
-        let provider = TurnProvider { api: claude_api, chat, name: provider_name };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, name: provider_name };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -575,22 +587,23 @@ impl Hub {
     async fn run(
         self: Arc<Self>,
         room_id: String,
-        spec: TurnSpec,
+        mut spec: TurnSpec,
         token: CancellationToken,
         cursors: (u64, u64),
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, name: provider_name } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, name: provider_name } = provider;
         let agent = spec.agent;
         let local = chat.as_ref().map(|api| &api.base_url)
             .or_else(|| claude_api.as_ref().map(|api| &api.base_url))
+            .or_else(|| chat_tools.as_ref().map(|api| &api.base_url))
             .and_then(|base| url::Url::parse(base).ok())
             .is_some_and(|url| agents::claude_api::ClaudeApi::loopback(&url));
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
         let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
-        let credential = if let Some(api) = &chat {
+        let credential = if let Some(api) = chat.as_ref().or(chat_tools.as_ref()) {
             api.key(agent)
         } else {
             claude_api.as_ref().map(|api| api.load_key(agent)).transpose()
@@ -603,7 +616,8 @@ impl Hub {
         let (etx, mut erx) = mpsc::unbounded_channel();
         let tok = token.clone();
         let hub = Arc::clone(&self);
-        let is_freehand = matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE;
+        let is_freehand = chat_tools.is_some()
+            || (matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE);
         let task = tokio::spawn(async move {
             if let Some(api) = chat {
                 return api.run(spec, credential?, etx, tok).await;
@@ -613,6 +627,15 @@ impl Hub {
                 return agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await;
             }
             if is_freehand {
+                if let Some(api) = chat_tools {
+                    spec.settings.model = api.select(&spec.settings.model)?.to_owned();
+                    spec.env.retain(|(name, _)| {
+                        !name.eq_ignore_ascii_case("MECODE_FREEHAND_CHAT_URL")
+                            && !name.eq_ignore_ascii_case("MECODE_FREEHAND_CONNECTION_KEY")
+                    });
+                    spec.env.push(("MECODE_FREEHAND_CHAT_URL".into(), api.base_url));
+                    spec.env.push(("MECODE_FREEHAND_CONNECTION_KEY".into(), credential?.unwrap_or_default()));
+                }
                 return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, etx, tok).await;
             }
             if cfg!(windows) && spec.agent == AgentId::Codex

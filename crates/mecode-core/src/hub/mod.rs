@@ -243,9 +243,10 @@ impl Hub {
         let preferences = Preferences::load(data_dir, &cfg)?;
         let mut rooms = HashMap::new();
         for (mut room, messages) in store.load_mapped(cache::History::from)? {
+            room.default_target = preferences.resolve_chat_target(room.default_target);
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
             for a in AgentId::ALL {
-                room.agents.entry(a).or_insert_with(|| preferences.agent_defaults.get(a).clone());
+                room.agents.entry(a).or_insert_with(|| preferences.room_agent_defaults(a));
             }
             rooms.insert(
                 room.id.clone(),
@@ -472,12 +473,16 @@ impl Hub {
             let mut value = serde_json::to_value(&*current)?;
             merge_json(&mut value, patch);
             let next: Preferences = serde_json::from_value(value).context("некорректные настройки")?;
+            anyhow::ensure!(next.acp_profiles.removed_names == current.acp_profiles.removed_names
+                && !next.acp_profiles.entries.keys().any(|id| current.acp_profiles.removed_names.contains_key(id)),
+                "Подключение уже удалено. Обновите список подключений.");
             for (id, profile) in current.acp_profiles.iter() {
                 let updated = next.acp_profiles.get(id).context("архивируйте профиль ACP, чтобы сохранить его имя в истории")?;
                 // У встроенного FreeHand args — список моделей, не параметры внешней программы.
                 let same_runtime = updated.launch == profile.launch || (profile.launch.bin == agents::freehand::PROFILE
                     && updated.launch.bin == agents::freehand::PROFILE);
                 anyhow::ensure!(same_runtime
+                    && updated.freehand_source == profile.freehand_source
                     && updated.chat_api.as_ref().map(|api| &api.base_url) == profile.chat_api.as_ref().map(|api| &api.base_url)
                     && updated.claude_api.as_ref().map(|api| &api.base_url) == profile.claude_api.as_ref().map(|api| &api.base_url),
                     "для другой программы или URL создайте новый профиль");
@@ -495,6 +500,52 @@ impl Hub {
             self.emit(Event::AcpProfilesChanged);
         }
         Ok(next)
+    }
+
+    /// Удаление доступно только для API-подключений. Старые чаты сохраняют ID
+    /// получателя до явного выбора другого, чтобы не переслать туда историю случайно.
+    pub fn delete_connection(&self, id: AgentId) -> anyhow::Result<()> {
+        let removed = {
+            let rooms = self.rooms.lock().unwrap();
+            let turns = self.turns.lock().unwrap();
+            let mut current = self.preferences.lock().unwrap();
+            let mut next = current.clone();
+            let profile = next.acp_profiles.entries.remove(&id).context("Подключение не найдено")?;
+            anyhow::ensure!(profile.chat_api.is_some() || profile.claude_api.is_some(),
+                "Этот агент не является подключением модели");
+            // Старые версии создавали скрытый профиль инструментов для этого подключения.
+            let linked = next.acp_profiles.iter().find_map(|(other, p)| (p.freehand_source == Some(id)).then_some(other));
+            let matches = |agent: AgentId| agent == id || Some(agent) == linked;
+            anyhow::ensure!(!rooms.values().any(|st| st.running.keys().any(|&a| matches(a))
+                    || st.room.queued.iter().any(|&a| matches(a)) || st.room.in_flight.iter().any(|&a| matches(a)))
+                && !turns.waiting.iter().any(|&(_, a)| matches(a)),
+                "Подключение занято. Остановите ответ или дождитесь его завершения.");
+            next.acp_profiles.removed_names.insert(id, profile.name.clone());
+            if let Some(other) = linked {
+                if let Some(tools) = next.acp_profiles.entries.remove(&other) {
+                    next.acp_profiles.removed_names.insert(other, tools.name);
+                }
+            }
+            next.disabled_agents.retain(|&a| !matches(a));
+            next.project_agent_permissions.retain(|_, rules| {
+                rules.retain(|&a, _| !matches(a));
+                !rules.is_empty()
+            });
+            if next.default_target.agent().is_some_and(matches) {
+                next.default_target = if next.disabled_agents.contains(&AgentId::Claude) { Target::Codex } else { Target::Claude };
+            }
+            next.save(&self.data_dir)?;
+            *current = next;
+            profile
+        };
+        // Сначала зафиксировать настройки: при ошибке записи ключ должен остаться рабочим.
+        if let Some(api) = removed.chat_api { api.forget_key(id); }
+        if let Some(api) = removed.claude_api { api.discard_new_key(id); }
+        let mut limits = self.limits.lock().unwrap();
+        if limits.profiles.remove(&id.name()).is_some() { self.save_limits(&limits); }
+        drop(limits);
+        self.emit(Event::AcpProfilesChanged);
+        Ok(())
     }
 
     /// Обновляет API-профиль целиком: имя, упоминание, адрес, модель и видимость.
@@ -617,7 +668,7 @@ impl Hub {
             let freehand = profile.launch.bin == agents::freehand::PROFILE;
             caps.models = freehand || profile.claude_api.is_some() || profile.chat_api.is_some();
             if profile.chat_api.is_some() {
-                caps.permissions = vec![Permission::Read];
+                caps.permissions = vec![Permission::Read, Permission::Full];
             }
             if freehand {
                 caps.permissions = vec![Permission::Read, Permission::Full];
@@ -670,7 +721,8 @@ impl Hub {
     pub(crate) fn agent_enabled(&self, preferences: &Preferences, agent: AgentId) -> bool {
         !preferences.disabled_agents.contains(&agent) && match agent {
             AgentId::Acp => !preferences.acp_agent.bin.trim().is_empty() || !self.cfg.acp.bin.trim().is_empty(),
-            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent).is_some_and(|profile| !profile.archived),
+            AgentId::AcpProfile(_) => preferences.acp_profiles.get(agent)
+                .is_some_and(|profile| !profile.archived && profile.freehand_source.is_none()),
             _ => true,
         }
     }

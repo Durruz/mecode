@@ -68,12 +68,15 @@ def check(page, folder, _url):
           message:{seq:i,ts:new Date().toISOString(),kind:'activity',author:'codex',text:'Read: item'+i}});
         for(let i=1;i<=1000;i++)applyEvent({type:'delta',room_id:activeId,agent:'codex',text:'Reply '+i});
     }""")
-    wait("document.querySelector('#live-drafts .message-body')?.textContent==='Reply 1000'")
+    wait("document.querySelector('#live-drafts .markdown')?.textContent.trim()==='Reply 1000'")
     assert 0<page.locator("#feed .activity-items > *").count()<=240
     assert page.evaluate("messagesFor(activeId).size<=240")
     page.evaluate("""()=>applyEvent({type:'message',room_id:activeId,
       message:{seq:281,ts:new Date().toISOString(),kind:'chat',author:'codex',text:'Done'}})""")
-    assert page.locator("#live-drafts .message-body").count()==0
+    assert page.locator("#live-drafts .markdown").count()==0
+    assert page.locator("#feed .agent-reply").count()==1
+    assert page.locator("#feed .reply-steps:not([open])").count()==1
+    assert page.locator("#feed .reply-part:visible").inner_text().strip()=="Done"
     assert not errors,errors
     print("PASS bounded activity log, 1000 deltas, final reply and stream cleanup",flush=True)
 

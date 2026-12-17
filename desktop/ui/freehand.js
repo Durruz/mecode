@@ -104,7 +104,7 @@ function freehandModelPicker(saved) {
 
 async function renderFreehandSettings(page) {
   const config = await request("/api/settings");
-  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, p]) => p.launch.bin === freehandProfile);
+  const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, p]) => p.launch.bin === freehandProfile && !p.freehand_source);
   const header = node("section", "fh-header");
   const info = node("div", "fh-info");
   const version = node("small", "fh-subtle", "Windows · Python 3.10+ и Git Bash");

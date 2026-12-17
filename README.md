@@ -44,7 +44,8 @@ Get-FileHash .\Mecode_0.9.1_x64-setup.exe -Algorithm SHA256
 | [Codex](https://developers.openai.com/codex/cli/) и [Claude Code](https://code.claude.com/docs/en/overview) | Установить нужный CLI и войти через терминал | **Провайдеры** → `@codex` или `@claude` |
 | [FreeHand](docs/FREEHAND.md) | Ядро встроено. Нужны Python 3.10+, Git Bash и авторизация через ChatGPT или API. WSL не нужен | **Экспериментальные функции** → добавить профиль `@freehand` |
 | Внешний ACP | Установленный агент с Agent Client Protocol | **ACP-агент** → команда, аргументы, имя и MCP |
-| Claude Code со своим API | URL сервиса Anthropic Messages и ключ | **Агенты** → отдельный профиль и список моделей |
+| Claude Code со своим API | URL сервиса Anthropic Messages и ключ | **Подключения моделей** → **Добавить** → **Anthropic Messages** |
+| OpenAI-совместимый API | Базовый URL Chat Completions, модель и ключ при необходимости | **Подключения моделей** → **Добавить** → **OpenAI Chat Completions** |
 
 **FreeHand выполняет команды без песочницы.** Он работает только с полным доступом в доверенных проектах. Для каждого локального MCP-сервера нужно дать отдельное разрешение. Внешние ACP-процессы работают с правами вашего пользователя. [Режимы доступа](docs/API.md#что-значат-разрешения).
 

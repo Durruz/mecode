@@ -4,6 +4,73 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const code = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/composer.js'), 'utf8');
 
+test('Ход работы объединяет только соседние шаги одного агента без потери отдельных ответов', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.js'), 'utf8');
+  const extend = vm.runInNewContext(app.slice(app.indexOf('function canExtendReply('),
+    app.indexOf('function appendReplyPart(')) + ';canExtendReply');
+  const group = {author:'acp-123',lastKind:'activity',lastSeq:12,day:'17'};
+  const next = {author:'acp-123',seq:13,kind:'chat'};
+  assert.equal(extend(group,next,'17'),true);
+  assert.equal(extend({...group,lastKind:'chat'},next,'17'),false);
+  assert.equal(extend({...group,lastKind:'chat'},{...next,kind:'activity'},'17'),true);
+  assert.equal(extend({...group,complete:true},next,'17'),false);
+  assert.equal(extend(group,next,'18'),false);
+  assert.equal(extend(undefined,next,'17'),false);
+  for (const change of [{author:'user'},{author:'codex'},{seq:14},{plan:true},{kind:'error'},{kind:'clear'},{kind:'compact'}]) {
+    assert.equal(extend(group,{...next,...change},'17'),false);
+  }
+});
+
+test('Один профиль Chat Completions переключается между текстом и инструментами после подтверждения', () => {
+  const provider = { chat_api: true, visible_models: ['qwen-3.8-27b'],
+    capabilities: { permissions: ['read','full'] } };
+  const room={agents:{api:{model:'удалённая модель',permission:'full'}}};
+  const ctx=vm.createContext({providerInfo:new Map([['api',provider]]),rooms:new Map([['chat',room]]),activeId:'chat',agents:[]});
+  vm.runInContext(code.slice(code.indexOf('function modelEntries('),code.indexOf('function renderComposerControls(')),ctx);
+  assert.equal(ctx.modelEntries('api')[0].id,'qwen-3.8-27b');
+  assert.equal(ctx.composerAgentSettings(room,'api').permission,'read');
+  assert.equal(ctx.modelEntries('api')[0].efforts.length,0);
+  room.chat_tools=['api'];
+  assert.equal(ctx.composerAgentSettings(room,'api').model,'qwen-3.8-27b');
+  assert.equal(ctx.composerAgentSettings(room,'api').permission,'full');
+  assert.equal(ctx.modelEntries('api')[0].efforts.length,3);
+  assert.equal(ctx.permissionLabel('api','read'),'Только текст');
+  assert.equal(ctx.permissionLabel('api','full'),'Полный доступ');
+});
+
+test('Markdown-ссылка на локальную сборку активна только в настольном чате', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.js'), 'utf8');
+  const markdown = require('../ui/vendor/markdown-it.min.js')();
+  const window = { __TAURI__: {} };
+  const ctx = vm.createContext({ markdown, window });
+  vm.runInContext(app.slice(app.indexOf('function markdownWorkspacePath('),
+    app.indexOf('markdown.renderer.rules.image')), ctx);
+  const link = '[mecode.exe](<D:/claud Ai база данных/mecode (beta)/desktop/target/release/mecode.exe>)';
+  assert.match(markdown.render(link), /data-workspace-path="D:\/claud Ai база данных\/mecode \(beta\)\/desktop\/target\/release\/mecode\.exe"/);
+  assert.match(markdown.render('[Код](/workspace/main.rs:21)'), /data-workspace-path="\/workspace\/main.rs"/);
+  assert.match(markdown.render('[Документация](https://example.test/)'), /data-href="https:\/\/example\.test\//);
+  assert.doesNotMatch(markdown.render('[Сетевой путь](//example.test/file.exe)'), /data-workspace-path/);
+  window.__TAURI__ = undefined;
+  assert.doesNotMatch(markdown.render(link), /data-workspace-path/);
+});
+
+test('Потоковый ответ сворачивает пустые строки вне блока кода', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.js'), 'utf8');
+  const markdown = require('../ui/vendor/markdown-it.min.js')({breaks: true, html: false});
+  const ctx=vm.createContext({markdown});
+  vm.runInContext(app.slice(app.indexOf('const renderedStreams'),app.indexOf('function scheduleStreams')),ctx);
+  const writes=[];
+  const body={set innerHTML(value){writes.push(value);}};
+  const output='\n'.repeat(14)+'Начинаю.\n'+' \n'.repeat(12)+'**Продолжаю.**\n\n```js\n  first();\n\n\n  second();';
+  ctx.renderStreamBody(body,output);
+  ctx.renderStreamBody(body,output);
+  assert.equal(writes.length,1);
+  assert.match(writes[0],/^<p>Начинаю\.<\/p>\n<p><strong>Продолжаю\.<\/strong><\/p>\n/);
+  assert.ok(writes[0].includes('  first();\n\n\n  second();'));
+  ctx.renderStreamBody(body,output+'\n```\n\nГотово.');
+  assert.match(writes[1],/<\/pre>\n<p>Готово\.<\/p>/);
+});
+
 function picker(storage) {
   const ctx = vm.createContext({localStorage: {getItem: k => storage.get(k), setItem:(k,v)=>storage.set(k,v)}});
   vm.runInContext(code.slice(code.indexOf('const pinnedModelCache'), code.indexOf('async function refreshChatModels')), ctx);

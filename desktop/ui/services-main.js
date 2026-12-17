@@ -17,7 +17,7 @@ document.getElementById("open-services").addEventListener("click",openServiceWin
       draft.dispatchEvent(new Event("input",{bubbles:true}));
     }else if(data.file instanceof File && /^image\/(png|jpeg|webp)$/.test(data.file.type)){
       if(data.file.size>fileLimit)error="Сохраните изображение на диск и прикрепите его как локальную ссылку.";
-      else if(providerInfo.get(composerAgent)?.chat_api)error="Выберите в чате агента с поддержкой вложений.";
+      else if(providerInfo.get(composerAgent)?.chat_api && effectivePermission(composerAgentSettings(rooms.get(activeId)),rooms.get(activeId))!=="full")error="Для вложений выберите «Полный доступ» в разрешениях модели.";
       else appendDraftItems(activeId,[data.file]);
     }else error="Нет данных для черновика.";
     channel.postMessage({type:"receipt",id:data.id,error});

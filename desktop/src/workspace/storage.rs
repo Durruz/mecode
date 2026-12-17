@@ -23,7 +23,7 @@ pub struct StorageIndex {
     truncated: bool,
 }
 
-fn checked_file(root: &Path, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn checked_file(root: &Path, path: &Path) -> Result<PathBuf, String> {
     if path
         .components()
         .any(|part| !matches!(part, Component::Normal(_)))

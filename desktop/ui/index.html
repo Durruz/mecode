@@ -210,9 +210,15 @@
           <div class="mention-list" id="mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
             <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
-            <select id="chat-mode" aria-label="Режим чата" title="Режим чата">
-              <option value="single">Обычный</option><option value="all">Все</option><option value="team">Команда</option><option value="autopilot">Автопилот</option>
-            </select>
+            <div class="chat-mode-picker">
+              <button type="button" id="chat-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span id="chat-mode-label">Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
+              <div id="chat-mode-menu" class="composer-popover" role="menu" aria-label="Режим чата" hidden>
+                <button type="button" role="menuitemradio" data-mode="single" tabindex="-1">Обычный</button>
+                <button type="button" role="menuitemradio" data-mode="all" tabindex="-1">Все</button>
+                <button type="button" role="menuitemradio" data-mode="team" tabindex="-1">Команда</button>
+                <button type="button" role="menuitemradio" data-mode="autopilot" tabindex="-1">Автопилот</button>
+              </div>
+            </div>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend>
               <label><input type="radio" name="target" value="all" checked><span>Всем</span></label>
@@ -226,6 +232,7 @@
             </fieldset>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
+          <div id="missing-target" class="inline-error" role="status" hidden>Подключение удалено. Выберите получателя сообщения.</div>
           <div class="draft-bar" id="draft-bar" hidden>
             <span id="draft-caption"></span>
             <progress id="draft-progress" aria-label="Загрузка вложений" max="1" hidden></progress>

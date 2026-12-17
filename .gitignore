@@ -14,3 +14,5 @@ connect-corti.ps1
 /configure-neurly.ps1
 /harness-desktop-before-neurly.yml
 /neurly_models.json
+
+__pycache__/

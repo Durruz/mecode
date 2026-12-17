@@ -1,6 +1,63 @@
     use super::*;
     use super::compaction::{build_summary, merge_summaries};
 
+    #[test]
+    fn delete_connection_preserves_history_and_other_profiles() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-delete-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let id = || AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let (chat, legacy, claude, other) = (id(), id(), id(), id());
+        let patch = serde_json::json!({"default_target": chat, "acp_profiles":{"entries":{
+            chat.name(): {"name":"Bot","alias":"bot","launch":{"bin":"","args":[]},
+                "chat_api":{"base_url":"http://127.0.0.1:1234/v1","models":["demo"],"keyed":false}},
+            legacy.name(): {"name":"Tools","alias":"tools","launch":{"bin":"mecode:freehand","args":[]},
+                "freehand_source":chat},
+            claude.name(): {"name":"Claude API","alias":"bot","archived":true,"launch":{"bin":"","args":[]},
+                "claude_api":{"base_url":"https://example.test","model":"test"}},
+            other.name(): {"name":"Other","alias":"external","launch":{"bin":"external","args":[]}}
+        }}});
+        hub.patch_preferences(patch.clone())?;
+        let room = hub.create_room("History", &dir.to_string_lossy())?;
+        hub.set_project_permission(&room.workspace, chat, Some(Permission::Read))?;
+        assert!(hub.delete_connection(AgentId::Codex).is_err());
+        assert!(hub.delete_connection(other).is_err());
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let state = rooms.get_mut(&room.id).unwrap();
+            hub.push(state, chat.into(), MessageKind::Chat, "History".into());
+            state.running.insert(chat, CancellationToken::new());
+        }
+        assert!(hub.delete_connection(chat).is_err());
+        hub.rooms.lock().unwrap().get_mut(&room.id).unwrap().running.remove(&chat);
+        hub.turns.lock().unwrap().waiting.push_back((room.id.clone(), chat));
+        assert!(hub.delete_connection(chat).is_err());
+        hub.turns.lock().unwrap().waiting.clear();
+        hub.delete_connection(chat)?;
+        assert!(hub.delete_connection(chat).is_err());
+        assert!(hub.patch_preferences(patch).is_err());
+        assert!(hub.preferences().acp_profiles.get(claude).is_some());
+        hub.delete_connection(claude)?;
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let prefs = hub.preferences();
+        assert_eq!(prefs.acp_profiles.entries.len(), 1);
+        assert!(prefs.acp_profiles.get(other).is_some());
+        assert_eq!(prefs.acp_profiles.removed_names[&chat], "Bot");
+        assert_eq!(prefs.acp_profiles.removed_names[&legacy], "Tools");
+        assert!(prefs.project_agent_permissions.is_empty());
+        assert_ne!(prefs.default_target.agent(), Some(chat));
+        assert_eq!(hub.room(&room.id)?.room.default_target.agent(), Some(chat));
+        assert!(!hub.agent_enabled(&prefs, chat));
+        let count = hub.messages(&room.id)?.len();
+        assert!(hub.send(&room.id, "@codex test", SendOptions::default()).is_err());
+        assert_eq!(hub.messages(&room.id)?.len(), count);
+        assert!(hub.messages(&room.id)?.iter().any(|m| m.author == chat.into() && m.text == "History"));
+        hub.set_target(&room.id, Target::Codex)?;
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
 
     #[test]
     pub(crate) fn parent_assignment_persists_and_rejects_cycles() -> anyhow::Result<()> {
@@ -442,22 +499,53 @@ name" } })).is_err());
 
     #[tokio::test]
     async fn freehand_profile_tracks_models_permissions_and_chat() -> anyhow::Result<()> {
+        check_freehand_profile(false).await
+    }
+
+    #[tokio::test]
+    async fn chat_connection_switches_modes_without_another_agent() -> anyhow::Result<()> {
+        check_freehand_profile(true).await
+    }
+
+    async fn check_freehand_profile(chat_api: bool) -> anyhow::Result<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let dir = std::env::temp_dir().join(format!("mecode-freehand-{}", uuid::Uuid::new_v4()));
         let hub = Hub::new(Config::default(), &dir)?;
         let room = hub.create_room("FreeHand", &dir.to_string_lossy())?;
         let agent = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let legacy = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}/v1", server.local_addr()?);
         let patch = |models: Vec<&str>| serde_json::json!({"acp_profiles":{"entries":{agent.name():{
             "name":"FreeHand", "alias":"freehand", "launch":{"bin":"mecode:freehand", "args":models}
         }}}});
         assert!(hub.patch_preferences(patch(vec![])).is_err());
-        hub.patch_preferences(patch(vec!["first"]))?;
-        hub.patch_preferences(patch(vec!["demo"]))?;
+        if chat_api {
+            hub.patch_preferences(serde_json::json!({"acp_profiles":{"entries":{
+                agent.name(): {"name":"API","alias":"api","launch":{"bin":"","args":[]},
+                    "chat_api":{"base_url":base,"models":["demo","from-live-catalog"],"keyed":false}},
+                legacy.name(): {"name":"Old Tools","alias":"api_tools","launch":{"bin":"mecode:freehand","args":[]},
+                    "freehand_source":agent}
+            }}}))?;
+            assert!(!hub.providers().into_iter().find(|p| p.id == legacy).unwrap().enabled);
+            hub.set_target(&room.id, legacy.into())?;
+            assert_eq!(hub.room(&room.id)?.room.default_target, agent.into());
+        } else {
+            hub.patch_preferences(patch(vec!["first"]))?;
+            hub.patch_preferences(patch(vec!["demo"]))?;
+        }
         let profile = hub.providers().into_iter().find(|p| p.id == agent).unwrap();
-        assert!(profile.enabled && profile.freehand && profile.capabilities.models);
-        assert_eq!(profile.visible_models.unwrap(), ["demo"]);
+        assert!(profile.enabled && profile.capabilities.models);
+        assert_eq!(profile.freehand, !chat_api);
+        assert_eq!(profile.visible_models.unwrap(), if chat_api { vec!["demo","from-live-catalog"] } else { vec!["demo"] });
         assert_eq!(profile.capabilities.permissions, [Permission::Read, Permission::Full]);
-        hub.set_agent(&room.id, agent, AgentSettings { permission: Permission::Full, model: "from-live-catalog".into(), ..Default::default() })?;
+        if chat_api {
+            hub.patch_preferences(serde_json::json!({"agent_defaults":{"acp":{"permission":"full"}}}))?;
+            let fresh = hub.create_room("Linked API", &dir.to_string_lossy())?;
+            assert_eq!(fresh.agents[&agent].permission, Permission::Read);
+        }
+        let settings = |permission| AgentSettings { permission, model: "from-live-catalog".into(), ..Default::default() };
+        hub.set_agent(&room.id, agent, settings(Permission::Full))?;
         hub.set_project_permission(&dir, agent, Some(Permission::Read))?;
         let wait = || async {
             tokio::time::timeout(Duration::from_secs(15), async {
@@ -467,38 +555,68 @@ name" } })).is_err());
                 Ok::<_, anyhow::Error>(())
             }).await?
         };
-        hub.send(&room.id, "@freehand проверка", SendOptions::default())?;
-        wait().await?;
-        assert!(hub.messages(&room.id)?.iter().any(|m| m.kind == MessageKind::Error && m.text.contains("Полный доступ")));
-        assert!(!dir.join("freehand").exists());
-        hub.set_project_permission(&dir, agent, Some(Permission::Full))?;
-        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        hub.set_env_var(None, "MECODE_FREEHAND_CHAT_URL", Some(format!("http://{}/v1", server.local_addr()?)))?;
+        if !chat_api {
+            hub.send(&room.id, "@freehand проверка", SendOptions::default())?;
+            wait().await?;
+            assert!(hub.messages(&room.id)?.iter().any(|m| m.kind == MessageKind::Error && m.text.contains("Полный доступ")));
+            assert!(!dir.join("freehand").exists());
+            hub.set_project_permission(&dir, agent, Some(Permission::Full))?;
+        }
+        let global_base = if chat_api { "http://127.0.0.1:1/v1".into() } else { base };
+        hub.set_env_var(None, "MECODE_FREEHAND_CHAT_URL", Some(global_base))?;
         hub.set_env_var(None, "MECODE_FREEHAND_API_KEY", Some("offline-test".into()))?;
         let model = tokio::spawn(async move {
-            let (mut socket, _) = server.accept().await?;
-            let mut request = Vec::new();
-            let mut buf = [0; 4096];
-            loop {
-                let size = socket.read(&mut buf).await?;
-                anyhow::ensure!(size > 0);
-                request.extend_from_slice(&buf[..size]);
-                if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
-                    && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[end + 4..]) {
-                    assert_eq!(body["model"], "from-live-catalog");
-                    assert_eq!(body["tools"][0]["function"]["name"], "bash");
-                    break;
+            let turns: &[bool] = if chat_api { &[false, true, false, true] } else { &[true] };
+            for &tools in turns {
+                let (mut socket, _) = server.accept().await?;
+                let mut request = Vec::new();
+                let mut buf = [0; 4096];
+                loop {
+                    let size = socket.read(&mut buf).await?;
+                    anyhow::ensure!(size > 0);
+                    request.extend_from_slice(&buf[..size]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
+                        && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[end + 4..]) {
+                        assert_eq!(body["model"], "from-live-catalog");
+                        assert_eq!(body["tools"][0]["function"]["name"].as_str(), tools.then_some("bash"));
+                        if chat_api && tools {
+                            assert!(body["messages"].to_string().contains("на связи"));
+                        }
+                        assert_eq!(String::from_utf8_lossy(&request[..end]).contains("Bearer offline-test"), !chat_api);
+                        break;
+                    }
                 }
+                let body = r#"{"choices":[{"message":{"content":"на связи"},"finish_reason":"stop"}]}"#;
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
             }
-            let body = r#"{"choices":[{"message":{"content":"на связи"},"finish_reason":"stop"}]}"#;
-            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
             Ok::<_, anyhow::Error>(())
         });
-        hub.send(&room.id, "@freehand привет", SendOptions::default())?;
+        if chat_api {
+            hub.send(&room.id, "под ограничением проекта", SendOptions::default())?;
+            wait().await?;
+            assert!(!hub.room(&room.id)?.room.sessions.contains_key(&agent));
+            hub.set_project_permission(&dir, agent, Some(Permission::Full))?;
+        }
+        let message = if chat_api { "с инструментами" } else { "@freehand привет" };
+        hub.send(&room.id, message, SendOptions::default())?;
         wait().await?;
         let messages = hub.messages(&room.id)?;
         assert_eq!(messages.last().unwrap().text, "на связи");
         assert!(hub.room(&room.id)?.room.sessions.contains_key(&agent));
+        if chat_api {
+            let first_session = hub.room(&room.id)?.room.sessions[&agent].clone();
+            hub.set_agent(&room.id, agent, settings(Permission::Read))?;
+            hub.send(&room.id, "снова текст", SendOptions::default())?;
+            wait().await?;
+            assert!(!hub.room(&room.id)?.room.sessions.contains_key(&agent));
+            hub.set_agent(&room.id, agent, settings(Permission::Full))?;
+            hub.send(&room.id, "снова инструменты", SendOptions::default())?;
+            wait().await?;
+            assert_ne!(hub.room(&room.id)?.room.sessions[&agent], first_session);
+            let workspace = dir.join("another-project");
+            std::fs::create_dir(&workspace)?;
+            assert!(hub.set_room_workspace(&room.id, workspace)?.chat_tools.is_empty());
+        }
         model.await??;
         drop(hub);
         std::fs::remove_dir_all(dir)?;

@@ -32,7 +32,7 @@ def check(page,folder,_url):
         page.locator("#draft").fill(text)
         page.locator("#send").click()
     feed=page.locator("#feed")
-    warnings=feed.locator(".message.codex.activity").filter(has_text="always_allowed_app_ids")
+    warnings=feed.locator(".message.codex .reply-steps .activity-details").filter(has_text="always_allowed_app_ids")
     for n in range(2):
         submit("CHECK_"+str(n))
         feed.get_by_text("TEST_REPLY",exact=True).nth(n).wait_for()

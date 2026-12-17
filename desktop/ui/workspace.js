@@ -73,6 +73,12 @@ async function launchWorkspace(app) {
 }
 
 function jumpToChatMessage(message) {
+  const steps = message.closest(".reply-steps");
+  if (steps) {
+    if (!settingsPreferences.showActivity) steps.classList.add("search-reveal");
+    steps.open = true;
+  }
+  if (message.matches(".activity-details")) message.open = true;
   message.tabIndex = -1;
   message.focus({ preventScroll: true });
   const reduceMotion = !uiMotion.enabled();
@@ -116,7 +122,7 @@ function syncChatTimeline() {
     let distance = Infinity;
     for (const marker of markers) {
       const message = feed.querySelector(`[data-seq="${marker.dataset.seq}"]`);
-      if (!message) continue;
+      if (!message || message.closest(".reply-steps:not([open])")) continue;
       const delta = Math.abs(message.getBoundingClientRect().top - (view.top + view.height * .30));
       if (delta < distance) {
         current = marker;

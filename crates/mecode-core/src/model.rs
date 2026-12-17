@@ -702,6 +702,9 @@ pub struct Room {
     /// Модель, рассуждение и разрешения каждого агента.
     #[serde(default)]
     pub agents: HashMap<AgentId, AgentSettings>,
+    /// Явное разрешение запускать инструменты Chat Completions в этом чате.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_tools: Vec<AgentId>,
     /// Сколько контекста занято у каждого агента (по последнему ходу).
     #[serde(default)]
     pub context: HashMap<AgentId, ContextUsage>,

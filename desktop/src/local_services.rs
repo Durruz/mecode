@@ -77,6 +77,25 @@ pub fn local_profiles(hub: State<'_, Arc<Hub>>) -> Value {
 }
 
 #[tauri::command]
+pub fn delete_connection(
+    window: tauri::WebviewWindow,
+    hub: State<'_, Arc<Hub>>,
+    id: AgentId,
+) -> Result<(), String> {
+    match window.label() {
+        "main" => {}
+        "services" => {
+            let prefs = hub.preferences();
+            let api = prefs.acp_profiles.get(id).and_then(|p| p.chat_api.as_ref())
+                .ok_or("Локальное подключение не найдено")?;
+            loopback(&api.base_url)?;
+        }
+        _ => return Err("Удаление недоступно в этом окне".into()),
+    }
+    hub.delete_connection(id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn local_archive(hub: State<'_, Arc<Hub>>, id: AgentId, archived: bool) -> Result<(), String> {
     let prefs = hub.preferences();
     let api = prefs

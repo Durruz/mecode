@@ -1,5 +1,5 @@
 //! Direct OpenAI-compatible text profiles. No subprocess, filesystem tools or implicit keys.
-use super::{AgentEvent, TurnSpec, claude_api::ClaudeApi};
+use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, ccode_client_header}};
 use crate::{AgentId, AgentSettings, Message, MessageKind, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -121,7 +121,7 @@ impl ChatApi {
             })
             .collect()
     }
-    fn select(&self, id: &str) -> Result<&str> {
+    pub(crate) fn select(&self, id: &str) -> Result<&str> {
         self.models
             .iter()
             .find(|m| id.is_empty() || model_id(m) == id)
@@ -251,6 +251,11 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
     if let Some(k) = key {
         validate_key(k)?;
         req = req.bearer_auth(k);
+    }
+    // CCode отвечает 403 plan_required Free-ключу без заголовка x-ccode-client.
+    let host_name = host.host_str().unwrap_or_default().to_ascii_lowercase();
+    if let Some((name, value)) = ccode_client_header(&host_name) {
+        req = req.header(name, value);
     }
     let mut response = req.send().await.map_err(|e| {
         if e.is_timeout() {

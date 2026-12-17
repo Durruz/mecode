@@ -114,27 +114,52 @@ function messageTool(label, title, action) {
   return button;
 }
 
+const chatActionIcons = {
+  "Копировать": "M9 10a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z M15 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1",
+  "Изображение": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M3 17l5-5 4 4 5-6 4 4 M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
+  "Запомнить": "M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z",
+  "Ветка": "M6 3v12 M9 17c5 0 9-3 9-8 M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  "Изменить": "m4 16 13-13 4 4-13 13-5 1z M14 6l4 4",
+  "Повторить": "M3 11a9 9 0 1 1 2 7 M3 5v6h6",
+};
+
+function chatAction(label, title, action) {
+  const button = messageTool(label, title, action);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", chatActionIcons[label]);
+  svg.append(path);
+  button.replaceChildren(svg);
+  return button;
+}
+
 async function copyChatText(text, button) {
   await navigator.clipboard.writeText(text);
+  const icon = button.querySelector("svg");
   button.classList.add("copied");
-  button.textContent = "Скопировано";
-  setTimeout(() => { button.classList.remove("copied"); button.textContent = "Копировать"; }, 1400);
+  if (!icon) button.textContent = "Скопировано";
+  setTimeout(() => {
+    button.classList.remove("copied");
+    if (!icon) button.textContent = "Копировать";
+  }, 1400);
 }
 
 function messageTools(message) {
   const tools = node("div", "chat-tools");
   const id = activeId;
-  if (message.text) tools.append(messageTool("Копировать", "Копировать исходный текст сообщения", (button) => copyChatText(message.text, button)));
+  if (message.text) tools.append(chatAction("Копировать", "Копировать исходный текст сообщения", (button) => copyChatText(message.text, button)));
   if (message.kind !== "chat" || !message.seq) return tools;
   if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
     if(message.author!=="user" && typeof proposeLocalImage==="function"){
-      tools.append(messageTool("Изображение", "Открыть описание из ответа в ComfyUI", ()=>proposeLocalImage(message.text)));
+      tools.append(chatAction("Изображение", "Открыть описание из ответа в ComfyUI", ()=>proposeLocalImage(message.text)));
     }
-    tools.append(messageTool("Запомнить", "Сохранить заметку в памяти проекта", () => openProjectMemory(id, message)));
+    tools.append(chatAction("Запомнить", "Сохранить заметку в памяти проекта", () => openProjectMemory(id, message)));
   }
   if (message.author === "user" && message.text && !rooms.get(id)?.workflow) {
-    tools.append(messageTool("Изменить", "Изменить текст в новой ветке", () => editAsBranch(id, message)));
-    if (!message.attachments?.length) tools.append(messageTool("Повторить", "Отправить текст снова в этот чат", async () => {
+    tools.append(chatAction("Изменить", "Изменить текст в новой ветке", () => editAsBranch(id, message)));
+    if (!message.attachments?.length) tools.append(chatAction("Повторить", "Отправить текст снова в этот чат", async () => {
       if (id !== activeId || sending.has(id) || !connected) return;
       if (hasRoomDraft(id) || resolvingFiles.has(id)) throw new Error("Уже есть черновик. Отправьте или очистите его перед повтором.");
       if (!await confirmChatAction("Повторить сообщение?", "Текст будет отправлен с текущими настройками чата. Агент может снова выполнить действия.", "Повторить")) return;
@@ -143,7 +168,7 @@ function messageTools(message) {
       if (!$("send").disabled) composer.requestSubmit();
     }));
   }
-  tools.append(messageTool("Ветка", "Создать ветку до этого сообщения включительно", () => branchFromMessage(message.seq)));
+  tools.append(chatAction("Ветка", "Создать ветку до этого сообщения включительно", () => branchFromMessage(message.seq)));
   return tools;
 }
 

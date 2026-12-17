@@ -64,7 +64,7 @@ const settingsSections = [
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
   ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
-  ["connections", "Подключения моделей", "Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter OpenAI Chat Completions API ключ локальные модели", renderConnections, true],
+  ["connections", "Подключения моделей", "Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter CCode OpenAI Chat Completions API ключ локальные модели", renderConnections, true],
   ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
   ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
@@ -416,12 +416,15 @@ async function renderProviderSettings(page) {
   if (!page.isConnected) return;
   const catalog = models || {};
   if (!status || !models) page.append(settingsHint("Часть данных недоступна", "Настройки доступны. Проверьте подключение и повторите загрузку каталога.",prefsLink("Повторить","providers")));
-  page.append(bbCard("Подключения моделей",bbRow("Локальные модели и облачные API","Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, Gemini, OpenRouter и OpenAI",prefsLink("Настроить","connections"))));
+  page.append(bbCard("Подключения моделей",bbRow("Локальные модели и облачные API","Ollama, LM Studio, llama.cpp, vLLM, DeepSeek, Gemini, OpenRouter, CCode и OpenAI",prefsLink("Настроить","connections"))));
   page.append(providerListCard(config, status || {}));
   page.append(bbCard("Общие",
     await bbFastToggle(config),
-    bbToggle("collapseClaude", "Сворачивать завершённые ходы Claude", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны."),
-    bbToggle("collapseCodex", "Сворачивать завершённые ходы Codex", "Когда ход закончен, прячет его строки действий и оставляет ответ. Действия текущего хода видны.")));
+    ...["claude", "codex"].map(agent => bbToggle(agent === "claude" ? "collapseClaude" : "collapseCodex",
+      "Сворачивать ход работы " + names[agent], "Показывать шаги и промежуточные сообщения по нажатию на «Ход работы».",
+      collapse => {
+        for (const steps of feed.querySelectorAll(".agent-reply." + agent + " .reply-steps")) steps.open = !collapse;
+      }))));
   for (const agent of agents) {
     const saved = { ...config.agent_defaults[agent] };
     const options = [["", "По умолчанию"], ...(catalog[agent] || []).filter((model) => model.id).map((model) => [model.id, model.name || model.id])];
@@ -800,7 +803,7 @@ async function renderProjects(page) {
     for (const provider of providers) {
       if (!provider.enabled && !rulesAt()[provider.id]) continue;
       const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
-        mode, provider.chat_api ? "Только текст" : provider.freehand && mode === "read" ? "Запретить запуск"
+        mode, provider.chat_api && mode === "read" ? "Только текст" : provider.freehand && mode === "read" ? "Запретить запуск"
           : provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
       ])];
       const select = settingsSelect(options, rulesAt()[provider.id] || "");

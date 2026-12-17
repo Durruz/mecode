@@ -9,6 +9,7 @@ const effortLabels = {
   xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод"
 };
 const composerPanels = {
+  "chat-mode": "chat-mode-menu",
   "tools-toggle": "composer-tools-panel",
   "model-toggle": "composer-model-panel",
   "permission-toggle": "composer-permission-panel",
@@ -27,7 +28,10 @@ let promptsBusy = false;
 function modelEntries(agent) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
-  if (provider?.chat_api) return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts:[]}));
+  if (provider?.chat_api) {
+    const efforts = rooms.get(activeId)?.chat_tools?.includes(agent) ? ["low", "medium", "high"] : [];
+    return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
+  }
   if (provider?.freehand) {
     const edit = modelEdit?.agent === agent ? modelEdit : null;
     return freehandEntries(visible, edit?.catalog, edit?.model);
@@ -52,7 +56,7 @@ function providerPermissions(agent) {
 }
 
 function permissionLabel(agent, mode) {
-  if (providerInfo.get(agent)?.chat_api) return "Только текст";
+  if (providerInfo.get(agent)?.chat_api) return mode === "full" ? "Полный доступ" : "Только текст";
   if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
   return !providerPermissions(agent).includes("full") && mode === "edits"
     ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
@@ -71,13 +75,16 @@ function effectivePermission(settings, room) {
 
 function composerAgentSettings(room, agent = composerAgent) {
   if (!room) return null;
-  const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
   const provider = providerInfo.get(agent);
+  const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
   const visible = provider?.visible_models;
   if (!visible || !settings) return settings;
   // Выбор в текущем чате может быть из живого каталога, не из сохранённых ID профиля.
   const selected = settings.model && (provider.freehand || visible.includes(settings.model));
-  if (provider.chat_api) return {...settings, model:selected?settings.model:visible[0], effort:"", permission:"read", fast:false};
+  if (provider.chat_api) {
+    const tools = room.chat_tools?.includes(agent) && settings.permission === "full";
+    return {...settings, model:selected?settings.model:visible[0], effort:tools?settings.effort||"":"", permission:tools?"full":"read", fast:false};
+  }
   return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
 
@@ -180,6 +187,48 @@ function closeComposerPopover(restoreFocus = false) {
   if (restoreFocus) opener.focus();
 }
 
+function renderChatMode(mode, disabled) {
+  const trigger = $("chat-mode");
+  trigger.disabled = disabled;
+  if (disabled && composerPanel === "chat-mode") closeComposerPopover();
+  for (const option of $("chat-mode-menu").children) {
+    const selected = option.dataset.mode === mode;
+    option.setAttribute("aria-checked", String(selected));
+    if (selected) {
+      $("chat-mode-label").textContent = option.textContent;
+      trigger.setAttribute("aria-label", "Режим чата · " + option.textContent);
+    }
+  }
+}
+
+function initializeChatMode() {
+  const trigger = $("chat-mode");
+  const menu = $("chat-mode-menu");
+  const options = Array.from(menu.children);
+  trigger.addEventListener("keydown", event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    if (composerPanel !== "chat-mode") showComposerPopover("chat-mode");
+    options[event.key === "ArrowDown" ? 0 : options.length - 1].focus();
+  });
+  menu.addEventListener("click", event => {
+    const item = event.target.closest("[data-mode]");
+    if (!item || trigger.disabled) return;
+    closeComposerPopover(true);
+    void changeChatMode(item.dataset.mode);
+  });
+  menu.addEventListener("keydown", event => {
+    const index = options.indexOf(event.target);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    options[(next + options.length) % options.length].focus();
+  });
+  trigger.parentElement.addEventListener("focusout", event => {
+    if (composerPanel === "chat-mode" && !trigger.parentElement.contains(event.relatedTarget)) closeComposerPopover();
+  });
+}
+
 function showComposerPopover(key) {
   const togglingOff = composerPanel === key;
   if (agentWritePending && !togglingOff && (key === "model-toggle" || key === "permission-toggle")) return;
@@ -189,7 +238,11 @@ function showComposerPopover(key) {
   composerPanel = key;
   $(key).setAttribute("aria-expanded", "true");
   $(composerPanels[key]).hidden = false;
-  if (key === "model-toggle") {
+  if (key === "chat-mode") {
+    const menu = $("chat-mode-menu");
+    menu.classList.toggle("below", $(key).getBoundingClientRect().top < menu.offsetHeight + 10);
+    (menu.querySelector('[aria-checked="true"]') || menu.firstElementChild).focus({preventScroll:true});
+  } else if (key === "model-toggle") {
     $("model-search").value = "";
     loadModelEditor();
     $("model-search").focus();
@@ -212,6 +265,7 @@ async function persistAgent(id, agent, settings) {
   const room = rooms.get(id);
   if (room) {
     room.agents = { ...room.agents, [agent]: result.agents[agent] };
+    room.chat_tools = result.chat_tools;
     renderControls();
   }
 }
@@ -234,7 +288,7 @@ function renderPermissionPicker(settings) {
     button.querySelector("strong").textContent = permissionLabel(agent, mode);
     button.setAttribute("aria-pressed", String(effective === mode));
     button.querySelector(".permission-description").textContent = providerInfo.get(agent)?.chat_api
-      ? "Модель получает текст и контекст чата. Доступа к файлам, командам и MCP нет."
+      ? (mode === "full" ? "Файлы, команды и MCP. Команды выполняются с вашими правами." : "Модель получает текст и контекст чата.")
       : providerInfo.get(agent)?.freehand
       ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
       : external
@@ -266,6 +320,10 @@ async function savePermission(mode) {
   renderPermissionPicker(current);
   showError("permission-error", null);
   try {
+    if (mode === "full" && providerInfo.get(agent)?.chat_api && window.__TAURI__) {
+      await settingInvoke("freehand_setup", {login:false});
+      if (!isCurrent()) return;
+    }
     await persistAgent(id, agent, { ...current, permission: mode });
     if (isCurrent()) closeComposerPopover(true);
   } catch (error) {
@@ -355,7 +413,8 @@ async function loadModelEditor(agent = composerAgent, handoff = false) {
   const settings = composerAgentSettings(room, agent);
   if (!settings) return;
   const localCatalog = Boolean(providerInfo.get(agent)?.visible_models);
-  const freehand = providerInfo.get(agent)?.freehand;
+  const provider = providerInfo.get(agent);
+  const freehand = provider?.freehand;
   const edit = { id: activeId, agent, ...settings, loading: !localCatalog, handoff };
   modelEdit = edit;
   $("model-options").scrollTop = 0;
@@ -413,7 +472,8 @@ function renderModelPicker() {
   const pinnedCount = matches.filter((entry) => pins.has(entry.id)).length;
   $("model-list-title").textContent = edit.fetching || edit.loading ? "Загружаем модели…"
     : `Модели · ${matches.length}` + (pinnedCount ? `   ★ ${pinnedCount}` : "");
-  $("model-refresh").hidden = !providerInfo.get(edit.agent)?.freehand;
+  const provider = providerInfo.get(edit.agent);
+  $("model-refresh").hidden = !provider?.freehand;
   $("model-refresh").disabled = Boolean(edit.fetching || busy);
   if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", "Модели не найдены"));
   for (const entry of matches) {
@@ -1193,8 +1253,10 @@ function confirmPromptRemoval(row, entry, remove) {
 }
 
 function initializeComposer() {
+  initializeChatMode();
   for (const key of Object.keys(composerPanels)) {
     $(key).addEventListener("click", async () => {
+      if (key === "chat-mode") return showComposerPopover(key);
       const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
       if (id && activeId === id) showComposerPopover(key);
     });
