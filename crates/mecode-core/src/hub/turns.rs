@@ -583,6 +583,10 @@ impl Hub {
     ) {
         let TurnProvider { api: claude_api, chat, name: provider_name } = provider;
         let agent = spec.agent;
+        let local = chat.as_ref().map(|api| &api.base_url)
+            .or_else(|| claude_api.as_ref().map(|api| &api.base_url))
+            .and_then(|base| url::Url::parse(base).ok())
+            .is_some_and(|url| agents::claude_api::ClaudeApi::loopback(&url));
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
         let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
@@ -624,6 +628,7 @@ impl Hub {
         let mut context_changed = false;
         // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
         let mut provider_error: Option<String> = None;
+        let mut model_unavailable = false;
         // Точный usage финального события; промежуточные usage не суммируются.
         let mut exact_usage: Option<crate::tokens::TurnUsage> = None;
         // Агент принял промпт: процесс стартовал и что-то ответил.
@@ -632,6 +637,14 @@ impl Hub {
         let started = std::time::Instant::now();
         let mut first_text_ms: Option<u64> = None;
         while let Some(ev) = erx.recv().await {
+            // Claude Code emits this local API failure as assistant text, then
+            // as an error result and finally as an unsuccessful process exit.
+            if local && matches!(&ev, AgentEvent::Text(t) | AgentEvent::Error(t)
+                if t.trim().trim_end_matches('.').eq_ignore_ascii_case("API Error: 400 This model is not ready"))
+            {
+                model_unavailable = true;
+                continue;
+            }
             match ev {
                 AgentEvent::Delta(chunk) => {
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
@@ -714,6 +727,8 @@ impl Hub {
         }
 
         let failure = match task.await {
+            Ok(_) if model_unavailable && said.trim().is_empty() && provider_error.is_none() =>
+                Some(agents::chat_api::MODEL_NOT_READY.into()),
             Ok(Ok(())) => None,
             Ok(Err(e)) => Some(redact(format!("{e:#}"))),
             Err(e) => Some(format!("сбой задачи: {e}")),

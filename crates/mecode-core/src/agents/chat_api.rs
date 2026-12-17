@@ -222,6 +222,8 @@ fn validate_key(s: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) const MODEL_NOT_READY: &str = "Локальная модель не готова (HTTP 400). Проверьте выбранную модель, дождитесь загрузки на сервере и повторите запрос.";
+
 async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<Value> {
     let base = endpoint(base)?;
     let seconds = if body.is_some() { 300 } else { 15 };
@@ -259,6 +261,16 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
     })?;
     let status = response.status();
     if !status.is_success() {
+        if status.as_u16() == 400 && ClaudeApi::loopback(&host) {
+            let mut diagnostic = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if diagnostic.len() + chunk.len() > 8192 { break; }
+                diagnostic.extend_from_slice(&chunk);
+            }
+            if String::from_utf8_lossy(&diagnostic).to_ascii_lowercase().contains("this model is not ready") {
+                bail!("{MODEL_NOT_READY}");
+            }
+        }
         let reason = match status.as_u16() {
             300..=399 => "Перенаправление запрещено. Укажите конечный адрес API.",
             401 | 403 => "Проверьте ключ и разрешения.",

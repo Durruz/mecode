@@ -78,14 +78,18 @@ impl ClaudeApi {
         if saved == legacy_default { self.provider_name() } else { saved.to_owned() }
     }
 
-    pub fn endpoint(&self) -> anyhow::Result<Url> {
-        let url = Url::parse(&self.base_url).context("Укажите полный URL провайдера")?;
-        let loopback = match url.host() {
+    pub(crate) fn loopback(url: &Url) -> bool {
+        match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
             Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
             Some(url::Host::Domain(host)) => host == "localhost",
             None => false,
-        };
+        }
+    }
+
+    pub fn endpoint(&self) -> anyhow::Result<Url> {
+        let url = Url::parse(&self.base_url).context("Укажите полный URL провайдера")?;
+        let loopback = Self::loopback(&url);
         ensure!(url.scheme() == "https" || url.scheme() == "http" && loopback,
             "Используйте HTTPS или локальный HTTP");
         ensure!(url.host().is_some() && url.username().is_empty() && url.password().is_none()
