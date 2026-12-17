@@ -637,8 +637,8 @@ function editClaudeApiProfile(id, profile, section) {
   return ui.card;
 }
 
-function createClaudeApiProfile(section, baseUrl) {
-  const create = claudeApiForm({ base_url: baseUrl }, "Сохранить профиль", async () => {
+function createClaudeApiProfile(section, baseUrl, preset) {
+  const create = claudeApiForm({ base_url: baseUrl, name: preset?.name, alias: preset?.alias }, "Сохранить профиль", async () => {
     const key = create.key.value.trim();
     if (!create.payload().catalog.length) {
       try {
