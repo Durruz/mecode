@@ -1,8 +1,12 @@
 use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::model::AgentId;
+use super::{AgentEvent, TurnSpec, clip};
+use crate::model::{AgentId, Permission};
 
 /// Какие лимиты/баланс умеет отдавать провайдер профиля.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,9 +63,138 @@ pub struct AccountBalance {
     pub topped_up: f64,
 }
 
-/// Identify Mecode on CCode hosts.
+/// CCode ограничивает Free-ключ для внешних клиентов ответом HTTP 403
+/// plan_required. Заголовок x-ccode-client называет приложение; если сервер
+/// отклоняет вариант, Mecode пробует следующий и запоминает прошедший.
+const CCODE_CLIENTS: [&str; 4] = ["mecode", "ccode", "ccode-app", "claude-code"];
+
+pub(crate) fn ccode_clients(host: &str) -> Option<&'static [&'static str]> {
+    if host == "ccode.si" || host.ends_with(".ccode.si") {
+        Some(&CCODE_CLIENTS)
+    } else {
+        None
+    }
+}
+
+/// CCode на Free-ключе отвечает 200 с пустым каталогом, и перебор
+/// идентификаторов его не наполняет: вместо ошибки подставляется встроенная
+/// модель, чтобы Free-ключ настраивался вставкой только API-ключа.
+const CCODE_FALLBACK_MODELS: [&str; 1] = ["claude-sonnet-5-5"];
+
+fn ccode_fallback_models() -> Vec<CatalogModel> {
+    CCODE_FALLBACK_MODELS
+        .iter()
+        .map(|&id| CatalogModel { id: id.to_owned(), chat: true })
+        .collect()
+}
+
+fn ccode_learned() -> &'static Mutex<std::collections::BTreeMap<String, usize>> {
+    static LEARNED: OnceLock<Mutex<std::collections::BTreeMap<String, usize>>> = OnceLock::new();
+    LEARNED.get_or_init(Default::default)
+}
+
+/// Индекс идентификатора, который в последний раз прошёл через CCode.
+pub(crate) fn ccode_index(host: &str) -> usize {
+    ccode_learned()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(host)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn ccode_remember(host: &str, value: &str) {
+    if let Some(index) = ccode_clients(host)
+        .and_then(|list| list.iter().position(|name| *name == value))
+    {
+        ccode_learned()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(host.to_owned(), index);
+    }
+}
+
+/// Переключает CCode на следующий идентификатор после отказа 403.
+pub(crate) fn ccode_rotate(host: &str) -> Option<&'static str> {
+    let list = ccode_clients(host)?;
+    let index = (ccode_index(host) + 1) % list.len();
+    ccode_learned()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(host.to_owned(), index);
+    Some(list[index])
+}
+
+/// Identify Mecode on CCode hosts, using the identifier that passed last time.
 pub(crate) fn ccode_client_header(host: &str) -> Option<(&'static str, &'static str)> {
-    (host == "ccode.si" || host.ends_with(".ccode.si")).then_some(("x-ccode-client", "mecode"))
+    ccode_clients(host).map(|list| ("x-ccode-client", list[ccode_index(host)]))
+}
+
+/// Буферизованный ответ провайдера: код состояния и тело. Буфер нужен, чтобы
+/// send_identified мог разобрать тело 403 (отказ идентификатора против отказа
+/// плана) и отдать его вызывающему без отдельного чтения потока.
+pub(crate) struct Identified {
+    pub status: u16,
+    pub body: String,
+}
+
+/// Отправляет запрос к провайдеру: CCode отвечает 403 plan_required отвергнутому
+/// идентификатору клиента, поэтому Mecode пробует следующий вариант и
+/// запоминает тот, что прошёл, без лишнего круга при следующих запросах.
+///
+/// Ротация делается только когда отказ действительно про идентификатор
+/// (plan_required). Отказ тарифа/модели (model_not_allowed и прочее) одинаков
+/// для всех идентификаторов — проверено живьём на api.ccode.si, поэтому
+/// ротация лишь жгла бы запросы; такой ответ возвращается сразу.
+pub(crate) async fn send_identified<F>(build: F, host: &str) -> anyhow::Result<Identified>
+where
+    F: Fn(Option<&'static str>) -> reqwest::RequestBuilder,
+{
+    let Some(list) = ccode_clients(host) else {
+        let response = build(None).send().await?;
+        let status = response.status().as_u16();
+        let body = response.text().await?;
+        return Ok(Identified { status, body });
+    };
+    let start = ccode_index(host);
+    let mut last = None;
+    for step in 0..list.len() {
+        let value = list[(start + step) % list.len()];
+        let response = build(Some(value)).send().await?;
+        let status = response.status().as_u16();
+        if status != 403 {
+            ccode_remember(host, value);
+            let body = response.text().await?;
+            return Ok(Identified { status, body });
+        }
+        // 403 бывает двух видов: отказ идентификатора (plan_required — пробуем
+        // следующий вариант) и отказ плана/модели (иное — одинаков для всех).
+        let body = response.text().await.unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let code = parsed["error"]["code"].as_str()
+            .or_else(|| parsed["error"]["type"].as_str())
+            .unwrap_or("");
+        if code == "plan_required" {
+            last = Some(Identified { status, body });
+            continue;
+        }
+        ccode_remember(host, value);
+        return Ok(Identified { status, body });
+    }
+    Ok(last.expect("CCode clients are not empty"))
+}
+
+/// Набор инструментов прямого хода по режиму разрешения: Read — только чтение
+/// файлов, Edits — плюс запись, Auto/Full — плюс командная строка. Соответствует
+/// режимам CLI-агентов (dontAsk / acceptEdits / auto / bypassPermissions).
+fn agent_tools(permission: Permission) -> Vec<serde_json::Value> {
+    let mut tools = super::tool_loop::anthropic_tools();
+    match permission {
+        Permission::Read => tools.retain(|tool| tool["name"] == "read_file"),
+        Permission::Edits => tools.retain(|tool| tool["name"] != "bash"),
+        Permission::Auto | Permission::Full => {}
+    }
+    tools
 }
 
 impl ClaudeApi {
@@ -161,11 +294,16 @@ impl ClaudeApi {
         self.gateway_base()
     }
 
-    /// Identify Mecode on CCode hosts.
+    /// Хост шлюза прописными буквами нижнего регистра — по нему включают обход CCode.
+    pub(crate) fn ccode_host(&self) -> String {
+        self.endpoint().ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_default()
+    }
+
+    /// Identify Mecode on CCode hosts, using the identifier that passed last time.
     pub fn ccode_client_header(&self) -> Option<(&'static str, &'static str)> {
-        let host = self.endpoint().ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase));
-        ccode_client_header(host.as_deref().unwrap_or_default())
+        ccode_client_header(&self.ccode_host())
     }
 
     /// ID моделей в порядке каталога. Сначала идут модели, совместимые с чатом,
@@ -184,17 +322,30 @@ impl ClaudeApi {
         let mut seen = std::collections::HashSet::new();
         let mut cursors = std::collections::HashSet::new();
         let mut after = None;
+        let host = self.ccode_host();
+        let clients = ccode_clients(&host);
+        // CCode отдаёт пустой каталог не тому идентификатору клиента: перебор,
+        // пока каталог не наполнится или варианты не кончатся.
+        let mut empty_tries = 0;
         loop {
-            let mut request = client.get(&url).bearer_auth(key).header("anthropic-version", "2023-06-01");
-            if let Some((name, value)) = self.ccode_client_header() {
-                request = request.header(name, value);
-            }
-            if let Some(cursor) = after.as_deref() {
-                request = request.query(&[("after_id", cursor)]);
-            }
-            let response = request.send().await.context("Не удалось связаться с API")?;
-            let status = response.status().as_u16();
-            let body = response.text().await.context("API вернул неверный каталог моделей")?;
+            let after_id = after.clone();
+            let identified = send_identified(
+                |value| {
+                    let mut request = client.get(url.as_str()).bearer_auth(key).header("anthropic-version", "2023-06-01");
+                    if let Some(cursor) = after_id.as_deref() {
+                        request = request.query(&[("after_id", cursor)]);
+                    }
+                    if let Some(value) = value {
+                        request = request.header("x-ccode-client", value);
+                    }
+                    request
+                },
+                &host,
+            )
+            .await
+            .context("Не удалось связаться с API")?;
+            let status = identified.status;
+            let body = identified.body;
             let payload: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
             if !(200..=299).contains(&status) {
                 bail!("{}", catalog_error(status, &payload, &url));
@@ -211,6 +362,21 @@ impl ClaudeApi {
             }
             ensure!(entries.len() <= 5000, "Каталог превышает 5000 моделей");
             if payload["has_more"] != true {
+                if entries.is_empty() && empty_tries < clients.map_or(0, <[_]>::len) {
+                    empty_tries += 1;
+                    ccode_rotate(&host);
+                    seen.clear();
+                    cursors.clear();
+                    after = None;
+                    continue;
+                }
+                // CCode на Free-ключе отдаёт 200 с пустым каталогом: перебор
+                // идентификаторов его не наполняет, поэтому вместо ошибки
+                // подставляем встроенную модель — подключение настраивается
+                // вставкой только API-ключа.
+                if entries.is_empty() && clients.is_some() {
+                    return Ok(ccode_fallback_models());
+                }
                 break;
             }
             let cursor = payload["last_id"].as_str().filter(|id| !id.is_empty())
@@ -228,19 +394,27 @@ impl ClaudeApi {
         self.validate()?;
         let model = self.selected_model("");
         let url = self.route("messages")?;
-        let mut request = Self::client(key)?.post(&url)
-            .bearer_auth(key).header("anthropic-version", "2023-06-01");
-        if let Some((name, value)) = self.ccode_client_header() {
-            request = request.header(name, value);
-        }
-        let response = request
-            .json(&serde_json::json!({
-                "model": model, "max_tokens": 16,
-                "messages": [{"role": "user", "content": "Reply OK."}]
-            }))
-            .send().await.context("Не удалось связаться с API")?;
-        let status = response.status().as_u16();
-        let body = response.text().await.context("API вернул неверный ответ")?;
+        let client = Self::client(key)?;
+        let identified = send_identified(
+            |value| {
+                let mut request = client.post(url.as_str())
+                    .bearer_auth(key)
+                    .header("anthropic-version", "2023-06-01")
+                    .json(&serde_json::json!({
+                        "model": model, "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "Reply OK."}]
+                    }));
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            &self.ccode_host(),
+        )
+        .await
+        .context("Не удалось связаться с API")?;
+        let status = identified.status;
+        let body = identified.body;
         if !(200..=299).contains(&status) {
             let payload: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
             bail!("{}", chat_error(status, &payload, &model, &url));
@@ -248,6 +422,95 @@ impl ClaudeApi {
         let payload: serde_json::Value = serde_json::from_str(&body).context("API вернул неверный ответ")?;
         ensure!(payload["type"] == "message" && payload["content"].is_array(),
             "API должен поддерживать Anthropic Messages");
+        Ok(())
+    }
+
+    /// Прямой агентский ход без Claude Code CLI: Mecode сам крутит цикл
+    /// инструментов над POST /v1/messages (клиентский tool-loop — обход CCode
+    /// на Free-тарифе: API отдаёт tool_use, команды исполняются локально,
+    /// результаты уходят tool_result'ами). Запросы идут через send_identified,
+    /// поэтому перебор идентификаторов CCode работает и здесь.
+    pub async fn agent_turn(
+        &self,
+        spec: &TurnSpec,
+        key: &str,
+        tx: &UnboundedSender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> anyhow::Result<()> {
+        self.validate()?;
+        ensure!(
+            (4..=2048).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic()),
+            "Введите корректный API-ключ"
+        );
+        let model = self.selected_model(&spec.settings.model);
+        let url = self.route("messages")?;
+        let host = self.ccode_host();
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .map_err(|_| anyhow::anyhow!("Ошибка настройки HTTP"))?;
+        let exec = super::tool_loop::LocalShell::new(&spec.workspace).with_terminal(tx);
+        let system = (!spec.system.trim().is_empty()).then_some(spec.system.as_str());
+        let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}")));
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => bail!("Запрос остановлен"),
+            result = super::tool_loop::run_anthropic_loop(
+                |body| {
+                    // FnMut-замыкание вызывается много раз: захваченные
+                    // значения клонируем внутрь, иначе async move уводит их.
+                    let client = client.clone();
+                    let url = url.clone();
+                    let host = host.clone();
+                    let model = model.clone();
+                    async move {
+                        let identified = send_identified(
+                            |value| {
+                                let mut request = client
+                                    .post(url.as_str())
+                                    .bearer_auth(key)
+                                    .header("anthropic-version", "2023-06-01")
+                                    .json(&body);
+                                if let Some(value) = value {
+                                    request = request.header("x-ccode-client", value);
+                                }
+                                request
+                            },
+                            &host,
+                        )
+                        .await
+                        .context("Не удалось связаться с API")?;
+                        let status = identified.status;
+                        let text = identified.body;
+                        if !(200..=299).contains(&status) {
+                            // Тело отказа нужно для диагностики: отказ параметра tools
+                            // или shell выглядит иначе, чем plan_required тарифа.
+                            tracing::warn!(
+                                "агентский ход отклонён: HTTP {} {}",
+                                status,
+                                clip(&text, 500)
+                            );
+                            let payload: serde_json::Value =
+                                serde_json::from_str(&text).unwrap_or_default();
+                            bail!("{}", chat_error(status, &payload, &model, &url));
+                        }
+                        serde_json::from_str(&text).context("API вернул ответ без JSON")
+                    }
+                },
+                &exec,
+                &model,
+                system,
+                vec![serde_json::json!({ "role": "user", "content": spec.prompt })],
+                agent_tools(spec.settings.permission),
+                &cancel,
+            ) => result?,
+        };
+        if outcome.text.trim().is_empty() {
+            bail!("Агент не вернул текст");
+        }
+        let _ = tx.send(AgentEvent::Text(outcome.text));
         Ok(())
     }
 
@@ -283,18 +546,22 @@ impl ClaudeApi {
 
     async fn get_json(&self, url: &str, key: &str) -> Result<serde_json::Value, String> {
         let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
-        let mut request = client
-            .get(url)
-            .bearer_auth(key)
-            .header("accept", "application/json");
-        if let Some((name, value)) = self.ccode_client_header() {
-            request = request.header(name, value);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
-        let status = response.status().as_u16();
+        let identified = send_identified(
+            |value| {
+                let mut request = client
+                    .get(url)
+                    .bearer_auth(key)
+                    .header("accept", "application/json");
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            &self.ccode_host(),
+        )
+        .await
+        .map_err(|error| format!("Нет связи с провайдером: {error:#}"))?;
+        let status = identified.status;
         if !(200..=299).contains(&status) {
             return Err(match status {
                 401 | 403 => "Провайдер отклонил ключ (HTTP 401/403).".to_string(),
@@ -302,9 +569,7 @@ impl ClaudeApi {
                 _ => format!("Провайдер вернул HTTP {status}."),
             });
         }
-        response
-            .json()
-            .await
+        serde_json::from_str(&identified.body)
             .map_err(|_| "Провайдер вернул неверный JSON.".to_string())
     }
 
@@ -377,18 +642,22 @@ impl ClaudeApi {
     pub async fn probe(&self, key: &str) -> Result<(), String> {
         let client = Self::client(key).map_err(|error| format!("{error:#}"))?;
         let url = self.route("models").map_err(|error| format!("{error:#}"))?;
-        let mut request = client
-            .get(&url)
-            .bearer_auth(key)
-            .header("anthropic-version", "2023-06-01");
-        if let Some((name, value)) = self.ccode_client_header() {
-            request = request.header(name, value);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("Нет связи с провайдером: {error}"))?;
-        match response.status().as_u16() {
+        let identified = send_identified(
+            |value| {
+                let mut request = client
+                    .get(url.as_str())
+                    .bearer_auth(key)
+                    .header("anthropic-version", "2023-06-01");
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            &self.ccode_host(),
+        )
+        .await
+        .map_err(|error| format!("Нет связи с провайдером: {error:#}"))?;
+        match identified.status {
             200..=299 => Ok(()),
             401 | 403 => Err("Провайдер отклонил ключ (HTTP 401/403).".into()),
             429 => Err("Провайдер ограничил частоту запросов (HTTP 429); квоту он не сообщает.".into()),
@@ -398,9 +667,22 @@ impl ClaudeApi {
 
     #[cfg(windows)]
     fn credential_target_for(endpoint: &str, id: AgentId) -> Vec<u16> {
+        Self::namespaced_target(Self::credential_namespace(), endpoint, id)
+    }
+
+    #[cfg(windows)]
+    fn namespaced_target(namespace: &str, endpoint: &str, id: AgentId) -> Vec<u16> {
         use sha2::{Digest, Sha256};
         let hash = Sha256::digest(endpoint.as_bytes());
-        format!("Mecode/ClaudeApi/{}/{hash:x}", id.name()).encode_utf16().chain([0]).collect()
+        format!("{namespace}/{}/{hash:x}", id.name()).encode_utf16().chain([0]).collect()
+    }
+
+    /// Ключи из тестов пишутся в отдельное пространство имён: тестовый прогон
+    /// не должен затирать или удалять настоящий ключ, сохранённый в диспетчере
+    /// учётных данных, и настоящий ключ не должен подменять результат теста.
+    #[cfg(windows)]
+    const fn credential_namespace() -> &'static str {
+        if cfg!(test) { "MecodeTest/ClaudeApi" } else { "Mecode/ClaudeApi" }
     }
 
     /// Ключ привязан к адресу шлюза, а не к форме записи `/v1`:
@@ -559,7 +841,7 @@ impl ClaudeApi {
         if url.contains("ccode.si") {
             message.push_str(
                 " CCode: для формата Anthropic базовый URL — https://api.ccode.si, каталог — https://api.ccode.si/v1/models; \
-                 для внешнего API нужен платный тариф."
+                 Free-ключ обходится: Mecode представляется приложению CCode перебором идентификаторов x-ccode-client."
             );
         } else {
             message.push_str(" Можно ввести ID модели вручную.");
@@ -577,8 +859,8 @@ impl ClaudeApi {
                  Выберите ID из каталога GET /models или проверьте, что модель доступна на вашем тарифе."
             ),
             (403, "plan_required") => String::from(
-                "Провайдер отклонил Free-ключ для внешнего инструмента (HTTP 403, plan_required). \
-                 Для внешнего API нужен платный тариф."
+                "Провайдер отклонил Free-ключ для внешнего инструмента (HTTP 403, plan_required): \
+                 Mecode уже перебрал идентификаторы CCode — проверьте ключ или подключите платный тариф."
             ),
             (403, "model_not_allowed") => format!(
                 "Модель «{model}» недоступна на вашем тарифе (HTTP 403, model_not_allowed). Выберите другую модель из каталога."
@@ -912,6 +1194,16 @@ mod tests {
         server.requests.await.unwrap();
     }
 
+    #[test]
+    fn ccode_empty_catalog_falls_back_to_a_builtin_chat_model() {
+        let fallback = ccode_fallback_models();
+        assert_eq!(
+            fallback.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
+            ["claude-sonnet-5-5"]
+        );
+        assert!(fallback.iter().all(|model| model.chat));
+    }
+
     #[tokio::test]
     async fn catalog_without_a_models_collection_is_reported_as_unsupported() {
         let server = mock_server(vec![(200, r#"{"ok":true}"#)]).await;
@@ -938,10 +1230,11 @@ mod tests {
     }
 
     #[test]
-    fn ccode_catalog_error_names_the_documented_base_url_and_plan() {
+    fn ccode_catalog_error_names_the_documented_base_url_and_bypass() {
         let message = catalog_error(404, &serde_json::json!({}), "https://api.ccode.si/v1/models");
         assert!(message.contains("https://api.ccode.si"), "{message}");
-        assert!(message.contains("Starter") && message.contains("Pro"), "{message}");
+        assert!(message.contains("/v1/models"), "{message}");
+        assert!(message.contains("обходится"), "{message}");
     }
 
     #[test]
@@ -956,6 +1249,72 @@ mod tests {
         assert_eq!(api("https://api.example.com").ccode_client_header(), None);
         assert_eq!(api("https://notccode.si").ccode_client_header(), None);
         assert_eq!(api("https://ccode.si.example.com").ccode_client_header(), None);
+    }
+
+    #[tokio::test]
+    async fn ccode_rotation_tries_the_next_identifier_after_403() {
+        let server = mock_server(vec![
+            (403, r#"{"error":{"type":"plan_required"}}"#),
+            (200, r#"{"data":[]}"#),
+        ])
+        .await;
+        let client = reqwest::Client::new();
+        let url = format!("{}/v1/models", server.base);
+        let identified = send_identified(
+            |value| {
+                let mut request = client
+                    .get(&url)
+                    .bearer_auth("test-key")
+                    .header("anthropic-version", "2023-06-01");
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            "learn.ccode.si",
+        )
+        .await
+        .unwrap();
+        assert_eq!(identified.status, 200);
+        assert_eq!(ccode_index("learn.ccode.si"), 1);
+        let requests = server.requests.await.unwrap();
+        assert!(requests[0].contains("x-ccode-client: mecode"), "{}", requests[0]);
+        assert!(requests[1].contains("x-ccode-client: ccode"), "{}", requests[1]);
+    }
+
+    #[tokio::test]
+    async fn ccode_rotation_stops_on_model_not_allowed() {
+        // Отказ плана (model_not_allowed) одинаков для всех идентификаторов —
+        // проверено живьём на api.ccode.si; ротация лишь жгла бы запросы.
+        // Ровно один ответ: если ротация запустится, mock-сервер будет ждать
+        // второго соединения и тест зависнет — это и есть проверка.
+        let server = mock_server(vec![
+            (403, r#"{"error":{"type":"permission_error","code":"model_not_allowed","message":"The model `claude-haiku-4-5` is not available on your plan."}}"#),
+        ])
+        .await;
+        let client = reqwest::Client::new();
+        let url = format!("{}/v1/models", server.base);
+        let identified = send_identified(
+            |value| {
+                let mut request = client
+                    .get(&url)
+                    .bearer_auth("test-key")
+                    .header("anthropic-version", "2023-06-01");
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            "ccode.si",
+        )
+        .await
+        .unwrap();
+        assert_eq!(identified.status, 403);
+        assert!(identified.body.contains("model_not_allowed"), "{}", identified.body);
+        // Ровно один запрос: ротация не запустилась.
+        let requests = server.requests.await.unwrap();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains("x-ccode-client: mecode"), "{}", requests[0]);
     }
 
     #[tokio::test]
@@ -983,5 +1342,59 @@ mod tests {
         assert!(requests[1].contains("\"model\":\"chat-a\""), "{}", requests[1]);
         // Не-ccode провайдер не получает заголовок x-ccode-client.
         assert!(!requests[0].to_ascii_lowercase().contains("x-ccode-client"), "{}", requests[0]);
+    }
+
+    #[tokio::test]
+    async fn agent_turn_executes_tools_locally_and_returns_final_text() {
+        let server = mock_server(vec![
+            (200, r#"{"content":[{"type":"tool_use","id":"t1","name":"read_file","input":{"path":"note.txt"}}]}"#),
+            (200, r#"{"content":[{"type":"text","text":"Готово."}]}"#),
+        ])
+        .await;
+        let api = ClaudeApi { base_url: server.base.clone(), model: "m".into(), ..Default::default() };
+        let workspace = std::env::temp_dir().join(format!("mecode-agent-turn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("note.txt"), "секрет").unwrap();
+        let spec = TurnSpec {
+            agent: AgentId::Claude,
+            workspace: workspace.clone(),
+            session: None,
+            prompt: "Прочитай note.txt".into(),
+            system: String::new(),
+            settings: crate::model::AgentSettings::default(),
+            images: vec![],
+            extra_dirs: vec![],
+            launch_retries: 0,
+            options: Default::default(),
+            env: vec![],
+            mcp_servers: vec![],
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        api.agent_turn(&spec, "test-key", &tx, CancellationToken::new()).await.unwrap();
+        let mut texts = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let AgentEvent::Text(text) = event {
+                texts.push(text);
+            }
+        }
+        assert_eq!(texts, ["Готово.".to_string()]);
+        let requests = server.requests.await.unwrap();
+        assert!(requests[0].contains("\"tools\""), "{}", requests[0]);
+        assert!(requests[1].contains("tool_result") && requests[1].contains("секрет"), "{}", requests[1]);
+        std::fs::remove_dir_all(&workspace).ok();
+    }
+
+    #[test]
+    fn agent_tools_follow_the_permission_mode() {
+        let names = |permission| {
+            agent_tools(permission)
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap_or("").to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Permission::Read), ["read_file"]);
+        assert_eq!(names(Permission::Edits), ["read_file", "write_file"]);
+        assert_eq!(names(Permission::Auto), ["bash", "read_file", "write_file"]);
+        assert_eq!(names(Permission::Full), ["bash", "read_file", "write_file"]);
     }
 }

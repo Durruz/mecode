@@ -2,10 +2,14 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-[![Скачать Mecode 0.9.1 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.9.1-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.9.1/Mecode_0.9.1_x64-setup.exe)
+[![Скачать Mecode 0.9.14 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.9.14-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.9.14/Mecode_0.9.14_x64-setup.exe)
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
-[Что нового в 0.9.1](docs/RELEASE-0.9.1.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+[Что нового в 0.9.14](docs/RELEASE-0.9.14.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+
+**Mecode 0.9.14 · [Терминал агента](docs/RELEASE-0.9.14.md)** — прямо в чате видны три последних действия. Нажмите `>_` в карточке агента, чтобы посмотреть команды, вывод и ошибки в правой панели. Для собственных команд переключитесь на **Мой терминал**.
+
+![Последние действия агента в чате](docs/screenshots/agent-progress.png)
 
 **Mecode 0.9.1 · [Браузер проекта](docs/PREVIEW.md)** — выберите элемент локального сайта, примерьте стили и добавьте изменения в черновик. В чате видны [действия агентов](docs/RELEASE-0.8.6.md) и время работы.
 
@@ -19,7 +23,7 @@
 
 ## Первый запуск
 
-1. Скачайте **[Mecode_0.9.1_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.9.1/Mecode_0.9.1_x64-setup.exe)**. Архив **Source code** содержит исходники, а не установщик. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
+1. Скачайте **[Mecode_0.9.14_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.9.14/Mecode_0.9.14_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
 2. В [мастере Windows](docs/RELEASE-0.6.0.md) выберите дизайн и инструменты. Все шаги можно пропустить. Если обновляетесь, сначала сделайте резервную копию важных данных и закройте Mecode.
 3. Подключите одного агента из таблицы ниже. Выберите папку в **Проектах**, создайте чат и укажите адресата. Подписки и API-ключи в приложение не входят.
 
@@ -31,10 +35,10 @@
 Установщик без цифровой подписи. В папке загрузки выполните:
 
 ```powershell
-Get-FileHash .\Mecode_0.9.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.9.14_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.9.1/Mecode_0.9.1_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.9.14/Mecode_0.9.14_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Подключить агента

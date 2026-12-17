@@ -669,6 +669,12 @@ impl Hub {
                 continue;
             }
             match ev {
+                AgentEvent::Terminal(event) => {
+                    if self.rooms.lock().unwrap().contains_key(&room_id) {
+                        self.console.lock().unwrap().record(&room_id, agent, event, &redact);
+                    }
+                    continue;
+                }
                 AgentEvent::Delta(chunk) => {
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     typing.push_str(&redact(chunk));
@@ -694,7 +700,7 @@ impl Hub {
                     st.room.sessions.insert(agent, id);
                     let _ = self.store.save_room(&st.room);
                 }
-                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) => {}
+                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
                     if let Some(u) = used {
@@ -756,6 +762,7 @@ impl Hub {
             Ok(Err(e)) => Some(redact(format!("{e:#}"))),
             Err(e) => Some(format!("сбой задачи: {e}")),
         };
+        self.console.lock().unwrap().finish_turn(&room_id, agent, token.is_cancelled(), &redact);
         // CLI не запустился или упал до ответа: возвращаем курсор, чтобы сообщение вошло в повторный ход.
         if failure.is_some() && !accepted && !token.is_cancelled()
             && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id)

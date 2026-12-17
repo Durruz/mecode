@@ -242,7 +242,7 @@ async function renderConnections(page,localOnly=false) {
           const host=new URL(anthropicBase).hostname;
           const preset=host==="ccode.si"||host==="api.ccode.si"
             ?{name:name.value.trim()||"CCode",alias:alias.value.trim()||"ccode"}:undefined;
-          const card=createClaudeApiProfile("connections",anthropicBase,preset);
+          const card=createClaudeApiProfile("connections",anthropicBase,preset,Boolean(preset));
           anthropic.append(card);
           if(preset) card.querySelector('input[type="password"]')?.focus();
         }

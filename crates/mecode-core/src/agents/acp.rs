@@ -105,7 +105,7 @@ fn content_text(content: &Value) -> Option<&str> {
 
 /// Переводит `session/update` в события. `message` копит ответ агента для итоговой реплики.
 fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
-    match update["sessionUpdate"].as_str() {
+    let mut events = match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => match content_text(&update["content"]) {
             Some(text) if !text.is_empty() => {
                 message.push_str(text);
@@ -127,7 +127,33 @@ fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
             if used.is_some() || window.is_some() { vec![AgentEvent::Context { used, window }] } else { vec![] }
         }
         _ => vec![],
+    };
+    if matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update"))
+        && let Some(id) = update["toolCallId"].as_str() {
+        use crate::hub::console::ShellEvent;
+        let title = update["title"].as_str().unwrap_or_default();
+        let command = update["rawInput"]["command"].as_str()
+            .or_else(|| title.strip_prefix("Bash: ").or_else(|| title.strip_prefix("PowerShell: ")))
+            .or_else(|| (update["kind"] == "execute").then_some(title));
+        if let Some(command) = command.filter(|s| !s.is_empty()) {
+            events.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: command.into() }));
+        }
+        let raw = &update["rawOutput"];
+        let text = update["content"].as_array().into_iter().flatten()
+            .filter_map(|p| content_text(&p["content"])).collect::<Vec<_>>().join("\n");
+        if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+            let output = if !text.is_empty() { text }
+                else if let Some(output) = raw.as_str() { output.to_owned() }
+                else { [raw["stdout"].as_str(), raw["stderr"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n") };
+            events.push(AgentEvent::Terminal(ShellEvent::End {
+                id: id.into(), output: Some(output), code: raw["exitCode"].as_i64().or_else(|| raw["exit_code"].as_i64()),
+                failed: update["status"] == "failed",
+            }));
+        } else if !text.is_empty() {
+            events.push(AgentEvent::Terminal(ShellEvent::Delta { id: id.into(), text }));
+        }
     }
+    events
 }
 
 struct Session<'a, R> {
@@ -319,6 +345,17 @@ mod tests {
         let mut message = String::new();
         let events = update_events(&update, &mut message);
         (events, message)
+    }
+
+    #[test]
+    fn terminal_updates_with_matching_call_id() {
+        use crate::hub::console::ShellEvent;
+        let (start, _) = collect(json!({"sessionUpdate":"tool_call","kind":"execute","title":"Shell",
+            "toolCallId":"c1","rawInput":{"command":"cargo test"}}));
+        assert!(matches!(start.last(), Some(AgentEvent::Terminal(ShellEvent::Start { command, .. })) if command=="cargo test"));
+        let (done, _) = collect(json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed",
+            "content":[{"type":"content","content":{"type":"text","text":"passed"}}]}));
+        assert!(matches!(done.last(), Some(AgentEvent::Terminal(ShellEvent::End { id, output: Some(text), .. })) if id=="c1" && text=="passed"));
     }
 
     #[test]

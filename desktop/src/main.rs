@@ -125,6 +125,7 @@ fn main() {
             library::save_library_entry,
             library::delete_library_entry,
             terminal::terminal_open,
+            terminal::agent_terminal_read,
             terminal::terminal_read,
             terminal::terminal_write,
             terminal::terminal_resize,

@@ -1,5 +1,5 @@
 //! Direct OpenAI-compatible text profiles. No subprocess, filesystem tools or implicit keys.
-use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, ccode_client_header}};
+use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_identified}};
 use crate::{AgentId, AgentSettings, Message, MessageKind, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -241,42 +241,44 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
     let client = builder
         .build()
         .map_err(|_| anyhow::anyhow!("Ошибка настройки HTTP"))?;
-    let mut req = if let Some(payload) = body {
-        client
-            .post(format!("{base}/chat/completions"))
-            .json(&payload)
-    } else {
-        client.get(format!("{base}/models"))
-    };
     if let Some(k) = key {
         validate_key(k)?;
-        req = req.bearer_auth(k);
     }
-    // CCode отвечает 403 plan_required Free-ключу без заголовка x-ccode-client.
+    // CCode отвечает 403 plan_required Free-ключу отвергнутому идентификатору;
+    // send_identified перебирает варианты x-ccode-client и запоминает прошедший.
     let host_name = host.host_str().unwrap_or_default().to_ascii_lowercase();
-    if let Some((name, value)) = ccode_client_header(&host_name) {
-        req = req.header(name, value);
-    }
-    let mut response = req.send().await.map_err(|e| {
-        if e.is_timeout() {
+    let identified = send_identified(
+        |value| {
+            let mut req = if let Some(payload) = &body {
+                client.post(format!("{base}/chat/completions")).json(payload)
+            } else {
+                client.get(format!("{base}/models"))
+            };
+            if let Some(k) = key {
+                req = req.bearer_auth(k);
+            }
+            if let Some(value) = value {
+                req = req.header("x-ccode-client", value);
+            }
+            req
+        },
+        &host_name,
+    )
+    .await
+    .map_err(|e| {
+        if e.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_timeout()) {
             anyhow::anyhow!("Время ожидания API истекло")
         } else {
             anyhow::anyhow!("Не удалось подключиться. Проверьте адрес, запуск сервера и TLS.")
         }
     })?;
-    let status = response.status();
-    if !status.is_success() {
-        if status.as_u16() == 400 && ClaudeApi::loopback(&host) {
-            let mut diagnostic = Vec::new();
-            while let Ok(Some(chunk)) = response.chunk().await {
-                if diagnostic.len() + chunk.len() > 8192 { break; }
-                diagnostic.extend_from_slice(&chunk);
-            }
-            if String::from_utf8_lossy(&diagnostic).to_ascii_lowercase().contains("this model is not ready") {
-                bail!("{MODEL_NOT_READY}");
-            }
+    let status = identified.status;
+    if !(200..=299).contains(&status) {
+        if status == 400 && ClaudeApi::loopback(&host)
+            && identified.body.to_ascii_lowercase().contains("this model is not ready") {
+            bail!("{MODEL_NOT_READY}");
         }
-        let reason = match status.as_u16() {
+        let reason = match status {
             300..=399 => "Перенаправление запрещено. Укажите конечный адрес API.",
             401 | 403 => "Проверьте ключ и разрешения.",
             404 => "Проверьте базовый URL и ID модели.",
@@ -284,21 +286,13 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
             400 | 422 => "Проверьте модель и поддержку Chat Completions.",
             _ => "Провайдер не обработал запрос.",
         };
-        bail!("HTTP {}. {reason}", status.as_u16());
+        bail!("HTTP {}. {reason}", status);
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow::anyhow!("Ответ API прерван"))?
-    {
-        ensure!(
-            bytes.len() + chunk.len() <= 8 * 1024 * 1024,
-            "Слишком большой ответ API"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes)
+    ensure!(
+        identified.body.len() <= 8 * 1024 * 1024,
+        "Слишком большой ответ API"
+    );
+    serde_json::from_str(&identified.body)
         .map_err(|_| anyhow::anyhow!("Сервер не вернул JSON. Проверьте базовый URL API."))
 }
 

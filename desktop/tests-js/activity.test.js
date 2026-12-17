@@ -78,6 +78,63 @@ test('Многострочная команда Codex сохраняет код 
   assert.equal(entry.action.failed,true);
   assert.ok(entry.action.detail.endsWith('cargo test"'));
 });
+test('Краткая сводка использует имена файлов, заметки Bash, цель команды и код выхода',()=>{
+  const {activityPreview:p,describeActivity:d}=fixture();
+  assert.equal(p('Read: D:/work/crates/mecode-core/src/agents/claude_api.rs').text,'Чтение claude_api.rs');
+  assert.equal(p('Edit: C:\\work\\tool_loop.rs').text,'Правка tool_loop.rs');
+  assert.equal(p('файлы: update app.js, add b').text,'Изменения app.js, b');
+  assert.equal(p('Bash: cd /d/work && cargo check\nПроверить сборку проекта').text,'Проверить сборку проекта');
+  assert.equal(p('Bash: cd /d/work && grep -n "let mut cmd" tool_loop.rs | head\nПроверить импорты в tool_loop.rs').text,'Проверить импорты в tool_loop.rs');
+  assert.equal(p('$ cargo test').text,'Запуск тестов');
+  assert.equal(p('$ cargo test → 0').text,'Запуск тестов · код 0');
+  assert.equal(p('$ cargo test → 101').text,'Запуск тестов · код 101');
+  assert.equal(p('$ echo private-output').text,'Команда');
+  assert.ok(!p('$ echo private-output').text.includes('private'));
+  assert.equal(p('$ cmd --token private-demo').text,'Действие с закрытыми данными');
+  assert.ok(!p('$ cmd --token private-demo').text.includes('private-demo'));
+  assert.equal(p('Произвольный вывод').text,'Действие агента');
+  assert.ok(!p('Произвольный вывод').text.includes('Произвольный'));
+  assert.equal(d('$ cargo test → 101').kind,'command');
+});
+test('Заметка с кодом не считается ошибкой команды',()=>{
+  const {activityPreview:p,describeActivity:d}=fixture();
+  const raw='Bash: cd /d/work && cargo test\nПроверить код 404';
+  assert.equal(d(raw).exitCode,undefined);
+  assert.equal(p(raw).failed,false);
+  assert.equal(p(raw).text,'Проверить код 404');
+});
+test('Сводка хранит три последних различных действия и пропускает размышление',()=>{
+  const {appendActivityPreview:add}=fixture(),list=[];
+  add(list,'Размышление');
+  assert.deepEqual(list.map(x=>x.text),['Размышление']);
+  add(list,'Grep: tool_loop');
+  add(list,'Размышление');
+  add(list,'Grep: tool_loop');
+  assert.deepEqual(list.map(x=>x.text),['Поиск по проекту']);
+  for(const text of ['Read: D:/w/claude_api.rs','Bash: cd /d/work && cargo check\nПроверить сборку проекта','Edit: D:/w/tool_loop.rs','Read: D:/w/claude_api.rs']) add(list,text);
+  assert.deepEqual(list.map(x=>x.text),['Проверить сборку проекта','Правка tool_loop.rs','Чтение claude_api.rs']);
+  assert.ok(list.every(x=>!x.think));
+  add(list,'$ git diff --token private-demo');
+  assert.deepEqual(list.map(x=>x.text),['Правка tool_loop.rs','Чтение claude_api.rs','Действие с закрытыми данными']);
+  assert.ok(!JSON.stringify(list).includes('private-demo'));
+});
+test('Карточка хода показывает компактный контекст, а сырую команду оставляет в последних действиях',()=>{
+  const ctx=fixture(),room={id:'r',busy:['codex']},entry=ctx.turnEntry('r','codex',true);
+  ctx.rememberAction(entry,'Bash: cd /d/work && grep -n "let mut cmd" tool_loop.rs | head\nПроверить импорты в tool_loop.rs',true);
+  let state=ctx.liveTurn(room,'codex');
+  assert.equal(state.label,'Проверить импорты в tool_loop.rs');
+  assert.equal(state.context,'');
+  assert.ok(entry.recent[0].detail.includes('grep -n'));
+  ctx.rememberAction(entry,'Read: D:/work/src/agents/claude_api.rs',true);
+  state=ctx.liveTurn(room,'codex');
+  assert.equal(state.context,'claude_api.rs');
+  ctx.rememberAction(entry,'$ cargo test → 101',true);
+  state=ctx.liveTurn(room,'codex');
+  assert.equal(state.failed,true);
+  assert.equal(state.detail,'cargo test');
+  assert.equal(state.context,'Запуск тестов');
+  assert.ok(!ctx.agentStatusText(room,'codex').text.includes('cargo test'));
+});
 test('Восстановление хода не перезаписывает новые действия при переподключении',async()=>{
   const ctx=fixture(),room={id:'r',busy:['codex','claude']};
   ctx.roomPath=()=>'/runs';

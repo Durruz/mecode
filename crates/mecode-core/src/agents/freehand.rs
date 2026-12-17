@@ -96,6 +96,12 @@ fn events(event: Value) -> Vec<AgentEvent> {
     match event["type"].as_str() {
         Some("session") => event["id"].as_str().map(|id| AgentEvent::Session(id.into())).into_iter().collect(),
         Some("activity") => vec![AgentEvent::Activity(text())],
+        Some("shell_start") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::Start {
+            id: "freehand".into(), command: text(),
+        })],
+        Some("shell_end") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::End {
+            id: "freehand".into(), output: Some(text()), code: event["code"].as_i64(), failed: event["failed"] == true,
+        })],
         Some("delta") => vec![AgentEvent::Delta(text())],
         Some("text") => vec![AgentEvent::Text(text())],
         Some("error") => vec![AgentEvent::Error(text())],

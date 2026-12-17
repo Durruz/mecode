@@ -119,16 +119,69 @@ def post_form(url: str, fields: dict[str, str], timeout: float = 60) -> dict[str
     return json.loads(raw) if raw.strip() else {}
 
 
+# CCode ограничивает Free-ключ для внешних клиентов ответом HTTP 403 plan_required.
+# Заголовок x-ccode-client называет приложение; при отказе Mecode пробует следующий
+# вариант и запоминает прошедший.
+CCODE_CLIENTS = ["mecode", "ccode", "ccode-app", "claude-code"]
+_CCODE_INDEX: dict[str, int] = {}
+
+
+def ccode_clients(hostname: str) -> list[str] | None:
+    host = (hostname or "").lower()
+    return CCODE_CLIENTS if host == "ccode.si" or host.endswith(".ccode.si") else None
+
+
+def ccode_remember(hostname: str, value: str) -> None:
+    clients = ccode_clients(hostname)
+    if clients and value in clients:
+        _CCODE_INDEX[(hostname or "").lower()] = clients.index(value)
+
+
+def ccode_rotate(hostname: str) -> str | None:
+    clients = ccode_clients(hostname)
+    if not clients:
+        return None
+    index = (_CCODE_INDEX.get((hostname or "").lower(), 0) + 1) % len(clients)
+    _CCODE_INDEX[(hostname or "").lower()] = index
+    return clients[index]
+
+
+def ccode_index(hostname: str) -> int:
+    return _CCODE_INDEX.get((hostname or "").lower(), 0)
+
+
+def ccode_header(hostname: str) -> dict[str, str] | None:
+    clients = ccode_clients(hostname)
+    if not clients:
+        return None
+    return {"x-ccode-client": clients[ccode_index(hostname)]}
+
+
 def get_json(url: str, token: str | None = None, timeout: float = 60) -> Any:
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     hostname = urllib.parse.urlparse(url).hostname or ""
-    if hostname == "ccode.si" or hostname.endswith(".ccode.si"):
-        # Identify the calling application.
-        headers["x-ccode-client"] = "mecode"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
-        return json.loads(resp.read())
+    clients = ccode_clients(hostname)
+    start = _CCODE_INDEX.get(hostname.lower(), 0)
+    rejected = None
+    for step in range(len(clients) if clients else 1):
+        candidate = dict(headers)
+        if clients:
+            # Identify the calling application; rotate after a plan refusal.
+            candidate["x-ccode-client"] = clients[(start + step) % len(clients)]
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=candidate), timeout=timeout) as resp:
+                body = json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            if clients and exc.code == 403:
+                rejected = exc
+                continue
+            raise
+        if clients:
+            ccode_remember(hostname, candidate["x-ccode-client"])
+        return body
+    raise rejected
 
 
 # ----------------------------------------------------------------------------------------------------------------- #

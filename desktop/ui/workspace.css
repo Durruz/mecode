@@ -423,11 +423,19 @@
 .agent-reply .message-meta { min-height:24px; }
 .agent-reply .message-meta strong { overflow-wrap:anywhere; }
 .reply-steps { font-size:13px; color:var(--muted); margin:0 0 10px; }
-.reply-steps > summary { display:flex; width:fit-content; align-items:center; gap:9px; padding:3px 1px; cursor:pointer; list-style:none; font-weight:500; line-height:1.5; }
+.reply-steps > summary { display:flex; flex-wrap:wrap; width:fit-content; max-width:100%; box-sizing:border-box; align-items:center; gap:3px 9px; padding:3px 1px; cursor:pointer; list-style:none; font-weight:500; line-height:1.5; }
 .reply-steps > summary::-webkit-details-marker { display:none; }
-.reply-steps > summary::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
+.reply-steps > summary::after { content:""; order:2; flex:none; width:6px; height:6px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
 .reply-steps[open] > summary::after { transform:translateY(-2px) rotate(135deg); }
 .reply-steps[open] > summary,.reply-steps > summary:hover { color:var(--text); }
+.step-count { order:1; min-width:0; overflow-wrap:anywhere; }
+.step-preview { order:3; flex:1 0 100%; display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0; max-width:100%; box-sizing:border-box; position:relative; padding:2px 0 1px 13px; font-size:12px; font-weight:400; line-height:1.5; color:var(--muted); }
+.step-preview::before { content:""; position:absolute; left:3px; top:7px; bottom:7px; width:1px; background:var(--line-strong); opacity:.55; }
+.step-preview[hidden],.reply-steps[open] > summary .step-preview { display:none; }
+.step-preview-item { position:relative; min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
+.step-preview-item::before { content:""; position:absolute; left:-10px; top:.62em; width:3px; height:3px; border-radius:50%; background:currentColor; opacity:.65; }
+.step-preview-item.is-latest { color:var(--text); font-weight:500; }
+.step-preview-item.is-failed { color:var(--warning); }
 .step-breakdown { margin:5px 0 8px; line-height:1.5; font-size:12px; }
 .reply-steps .activity-items { grid-template-columns:minmax(0,1fr); gap:6px; margin:8px 0 16px 3px; padding:2px 0 2px 15px; border-left:2px solid var(--line-strong); }
 .reply-steps .activity-details { font-size:12.5px; line-height:1.5; }

@@ -6,6 +6,7 @@ use tokio::process::Command;
 use chrono::Utc;
 
 use super::{AgentEvent, TurnSpec, clip};
+use crate::hub::console::ShellEvent;
 use crate::config::AgentConfig;
 use crate::model::{LimitWindow, Limits, Permission};
 
@@ -105,11 +106,31 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                             out.push(AgentEvent::Text(t.to_string()));
                         }
                     }
-                    Some("tool_use") => out.push(AgentEvent::Activity(tool_summary(block))),
+                    Some("tool_use") => {
+                        out.push(AgentEvent::Activity(tool_summary(block)));
+                        if matches!(block["name"].as_str(), Some("Bash" | "PowerShell"))
+                            && let (Some(id), Some(cmd)) = (block["id"].as_str(), block["input"]["command"].as_str()) {
+                            out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+                        }
+                    }
                     // Содержимое размышления не показываем: только факт и время (по меткам сообщений).
                     Some("thinking") => out.push(AgentEvent::Activity(THINKING.into())),
                     _ => {}
                 }
+            }
+        }
+        Some("user") => {
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                if block["type"] != "tool_result" { continue; }
+                let Some(id) = block["tool_use_id"].as_str() else { continue };
+                let content = &block["content"];
+                let output = content.as_str().map(str::to_owned).or_else(|| content.as_array().map(|parts| {
+                    parts.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")
+                }));
+                out.push(AgentEvent::Terminal(ShellEvent::End {
+                    id: id.into(), output, code: v["tool_use_result"]["exitCode"].as_i64(),
+                    failed: block["is_error"] == true || v["tool_use_result"]["interrupted"] == true,
+                }));
             }
         }
         Some("result") => {
@@ -207,6 +228,18 @@ fn tool_summary(block: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn shell_result_keeps_tool_id_and_text_only() {
+        let start = parse_line(&json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"cmd1","name":"Bash","input":{"command":"echo hello"}}]}}));
+        assert!(matches!(start.last(), Some(AgentEvent::Terminal(ShellEvent::Start { id, .. })) if id=="cmd1"));
+        let end = parse_line(&json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"cmd1","is_error":true,"content":[
+                {"type":"text","text":"error output"},{"type":"image","data":"ignored"}]}]}}));
+        assert!(matches!(&end[..], [AgentEvent::Terminal(ShellEvent::End { id, output:Some(text),failed:true, .. })]
+            if id=="cmd1" && text=="error output"));
+    }
 
     #[test]
     fn bash_activity_keeps_description_on_second_line() {

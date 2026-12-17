@@ -9,6 +9,7 @@ pub mod codex;
 pub(crate) mod codex_server;
 pub mod freehand;
 pub mod info;
+pub mod tool_loop;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,8 @@ pub enum AgentEvent {
     Activity(String),
     /// Live tool status, never appended as a second history entry.
     Progress(String),
+    /// Local inspection only. Never include shell output in chat or prompts.
+    Terminal(crate::hub::console::ShellEvent),
     /// Non-fatal provider diagnostic, never a failed workflow step.
     Warning(String),
     Error(String),
@@ -285,22 +288,65 @@ pub(crate) async fn run_claude_api_turn(
     tx: UnboundedSender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
-    let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
-    for name in [
-        "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-    ] {
-        cmd.env_remove(name);
+    let host = api.ccode_host();
+    let clients = claude_api::ccode_clients(&host);
+    // Профиль CCode без Claude Code CLI идёт нативным tool-loop'ом (agent_turn).
+    // Фолбэк только на отсутствие CLI: если CLI установлен, путь не меняется —
+    // отказ в середине хода не повторяется нативным циклом, потому что
+    // команды уже могли выполниться. CCODE_NATIVE_AGENT=1 принудительно
+    // включает нативный цикл для сверки паритета с CLI-путём.
+    let force_native = std::env::var("CCODE_NATIVE_AGENT").is_ok_and(|value| value == "1");
+    let cli_missing = tool_loop::find_program(&cfg.claude.bin).is_none();
+    if clients.is_some() && (force_native || cli_missing) {
+        tracing::info!(
+            "CCode: CLI не найден или принудительно отключён — ход идёт нативным agent_turn"
+        );
+        return api.agent_turn(&spec, key, &tx, cancel).await;
     }
-    cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
-        .env("ANTHROPIC_AUTH_TOKEN", key);
-    // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
-    // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
-    // ANTHROPIC_CUSTOM_HEADERS.
-    if let Some((name, value)) = api.ccode_client_header() {
-        cmd.env("ANTHROPIC_CUSTOM_HEADERS", format!("{name}: {value}"));
+    let mut attempt = 0;
+    loop {
+        let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
+        for name in [
+            "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+        ] {
+            cmd.env_remove(name);
+        }
+        cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
+            .env("ANTHROPIC_AUTH_TOKEN", key);
+        // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
+        // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
+        // ANTHROPIC_CUSTOM_HEADERS. Если ход упёрся в отказ тарифа, Mecode
+        // перебирает идентификаторы CCode и повторяет ход.
+        if let Some(list) = clients {
+            cmd.env(
+                "ANTHROPIC_CUSTOM_HEADERS",
+                format!("x-ccode-client: {}", list[claude_api::ccode_index(&host)]),
+            );
+        }
+        let (watch_tx, mut watch_rx) = tokio::sync::mpsc::unbounded_channel();
+        let chat_tx = tx.clone();
+        let watcher = tokio::spawn(async move {
+            let mut rejected = false;
+            while let Some(event) = watch_rx.recv().await {
+                if let AgentEvent::Error(text) | AgentEvent::Warning(text) = &event
+                    && (text.contains("plan_required") || text.contains("403"))
+                {
+                    rejected = true;
+                }
+                let _ = chat_tx.send(event);
+            }
+            rejected
+        });
+        let result = run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &watch_tx, cancel.clone(), spec.launch_retries).await;
+        drop(watch_tx);
+        let plan_rejected = watcher.await.unwrap_or(false);
+        if result.is_ok() || !plan_rejected || clients.is_none_or(|list| attempt + 1 >= list.len()) {
+            return result;
+        }
+        claude_api::ccode_rotate(&host);
+        attempt += 1;
     }
-    run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
 }
 
 /// Запускает процесс, пишет промпт в stdin (без лимита длины командной строки Windows),

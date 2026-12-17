@@ -501,6 +501,12 @@ fn usage_deduplicates_thread_updates_and_resets_each_turn() {
 
 fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
     match method {
+        "item/commandExecution/outputDelta" => match (params["itemId"].as_str(), params["delta"].as_str()) {
+            (Some(id), Some(text)) => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::Delta {
+                id: id.into(), text: text.into(),
+            })],
+            _ => vec![],
+        },
         "item/agentMessage/delta" => params["delta"]
             .as_str()
             .map(|delta| AgentEvent::Delta(delta.to_owned()))
@@ -540,6 +546,18 @@ mod tests {
     use super::*;
     use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
     use tokio::sync::mpsc;
+
+    #[test]
+    fn shell_notifications_stay_separate_from_chat() {
+        use crate::hub::console::ShellEvent;
+        let item = json!({"id":"i","type":"commandExecution","command":"echo hello"});
+        let start = turn_events("item/started", &json!({"item": item}));
+        assert!(matches!(&start[0], AgentEvent::Terminal(ShellEvent::Start { command, .. }) if command == "echo hello"));
+        let chunk = turn_events("item/commandExecution/outputDelta", &json!({"itemId":"i","delta":"hello\n"}));
+        assert!(matches!(&chunk[0], AgentEvent::Terminal(ShellEvent::Delta { text, .. }) if text == "hello\n"));
+        let end = turn_events("item/completed", &json!({"item":{"id":"i","type":"commandExecution","command":"echo hello","aggregatedOutput":"hello\n","exitCode":0}}));
+        assert!(matches!(end.last(), Some(AgentEvent::Terminal(ShellEvent::End { code: Some(0), output: Some(s), .. })) if s=="hello\n"));
+    }
 
     #[test]
     fn live_progress_is_transient_and_message_text_is_emitted_once() {

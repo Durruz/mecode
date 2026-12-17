@@ -358,6 +358,7 @@ impl Hub {
     pub fn delete(&self, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let mut st = rooms.remove(room_id).context("комната не найдена")?;
+        self.console.lock().unwrap().forget(room_id);
         self.cancel_waiting(room_id);
         if let Some(signals) = st.workflow_turn.take() {
             let _ = signals.outcome.send(WorkflowOutcome::Canceled);

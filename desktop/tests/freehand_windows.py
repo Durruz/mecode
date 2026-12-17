@@ -99,7 +99,10 @@ class FreehandWindows(unittest.TestCase):
 
     def test_edit_stream_resume(self):
         events = self.turn('начало')
-        self.assertEqual([e['type'] for e in events], ['session', 'activity', 'delta', 'usage', 'text'], events)
+        self.assertEqual([e['type'] for e in events], ['session', 'shell_start', 'activity', 'shell_end', 'delta', 'usage', 'text'], events)
+        self.assertIn('result.txt', events[1]['text'])
+        self.assertEqual(events[3]['code'], 0)
+        self.assertFalse(events[3]['failed'])
         self.assertEqual(events[-1]['text'], 'готово')
         self.assertEqual(events[-2]['input_tokens'], 200)
         self.assertIn('[exit 0', next(m['content'] for m in self.server.requests[-1]['messages'] if m['role'] == 'tool'))

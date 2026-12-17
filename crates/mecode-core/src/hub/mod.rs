@@ -202,6 +202,7 @@ pub struct Hub {
     data_dir: PathBuf,
     store: Store,
     rooms: Mutex<HashMap<String, RoomState>>,
+    console: Mutex<console::Console>,
     // Когда нужны оба замка, сперва берём rooms, затем turns.
     turns: Mutex<TurnQueue>,
     limits: Mutex<AllLimits>,
@@ -297,6 +298,7 @@ impl Hub {
             data_dir: data_dir.to_path_buf(),
             store,
             rooms: Mutex::new(rooms),
+            console: Mutex::default(),
             turns: Mutex::new(TurnQueue::default()),
             limits: Mutex::new(limits),
             claude_refresh: tokio::sync::Mutex::new(None),
@@ -402,6 +404,7 @@ impl Hub {
         }
         for id in remove {
             if let Some(st) = rooms.remove(&id) {
+                self.console.lock().unwrap().forget(&id);
                 self.cancel_waiting(&id);
                 if self.store.delete_room(&st.room.id).is_ok() {
                     crate::artifacts::remove(self, &st.room.id);
@@ -1035,6 +1038,7 @@ impl Hub {
 }
 
 mod compaction;
+pub mod console;
 mod prompts;
 mod reports;
 mod rooms;
