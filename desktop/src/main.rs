@@ -180,6 +180,7 @@ fn main() {
             workflows::start_team,
             workflows::team::team_action,
             workflows::team::team_review,
+            workflows::team::team_live_files,
             workflows::start_workflow,
             workflows::list_workflow_runs,
             workflows::cancel_workflow,
