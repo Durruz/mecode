@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Как подключить Codex, Claude Code и локальные модели к Mecode</title>
+<meta name="description" content="Настройка агентов в Mecode на Windows. Вход через CLI, подключение локального сервера, выбор модели и первый запрос без изменения файлов.">
+<link rel="canonical" href="https://durruz.github.io/mecode/agents/"><link rel="icon" href="../mecode.ico">
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:0 5vw 60px;background:#101419;color:#f5f7fb;font:17px/1.55 system-ui}nav,section{display:flex;align-items:center;justify-content:space-between;gap:24px}nav{padding:24px 0;border-bottom:1px solid #35404b}nav img{vertical-align:middle;margin-right:10px}a{color:#92e9c4;text-underline-offset:5px}h1{font-size:clamp(64px,10vw,128px);line-height:1;letter-spacing:-.065em;margin:48px 0 16px}p{color:#c1ccd5;max-width:650px}section p{font-size:clamp(19px,2.1vw,25px)}.download{background:#92e9c4;color:#101419;padding:16px 22px;border-radius:10px;text-decoration:none;font-weight:650;white-space:nowrap}main img{width:100%;border-radius:14px;border:1px solid #41505c;margin:34px 0 12px}h2{letter-spacing:-.03em}li{margin:12px 0}@media(max-width:800px){section{display:block}.download{display:inline-block}nav{font-size:15px}}
+main{max-width:760px}h1{font-size:clamp(34px,6vw,60px);line-height:1.1;letter-spacing:-.04em}h2{margin-top:42px}code{overflow-wrap:anywhere;color:#92e9c4}</style></head>
+<body><nav><a href="../">← Mecode</a><a href="https://github.com/Durruz/mecode">GitHub ↗</a></nav>
+<main><h1>Как подключить агентов к Mecode</h1>
+<p>Для первого чата достаточно одного агента. Если вы уже работаете с Codex или Claude Code в терминале, используйте тот же вход в Windows. Для запущенной на компьютере модели понадобится адрес её API.</p>
+<h2>Codex и Claude Code</h2>
+<ol><li>Установите <a href="https://developers.openai.com/codex/cli/">Codex CLI</a> или <a href="https://code.claude.com/docs/en/overview">Claude Code</a>.</li>
+<li>В новом терминале запустите <code>codex</code> или <code>claude</code> и войдите в аккаунт. Если Windows не находит команду, проверьте установку и перезапустите терминал.</li>
+<li>Откройте раздел «Провайдеры» в Mecode. Выберите папку проекта, создайте чат и укажите <code>@codex</code> или <code>@claude</code> в качестве адресата.</li></ol>
+<h2>Локальная модель через API</h2>
+<ol><li>Загрузите модель на сервере и включите OpenAI-совместимый API. Например, стандартный адрес LM Studio — <code>http://127.0.0.1:1234/v1</code>. Сверьте порт с настройками сервера.</li>
+<li>В разделе «Подключения моделей» нажмите «Добавить». Выберите LM Studio или «Свой сервер», укажите базовый адрес и формат OpenAI Chat Completions.</li>
+<li>Нажмите «Загрузить модели», выберите модель и сохраните профиль. Если каталог недоступен, введите точный ID модели вручную.</li></ol>
+<h2>Первый запрос</h2>
+<p>Для агента с доступом на чтение попробуйте «Найди точку входа проекта и объясни, как запустить приложение. Файлы не меняй». В режиме «Только текст» вставьте в чат фрагмент кода, который хотите разобрать.</p>
+<p><a href="../">Скачать Mecode для Windows</a> · <a href="https://github.com/Durruz/mecode/blob/main/docs/SETTINGS.md">Справочник настроек</a></p></main></body></html>
