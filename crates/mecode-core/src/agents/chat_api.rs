@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     time::Duration,
 };
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -179,7 +179,7 @@ impl ChatApi {
         &self,
         spec: TurnSpec,
         key: Option<String>,
-        tx: UnboundedSender<AgentEvent>,
+        tx: Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<()> {
         self.validate()?;
@@ -190,17 +190,24 @@ impl ChatApi {
         );
         let messages =
             json!([{"role":"system","content":system},{"role":"user","content":spec.prompt}]);
-        let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}")));
+        let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
         let result = tokio::select! {
             biased;
             _=cancel.cancelled()=>bail!("Запрос остановлен"),
             data=complete(&self.base_url,key.as_deref(),model,messages,self.generation.as_ref())=>data?,
         };
         if let Some(usage) = usage(&result, model) {
-            let _ = tx.send(AgentEvent::Usage(usage));
+            let _ = tx.send(AgentEvent::Usage(usage)).await;
+        }
+        if result["choices"][0]["finish_reason"] == "length"
+            && let Some(text) = result["choices"][0]["message"]["content"].as_str()
+            && !text.is_empty()
+        {
+            let end = text.floor_char_boundary(2 * 1024 * 1024);
+            let _ = tx.send(AgentEvent::Delta(text[..end].to_owned())).await;
         }
         let text = reply(&result)?;
-        let _ = tx.send(AgentEvent::Text(text.to_owned()));
+        let _ = tx.send(AgentEvent::Text(text.to_owned())).await;
         Ok(())
     }
 }
@@ -266,7 +273,9 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
     )
     .await
     .map_err(|e| {
-        if e.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_timeout()) {
+        if e.is::<super::claude_api::ResponseTooLarge>() {
+            e
+        } else if e.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_timeout()) {
             anyhow::anyhow!("Время ожидания API истекло")
         } else {
             anyhow::anyhow!("Не удалось подключиться. Проверьте адрес, запуск сервера и TLS.")
@@ -279,19 +288,21 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
             bail!("{MODEL_NOT_READY}");
         }
         let reason = match status {
-            300..=399 => "Перенаправление запрещено. Укажите конечный адрес API.",
-            401 | 403 => "Проверьте ключ и разрешения.",
-            404 => "Проверьте базовый URL и ID модели.",
+            400 => "Некорректный запрос к провайдеру. Проверьте настройки модели.",
+            401 => "Неверный API-ключ. Проверьте ключ в настройках.",
+            403 => "Доступ запрещён. Проверьте права ключа.",
+            404 => "Модель или адрес API не найдены. Проверьте ID модели и базовый URL.",
+            422 => "Провайдер отклонил параметры запроса. Проверьте настройки.",
             429 => "Достигнут лимит запросов или исчерпана квота.",
-            400 | 422 => "Проверьте модель и поддержку Chat Completions.",
-            _ => "Провайдер не обработал запрос.",
+            502 => "Провайдер вернул ошибку шлюза. Повторите позже.",
+            503 => "Сервис недоступен. Повторите позже.",
+            504 => "Провайдер не ответил вовремя. Повторите позже.",
+            s if (500..600).contains(&s) => "Ошибка на стороне провайдера. Повторите позже.",
+            s if (300..400).contains(&s) => "Перенаправление запрещено. Проверьте базовый URL.",
+            _ => "Неизвестная ошибка провайдера.",
         };
         bail!("HTTP {}. {reason}", status);
     }
-    ensure!(
-        identified.body.len() <= 8 * 1024 * 1024,
-        "Слишком большой ответ API"
-    );
     serde_json::from_str(&identified.body)
         .map_err(|_| anyhow::anyhow!("Сервер не вернул JSON. Проверьте базовый URL API."))
 }
@@ -337,17 +348,63 @@ async fn complete(
     request(base, key, Some(body)).await
 }
 
-pub async fn probe(base: &str, key: Option<&str>, model: &str) -> Result<()> {
-    let result = complete(
-        base,
-        key,
-        model,
-        json!([{"role":"user","content":"Reply with OK only."}]),
-        None,
+pub async fn probe(base: &str, key: Option<&str>, model: &str) -> anyhow::Result<String> {
+    let ping = serde_json::json!([{"role": "user", "content": "Reply with OK only."}]);
+    let first = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        complete(base, key, model, ping, None),
     )
-    .await?;
-    reply(&result)?;
-    Ok(())
+    .await
+    .context("Первый запрос проверки не завершился за 25 секунд.")??;
+    reply(&first)?;
+    let tools = serde_json::json!([{
+        "type": "function",
+        "function": {
+            "name": "mecode_ping",
+            "description": "Diagnostic ping.",
+            "parameters": {
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+                "required": ["ok"]
+            }
+        }
+    }]);
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": "Call mecode_ping with ok=true. Do not answer in text."}],
+        "tools": tools,
+        "tool_choice": "auto", "stream": false
+    });
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        request(base, key, Some(body)),
+    )
+    .await;
+    match second {
+        Err(_) => Ok("Модель ответила. Проверка инструментов превысила 25 секунд.".into()),
+        Ok(Ok(payload)) => {
+            if openai_has_ping(&payload) {
+                Ok("Модель ответила. Поддержка инструментов подтверждена.".to_string())
+            } else {
+                Ok("Модель ответила. Поддержка инструментов не подтверждена.".to_string())
+            }
+        }
+        Ok(Err(e)) => Ok(format!("Модель ответила. Проверка инструментов не удалась. {e}")),
+    }
+}
+
+fn openai_has_ping(payload: &Value) -> bool {
+    payload["choices"][0]["message"]["tool_calls"].as_array().is_some_and(|calls| {
+        calls.iter().any(|c| {
+            c["type"] == "function"
+                && c["id"].as_str().is_some_and(|s| !s.is_empty())
+                && c["function"]["name"] == "mecode_ping"
+                && c["function"]["arguments"].as_str().is_some_and(|a| {
+                    serde_json::from_str::<Value>(a)
+                        .is_ok_and(|v| v["ok"] == true)
+                })
+        })
+    })
 }
 
 fn reply(value: &Value) -> Result<&str> {

@@ -59,7 +59,7 @@ pub async fn chat_probe(
     base_url: String,
     key: Option<String>,
     model: String,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let base = chat_api::endpoint(&base_url).map_err(|e| e.to_string())?;
     let key = resolve(&hub, id, &base, key)?;
     chat_api::probe(&base, key.as_deref(), &model)

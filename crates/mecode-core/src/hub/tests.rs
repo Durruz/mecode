@@ -1903,7 +1903,7 @@ for raw in sys.stdin:
         let room = hub.create_quick_room("", None)?;
         hub.store.append_message(&room.id, &msg(1, Author::User, "first"))?;
         let path = dir.join("rooms").join(&room.id).join("messages.jsonl");
-        std::fs::OpenOptions::new().append(true).open(path)?.write_all(b"\xff\n{bad\n")?;
+        std::fs::OpenOptions::new().append(true).open(path)?.write_all(b"\xff\n{bad\n{partial")?;
         hub.store.append_message(&room.id, &msg(3, Author::User, "last"))?;
         drop(hub);
         let hub = Hub::new(Config::default(), &dir)?;
@@ -1911,5 +1911,183 @@ for raw in sys.stdin:
         assert_eq!(history.iter().map(|m| m.seq).collect::<Vec<_>>(), [1, 3]);
         drop(hub);
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn send_fails_when_messages_jsonl_is_directory() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Test", &dir.to_string_lossy())?;
+        let messages_path = dir.join("rooms").join(&room.id).join("messages.jsonl");
+        std::fs::create_dir_all(&messages_path)?;
+        let key = uuid::Uuid::new_v4();
+        let file = hub.upload_attachment(&room.id, "draft.txt", b"draft", Some(key))?;
+        let res = hub.send(&room.id, "q", SendOptions { attachments: vec![file.id.clone()], ..Default::default() });
+        assert_eq!(hub.pending_upload_id(&room.id, key)?, Some(file.id));
+        assert!(res.is_err());
+        assert!(hub.messages(&room.id)?.is_empty());
+        assert!(hub.room(&room.id)?.busy.is_empty());
+        drop(hub);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn recover_interrupted_requeues_in_flight_agent() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Test", &dir.to_string_lossy())?;
+        hub.patch_preferences(serde_json::json!({
+            "resume_interrupted": true,
+            "max_concurrent_agents": 1
+        }))?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&room.id).unwrap();
+            st.room.in_flight = vec![AgentId::Claude];
+            hub.store.save_room(&st.room)?;
+        }
+        drop(hub);
+
+        for _ in 0..2 {
+            let hub = Hub::new(Config::default(), &dir)?;
+            {
+                let mut turns = hub.turns.lock().unwrap();
+                turns.running = 1;
+            }
+            hub.recover_interrupted();
+            let room_state = hub.room(&room.id)?;
+            assert_eq!(room_state.room.queued, vec![AgentId::Claude]);
+            assert_eq!(room_state.queued, vec![AgentId::Claude]);
+            drop(hub);
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fifty_sequential_mock_chat_turns() -> anyhow::Result<()> {
+        check_chat_turns(50, false).await
+    }
+
+    #[tokio::test]
+    async fn length_finish_reason_is_sent_as_chat() -> anyhow::Result<()> {
+        check_chat_turns(1, true).await
+    }
+
+    async fn check_chat_turns(count: usize, partial: bool) -> anyhow::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let dir = std::env::temp_dir().join(format!("test-{}", uuid::Uuid::new_v4()));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let addr = listener.local_addr()?;
+        let base_url = format!("http://{}/v1", addr);
+
+        let server = tokio::spawn(async move {
+            for i in 0..count {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                loop {
+                    let n = sock.read(&mut tmp).await.unwrap();
+                    assert!(n > 0);
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                        && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&buf[pos + 4..])
+                    {
+                        assert!(body.to_string().contains(&format!("q-{i:03}")));
+                        let resp_body = serde_json::json!({
+                            "choices": [{
+                                "message": {"content": format!("answer-{:03}", i)},
+                                "finish_reason": if partial { "length" } else { "stop" }
+                            }]
+                        })
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            resp_body.len(),
+                            resp_body
+                        );
+                        sock.write_all(resp.as_bytes()).await.unwrap();
+                        sock.shutdown().await.ok();
+                        break;
+                    }
+                }
+            }
+        });
+
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Test", &dir.to_string_lossy())?;
+        let agent = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        hub.patch_preferences(serde_json::json!({
+            "acp_profiles": {
+                "entries": {
+                    agent.name(): {
+                        "name": "Local",
+                        "alias": "localtest",
+                        "launch": {"bin": "", "args": []},
+                        "chat_api": {
+                            "base_url": base_url,
+                            "models": ["demo"],
+                            "keyed": false
+                        }
+                    }
+                }
+            }
+        }))?;
+        hub.set_target(&room.id, agent.into())?;
+        hub.set_agent(
+            &room.id,
+            agent,
+            AgentSettings { model: "demo".into(), ..Default::default() },
+        )?;
+
+        for i in 0..count {
+            hub.send(&room.id, &format!("q-{:03}", i), SendOptions::default())?;
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let st = hub.room(&room.id)?;
+                    if st.busy.is_empty() && st.queued.is_empty() {
+                        break Ok::<(), anyhow::Error>(());
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("turn timeout"))??;
+            let msgs = hub.messages(&room.id)?;
+            let last = msgs.last().unwrap();
+            if partial {
+                assert_eq!(last.kind, MessageKind::Error);
+            } else {
+                assert_eq!(last.text, format!("answer-{:03}", i));
+            }
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), server)
+            .await
+            .map_err(|_| anyhow::anyhow!("server timeout"))??;
+
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        let msgs: Vec<_> = hub.messages(&room.id)?.into_iter().filter(|m| m.kind == MessageKind::Chat).collect();
+        assert_eq!(msgs.len(), 2 * count);
+        for i in 0..count {
+            assert_eq!(msgs[i * 2].kind, MessageKind::Chat);
+            assert_eq!(msgs[i * 2].author, Author::User);
+            assert_eq!(msgs[i * 2].text, format!("q-{:03}", i));
+            assert_eq!(msgs[i * 2 + 1].kind, MessageKind::Chat);
+            assert_eq!(msgs[i * 2 + 1].author, Author::from(agent));
+            if partial {
+                assert!(msgs[i * 2 + 1].text.contains("Неполный ответ"));
+                assert!(msgs[i * 2 + 1].text.contains("answer-000"));
+            } else {
+                assert_eq!(msgs[i * 2 + 1].text, format!("answer-{:03}", i));
+            }
+        }
+        drop(hub);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

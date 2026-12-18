@@ -473,8 +473,15 @@ impl Hub {
     }
 
     pub(crate) fn push_message(&self, st: &mut RoomState, msg: Message) {
-        if let Err(e) = self.store.append_message(&st.room.id, &msg) {
-            tracing::error!("не удалось сохранить сообщение: {e}");
+        if let Err(err) = self.store.append_message(&st.room.id, &msg) {
+            tracing::error!("не удалось сохранить сообщение: {err}");
+            self.record_message(st, Message {
+                author: Author::System,
+                kind: MessageKind::Error,
+                text: format!("Не удалось сохранить сообщение на диск. Скопируйте текст до закрытия чата.\n\n{}", msg.text),
+                ..msg
+            });
+            return;
         }
         self.record_message(st, msg);
     }

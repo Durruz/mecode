@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, Command};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentEvent, clip};
@@ -159,7 +159,7 @@ fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
 struct Session<'a, R> {
     rpc: Rpc,
     lines: Lines<R>,
-    tx: &'a UnboundedSender<AgentEvent>,
+    tx: &'a Sender<AgentEvent>,
     allow_tools: bool,
     message: String,
     mcp_servers: Vec<McpServerConfig>,
@@ -175,7 +175,8 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 Some(token) => tokio::select! {
                     biased;
                     _ = token.cancelled() => return Ok(None),
-                    line = self.lines.next_line() => line?,
+                    line = tokio::time::timeout(std::time::Duration::from_secs(300), self.lines.next_line()) =>
+                        line.context("Агент ACP не отвечал 300 секунд")??,
                 },
                 None => self.lines.next_line().await?,
             };
@@ -191,7 +192,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 (Some("session/update"), None) => {
                     if collect {
                         for event in update_events(&value["params"]["update"], &mut self.message) {
-                            let _ = self.tx.send(event);
+                            let _ = self.tx.send(event).await;
                         }
                     }
                 }
@@ -199,7 +200,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                     let allow = cancel.filter(|token| !token.is_cancelled()).map(|_| self.allow_tools);
                     let (outcome, note) = permission_outcome(&value["params"], allow);
                     self.rpc.respond(id, outcome).await?;
-                    let _ = self.tx.send(AgentEvent::Activity(note));
+                    let _ = self.tx.send(AgentEvent::Activity(note)).await;
                 }
                 (Some(_), Some(id)) => self.rpc.fail(id, -32601, "Метод не поддерживается клиентом").await?,
                 (Some(_), None) => {}
@@ -268,7 +269,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 created["sessionId"].as_str().context("агент не вернул sessionId")?.to_string()
             }
         };
-        let _ = self.tx.send(AgentEvent::Session(session.clone()));
+        let _ = self.tx.send(AgentEvent::Session(session.clone())).await;
 
         let id = self
             .rpc
@@ -289,7 +290,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
             Some("refusal") => "агент отказался продолжать".to_string(),
             Some(other) => other.to_string(),
         };
-        let _ = self.tx.send(AgentEvent::Error(format!("Агент остановился: {reason}")));
+        let _ = self.tx.send(AgentEvent::Error(format!("Агент остановился: {reason}"))).await;
         Ok(())
     }
 }
@@ -297,7 +298,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
 pub async fn run_turn(
     cfg: &AcpConfig,
     spec: AcpTurn,
-    tx: UnboundedSender<AgentEvent>,
+    tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     let spawn = |bin: &str| {
@@ -330,8 +331,8 @@ pub async fn run_turn(
     let mut session = Session { rpc, lines, tx: &tx, allow_tools: spec.allow_tools, message: String::new(), mcp_servers: cfg.mcp_servers.clone() };
 
     let result = session.drive(&spec, &cancel).await;
-    if !session.message.is_empty() {
-        let _ = tx.send(AgentEvent::Text(std::mem::take(&mut session.message)));
+    if result.is_ok() && !cancel.is_cancelled() && !session.message.is_empty() {
+        let _ = tx.send(AgentEvent::Text(std::mem::take(&mut session.message))).await;
     }
     let _ = child.kill().await;
     result
@@ -438,7 +439,7 @@ for raw in sys.stdin:
             mcp_servers: vec![],
         };
         let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: true };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let cancel = CancellationToken::new();
         let trigger = cancel.clone();
         let observe = async {
@@ -480,7 +481,7 @@ for raw in sys.stdin:
             cfg.args.push("resume".into());
         }
         let spec = AcpTurn { workspace: dir.clone(), session: resume.then(|| "s1".into()), prompt: "привет".into(), allow_tools: allow };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let result = run_turn(&cfg, spec, tx, CancellationToken::new()).await;
         let mut events = Vec::new();
         while let Ok(event) = rx.try_recv() {
@@ -536,7 +537,7 @@ for raw in sys.stdin:
                     prompt: format!("{prompt} Ничего не редактируй и не запускай."),
                     allow_tools: false,
                 };
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let (tx, mut rx) = tokio::sync::mpsc::channel(256);
                 tokio::time::timeout(Duration::from_secs(120), run_turn(&cfg, spec, tx, CancellationToken::new())).await??;
                 let mut reported_session = None;
                 let mut streamed = String::new();

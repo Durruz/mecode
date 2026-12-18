@@ -58,7 +58,7 @@ pub struct LocalShell {
     workspace: PathBuf,
     bash: Option<PathBuf>,
     timeout: Duration,
-    terminal: Option<tokio::sync::mpsc::UnboundedSender<super::AgentEvent>>,
+    terminal: Option<tokio::sync::mpsc::Sender<super::AgentEvent>>,
 }
 
 impl LocalShell {
@@ -76,7 +76,7 @@ impl LocalShell {
         self
     }
 
-    pub fn with_terminal(mut self, tx: &tokio::sync::mpsc::UnboundedSender<super::AgentEvent>) -> Self {
+    pub fn with_terminal(mut self, tx: &tokio::sync::mpsc::Sender<super::AgentEvent>) -> Self {
         self.terminal = Some(tx.clone());
         self
     }
@@ -145,7 +145,7 @@ impl LocalShell {
         use crate::hub::console::ShellEvent;
         let id = uuid::Uuid::new_v4().to_string();
         if let Some(tx) = &self.terminal {
-            let _ = tx.send(super::AgentEvent::Terminal(ShellEvent::Start { id: id.clone(), command: command.into() }));
+            let _ = tx.send(super::AgentEvent::Terminal(ShellEvent::Start { id: id.clone(), command: command.into() })).await;
         }
         let result = timeout(limit, cmd.output()).await.map_err(|_| ToolError::Timeout)
             .and_then(|res| res.map_err(|error| ToolError::Spawn(error.to_string())));
@@ -155,7 +155,7 @@ impl LocalShell {
                 if let Some(tx) = &self.terminal {
                     let _ = tx.send(super::AgentEvent::Terminal(ShellEvent::End {
                         id, output: Some(error.to_string()), code: None, failed: true,
-                    }));
+                    })).await;
                 }
                 return Err(error);
             }
@@ -173,7 +173,7 @@ impl LocalShell {
             let _ = tx.send(super::AgentEvent::Terminal(ShellEvent::End {
                 id, output: Some(clip(&text, MAX_TOOL_OUTPUT)), code: output.status.code().map(i64::from),
                 failed: !output.status.success(),
-            }));
+            })).await;
         }
         if let Some(code) = output.status.code().filter(|code| *code != 0) {
             text.push_str(&format!("\n[exit {code}]"));
@@ -602,7 +602,7 @@ mod tests {
         std::fs::create_dir_all(&workspace).unwrap();
         use crate::hub::console::ShellEvent;
         use crate::agents::AgentEvent;
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let shell = LocalShell::new(&workspace).with_terminal(&tx);
         assert!(shell.resolve("../other.txt").is_err());
         assert!(shell.resolve(&std::env::temp_dir().join("outside.txt").to_string_lossy()).is_err());

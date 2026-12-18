@@ -1,7 +1,7 @@
 use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, OnceLock};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -138,6 +138,33 @@ pub(crate) struct Identified {
     pub body: String,
 }
 
+const MAX_API_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct ResponseTooLarge;
+
+impl std::fmt::Display for ResponseTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Слишком большой ответ API (лимит 8 МиБ)")
+    }
+}
+
+impl std::error::Error for ResponseTooLarge {}
+
+async fn read_api_body(mut response: reqwest::Response) -> anyhow::Result<String> {
+    if response.content_length().is_some_and(|n| n > MAX_API_BYTES as u64) {
+        return Err(ResponseTooLarge.into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > MAX_API_BYTES - bytes.len() {
+            return Err(ResponseTooLarge.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
 /// Отправляет запрос к провайдеру: CCode отвечает 403 plan_required отвергнутому
 /// идентификатору клиента, поэтому Mecode пробует следующий вариант и
 /// запоминает тот, что прошёл, без лишнего круга при следующих запросах.
@@ -153,7 +180,7 @@ where
     let Some(list) = ccode_clients(host) else {
         let response = build(None).send().await?;
         let status = response.status().as_u16();
-        let body = response.text().await?;
+        let body = read_api_body(response).await?;
         return Ok(Identified { status, body });
     };
     let start = ccode_index(host);
@@ -164,12 +191,12 @@ where
         let status = response.status().as_u16();
         if status != 403 {
             ccode_remember(host, value);
-            let body = response.text().await?;
+            let body = read_api_body(response).await?;
             return Ok(Identified { status, body });
         }
         // 403 бывает двух видов: отказ идентификатора (plan_required — пробуем
         // следующий вариант) и отказ плана/модели (иное — одинаков для всех).
-        let body = response.text().await.unwrap_or_default();
+        let body = read_api_body(response).await?;
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
         let code = parsed["error"]["code"].as_str()
             .or_else(|| parsed["error"]["type"].as_str())
@@ -422,7 +449,82 @@ impl ClaudeApi {
         let payload: serde_json::Value = serde_json::from_str(&body).context("API вернул неверный ответ")?;
         ensure!(payload["type"] == "message" && payload["content"].is_array(),
             "API должен поддерживать Anthropic Messages");
+        ensure!(payload["content"].as_array().is_some_and(|blocks| blocks.iter().any(|block| {
+            block["type"] == "text" && block["text"].as_str().is_some_and(|text| !text.trim().is_empty())
+        })), "Модель не вернула текст ответа");
         Ok(())
+    }
+
+    pub async fn check_tools(&self, key: &str) -> anyhow::Result<String> {
+        self.check(key).await?;
+        let model = self.selected_model("");
+        let url = self.route("messages")?;
+        let client = Self::client(key)?;
+
+        let body = serde_json::json!({
+            "model": model,
+            "max_tokens": 256,
+            "messages": [{
+                "role": "user",
+                "content": "call mecode_ping with ok=true"
+            }],
+            "tools": [{
+                "name": "mecode_ping",
+                "description": "Check that mecode_ping is available",
+                "input_schema": {
+                    "type": "object",
+                    "properties": { "ok": { "type": "boolean" } },
+                    "required": ["ok"]
+                }
+            }]
+        });
+
+        match client
+            .post(url.as_str())
+            .bearer_auth(key)
+            .header("anthropic-version", "2023-06-01")
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if !status.is_success() {
+                    return Ok(format!("Модель ответила. Проверка инструментов вернула HTTP {status}."));
+                }
+                let mut buf: Vec<u8> = Vec::new();
+                let mut stream = resp;
+                loop {
+                    match stream.chunk().await {
+                        Ok(Some(chunk)) => {
+                            if buf.len() + chunk.len() > 256 * 1024 {
+                                return Ok("Модель ответила. Слишком большой ответ при проверке инструментов.".into());
+                            }
+                            buf.extend_from_slice(&chunk);
+                        }
+                        Ok(None) => break,
+                        Err(_) => return Ok("Модель ответила. Поток проверки инструментов оборвался.".into()),
+                    }
+                }
+                let confirmed = serde_json::from_slice::<serde_json::Value>(&buf).is_ok_and(|payload| {
+                    payload["type"] == "message"
+                        && payload["content"].as_array().is_some_and(|items| {
+                            items.iter().any(|item| {
+                                item["type"] == "tool_use"
+                                    && item["id"].as_str().is_some_and(|s| !s.is_empty())
+                                    && item["name"] == "mecode_ping"
+                                    && item["input"]["ok"] == true
+                            })
+                        })
+                });
+                if confirmed {
+                    return Ok("Модель ответила. Поддержка инструментов подтверждена.".to_string());
+                }
+                Ok("Модель ответила. Поддержка инструментов не подтверждена.".into())
+            }
+            Err(e) if e.is_timeout() => Ok("Модель ответила. Время проверки инструментов истекло.".into()),
+            Err(_) => Ok("Модель ответила. Не удалось соединиться для проверки инструментов.".into()),
+        }
     }
 
     /// Прямой агентский ход без Claude Code CLI: Mecode сам крутит цикл
@@ -434,7 +536,7 @@ impl ClaudeApi {
         &self,
         spec: &TurnSpec,
         key: &str,
-        tx: &UnboundedSender<AgentEvent>,
+        tx: &Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> anyhow::Result<()> {
         self.validate()?;
@@ -453,7 +555,7 @@ impl ClaudeApi {
             .map_err(|_| anyhow::anyhow!("Ошибка настройки HTTP"))?;
         let exec = super::tool_loop::LocalShell::new(&spec.workspace).with_terminal(tx);
         let system = (!spec.system.trim().is_empty()).then_some(spec.system.as_str());
-        let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}")));
+        let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
         let outcome = tokio::select! {
             biased;
             _ = cancel.cancelled() => bail!("Запрос остановлен"),
@@ -510,7 +612,7 @@ impl ClaudeApi {
         if outcome.text.trim().is_empty() {
             bail!("Агент не вернул текст");
         }
-        let _ = tx.send(AgentEvent::Text(outcome.text));
+        let _ = tx.send(AgentEvent::Text(outcome.text)).await;
         Ok(())
     }
 
@@ -659,7 +761,8 @@ impl ClaudeApi {
         .map_err(|error| format!("Нет связи с провайдером: {error:#}"))?;
         match identified.status {
             200..=299 => Ok(()),
-            401 | 403 => Err("Провайдер отклонил ключ (HTTP 401/403).".into()),
+            401 => Err("Провайдер отклонил ключ (HTTP 401).".into()),
+            403 => Err("Доступ запрещён (HTTP 403). Проверьте права ключа и тариф.".into()),
             429 => Err("Провайдер ограничил частоту запросов (HTTP 429); квоту он не сообщает.".into()),
             status => Err(format!("Проверка провайдера вернула HTTP {status}.")),
         }
@@ -865,10 +968,10 @@ impl ClaudeApi {
             (403, "model_not_allowed") => format!(
                 "Модель «{model}» недоступна на вашем тарифе (HTTP 403, model_not_allowed). Выберите другую модель из каталога."
             ),
-            (401 | 403, _) => format!(
-                "Провайдер отклонил ключ или запретил запрос (HTTP {status}{}). Проверьте ключ, тариф и доступ к модели.",
-                status_suffix(payload)
-            ),
+            (401, _) => format!("Неверный API-ключ (HTTP {}). Проверьте ключ и повторите запрос.", status),
+            (403, _) => format!("Доступ запрещён (HTTP {}). Проверьте права ключа и проекта.", status),
+            (429, _) => format!("Слишком много запросов (HTTP {}). Подождите и повторите попытку.", status),
+            (500..=599, _) => format!("Сервис недоступен (HTTP {}). Повторите попытку позже.", status),
             (404, _) => format!(
                 "Провайдер ответил HTTP 404 на POST {url} для модели «{model}». Обычно это model_not_found: \
                  выберите ID из каталога GET /models. Если и каталог отвечает 404, проверьте базовый URL — \
@@ -1318,10 +1421,129 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_sends_the_selected_default_model_and_explains_404() {
+    async fn probe_openai_chat_completions_ok() {
+        let mock = mock_server(vec![
+            (200, r#"{"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#),
+            (200, r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"mecode_ping","arguments":"{\"ok\":true}"}}]},"finish_reason":"tool_calls"}]}"#),
+        ]).await;
+        let base = mock.base.clone();
+        let requests = mock.requests;
+        let out = crate::agents::chat_api::probe(&base, None, "test-model").await.unwrap();
+        assert!(out.contains("инструментов подтверждена"), "got: {out}");
+        let reqs = requests.await.unwrap();
+        assert!(reqs.len() >= 2);
+        assert!(!reqs[0].contains("mecode_ping"));
+        assert!(reqs[1].contains("mecode_ping"));
+    }
+
+    #[tokio::test]
+    async fn probe_wrong_arguments() {
+        let mock = mock_server(vec![
+            (200, r#"{"choices":[{"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}]}"#),
+            (200, r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"1","type":"function","function":{"name":"mecode_ping","arguments":"{\"ok\":false}"}}]},"finish_reason":"tool_calls"}]}"#),
+        ]).await;
+        let base = mock.base.clone();
+        let requests = mock.requests;
+        let out = crate::agents::chat_api::probe(&base, None, "test-model").await.unwrap();
+        assert!(out.contains("не подтверждена"), "got: {out}");
+        let reqs = requests.await.unwrap();
+        assert!(reqs.len() >= 2);
+        assert!(!reqs[0].contains("mecode_ping"));
+        assert!(reqs[1].contains("mecode_ping"));
+    }
+
+    #[tokio::test]
+    async fn probe_forbidden_hides_secret() {
+        let mock = mock_server(vec![
+            (200, r#"{"choices":[{"message":{"content":"OK"}}]}"#),
+            (403, r#"{"error":"forbidden","secret":"sk-super-secret-token"}"#),
+        ]).await;
+        let base = mock.base.clone();
+        let out = crate::agents::chat_api::probe(&base, Some("sk-super-secret-token"), "test-model").await.unwrap();
+        assert!(out.contains("403"), "got: {out}");
+        assert!(!out.contains("sk-super-secret-token"), "got: {out}");
+    }
+
+    #[tokio::test]
+    async fn check_tools_confirms_ping() {
+        let server = mock_server(vec![
+            (200, r#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#),
+            (200, r#"{"type":"message","content":[{"type":"tool_use","id":"toolu_1","name":"mecode_ping","input":{"ok":true}}]}"#),
+        ])
+        .await;
+        let api = ClaudeApi {
+            base_url: server.base.clone(),
+            model: "demo".into(),
+            catalog: vec!["demo".into()],
+            ..Default::default()
+        };
+        let text = api.check_tools("test-key").await.unwrap();
+        assert!(text.contains("инструментов подтверждена"));
+        let requests = server.requests.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("content") && !requests[0].contains("tool_use"));
+        assert!(requests[1].contains("mecode_ping"));
+    }
+
+    #[tokio::test]
+    async fn check_rejects_empty_or_non_text_content() {
         let server = mock_server(vec![
             (200, r#"{"type":"message","content":[]}"#),
-            (200, r#"{"type":"message","content":[]}"#),
+            (200, r#"{"type":"message","content":[{"type":"text","text":"  \n"}]}"#),
+            (200, r#"{"type":"message","content":[{"type":"thinking","text":"hidden"}]}"#),
+        ]).await;
+        let api = ClaudeApi {
+            base_url: server.base,
+            model: "demo".into(),
+            catalog: vec!["demo".into()],
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let err = api.check_tools("test-key").await.unwrap_err();
+            assert!(err.to_string().contains("не вернула текст"), "{err}");
+        }
+        assert_eq!(server.requests.await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn oversized_responses_stop_before_eof() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for chunked in [false, true] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let n = socket.read(&mut [0u8; 2048]).await.unwrap();
+                assert!(n > 0);
+                if chunked {
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+                    let chunk = vec![b'x'; 65536];
+                    for _ in 0..MAX_API_BYTES / chunk.len() {
+                        socket.write_all(b"10000\r\n").await.unwrap();
+                        socket.write_all(&chunk).await.unwrap();
+                        socket.write_all(b"\r\n").await.unwrap();
+                    }
+                    socket.write_all(b"1\r\nx\r\n").await.unwrap();
+                } else {
+                    let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", MAX_API_BYTES + 1);
+                    socket.write_all(header.as_bytes()).await.unwrap();
+                }
+                // Не закрываем соединение до решения клиента.
+                let _ = socket.read(&mut [0u8; 1]).await;
+            });
+            let result = tokio::time::timeout(std::time::Duration::from_secs(10),
+                crate::agents::chat_api::catalog(&url, None)).await.expect("клиент ждал конца ответа");
+            let error = result.unwrap_err();
+            assert!(error.is::<ResponseTooLarge>(), "{error:#}");
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn check_sends_the_selected_default_model_and_explains_404() {
+        let server = mock_server(vec![
+            (200, r#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#),
+            (200, r#"{"type":"message","content":[{"type":"text","text":"OK"}]}"#),
             (404, r#"{"type":"error","error":{"type":"not_found_error"}}"#),
         ])
         .await;
@@ -1369,7 +1591,7 @@ mod tests {
             env: vec![],
             mcp_servers: vec![],
         };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         api.agent_turn(&spec, "test-key", &tx, CancellationToken::new()).await.unwrap();
         let mut texts = Vec::new();
         while let Ok(event) = rx.try_recv() {

@@ -549,8 +549,8 @@ function claudeApiForm(initial, action, submit, embedded = false) {
       const data = payload();
       if (!data.model) throw new Error("Сначала выберите модель или введите её ID.");
       if (!key.value.trim()) throw new Error("Для проверки чата введите API-ключ.");
-      await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
-      chatStatus.textContent = "Модель ответила на тестовый запрос.";
+      if (!await confirmChatAction("Проверить чат и инструменты?", "Сервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов.", "Отправить")) return;
+      chatStatus.textContent = await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
     } catch (error) {
       chatStatus.textContent = showHelp(error.message || String(error));
     } finally {

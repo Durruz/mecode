@@ -335,10 +335,13 @@ impl Hub {
                 let _ = self.store.save_room(&st.room);
                 continue;
             }
-            // Re-queue agents that were persisted as queued (not yet started).
-            // Do NOT clear room.queued here — dispatch_turns will remove agents
-            // as they start. Keeping them persisted lets a second restart recover
-            // anyone still waiting after the first dispatch.
+            if resume {
+                for &agent in &agents {
+                    if !st.room.queued.contains(&agent) {
+                        st.room.queued.push(agent);
+                    }
+                }
+            }
             for &agent in st.room.queued.iter().filter(|&&a| self.agent_enabled(&preferences, a)) {
                 self.queue_turn(&mut turns, &st.room.id, agent);
             }
@@ -348,9 +351,6 @@ impl Hub {
                 if resume {
                     self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
                     st.hops = 0;
-                    for agent in agents {
-                        self.queue_turn(&mut turns, &st.room.id, agent);
-                    }
                 } else {
                     self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
                 }
