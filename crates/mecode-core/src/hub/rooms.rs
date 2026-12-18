@@ -3,15 +3,19 @@ use super::*;
 impl Hub {
     /// Меняет модель, рассуждение и разрешения агента в чате. Действует со следующего хода.
     pub fn set_agent(&self, room_id: &str, agent: AgentId, settings: AgentSettings) -> anyhow::Result<Room> {
+        self.set_agent_access(room_id, agent, settings, false)
+    }
+
+    pub fn set_agent_access(&self, room_id: &str, agent: AgentId, settings: AgentSettings, enable_files: bool) -> anyhow::Result<Room> {
         self.check_profile(agent)?;
         settings.validate()?;
-        let is_chat_api = self.preferences().acp_profiles.get(agent).is_some_and(|p| p.chat_api.is_some());
+        let is_api = self.preferences().acp_profiles.get(agent).is_some_and(|p| p.chat_api.is_some() || p.claude_api.is_some());
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let mut room = st.room.clone();
-        if is_chat_api {
+        if is_api {
             room.chat_tools.retain(|&id| id != agent);
-            if settings.permission == Permission::Full {
+            if enable_files || settings.permission == Permission::Full {
                 room.chat_tools.push(agent);
             }
         }

@@ -803,7 +803,7 @@ async function renderProjects(page) {
     for (const provider of providers) {
       if (!provider.enabled && !rulesAt()[provider.id]) continue;
       const options = [["", "Без отдельного ограничения"], ...provider.capabilities.permissions.map((mode) => [
-        mode, provider.chat_api && mode === "read" ? "Только текст" : provider.freehand && mode === "read" ? "Запретить запуск"
+        mode, provider.chat_api || provider.claude_api ? permissions[mode][0] : provider.freehand && mode === "read" ? "Запретить запуск"
           : provider.adapter === "acp" && mode === "edits" ? "Разрешать запросы" : permissions[mode][0]
       ])];
       const select = settingsSelect(options, rulesAt()[provider.id] || "");
@@ -823,7 +823,7 @@ async function renderProjects(page) {
           select.disabled = false;
         }
       });
-      policy.append(bbRow(provider.name, provider.chat_api ? "Без доступа к файлам, командам и MCP." : provider.freehand ? "FreeHand работает только с полным доступом."
+      policy.append(bbRow(provider.name, provider.chat_api || provider.claude_api ? "Предел доступа модели к проекту. В новых чатах включён режим «Только текст»." : provider.freehand ? "FreeHand работает только с полным доступом."
         : provider.adapter === "acp" ? "Относится к запросам разрешений ACP." : "", select));
     }
     card.append(policy);

@@ -28,5 +28,11 @@ try {
     Copy-Item $setup.FullName "dist/$name" -Force
     $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
-    Get-Item "dist/$name"
+    if ($hash -ne (Get-FileHash $setup.FullName -Algorithm SHA256).Hash) {
+        throw "Installer checksum mismatch"
+    }
+    $installer = Get-Item "dist/$name"
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Mecode\LocalInstallers')
+    try { $key.SetValue($name, "$hash|$($installer.FullName)") } finally { $key.Dispose() }
+    $installer
 } finally { Pop-Location }

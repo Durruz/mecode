@@ -2,6 +2,8 @@ use super::*;
 const PAGE: usize = 120;
 #[derive(Serialize)]
 pub struct HistoryPage {
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    previews: HashMap<AgentId, String>,
     rows: Vec<Message>,
     previous: Option<u64>,
     next: Option<u64>,
@@ -32,7 +34,14 @@ impl Hub {
             }
         }
         let all = &rooms.get(id).context("комната не найдена")?.messages;
-        Ok(page(all, focus, before_clear))
+        let mut result = page(all, focus, before_clear);
+        if focus.is_none() {
+            result.previews = self.previews.lock().unwrap().iter()
+                .filter(|((room, _), _)| room == id)
+                .map(|((_, agent), text)| (*agent, text.clone()))
+                .collect();
+        }
+        Ok(result)
     }
 }
 fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage {
@@ -54,13 +63,15 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
     let mut authors = Vec::new();
     let mut plan = None;
     let mut pending_plan = false;
-    for m in all {
+    let mut count = 0usize;
+    for (index, m) in all.iter().enumerate() {
         if matches!(m.kind, MessageKind::Activity | MessageKind::Chat)
             && !authors.contains(&m.author)
         {
             authors.push(m.author)
         }
         if m.kind == MessageKind::Chat {
+            if index >= first { count += 1; }
             if m.author == Author::User && m.plan {
                 pending_plan = true;
                 plan = None;
@@ -71,11 +82,14 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
         }
     }
     let chats = visible.iter().filter(|m| m.kind == MessageKind::Chat);
-    let count = chats.clone().count();
     let n = count.min(12);
     let mut timeline = Vec::with_capacity(n);
-    for (i, m) in chats.enumerate() {
-        if i == timeline.len() * (count - 1) / n.saturating_sub(1).max(1) {
+    let mut chats = chats;
+    let mut cursor = 0;
+    for i in 0..n {
+        let target = i * (count - 1) / n.saturating_sub(1).max(1);
+        if let Some(m) = chats.nth(target - cursor) {
+            cursor = target + 1;
             timeline.push(Marker {
                 seq: m.seq,
                 author: m.author,
@@ -91,6 +105,7 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
         .cloned()
         .collect();
     HistoryPage {
+        previews: HashMap::new(),
         rows: visible[start..end].to_vec(),
         previous,
         next,

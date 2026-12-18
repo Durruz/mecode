@@ -231,6 +231,8 @@ let messageSearchError = "";
 function markdownWorkspacePath(href) {
   let path;
   try { path = decodeURIComponent(href); } catch { return ""; }
+  // Markdown links may encode an absolute Windows drive as /D:/project/file.
+  path = path.replace(/^\/(?=[a-z]:[\\/])/i, "");
   if (!/^(?:[a-z]:[\\/]|\/(?!\/))/i.test(path) || /[\u0000-\u001f]/.test(path)) return "";
   return path.replace(/:\d+$/, "");
 }
@@ -261,6 +263,11 @@ function showError(id, error) {
 
 async function request(path, method = "GET", body, contentType = "application/json") {
   const init = { method };
+  // Only short local reads. Model generation, uploads and mutations have
+  // separate lifetimes and must never be replayed by connection recovery.
+  if (method === "GET" && (path === "/api/rooms" || path === "/api/providers" || path.includes("/history?"))) {
+    init.signal = AbortSignal.timeout(30000);
+  }
   if (body !== undefined) {
     init.headers = { "Content-Type": contentType };
     init.body = contentType === "application/json" ? JSON.stringify(body) : body;
@@ -2322,7 +2329,7 @@ async function loadLimits(refresh = false, filter = limitsFilter) {
   }
 }
 
-async function loadHistory(id, scrollToEnd = false, focus = null) {
+async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket = null) {
   if (!id || id !== activeId) return false;
   const pending = {id, updates: []};
   historyRequest = pending;
@@ -2332,12 +2339,21 @@ async function loadHistory(id, scrollToEnd = false, focus = null) {
     if (focus !== null) query.set('focus', String(focus));
     const page = await request(roomPath(id, `/history?${query}`));
     if (historyRequest !== pending || activeId !== id || !rooms.has(id)) return false;
+    if (restoreSocket && restoreSocket.readyState !== WebSocket.OPEN) return false;
+    if (restoreSocket && page.previews) streams.set(id, new Map(Object.entries(page.previews)));
+    delete page.previews;
     const messages = new Map(page.rows.map(m => [m.seq,m]));
     delete page.rows;
     for (const m of pending.updates) {
       if (m.seq <= page.latest) continue;
       updateHistoryPage(page,m);
-      if (page.next === null) messages.set(m.seq,m);
+      if (page.next === null) {
+        messages.set(m.seq,m);
+        if (messages.size > 240) {
+          page.previous = messages.keys().next().value;
+          messages.delete(page.previous);
+        }
+      }
     }
     history.set(id,messages);
     historyPages.set(id,page);
@@ -2354,7 +2370,7 @@ async function loadHistory(id, scrollToEnd = false, focus = null) {
   }
 }
 
-function selectRoom(id, { load = true } = {}) {
+function selectRoom(id, { load = true, syncing = false } = {}) {
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
@@ -2362,7 +2378,7 @@ function selectRoom(id, { load = true } = {}) {
   const switchingChat = activeId !== id;
   if (switchingChat) {
     historyRequest = null;
-    historySync = null;
+    historySync = id && (load || syncing) ? id : null;
     history.clear();
     historyPages.clear();
   }
@@ -2505,6 +2521,15 @@ function applyEvent(event) {
     if (activeId === id) scheduleStreams();
   } else if (event.type === "message" && room) {
     const message = event.message;
+    // The HTTP snapshot may already contain messages buffered by the socket.
+    // Avoid replaying their activity, notifications and timeline entries.
+    if (activeId === id && message.seq <= (historyPages.get(id)?.latest ?? -1)) {
+      if (message.kind === "chat" || message.kind === "error") {
+        streams.get(id)?.delete(message.author);
+        scheduleStreams();
+      }
+      return;
+    }
     if (message.kind !== "clear" && message.kind !== "compact") {
       const at = Date.parse(message.ts) || 0;
       if (at > (Date.parse(room.last_activity || "") || 0)) room.last_activity = message.ts;
@@ -2602,6 +2627,10 @@ function refreshTokenSurfaces() {
 function connect() {
   const socket = new WebSocket(apiBase.replace(/^http/, "ws") + "/api/events");
   let pendingEvents = null;
+  const previews = new Map();
+  const opening = setTimeout(() => {
+    if (socket.readyState === WebSocket.CONNECTING) socket.close();
+  }, 15000);
   async function sync() {
     if (pendingEvents) return;
     pendingEvents = [];
@@ -2625,15 +2654,19 @@ function connect() {
         : newChatWorkspace !== null || hasRoomDraft(null) ? null
         : ([...rooms.values()].find(isListedRoom)?.id || null);
       desiredRoom = null;
-      if (id !== activeId) selectRoom(id, { load: false });
+      if (id !== activeId) {
+        selectRoom(id, { load: false, syncing: true });
+      }
       markRoomRead(rooms.get(id));
       streams.clear();
-      if (id) await loadHistory(id, true);
+      if (id) await loadHistory(id, true, null, socket);
       if (socket.readyState !== WebSocket.OPEN) return;
       const queued = pendingEvents;
+      previews.clear();
       pendingEvents = null;
       let resync = false;
       for (const event of queued) {
+        if (!event) continue;
         if (event.type === "resync") resync = true;
         else applyEvent(event);
       }
@@ -2647,14 +2680,21 @@ function connect() {
       if (rooms.get(activeId)?.agents) void loadModels().catch(() => {});
       if (resync) void sync();
     } catch (error) {
+      if (socket.readyState !== WebSocket.OPEN) return;
       showError("inline-error", error);
       socket.close();
     } finally {
       if (socket.readyState !== WebSocket.OPEN) pendingEvents = null;
     }
   }
-  socket.addEventListener("open", () => void sync());
+  socket.addEventListener("open", () => {
+    clearTimeout(opening);
+    void sync();
+  });
   socket.addEventListener("close", () => {
+    clearTimeout(opening);
+    pendingEvents = null;
+    previews.clear();
     setConnection(false);
     streams.clear();
     turnInfo.clear();
@@ -2662,8 +2702,21 @@ function connect() {
     setTimeout(connect, 1500);
   });
   socket.addEventListener("message", ({ data }) => {
-    const event = JSON.parse(data);
-    if (pendingEvents) pendingEvents.push(event);
+    if (socket.readyState !== WebSocket.OPEN) return;
+    let event;
+    try { event = JSON.parse(data); }
+    catch { socket.close(); return; }
+    if (pendingEvents) {
+      // Deltas are cumulative. Preserve the position of the newest preview
+      // relative to final messages, without retaining every earlier string.
+      if (event.type === "delta") {
+        const key = JSON.stringify([event.room_id, event.agent]);
+        const old = previews.get(key);
+        if (old !== undefined) pendingEvents[old] = null;
+        previews.set(key, pendingEvents.length);
+      }
+      pendingEvents.push(event);
+    }
     else if (event.type === "resync") void sync();
     else applyEvent(event);
   });

@@ -28,8 +28,9 @@ let promptsBusy = false;
 function modelEntries(agent) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
-  if (provider?.chat_api) {
-    const efforts = rooms.get(activeId)?.chat_tools?.includes(agent) ? ["low", "medium", "high"] : [];
+  if (provider?.chat_api || provider?.claude_api) {
+    const room = rooms.get(activeId);
+    const efforts = room?.chat_tools?.includes(agent) && room.agents?.[agent]?.permission === "full" && !provider?.claude_api ? ["low", "medium", "high"] : [];
     return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
   }
   if (provider?.freehand) {
@@ -37,6 +38,13 @@ function modelEntries(agent) {
     return freehandEntries(visible, edit?.catalog, edit?.model);
   }
   return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : modelCatalog?.[agent] || [];
+}
+
+// Профиль подключения модели: OpenAI Chat Completions или Anthropic Messages.
+// У обоих в чате одинаковые режимы: текст, файлы проекта, полный доступ.
+function isModelApi(agent) {
+  const provider = providerInfo.get(agent);
+  return Boolean(provider?.chat_api || provider?.claude_api);
 }
 
 function modelEntry(agent, id) {
@@ -56,7 +64,10 @@ function providerPermissions(agent) {
 }
 
 function permissionLabel(agent, mode) {
-  if (providerInfo.get(agent)?.chat_api) return mode === "full" ? "Полный доступ" : "Только текст";
+  if (isModelApi(agent)) {
+    if (mode === "text" || (mode === "read" && !providerPermissions(agent).includes("edits"))) return "Только текст";
+    return {read:"Только чтение", edits:"Разрешать правки", auto:"Автопроверка", full:"Полный доступ"}[mode] || "Доступ";
+  }
   if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
   return !providerPermissions(agent).includes("full") && mode === "edits"
     ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
@@ -69,6 +80,7 @@ function availablePermissions(agent, room) {
 
 function effectivePermission(settings, room) {
   if (!settings) return null;
+  if (settings.enable_files === false && isModelApi(composerAgent)) return "text";
   const level = permissionLevels.indexOf(settings.permission);
   return availablePermissions(composerAgent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
 }
@@ -81,9 +93,11 @@ function composerAgentSettings(room, agent = composerAgent) {
   if (!visible || !settings) return settings;
   // Выбор в текущем чате может быть из живого каталога, не из сохранённых ID профиля.
   const selected = settings.model && (provider.freehand || visible.includes(settings.model));
-  if (provider.chat_api) {
-    const tools = room.chat_tools?.includes(agent) && settings.permission === "full";
-    return {...settings, model:selected?settings.model:visible[0], effort:tools?settings.effort||"":"", permission:tools?"full":"read", fast:false};
+  if (provider.chat_api || provider.claude_api) {
+    const enabled = !!room.chat_tools?.includes(agent);
+    const full = enabled && settings.permission === "full";
+    const access = providerPermissions(agent).includes("edits") ? {enable_files:enabled} : {};
+    return {...settings, ...access, model:selected?settings.model:visible[0], effort:full?settings.effort||"":"", permission:enabled?settings.permission:"read", fast:false};
   }
   return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
@@ -284,17 +298,25 @@ function renderPermissionPicker(settings) {
   const disabled = !settings || !connected || agentWritePending;
   for (const button of $("permission-options").children) {
     const mode = button.dataset.permission;
-    button.hidden = !providerPermissions(agent).includes(mode);
+    const textOnly = mode === "text" && isModelApi(agent) && providerPermissions(agent).includes("edits");
+    button.hidden = !textOnly && !providerPermissions(agent).includes(mode);
+    if (button.hidden) { button.disabled = true; continue; }
     button.querySelector("strong").textContent = permissionLabel(agent, mode);
     button.setAttribute("aria-pressed", String(effective === mode));
-    button.querySelector(".permission-description").textContent = providerInfo.get(agent)?.chat_api
-      ? (mode === "full" ? "Файлы, команды и MCP. Команды выполняются с вашими правами." : "Модель получает текст и контекст чата.")
+    button.querySelector(".permission-description").textContent = isModelApi(agent)
+      ? ({
+          text:"Только переписка. Файлы проекта и команды недоступны.",
+          read:providerPermissions(agent).includes("edits") ? "Модель может просматривать папки и читать текстовые файлы проекта. Без записи." : "Только переписка.",
+          edits:"Чтение и запись текстовых файлов внутри проекта. Без команд и MCP.",
+          auto:"Правки и проверенные команды просмотра: pwd, ls, cat, wc -l. Остальные команды отклоняются.",
+          full:"FreeHand запускает команды и MCP с вашими правами, без песочницы."
+        })[mode]
       : providerInfo.get(agent)?.freehand
       ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
       : external
       ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
       : permissions[mode][1];
-    button.disabled = disabled || !available.includes(mode);
+    button.disabled = disabled || (!textOnly && !available.includes(mode));
   }
   $("confirm-full-permission").disabled = disabled;
   $("cancel-full-permission").disabled = agentWritePending;
@@ -309,9 +331,11 @@ async function savePermission(mode) {
   const id = activeId;
   const agent = composerAgent;
   const current = composerAgentSettings(rooms.get(id));
-  if (!current || !availablePermissions(agent, rooms.get(id)).includes(mode)
+  const apiFiles = isModelApi(agent) && providerPermissions(agent).includes("edits");
+  const textOnly = apiFiles && mode === "text";
+  if (!current || (!textOnly && !availablePermissions(agent, rooms.get(id)).includes(mode))
       || !connected || agentWritePending || composerPanel !== "permission-toggle" || permissionAgent !== agent) return;
-  if (current.permission === mode) {
+  if ((current.enable_files === false ? "text" : current.permission) === mode) {
     closeComposerPopover(true);
     return;
   }
@@ -324,7 +348,12 @@ async function savePermission(mode) {
       await settingInvoke("freehand_setup", {login:false});
       if (!isCurrent()) return;
     }
-    await persistAgent(id, agent, { ...current, permission: mode });
+    const next = { ...current, permission: textOnly ? "read" : mode };
+    if (apiFiles) {
+      next.enable_files = !textOnly;
+      if (mode !== "full") next.effort = "";
+    }
+    await persistAgent(id, agent, next);
     if (isCurrent()) closeComposerPopover(true);
   } catch (error) {
     if (isCurrent()) showError("permission-error", error);
@@ -1261,7 +1290,7 @@ function initializeComposer() {
       if (id && activeId === id) showComposerPopover(key);
     });
   }
-  for (const [mode, [label]] of Object.entries(permissions)) {
+  for (const [mode, [label]] of Object.entries({text:["Только текст"], ...permissions})) {
     const button = node("button", `permission-option ${mode}`);
     const check = node("span", "permission-check", "✓");
     check.setAttribute("aria-hidden", "true");

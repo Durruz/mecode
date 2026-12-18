@@ -121,8 +121,11 @@ impl Store {
             let mut messages = Vec::new();
             match std::fs::File::open(dir.join("messages.jsonl")) {
                 Ok(file) => {
-                    for line in BufReader::new(file).split(b'\n') {
-                        let line = line?;
+                    let mut reader = BufReader::with_capacity(64 * 1024, file);
+                    let mut line = Vec::new();
+                    loop {
+                        line.clear();
+                        if reader.read_until(b'\n', &mut line)? == 0 { break; }
                         if line.iter().all(u8::is_ascii_whitespace) { continue; }
                         match serde_json::from_slice::<Message>(&line) {
                             Ok(m) => messages.push(m),

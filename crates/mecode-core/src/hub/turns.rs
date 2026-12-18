@@ -5,7 +5,22 @@ struct TurnProvider {
     api: Option<agents::claude_api::ClaudeApi>,
     chat: Option<agents::chat_api::ChatApi>,
     chat_tools: Option<agents::chat_api::ChatApi>,
+    project_files: bool,
+    /// Режим Anthropic-профиля: текст, файловые инструменты проекта или полный доступ.
+    claude_mode: ClaudeMode,
     name: String,
+}
+
+/// Что доступно Anthropic-профилю в этом ходе.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClaudeMode {
+    /// «Только текст»: один запрос без инструментов.
+    Text,
+    /// «Только чтение» / «Разрешать правки» / «Автопроверка»: файловые
+    /// инструменты проекта без оболочки и MCP.
+    Files,
+    /// «Полный доступ»: CLI Claude Code или прямой цикл с оболочкой.
+    Full,
 }
 
 impl Hub {
@@ -456,16 +471,26 @@ impl Hub {
         if plan {
             settings.permission = Permission::Read;
         }
-        let (chat, chat_tools) = if settings.permission == Permission::Full && st.room.chat_tools.contains(&agent) {
+        let opted_in = api.is_some() && st.room.chat_tools.contains(&agent);
+        let project_files = opted_in && settings.permission != Permission::Full;
+        let has_claude_api = preferences.acp_profiles.get(agent).is_some_and(|p| p.claude_api.is_some());
+        let claude_mode = if !has_claude_api || !st.room.chat_tools.contains(&agent) {
+            ClaudeMode::Text
+        } else if settings.permission == Permission::Full {
+            ClaudeMode::Full
+        } else {
+            ClaudeMode::Files
+        };
+        let (chat, chat_tools) = if settings.permission == Permission::Full && opted_in {
             (None, api)
         } else {
             (api, None)
         };
         let mut fresh = fresh;
         // The text adapter cannot open local attachments. Do not send local file paths.
-        if chat.is_some() {
+        if chat.is_some() || (has_claude_api && claude_mode != ClaudeMode::Full) {
             for message in &mut fresh { message.attachments.clear(); }
-            settings.permission = Permission::Read;
+            if chat.is_some() && !project_files { settings.permission = Permission::Read; }
             st.room.sessions.remove(&agent);
         }
         let fresh: Vec<&Message> = fresh.iter().collect();
@@ -474,7 +499,9 @@ impl Hub {
         let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten();
         let mut prompt =
             format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.map(|c| c.summary.as_str()));
-        if chat.is_some() || (chat_tools.is_some() && session.is_none()) {
+        if chat.is_some() || (chat_tools.is_some() && session.is_none())
+            || (has_claude_api && claude_mode != ClaudeMode::Full)
+        {
             let history = agents::chat_api::history(&st.messages, fresh[0].seq);
             if !history.is_empty() {
                 prompt = format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}");
@@ -585,7 +612,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.effective_config_for(preferences, agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, name: provider_name };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -599,7 +626,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, name: provider_name } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name } = provider;
         let agent = spec.agent;
         let local = chat.as_ref().map(|api| &api.base_url)
             .or_else(|| claude_api.as_ref().map(|api| &api.base_url))
@@ -626,11 +653,18 @@ impl Hub {
             || (matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE);
         let task = tokio::spawn(async move {
             if let Some(api) = chat {
+                if project_files {
+                    return api.run_project(spec, credential?, etx, tok).await;
+                }
                 return api.run(spec, credential?, etx, tok).await;
             }
             if let Some(api) = claude_api {
                 let key = credential?.context("API-ключ не найден")?;
-                return agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await;
+                return match claude_mode {
+                    ClaudeMode::Text => api.text_turn(&spec, &key, &etx, tok).await,
+                    ClaudeMode::Files => api.project_turn(&spec, &key, &etx, tok).await,
+                    ClaudeMode::Full => agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await,
+                };
             }
             if is_freehand {
                 if let Some(api) = chat_tools {
@@ -692,11 +726,15 @@ impl Hub {
                     };
                     if emit {
                         last_preview = Some(now);
-                        self.emit(Event::Delta {
-                            room_id: room_id.clone(),
-                            agent,
-                            text: redact(typing.clone()),
-                        });
+                        let text = redact(typing.clone());
+                        let key = (room_id.clone(), agent);
+                        // Only the latest redacted preview is needed after a UI reconnect.
+                        if text.len() <= 512 * 1024 {
+                            self.previews.lock().unwrap().insert(key, text.clone());
+                        } else {
+                            self.previews.lock().unwrap().remove(&key);
+                        }
+                        self.emit(Event::Delta { room_id: room_id.clone(), agent, text });
                     }
                     continue;
                 }
@@ -734,6 +772,7 @@ impl Hub {
                     let t = redact(t);
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     accepted = true;
+                    self.previews.lock().unwrap().remove(&(room_id.clone(), agent));
                     typing.clear();
                     last_preview = None;
                     said.push_str(&t);
@@ -775,6 +814,7 @@ impl Hub {
             }
         }
 
+        self.previews.lock().unwrap().remove(&(room_id.clone(), agent));
         drop(erx);
         let mut failure = match task.await {
             Ok(_) if model_unavailable && said.trim().is_empty() && provider_error.is_none() =>

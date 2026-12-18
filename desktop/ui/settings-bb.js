@@ -447,7 +447,7 @@ function claudeApiDocsHint(url) {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return ""; }
   if (host === "ccode.si" || host.endsWith(".ccode.si")) {
-    return "CCode · Anthropic Messages · Free-ключ обходится: Mecode представляется приложению CCode заголовком x-ccode-client, перебор идентификаторов включён; при пустом каталоге подставляется встроенная модель claude-sonnet-5-5.";
+    return "CCode · Anthropic Messages · Free-ключ обходится заголовком x-ccode-client: ccode/1.0 (сервер CCode принимает только значения вида ccode/<версия>); при пустом каталоге подставляются бесплатные модели glm-5.3-flash-free, glm-5.3-free, deepseek-v4.1-flash-free и другие. В чате доступны режимы «Только текст», «Только чтение», «Разрешать правки», «Автопроверка» и «Полный доступ».";
   }
   return "";
 }

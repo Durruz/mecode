@@ -115,6 +115,10 @@ pub struct ProviderInfo {
     pub adapter: Adapter,
     pub freehand: bool,
     pub chat_api: bool,
+    /// Профиль Anthropic Messages: в чате доступны режимы «Только текст»,
+    /// «Только чтение», «Разрешать правки», «Автопроверка» и «Полный доступ».
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub claude_api: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_names: BTreeMap<String, String>,
     pub capabilities: Capabilities,
@@ -202,6 +206,7 @@ pub struct Hub {
     data_dir: PathBuf,
     store: Store,
     rooms: Mutex<HashMap<String, RoomState>>,
+    previews: Mutex<HashMap<(String, AgentId), String>>,
     console: Mutex<console::Console>,
     // Когда нужны оба замка, сперва берём rooms, затем turns.
     turns: Mutex<TurnQueue>,
@@ -298,6 +303,7 @@ impl Hub {
             data_dir: data_dir.to_path_buf(),
             store,
             rooms: Mutex::new(rooms),
+            previews: Mutex::default(),
             console: Mutex::default(),
             turns: Mutex::new(TurnQueue::default()),
             limits: Mutex::new(limits),
@@ -671,8 +677,8 @@ impl Hub {
         if let Some(profile) = preferences.acp_profiles.get(id) {
             let freehand = profile.launch.bin == agents::freehand::PROFILE;
             caps.models = freehand || profile.claude_api.is_some() || profile.chat_api.is_some();
-            if profile.chat_api.is_some() {
-                caps.permissions = vec![Permission::Read, Permission::Full];
+            if profile.chat_api.is_some() || profile.claude_api.is_some() {
+                caps.permissions = vec![Permission::Read, Permission::Edits, Permission::Auto, Permission::Full];
             }
             if freehand {
                 caps.permissions = vec![Permission::Read, Permission::Full];
@@ -704,6 +710,7 @@ impl Hub {
                 adapter,
                 freehand,
                 chat_api: chat.is_some(),
+                claude_api: profile.is_some_and(|entry| entry.claude_api.is_some()),
                 model_names: chat.map(|api| api.model_names()).unwrap_or_default(),
                 capabilities,
                 visible_models,

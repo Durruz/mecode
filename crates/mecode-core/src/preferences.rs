@@ -183,7 +183,7 @@ impl AgentDefaults {
 
 impl Preferences {
     pub(crate) fn room_agent_defaults(&self, agent: AgentId) -> AgentSettings {
-        if self.acp_profiles.get(agent).is_some_and(|profile| profile.chat_api.is_some()) {
+        if self.acp_profiles.get(agent).is_some_and(|profile| profile.chat_api.is_some() || profile.claude_api.is_some()) {
             return AgentSettings { permission: Permission::Read, ..Default::default() };
         }
         self.agent_defaults.get(agent).clone()

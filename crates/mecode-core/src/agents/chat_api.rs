@@ -1,4 +1,5 @@
-//! Direct OpenAI-compatible text profiles. No subprocess, filesystem tools or implicit keys.
+//! OpenAI-compatible profiles. Workspace tools require explicit per-room opt-in.
+pub(crate) mod project;
 use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_identified}};
 use crate::{AgentId, AgentSettings, Message, MessageKind, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
@@ -254,7 +255,7 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
     // CCode отвечает 403 plan_required Free-ключу отвергнутому идентификатору;
     // send_identified перебирает варианты x-ccode-client и запоминает прошедший.
     let host_name = host.host_str().unwrap_or_default().to_ascii_lowercase();
-    let identified = send_identified(
+    let send = || send_identified(
         |value| {
             let mut req = if let Some(payload) = &body {
                 client.post(format!("{base}/chat/completions")).json(payload)
@@ -270,8 +271,20 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
             req
         },
         &host_name,
-    )
-    .await
+    );
+    // Retry a failed connection before submission. A lost POST response may
+    // have already incurred usage, so never replay it after transmission.
+    let first = send().await;
+    let retry = match &first {
+        Err(e) => e.downcast_ref::<reqwest::Error>().is_some_and(|err| err.is_connect()),
+        Ok(response) => body.is_none() && matches!(response.status, 502..=504),
+    };
+    let identified = if retry {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        send().await
+    } else {
+        first
+    }
     .map_err(|e| {
         if e.is::<super::claude_api::ResponseTooLarge>() {
             e

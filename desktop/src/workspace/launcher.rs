@@ -39,7 +39,12 @@ pub async fn workspace_reveal_file(
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = room_workspace(&hub, &room_id)?;
-        reveal_file(&checked_reveal_path(&root, Path::new(&path))?)
+        let file = checked_reveal_path(&root, Path::new(&path))?;
+        #[cfg(windows)]
+        if launch_local_installer(&root, &file)? {
+            return Ok(());
+        }
+        reveal_file(&file)
     })
     .await
     .map_err(|_| "Не удалось показать файл".to_string())?
@@ -54,6 +59,43 @@ fn checked_reveal_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
         .strip_prefix(&display_root)
         .map_err(|_| "Файл находится вне рабочей папки чата")?;
     checked_file(root, relative)
+}
+
+// Only installers recorded by the local build, never an arbitrary executable
+// or a checksum supplied by a project in the workspace.
+#[cfg(windows)]
+fn launch_local_installer(root: &Path, file: &Path) -> Result<bool, String> {
+    use sha2::{Digest, Sha256};
+    use std::os::windows::fs::OpenOptionsExt;
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let Some(name) = file.file_name().and_then(|n| n.to_str()) else { return Ok(false) };
+    if !name.starts_with("Mecode_") || !name.ends_with("_x64-setup.exe")
+        || file != root.canonicalize().map_err(|_| "Папка недоступна")?.join("dist").join(name)
+    {
+        return Ok(false);
+    }
+    let Ok(record) = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Mecode\LocalInstallers")
+        .and_then(|key| key.get_value::<String, _>(name))
+    else { return Ok(false) };
+    let Some((expected, path)) = record.split_once('|') else { return Ok(false) };
+    let exe = normal_windows_path(file);
+    if exe != Path::new(path) {
+        return Ok(false);
+    }
+    // Keep write/delete sharing disabled until CreateProcess has opened the image.
+    let mut handle = std::fs::OpenOptions::new().read(true).share_mode(1).open(file)
+        .map_err(|e| format!("Не удалось открыть установщик: {e}"))?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut handle, &mut hash)
+        .map_err(|e| format!("Не удалось проверить установщик: {e}"))?;
+    if format!("{:x}", hash.finalize()) != expected {
+        return Err("Установщик изменён после сборки. Запуск отменён.".into());
+    }
+    Command::new(&exe).current_dir(std::env::temp_dir()).spawn()
+        .map_err(|e| format!("Не удалось запустить установщик: {e}"))?;
+    Ok(true)
 }
 
 #[cfg(windows)]

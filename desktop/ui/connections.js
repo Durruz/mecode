@@ -349,7 +349,7 @@ async function renderConnections(page,localOnly=false) {
       form.append(settingsField("Базовый URL",base));
       if(!prior)form.append(ports);
     }
-    form.append(pair);
+    form.append(pair, hint("Доступ к проекту выбирается в чате под полем ввода. По умолчанию — «Только текст». Для чтения и правок нужна модель с поддержкой вызова инструментов."));
     form.append(
       hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы»."),
       settingsField("API-ключ",key),hint("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается."));

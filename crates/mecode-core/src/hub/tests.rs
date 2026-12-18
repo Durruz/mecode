@@ -538,7 +538,12 @@ name" } })).is_err());
         assert!(profile.enabled && profile.capabilities.models);
         assert_eq!(profile.freehand, !chat_api);
         assert_eq!(profile.visible_models.unwrap(), if chat_api { vec!["demo","from-live-catalog"] } else { vec!["demo"] });
-        assert_eq!(profile.capabilities.permissions, [Permission::Read, Permission::Full]);
+        let expected = if chat_api {
+            vec![Permission::Read, Permission::Edits, Permission::Auto, Permission::Full]
+        } else {
+            vec![Permission::Read, Permission::Full]
+        };
+        assert_eq!(profile.capabilities.permissions, expected);
         if chat_api {
             hub.patch_preferences(serde_json::json!({"agent_defaults":{"acp":{"permission":"full"}}}))?;
             let fresh = hub.create_room("Linked API", &dir.to_string_lossy())?;
@@ -567,7 +572,7 @@ name" } })).is_err());
         hub.set_env_var(None, "MECODE_FREEHAND_API_KEY", Some("offline-test".into()))?;
         let model = tokio::spawn(async move {
             let turns: &[bool] = if chat_api { &[false, true, false, true] } else { &[true] };
-            for &tools in turns {
+            for (index, &tools) in turns.iter().enumerate() {
                 let (mut socket, _) = server.accept().await?;
                 let mut request = Vec::new();
                 let mut buf = [0; 4096];
@@ -578,7 +583,13 @@ name" } })).is_err());
                     if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n")
                         && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[end + 4..]) {
                         assert_eq!(body["model"], "from-live-catalog");
-                        assert_eq!(body["tools"][0]["function"]["name"].as_str(), tools.then_some("bash"));
+                        if chat_api && index == 0 {
+                            let allowed: Vec<_> = body["tools"].as_array().unwrap().iter()
+                                .map(|t| t["function"]["name"].as_str().unwrap()).collect();
+                            assert_eq!(allowed, ["read_file", "list_files"]);
+                        } else {
+                            assert_eq!(body["tools"][0]["function"]["name"].as_str(), tools.then_some("bash"));
+                        }
                         if chat_api && tools {
                             assert!(body["messages"].to_string().contains("на связи"));
                         }
@@ -1822,6 +1833,38 @@ for raw in sys.stdin:
 
         settle(&hub, &room.id).await;
         drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn claude_api_profile_supports_text_read_edit_checked_and_full_modes() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-claude-modes-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("CCode", &dir.to_string_lossy())?;
+        let id = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": { id.name(): {
+            "name": "CCode", "alias": "ccode", "launch": { "bin": "", "args": [] },
+            "claude_api": { "base_url": "https://api.ccode.si", "model": "glm-5.3-free" }
+        } } } }))?;
+        let provider = hub.providers().into_iter().find(|p| p.id == id).unwrap();
+        assert!(provider.claude_api && !provider.chat_api);
+        assert_eq!(
+            provider.capabilities.permissions,
+            vec![Permission::Read, Permission::Edits, Permission::Auto, Permission::Full]
+        );
+        // Новый чат Anthropic-профиля начинается без файловых инструментов.
+        let fresh = hub.create_room("Fresh", &dir.to_string_lossy())?;
+        assert_eq!(fresh.agents[&id].permission, Permission::Read);
+        assert!(!fresh.chat_tools.contains(&id));
+        // «Только чтение» включает инструменты проекта, но не полный доступ.
+        hub.set_agent_access(&room.id, id, AgentSettings { model: "glm-5.3-free".into(), permission: Permission::Read, ..Default::default() }, true)?;
+        let read = hub.room(&room.id)?;
+        assert_eq!(read.room.chat_tools, vec![id]);
+        assert_eq!(read.room.agents[&id].permission, Permission::Read);
+        // «Только текст» выключает инструменты проекта.
+        hub.set_agent_access(&room.id, id, AgentSettings { model: "glm-5.3-free".into(), permission: Permission::Read, ..Default::default() }, false)?;
+        assert!(hub.room(&room.id)?.room.chat_tools.is_empty());
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }

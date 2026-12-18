@@ -81,7 +81,7 @@ impl LocalShell {
         self
     }
 
-    fn resolve(&self, path: &str) -> Result<PathBuf, ToolError> {
+    pub(super) fn resolve(&self, path: &str) -> Result<PathBuf, ToolError> {
         let denied = || ToolError::Spawn("Укажите файл внутри рабочей папки проекта".into());
         let candidate = Path::new(path);
         let relative = if candidate.is_absolute() {

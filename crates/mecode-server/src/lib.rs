@@ -705,12 +705,20 @@ async fn set_target(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(bo
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+struct AgentUpdate {
+    #[serde(flatten)]
+    settings: AgentSettings,
+    #[serde(default)]
+    enable_files: bool,
+}
+
 async fn set_agent(
     State(hub): State<Arc<Hub>>,
     Path((id, agent)): Path<(String, AgentId)>,
-    Json(body): Json<AgentSettings>,
+    Json(body): Json<AgentUpdate>,
 ) -> ApiResult<mecode_core::Room> {
-    Ok(Json(hub.set_agent(&id, agent, body)?))
+    Ok(Json(hub.set_agent_access(&id, agent, body.settings, body.enable_files)?))
 }
 
 async fn models(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::Models> {
