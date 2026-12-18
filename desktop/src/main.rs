@@ -1,0 +1,298 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+
+use mecode_core::{Config, Hub};
+use tauri::{Manager, WebviewWindowBuilder};
+
+mod mcp_check;
+mod chat_api;
+mod local_services;
+mod local_runtime;
+mod monitor;
+mod mobile;
+mod attachments;
+mod brain;
+mod automations;
+mod configs;
+mod recovery;
+mod extensions;
+mod github;
+mod library;
+mod notifications;
+mod preview;
+mod project_files;
+mod projects;
+mod run_review;
+mod settings;
+mod setup;
+mod tasks;
+mod terminal;
+mod ui_config;
+mod workflows;
+mod workspace;
+
+#[tauri::command]
+async fn lan_status(lan: tauri::State<'_, mecode_server::Lan>) -> Result<mecode_server::LanStatus, String> {
+    Ok(lan.status().await)
+}
+
+#[tauri::command]
+async fn lan_switch(lan: tauri::State<'_, mecode_server::Lan>, enabled: bool) -> Result<mecode_server::LanStatus, String> {
+    lan.toggle(enabled).await.map_err(|e| format!("{e:#}"))
+}
+
+fn main() {
+    let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = if data_dir_override.is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let Some(window) = app.get_webview_window("main") else { return };
+            let room = args.iter().skip(1)
+                .find_map(|url| notifications::activation_room(&app.config().identifier, url));
+            if let Some(id) = room {
+                let encoded = serde_json::to_string(&id).expect("room ID");
+                let _ = window.eval(format!(
+                    "window.MECODE_OPEN_ROOM={encoded};window.dispatchEvent(new Event('mecode-open-room'));"
+                ));
+            }
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }))
+    } else {
+        builder
+    };
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<local_runtime::Servers>().shutdown();
+                if let Some(services) = window.app_handle().get_webview_window("services") {
+                    let _ = services.destroy();
+                }
+            }
+        })
+        .manage(local_runtime::Servers::default())
+        .manage(terminal::Terminals::default())
+        .invoke_handler(tauri::generate_handler![
+            attachments::attach_local_reference,
+            brain::project_map,
+            brain::project_memory,
+            brain::update_project_note,
+            automations::automations_list,
+            automations::automations_save,
+            automations::automations_delete,
+            automations::automations_run_now,
+            mcp_check::check_mcp_server,
+            extensions::extensions_set_commands,
+            extensions::extensions_list,
+            extensions::extensions_import_catalog,
+            extensions::extensions_install,
+            extensions::extensions_set_enabled,
+            extensions::extensions_set_code_enabled,
+            extensions::extensions_uninstall,
+            extensions::extensions_run_action,
+            recovery::recovery,
+            configs::configs_check_export,
+            configs::configs_export,
+            configs::configs_preview,
+            configs::configs_apply,
+            configs::configs_rollback,
+            ui_config::ui_config_get,
+            ui_config::ui_config_mtime,
+            ui_config::ui_config_save,
+            ui_config::ui_config_rollback,
+            ui_config::ui_config_reset,
+            ui_config::ui_config_open,
+            ui_config::ui_config_run,
+            run_review::run_review_get,
+            run_review::run_review_save,
+            run_review::run_review_clear,
+            preview::preview_status,
+            preview::preview_start,
+            preview::preview_stop,
+            preview::preview_open,
+            tasks::tasks_overview,
+            tasks::tasks_set_setup,
+            tasks::tasks_prepare,
+            project_files::project_files_list,
+            project_files::project_file_add,
+            project_files::project_file_remove,
+            project_files::project_file_attach,
+            library::list_library,
+            library::save_library_entry,
+            library::delete_library_entry,
+            terminal::terminal_open,
+            terminal::agent_terminal_read,
+            terminal::terminal_read,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            settings::settings_environment,
+            settings::settings_notification_permission,
+            notifications::show_windows_notification,
+            settings::settings_open_url,
+            settings::settings_version,
+            setup::setup_inventory,
+            setup::setup_tool,
+            setup::setup_release,
+            chat_api::chat_catalog,
+            chat_api::chat_probe,
+            chat_api::chat_save,
+            settings::freehand_setup,
+            settings::freehand_models,
+            settings::claude_api_models,
+            settings::claude_api_profile_models,
+            settings::claude_api_check,
+            settings::claude_api_save,
+            settings::claude_api_profile_update,
+            settings::claude_api_replace_key,
+            workspace::workspace_projects,
+            workspace::workspace_list,
+            workspace::workspace_read_text,
+            workspace::workspace_git_status,
+            workspace::workspace_git_diff,
+            workspace::workspace_git_overview,
+            workspace::workspace_git_commit,
+            workspace::workspace_git_create_commit,
+            workspace::workspace_git_push,
+            workspace::workspace_git_switch,
+            workspace::workspace_create_worktree,
+            workspace::workspace_validate_branch_prefix,
+            workspace::workspace_open_git_file,
+            workspace::workspace_storage_list,
+            workspace::workspace_storage_read,
+            workspace::workspace_storage_open,
+            workspace::workspace_open_app,
+            workspace::workspace_reveal_file,
+            workspace::workspace_pr_status,
+            lan_status, lan_switch, mobile::lan_networks, mobile::lan_prepare, mobile::lan_qr,
+            workspace::workspace_machine,
+            workspace::workspace_set_keep_awake,
+            projects::projects_list,
+            projects::projects_register,
+            projects::projects_rename,
+            projects::projects_move_room,
+            projects::projects_context_file,
+            projects::projects_remove,
+            workflows::start_team,
+            workflows::team::team_action,
+            workflows::team::team_review,
+            workflows::team::team_live_files,
+            workflows::start_workflow,
+            workflows::list_workflow_runs,
+            workflows::cancel_workflow,
+            workflows::resume_workflow,
+            github::github_issues,
+            local_runtime::runtime_inventory,
+            local_runtime::runtime_status,
+            local_runtime::runtime_manage,
+            local_runtime::runtime_pick,
+            local_services::open_local_services,
+            local_services::local_profiles,
+            local_services::local_archive,
+            local_services::delete_connection,
+            local_services::comfy_request,
+            local_services::save_comfy_image,
+            local_services::whisper_request,
+            monitor::resource_snapshot,
+        ])
+        .setup(move |app| {
+            #[cfg(windows)]
+            notifications::set_app_user_model_id(&app.config().identifier);
+            app.manage(notifications::DefaultProfile(data_dir_override.is_none()));
+            let data_dir = data_dir_override.clone().unwrap_or_else(|| {
+                let default = mecode_server::default_data_dir();
+                if app.config().identifier == "dev.mecode.desktop" {
+                    default
+                } else {
+                    default.with_file_name(&app.config().identifier)
+                }
+            });
+            let config = Config::load_or_create(&data_dir)?;
+            let hub = Hub::new(config, &data_dir)?;
+            app.manage(hub.clone());
+            recovery::schedule(&hub);
+            app.manage(extensions::Extensions::new(
+                data_dir.join("extensions.json"),
+            ));
+            app.manage(ui_config::UiConfigStore::new(
+                data_dir.join("ui-config.json"),
+            ));
+            app.manage(run_review::ReviewStore::new(
+                data_dir.join("run-reviews.json"),
+            ));
+            app.manage(preview::PreviewManager::default());
+            app.manage(project_files::ProjectFiles::new(&data_dir));
+            app.manage(library::Library::new(data_dir.join("library.json")));
+            let runs = std::sync::Arc::new(workflows::WorkflowRuns::new(data_dir.join("workflow-runs"))?);
+            app.manage(runs.clone());
+            let team_hub = hub.clone();
+            let teams = std::sync::Arc::new(move |id: &str, action: &str, index: Option<usize>| {
+                runs.mobile(&team_hub, id, action, index)
+            });
+            app.manage(projects::Projects::new(data_dir.join("projects.json")));
+            let (address, lan) =
+                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review, teams))?;
+            app.manage(lan);
+
+            let initial_room = activation
+                .as_deref()
+                .and_then(|url| notifications::activation_room(&app.config().identifier, url));
+            let initial_room = serde_json::to_string(&initial_room)?;
+            let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .initialization_script_for_all_frames(include_str!("browser_frame.js"))
+                .initialization_script(format!(
+                    "window.MECODE_API = 'http://{address}';window.MECODE_OPEN_ROOM={initial_room};"
+                ));
+            if data_dir_override.is_some() {
+                window = window.data_directory(data_dir.join("webview"));
+            }
+            // Диагностический запуск WebView2: аргументы задаются только
+            // переменной окружения и не влияют на обычный старт.
+            if let Ok(arguments) = std::env::var("MECODE_WEBVIEW2_ARGS") {
+                if !arguments.trim().is_empty() {
+                    window = window.additional_browser_args(&arguments);
+                }
+            }
+            let _main_window = window.build()?;
+            #[cfg(windows)]
+            attachments::install(&_main_window)?;
+            {
+                let background = hub.clone();
+                tauri::async_runtime::spawn(async move {
+                    background.recover_interrupted();
+                    background.retention_loop().await
+                });
+            }
+            {
+                // Планировщик расписаний живёт в ядре: работает и без открытого окна.
+                let scheduler = hub.clone();
+                tauri::async_runtime::spawn(async move { scheduler.automation_loop().await });
+            }
+            tauri::async_runtime::spawn(async move { hub.poll_limits().await });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to run Mecode");
+}
+
+fn desktop_arguments() -> std::io::Result<(Option<PathBuf>, Option<String>)> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => Ok((None, None)),
+        [url] if url.to_str().is_some_and(|url| url.contains("://")) => {
+            Ok((None, url.to_str().map(str::to_owned)))
+        }
+        [flag, path] | [flag, path, _] if flag == "--data-dir" && !path.is_empty() => Ok((
+            Some(std::path::absolute(path)?),
+            args.get(2).and_then(|url| url.to_str()).map(str::to_owned),
+        )),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "usage: mecode [--data-dir PATH]",
+        )),
+    }
+}

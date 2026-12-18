@@ -1,0 +1,38 @@
+name: Windows installer upgrade
+on:
+  push:
+    branches: ['release/**']
+    paths:
+      - '.github/workflows/upgrade.yml'
+      - '.github/scripts/upgrade.ps1'
+      - 'desktop/**'
+      - 'crates/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upgrade-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Build candidate NSIS package
+        working-directory: desktop
+        run: npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles nsis -- --locked
+      - name: Install stable, upgrade, verify profile and uninstall
+        run: ./.github/scripts/upgrade.ps1
+      - name: Save tested installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mecode-windows-${{ github.sha }}
+          path: desktop/target/release/bundle/nsis/Mecode_*_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7

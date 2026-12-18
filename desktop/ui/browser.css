@@ -1,0 +1,61 @@
+#inspector .project-browser {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:9px;
+  --browser-tint:color-mix(in srgb,var(--accent) 10%,var(--panel));
+}
+.browser-nav,.browser-tools,.browser-action,.browser-buttons {
+  display:flex; align-items:center; gap:5px; min-width:0;
+}
+#inspector .project-browser .bb-button {
+  min-height:32px; padding:5px 9px; font-size:12px; font-weight:550;
+  border-radius:8px; white-space:nowrap; line-height:1.3;
+}
+#inspector .browser-nav input {
+  flex:1; min-width:0; width:0; font:12px/1.5 var(--mono); padding:7px 10px;
+}
+#inspector .browser-tools .bb-button {
+  padding:0; min-width:28px; min-height:29px; font:17px/1 'Segoe UI',sans-serif;
+}
+#inspector .browser-tools select {flex:1; min-width:0; width:0; font-size:12px; padding:5px}
+#inspector .browser-action {flex-wrap:wrap; gap:7px}
+#inspector .browser-action:has(button[hidden]):has(.browser-status:empty) {display:none}
+#inspector .browser-action button {color:var(--accent); background:var(--browser-tint)}
+#inspector .browser-action button[aria-pressed=true],
+#inspector .browser-nav button,#inspector .browser-buttons .ins-primary {
+  background:var(--accent); color:var(--accent-ink); border-color:transparent;
+}
+#inspector .browser-status {flex:1 1 98px; margin:0; font-size:11.5px; color:var(--ins-sub)}
+.browser-status:empty {display:none}
+.browser-empty,.browser-editor {
+  display:grid; gap:9px; padding:14px; min-width:0; background:var(--ins-card);
+  border:1px solid var(--ins-hair); border-radius:12px;
+}
+.browser-empty {border-style:dashed; background:var(--ins-fill); padding:18px 14px}
+.browser-empty strong {color:var(--text); font-size:13px}
+#inspector .project-browser .preview-viewport {
+  border-radius:10px; border:1px solid var(--line); background:var(--ins-fill);
+  scrollbar-width:thin;
+}
+#inspector .project-browser .preview-frame {
+  height:clamp(280px,54vh,780px); border:0; border-radius:0;
+}
+#inspector .project-browser:has(.browser-editor:not([hidden])) .preview-frame {height:clamp(220px,36vh,510px)}
+.browser-editor {border-color:color-mix(in srgb,var(--accent) 36%,var(--line))}
+.browser-selector {user-select:text; font:12px/1.5 var(--mono); color:var(--accent); overflow-wrap:anywhere; max-height:72px; overflow:auto}
+.browser-fields {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.browser-fields label {display:grid; gap:4px; min-width:0; font-size:12px; color:var(--ins-sub)}
+#inspector .browser-fields input {width:100%; min-width:0; height:32px; padding:4px 7px; font-size:13px}
+#inspector .browser-fields input[type=color] {cursor:pointer; padding:1px 3px}
+.browser-buttons {justify-content:flex-end; flex-wrap:wrap}
+@container inspector (min-width:500px) {
+  .browser-fields {grid-template-columns:repeat(4,minmax(0,1fr))}
+  #inspector .browser-tools select {max-width:210px}
+  .browser-tools button:nth-last-child(2) {margin-left:auto}
+}
+@container inspector (max-width:310px) {
+  #inspector .browser-tools {gap:3px; flex-wrap:wrap}
+  #inspector .browser-tools select {order:1; flex-basis:100%}
+}
+
+#inspector .browser-css {margin:0;padding:8px 10px;background:var(--ins-fill);border-radius:8px;font:12px/1.5 var(--mono);white-space:pre-wrap;user-select:text}
+#inspector .browser-fields input[type=color] {border:1px solid var(--line);background:var(--ins-fill);border-radius:8px;cursor:pointer}
+#inspector .browser-fields input[type=color]::-webkit-color-swatch {border:1px solid var(--line);border-radius:4px}

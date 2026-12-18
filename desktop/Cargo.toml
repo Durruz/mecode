@@ -1,0 +1,33 @@
+[package]
+name = "mecode"
+version = "0.9.16"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
+qrcode = {version = "0.14", default-features = false}
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+portable-pty = "0.9"
+mecode-core = { path = "../crates/mecode-core" }
+mecode-server = { path = "../crates/mecode-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+tokio = { version = "1", features = ["sync", "time", "process", "io-util"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell"] }
+windows-core = "0.62"
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Performance"] }
+
+[workspace]

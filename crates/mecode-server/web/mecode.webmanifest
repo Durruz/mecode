@@ -1,0 +1,9 @@
+{
+  "id": "/",
+  "name": "Mecode",
+  "short_name": "Mecode",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [{ "src": "/mecode.png", "sizes": "1024x1024", "type": "image/png" }]
+}
