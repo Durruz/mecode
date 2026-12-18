@@ -2,6 +2,7 @@
 // Встроенный терминал: xterm.js поверх оболочки, которую запускает приложение (команды terminal_*).
 
 const terminalSessions = new Map();
+let terminalMode = "agent";
 
 function terminalSupported() {
   return Boolean(window.__TAURI__?.core?.invoke && window.Terminal && window.FitAddon);
@@ -106,10 +107,30 @@ function renderTerminalPanel(content, room) {
     content.replaceChildren(node("p", "empty-panel", "Терминал доступен в приложении Mecode."));
     return;
   }
-  const session = terminalEnsure(room);
-  if (content.lastElementChild !== session.host || content.childElementCount !== 2) {
-    content.replaceChildren(terminalSetupBar(session),session.host);
+  const current = content.querySelector(".terminal-modes");
+  if (current?.dataset.room === room.id && current.dataset.mode === terminalMode) return;
+  const modes = node("div", "terminal-modes");
+  modes.dataset.room = room.id;
+  modes.dataset.mode = terminalMode;
+  for (const [mode, title] of [["agent", "Агент"], ["manual", "Мой терминал"]]) {
+    const button = node("button", "", title);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(terminalMode === mode));
+    button.onclick = () => {
+      terminalMode = mode;
+      renderTerminalPanel(content, room);
+      if (mode === "manual") requestAnimationFrame(focusTerminal);
+    };
+    modes.append(button);
   }
+  if (terminalMode === "agent") {
+    const host = node("div", "agent-console");
+    content.replaceChildren(modes, host);
+    watchAgentTerminal(host, room.id);
+    return;
+  }
+  const session = terminalEnsure(room);
+  content.replaceChildren(modes,terminalSetupBar(session),session.host);
   requestAnimationFrame(() => {
     if (session.disposed || !session.host.isConnected) return;
     if (!session.opened) {
@@ -127,7 +148,7 @@ function renderTerminalPanel(content, room) {
 
 function focusTerminal() {
   const session = terminalSessions.get(activeId);
-  if (session?.opened) session.term.focus();
+  if (session?.opened && session.host.isConnected) session.term.focus();
 }
 
 function closeTerminalFor(roomId) {
@@ -147,7 +168,8 @@ function refreshTerminalAppearance() {
   }
 }
 
-function openTerminalPanel() {
+function openTerminalPanel(mode = "manual") {
+  terminalMode = mode;
   const inspector = $("inspector");
   setPanelVisibility(inspector, true, $("inspector-toggle"));
   selectPanel("terminal");

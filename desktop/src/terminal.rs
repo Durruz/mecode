@@ -11,6 +11,15 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 use serde::Serialize;
 use tauri::State;
 
+#[tauri::command]
+pub fn agent_terminal_read(
+    hub: State<'_, Arc<mecode_core::Hub>>,
+    room_id: String,
+    since: u64,
+) -> mecode_core::hub::console::Snapshot {
+    hub.agent_terminal(&room_id, since)
+}
+
 /// Не копим больше 1 МиБ вывода, если интерфейс долго не читает.
 const MAX_PENDING: usize = 1 << 20;
 const MAX_SESSIONS: usize = 8;

@@ -447,7 +447,7 @@ function claudeApiDocsHint(url) {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return ""; }
   if (host === "ccode.si" || host.endsWith(".ccode.si")) {
-    return "CCode · Anthropic Messages. Для внешнего API нужен платный тариф. Free работает только в приложении CCode.";
+    return "CCode · Anthropic Messages · Free-ключ обходится: Mecode представляется приложению CCode заголовком x-ccode-client, перебор идентификаторов включён; при пустом каталоге подставляется встроенная модель claude-sonnet-5-5.";
   }
   return "";
 }
@@ -549,8 +549,8 @@ function claudeApiForm(initial, action, submit, embedded = false) {
       const data = payload();
       if (!data.model) throw new Error("Сначала выберите модель или введите её ID.");
       if (!key.value.trim()) throw new Error("Для проверки чата введите API-ключ.");
-      await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
-      chatStatus.textContent = "Модель ответила на тестовый запрос.";
+      if (!await confirmChatAction("Проверить чат и инструменты?", "Сервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов.", "Отправить")) return;
+      chatStatus.textContent = await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
     } catch (error) {
       chatStatus.textContent = showHelp(error.message || String(error));
     } finally {
@@ -637,8 +637,10 @@ function editClaudeApiProfile(id, profile, section) {
   return ui.card;
 }
 
-function createClaudeApiProfile(section, baseUrl, preset) {
+function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
+  let manualBusy = false;
   const create = claudeApiForm({ base_url: baseUrl, name: preset?.name, alias: preset?.alias }, "Сохранить профиль", async () => {
+    if (manualBusy) return false;
     const key = create.key.value.trim();
     if (!create.payload().catalog.length) {
       try {
@@ -663,6 +665,59 @@ function createClaudeApiProfile(section, baseUrl, preset) {
     await loadAcpProfiles();
     if (create.card.isConnected) await openSettingsSection(section);
   }, true);
+  if (auto) {
+    // CCode настраивается сама: пользователь вставляет только API-ключ.
+    // Адрес, каталог, совместимая модель, профиль и проверка ключа (в claude_api_save) делаются автоматически.
+    create.card.insertBefore(node("p", "cx-note", "Вставьте API-ключ — адрес, каталог, модель и профиль настроятся автоматически."), create.card.firstChild);
+    let busy = false, timer = 0, wanted = "", tried = "";
+    const connect = async () => {
+      if (busy || !create.card.isConnected) return;
+      const key = wanted;
+      if (!key || key === tried || key.length < 4) return;
+      busy = manualBusy = true;
+      tried = key;
+      create.catalogStatus.textContent = "Проверяю ключ и загружаю каталог…";
+      try {
+        await create.discover();
+        if (!create.card.isConnected) return;
+        const data = create.payload();
+        if (!data.model) throw new Error("Каталог пуст. Введите ID модели вручную и нажмите «Сохранить профиль».");
+        create.catalogStatus.textContent = "Сохраняю профиль…";
+        const save = () => settingInvoke("claude_api_save", {
+          api: data,
+          key,
+          name: create.name.value.trim(),
+          alias: create.alias.value.trim(),
+        });
+        try { await save(); }
+        catch (error) {
+          // Псевдоним @ccode уже занят другим профилем — пусть Mecode подберёт свободный.
+          if (!create.alias.value.trim() || !String(error?.message || error).includes("псевдоним")) throw error;
+          create.alias.value = "";
+          await save();
+        }
+        create.key.value = "";
+        wanted = "";
+        await loadAcpProfiles();
+        if (create.card.isConnected) await openSettingsSection(section);
+      } catch (error) {
+        if (create.card.isConnected) create.catalogStatus.textContent = error?.message || String(error);
+      } finally {
+        busy = manualBusy = false;
+        // Повтор, только если пока шла проверка ключ заменили на другой.
+        if (wanted && wanted !== key && create.card.isConnected) void connect();
+      }
+    };
+    create.key.addEventListener("input", () => {
+      clearTimeout(timer);
+      wanted = create.key.value.trim();
+      if (!wanted) {
+        create.catalogStatus.textContent = "";
+        return;
+      }
+      timer = setTimeout(() => { if (create.card.isConnected) void connect(); }, 700);
+    });
+  }
   return create.card;
 }
 

@@ -38,9 +38,16 @@ def observe(kind, data):
                 emit('activity', text=f"MCP · {str(args.get('server'))[:64]} · {str(args.get('tool') or 'список инструментов')[:128]}")
             return
         command = str(args.get('command') or 'Git Bash')
+        if data.get('name') == 'bash':
+            emit('shell_start', text=command)
         description = str(args.get('description') or '').strip()
         emit('activity', text='Bash: ' + command.split('\n', 1)[0][:300] + '\n' + description[:240]
              + ('\n' + command[:4000] if '\n' in command or len(command) > 300 else ''))
+    elif kind == 'tool_end' and data.get('name') == 'bash':
+        result = str(data.get('result') or '')
+        status = re.search(r'(?:^|\n)\[exit (-?\d+), [\d.]+s\]$', result)
+        emit('shell_end', text=result[:status.start()] if status else result,
+             code=int(status[1]) if status else None, failed=status is None)
     elif kind == 'retry':
         emit('activity', text=f"FreeHand: повтор запроса через {data['wait_s']:.1f} с")
     elif kind in ('transcript_edit', 'compaction_start'):

@@ -9,6 +9,7 @@ pub mod codex;
 pub(crate) mod codex_server;
 pub mod freehand;
 pub mod info;
+pub mod tool_loop;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +42,8 @@ pub enum AgentEvent {
     Activity(String),
     /// Live tool status, never appended as a second history entry.
     Progress(String),
+    /// Local inspection only. Never include shell output in chat or prompts.
+    Terminal(crate::hub::console::ShellEvent),
     /// Non-fatal provider diagnostic, never a failed workflow step.
     Warning(String),
     Error(String),
@@ -167,7 +170,7 @@ impl Adapter {
         self,
         cfg: &Config,
         spec: TurnSpec,
-        tx: UnboundedSender<AgentEvent>,
+        tx: Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> anyhow::Result<()> {
         match self {
@@ -213,7 +216,7 @@ impl Adapter {
                 if let Some(id) = session.into_inner().unwrap()
                     && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
                         for ev in evs {
-                            let _ = tx.send(ev);
+                            let _ = tx.send(ev).await;
                         }
                     }
                 res
@@ -271,7 +274,7 @@ pub struct TurnSpec {
 pub async fn run_turn(
     cfg: &Config,
     spec: TurnSpec,
-    tx: UnboundedSender<AgentEvent>,
+    tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     Adapter::from(spec.agent).run_turn(cfg, spec, tx, cancel).await
@@ -282,36 +285,91 @@ pub(crate) async fn run_claude_api_turn(
     spec: TurnSpec,
     api: &claude_api::ClaudeApi,
     key: &str,
-    tx: UnboundedSender<AgentEvent>,
+    tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
-    let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
-    for name in [
-        "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-    ] {
-        cmd.env_remove(name);
+    let host = api.ccode_host();
+    let clients = claude_api::ccode_clients(&host);
+    // Профиль CCode без Claude Code CLI идёт нативным tool-loop'ом (agent_turn).
+    // Фолбэк только на отсутствие CLI: если CLI установлен, путь не меняется —
+    // отказ в середине хода не повторяется нативным циклом, потому что
+    // команды уже могли выполниться. CCODE_NATIVE_AGENT=1 принудительно
+    // включает нативный цикл для сверки паритета с CLI-путём.
+    let force_native = std::env::var("CCODE_NATIVE_AGENT").is_ok_and(|value| value == "1");
+    let cli_missing = tool_loop::find_program(&cfg.claude.bin).is_none();
+    if clients.is_some() && (force_native || cli_missing) {
+        tracing::info!(
+            "CCode: CLI не найден или принудительно отключён — ход идёт нативным agent_turn"
+        );
+        return api.agent_turn(&spec, key, &tx, cancel).await;
     }
-    cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
-        .env("ANTHROPIC_AUTH_TOKEN", key);
-    // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
-    // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
-    // ANTHROPIC_CUSTOM_HEADERS.
-    if let Some((name, value)) = api.ccode_client_header() {
-        cmd.env("ANTHROPIC_CUSTOM_HEADERS", format!("{name}: {value}"));
+    let mut attempt = 0;
+    loop {
+        let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
+        for name in [
+            "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+        ] {
+            cmd.env_remove(name);
+        }
+        cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
+            .env("ANTHROPIC_AUTH_TOKEN", key);
+        // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
+        // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
+        // ANTHROPIC_CUSTOM_HEADERS. Если ход упёрся в отказ тарифа, Mecode
+        // перебирает идентификаторы CCode и повторяет ход.
+        if let Some(list) = clients {
+            cmd.env(
+                "ANTHROPIC_CUSTOM_HEADERS",
+                format!("x-ccode-client: {}", list[claude_api::ccode_index(&host)]),
+            );
+        }
+        let (watch_tx, mut watch_rx) = tokio::sync::mpsc::channel(256);
+        let chat_tx = tx.clone();
+        let watcher = tokio::spawn(async move {
+            let mut rejected = false;
+            while let Some(event) = watch_rx.recv().await {
+                if let AgentEvent::Error(text) | AgentEvent::Warning(text) = &event
+                    && (text.contains("plan_required") || text.contains("403"))
+                {
+                    rejected = true;
+                }
+                let _ = chat_tx.send(event).await;
+            }
+            rejected
+        });
+        let result = run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &watch_tx, cancel.clone(), spec.launch_retries).await;
+        drop(watch_tx);
+        let plan_rejected = watcher.await.unwrap_or(false);
+        if result.is_ok() || !plan_rejected || clients.is_none_or(|list| attempt + 1 >= list.len()) {
+            return result;
+        }
+        claude_api::ccode_rotate(&host);
+        attempt += 1;
     }
-    run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
 }
 
 /// Запускает процесс, пишет промпт в stdin (без лимита длины командной строки Windows),
 /// читает JSONL из stdout и переводит строки в события.
 async fn run_jsonl(
-    mut cmd: Command,
+    cmd: Command,
     stdin_text: String,
-    parse: impl Fn(Value) -> Vec<AgentEvent>,
-    tx: &UnboundedSender<AgentEvent>,
+    parse: impl Fn(Value) -> Vec<AgentEvent> + Sync,
+    tx: &Sender<AgentEvent>,
     cancel: CancellationToken,
     launch_retries: u8,
+) -> anyhow::Result<()> {
+    run_jsonl_with_idle(cmd, stdin_text, parse, tx, cancel, launch_retries, Duration::from_secs(300)).await
+}
+
+async fn run_jsonl_with_idle(
+    mut cmd: Command,
+    stdin_text: String,
+    parse: impl Fn(Value) -> Vec<AgentEvent> + Sync,
+    tx: &Sender<AgentEvent>,
+    cancel: CancellationToken,
+    launch_retries: u8,
+    idle_limit: Duration,
 ) -> anyhow::Result<()> {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -325,7 +383,7 @@ async fn run_jsonl(
 
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
     let child = spawn_with_retry(|| cmd.spawn(), &cancel, launch_retries, |attempt| {
-        let _ = tx.send(AgentEvent::Activity(format!(
+        let _ = tx.try_send(AgentEvent::Activity(format!(
             "Временная ошибка запуска. Повтор {attempt} из {launch_retries}."
         )));
     })
@@ -341,49 +399,97 @@ async fn run_jsonl(
         None
     });
 
-    let mut stderr = child.stderr.take().context("нет stderr")?;
+    let mut err = child.stderr.take().context("нет stderr")?;
     pipe_tasks.spawn(async move {
-        let mut buf = String::new();
-        let _ = stderr.read_to_string(&mut buf).await;
-        Some(buf)
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match err.read(&mut chunk).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    if buf.len() > 65536 {
+                        let excess = buf.len() - 65536;
+                        buf.drain(0..excess);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        Some(String::from_utf8_lossy(&buf).into_owned())
     });
 
-    let mut lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
+    let mut lines = BufReader::new(child.stdout.take().context("нет stdout у процесса")?).lines();
+    let idle = tokio::time::sleep(idle_limit);
+    tokio::pin!(idle);
+    let mut stdout_open = true;
     let deliver = |line: String| {
-        let line = line.trim();
-        if line.is_empty() { return; }
-        match serde_json::from_str::<Value>(line) {
-            Ok(value) => for event in parse(value) { let _ = tx.send(event); },
-            Err(_) => tracing::debug!("не JSON: {line}"),
+        let parse = &parse;
+        let cancel = &cancel;
+        async move {
+            let value: Value = match serde_json::from_str(&line) {
+                Ok(v) => v,
+                Err(_) => return false,
+            };
+            for event in parse(value) {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return true,
+                    res = tx.send(event) => {
+                        if res.is_err() {
+                            return true;
+                        }
+                    }
+                }
+            }
+            true
         }
     };
-    let mut stdout_open = true;
     let status = loop {
         tokio::select! {
+            biased;
             _ = cancel.cancelled() => {
                 let _ = child.kill().await;
                 return Ok(());
             }
-            status = child.wait() => break status?,
+            _ = &mut idle => {
+                let _ = child.kill().await;
+                anyhow::bail!("тайм-аут: {program} не отвечал {} с", idle_limit.as_secs());
+            }
+            res = child.wait() => {
+                break res?;
+            }
             line = lines.next_line(), if stdout_open => {
-                if let Some(line) = line? {
-                    deliver(line);
-                } else {
-                    stdout_open = false;
+                match line? {
+                    Some(l) => {
+                        if deliver(l).await {
+                            idle.as_mut().reset(tokio::time::Instant::now() + idle_limit);
+                        }
+                    }
+                    None => {
+                        stdout_open = false;
+                    }
                 }
             }
         }
     };
-    // Забираем строки, оставшиеся в канале после выхода CLI. Дочерний процесс
-    // может удерживать дескриптор, поэтому конец stdout не определяет конец хода.
+    // Потомок может удерживать stdout после выхода CLI. Ограничиваем ожидание чтения, не отправку события.
     if stdout_open {
-        let drain = tokio::time::timeout(Duration::from_millis(50), async {
-            while let Some(line) = lines.next_line().await? {
-                deliver(line);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(100);
+        loop {
+            let next = tokio::time::timeout_at(deadline, lines.next_line()).await;
+            match next {
+                Ok(Ok(Some(l))) => {
+                    deliver(l).await;
+                }
+                Ok(Ok(None)) => break,
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => break,
             }
-            Ok::<(), io::Error>(())
-        }).await;
-        if let Ok(result) = drain { result?; }
+            if cancel.is_cancelled() {
+                break;
+            }
+        }
     }
     if status.success() {
         return Ok(());
@@ -482,6 +588,19 @@ mod tests {
                     .unwrap();
                 println!("\n{}", serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": "pong"}}));
             }
+            Ok("burst") => {
+                println!();
+                for i in 0..2048 {
+                    println!("{{\"n\":{}}}", i);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(4));
+            }
+            Ok("short_burst") => {
+                println!();
+                for i in 0..1024 {
+                    println!("{{\"n\":{}}}", i);
+                }
+            }
             Ok("holder") => std::thread::sleep(Duration::from_secs(4)),
             Ok("failure") => {
                 eprintln!("fixture diagnostic");
@@ -496,7 +615,7 @@ mod tests {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
             .env("MECODE_TEST_CLI_STDERR", "parent");
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let started = std::time::Instant::now();
         tokio::time::timeout(
             Duration::from_secs(2),
@@ -514,11 +633,131 @@ mod tests {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
             .env("MECODE_TEST_CLI_STDERR", "failure");
-        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _) = tokio::sync::mpsc::channel(256);
         let error = run_jsonl(cmd, String::new(), |v| codex::parse_line(&v), &tx, CancellationToken::new(), 0)
             .await
             .unwrap_err();
         assert!(error.to_string().contains("fixture diagnostic"));
+    }
+
+    fn sleeping_cli() -> Command {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "agents::tests::cli_stderr_fixture", "--nocapture"])
+            .env("MECODE_TEST_CLI_STDERR", "holder");
+        cmd
+    }
+
+    #[tokio::test]
+    async fn cancel_when_output_queue_full() -> anyhow::Result<()> {
+        let mut cmd = sleeping_cli();
+        cmd.env("MECODE_TEST_CLI_STDERR", "burst");
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let cancel = CancellationToken::new();
+        let cancel2 = cancel.clone();
+        let run = run_jsonl_with_idle(
+            cmd,
+            String::new(),
+            |_| vec![AgentEvent::Delta("sample".into())],
+            &tx,
+            cancel.clone(),
+            0,
+            Duration::from_secs(10),
+        );
+        let wait = async {
+            while rx.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            cancel2.cancel();
+        };
+        let (res, _) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(run, wait)
+        })
+        .await?;
+        res?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bounded_stream_delivers_in_order() -> anyhow::Result<()> {
+        let mut cmd = sleeping_cli();
+        cmd.env("MECODE_TEST_CLI_STDERR", "short_burst");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let cancel = CancellationToken::new();
+        let producer = async move {
+            let res = run_jsonl_with_idle(
+                cmd,
+                String::new(),
+                |v| vec![AgentEvent::Delta(v["n"].to_string())],
+                &tx,
+                cancel,
+                0,
+                Duration::from_secs(10),
+            )
+            .await;
+            drop(tx);
+            res
+        };
+        let consumer = async move {
+            let mut got = Vec::new();
+            while let Some(ev) = rx.recv().await {
+                if let AgentEvent::Delta(s) = ev {
+                    got.push(s);
+                }
+            }
+            got
+        };
+        let (res, got) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(producer, consumer)
+        })
+        .await?;
+        res?;
+        assert_eq!(got.len(), 1024);
+        for (i, s) in got.iter().enumerate() {
+            assert_eq!(s, &i.to_string());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_returns_err() -> anyhow::Result<()> {
+        let cmd = sleeping_cli();
+        let (tx, _rx) = tokio::sync::mpsc::channel(10);
+        let cancel = CancellationToken::new();
+        let res = tokio::time::timeout(
+            Duration::from_secs(2),
+            run_jsonl_with_idle(cmd, String::new(), |_| vec![], &tx, cancel, 0, Duration::from_millis(200)),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("outer timeout"))?;
+        assert!(res.is_err());
+        let msg = format!("{:?}", res.err());
+        assert!(msg.to_lowercase().contains("тайм-аут"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancel_returns_ok() -> anyhow::Result<()> {
+        let cmd = sleeping_cli();
+        let (tx, _rx) = tokio::sync::mpsc::channel(10);
+        let cancel = CancellationToken::new();
+        let cl = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            cl.cancel();
+        });
+        let res = tokio::time::timeout(Duration::from_secs(2), run_jsonl_with_idle(
+            cmd,
+            String::new(),
+            |_| vec![],
+            &tx,
+            cancel,
+            0,
+            Duration::from_secs(10)
+        ))
+        .await?;
+        assert!(res.is_ok());
+        Ok(())
     }
 
     #[test]

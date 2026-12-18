@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use serde_json::{Value, json};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentEvent, Permission, TurnSpec, run_jsonl};
@@ -63,7 +63,7 @@ async fn query(mut cmd: Command, seconds: u64) -> anyhow::Result<Value> {
 }
 
 pub(crate) async fn run(
-    data: &Path, models: &[String], spec: TurnSpec, tx: UnboundedSender<AgentEvent>, cancel: CancellationToken,
+    data: &Path, models: &[String], spec: TurnSpec, tx: Sender<AgentEvent>, cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     ensure!(spec.settings.permission == Permission::Full,
         "FreeHand выполняет команды без песочницы. Для доверенного проекта выберите «Полный доступ» в чате. В режиме плана запуск недоступен.");
@@ -96,6 +96,12 @@ fn events(event: Value) -> Vec<AgentEvent> {
     match event["type"].as_str() {
         Some("session") => event["id"].as_str().map(|id| AgentEvent::Session(id.into())).into_iter().collect(),
         Some("activity") => vec![AgentEvent::Activity(text())],
+        Some("shell_start") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::Start {
+            id: "freehand".into(), command: text(),
+        })],
+        Some("shell_end") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::End {
+            id: "freehand".into(), output: Some(text()), code: event["code"].as_i64(), failed: event["failed"] == true,
+        })],
         Some("delta") => vec![AgentEvent::Delta(text())],
         Some("text") => vec![AgentEvent::Text(text())],
         Some("error") => vec![AgentEvent::Error(text())],

@@ -44,8 +44,8 @@ pub async fn claude_api_profile_models(
 }
 
 #[tauri::command]
-pub async fn claude_api_check(api: ClaudeApi, key: String) -> Result<(), String> {
-    api.check(&key).await.map_err(|error| error.to_string())
+pub async fn claude_api_check(api: ClaudeApi, key: String) -> Result<String, String> {
+    api.check_tools(&key).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]

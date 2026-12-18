@@ -10,6 +10,7 @@ connect-corti.ps1
 # Local builds, agent output and provider configuration
 /dist/
 /outputs/
+/.tmp_check/
 /NUL
 /configure-neurly.ps1
 /harness-desktop-before-neurly.yml

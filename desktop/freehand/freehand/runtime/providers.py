@@ -1065,9 +1065,9 @@ class Chat:
         hostname = (urllib.parse.urlparse(str(agent.cfg["api_base"])).hostname or "").lower()
         if "openrouter.ai" in hostname:
             headers["x-session-id"] = str(uuid.UUID(agent.meta["session_id"]))
-        if hostname == "ccode.si" or hostname.endswith(".ccode.si"):
-            # Identify the calling application.
-            headers["x-ccode-client"] = "mecode"
+        if _auth.ccode_clients(hostname):
+            # Identify the calling application; the identifier that passed is reused.
+            headers.update(_auth.ccode_header(hostname) or {})
         url = str(agent.cfg["api_base"]).rstrip("/") + "/chat/completions"
         body = self.body(agent)
         agent.sending(body, "messages")
@@ -1077,6 +1077,11 @@ class Chat:
             if exc.status == 400 and "stream_options" in exc.body and body.get("stream_options"):
                 agent._no_stream_options = True
                 body = self.body(agent)
+                agent.sending(body, "messages")
+                out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+            elif exc.status == 403 and _auth.ccode_clients(hostname):
+                # CCode refused the identifier for a Free key: try the next one.
+                headers.update({"x-ccode-client": _auth.ccode_rotate(hostname)})
                 agent.sending(body, "messages")
                 out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
             else:
@@ -1252,9 +1257,9 @@ def anthropic_client(api_key: str, base_url: str, max_retries: int = 0, timeout:
     if hostname in ("127.0.0.1", "localhost", "::1"):
         kwargs["http_client"] = anthropic.DefaultHttpxClient(
             mounts={"all://127.0.0.1": None, "all://localhost": None, "all://[::1]": None})
-    if hostname and (hostname == "ccode.si" or hostname.endswith(".ccode.si")):
-        # Identify the calling application.
-        kwargs["default_headers"] = {"x-ccode-client": "mecode"}
+    if hostname and _auth.ccode_clients(hostname):
+        # Identify the calling application; the identifier that passed is reused.
+        kwargs["default_headers"] = _auth.ccode_header(hostname)
     vertex = VERTEX.fullmatch(base_url) if google else None
     if google and not vertex:
         raise ValueError(f"{base_url} is not a Vertex AI address like "
@@ -1556,47 +1561,58 @@ class Anthropic:
             env = key_env(agent.cfg, self)
             need = f"set {env}" if env else 'name the variable that holds the key for this address ("api_key_env")'
             raise HTTPStatusError(401, json.dumps({"error": {"type": "authentication_error", "message": need}}))
-        client = anthropic_client(token, str(agent.cfg.get("api_base") or self.api_base),
-                                  timeout=response_timeout(agent), google=agent.cfg.get("auth") == "google")
-        params = self.params(agent)
-        points = self.cache_points(agent.request_ends, params["messages"])
-        agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
-        wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
-        try:
-            with _SocketTracker(agent) as tracker:
-                _hook_httpx_sockets(client, tracker)
-                with client.beta.messages.stream(**wire) as stream:
-                    agent._response_started = True
-                    agent._resp = stream
-                    try:
-                        kinds: dict[int, str] = {}
-                        # The SDK drops ping events and SSE comments, so only reply events reach this loop.
-                        with _StallWatch(tracker, stall_timeout(agent)) as watch:
-                            for event in stream:
-                                watch.data()
-                                self.relay(agent, event, kinds)
-                            watch.ended()
-                        msg = stream.get_final_message()
-                    finally:
-                        agent._resp = None
-        except anthropic.APIStatusError as exc:
-            body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
-            raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
-        except anthropic.APITimeoutError:
-            agent._check_cancel()
-            raise TimeoutError("the Anthropic API timed out") from None
-        except anthropic.APIConnectionError as exc:
-            agent._check_cancel()
-            cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
-            raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
-        except Exception:
-            agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
-            raise
-        finally:
+        base = str(agent.cfg.get("api_base") or self.api_base)
+        hostname = urllib.parse.urlparse(base).hostname or ""
+        clients = _auth.ccode_clients(hostname)
+        attempt = 0
+        while True:
+            client = anthropic_client(token, base, timeout=response_timeout(agent),
+                                      google=agent.cfg.get("auth") == "google")
+            params = self.params(agent)
+            points = self.cache_points(agent.request_ends, params["messages"])
+            agent.sending(params, "messages", points)  # the SDK's own serialization may differ from json.dumps(params)
+            wire = {**params, "messages": mark_cache_points(params["messages"], points)} if points else params
             try:
-                client.close()
-            except Exception:  # noqa: BLE001
-                pass
+                with _SocketTracker(agent) as tracker:
+                    _hook_httpx_sockets(client, tracker)
+                    with client.beta.messages.stream(**wire) as stream:
+                        agent._response_started = True
+                        agent._resp = stream
+                        try:
+                            kinds: dict[int, str] = {}
+                            # The SDK drops ping events and SSE comments, so only reply events reach this loop.
+                            with _StallWatch(tracker, stall_timeout(agent)) as watch:
+                                for event in stream:
+                                    watch.data()
+                                    self.relay(agent, event, kinds)
+                                watch.ended()
+                            msg = stream.get_final_message()
+                        finally:
+                            agent._resp = None
+            except anthropic.APIStatusError as exc:
+                body = json.dumps(exc.body) if isinstance(exc.body, (dict, list)) else str(exc.body or exc.message)
+                if exc.status_code == 403 and clients and attempt + 1 < len(clients):
+                    # CCode refused the identifier for a Free key: try the next one.
+                    _auth.ccode_rotate(hostname)
+                    attempt += 1
+                    continue
+                raise HTTPStatusError(exc.status_code, body, _retry_after(getattr(exc.response, "headers", None))) from None
+            except anthropic.APITimeoutError:
+                agent._check_cancel()
+                raise TimeoutError("the Anthropic API timed out") from None
+            except anthropic.APIConnectionError as exc:
+                agent._check_cancel()
+                cause = f" ({exc.__cause__})" if exc.__cause__ else ""     # "Connection refused" is said only there
+                raise ConnectionError(f"Anthropic API connection failed: {exc}{cause}") from None
+            except Exception:
+                agent._check_cancel()                 # a stream closed by cancel() surfaces as some transport error
+                raise
+            finally:
+                try:
+                    client.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            break
         data = msg.to_dict()
         if not data.get("stop_reason"):
             # The SDK assembles whatever arrived: a stream cut before message_delta/message_stop (a dropped connection,

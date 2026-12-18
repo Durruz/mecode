@@ -9,6 +9,7 @@ impl Hub {
         anyhow::ensure!(!st.room.workflow, "в чате сценария контекст очищать нельзя");
         anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед очисткой контекста");
         let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
+        self.console.lock().unwrap().forget(room_id);
         st.room.sessions.clear();
         st.room.context.clear();
         // Действующая сводка тоже отменяется: иначе ход после очистки продолжался бы

@@ -156,6 +156,19 @@ fn commit(dir: &Path, file: &Index, parent: &str) -> Result<String> {
     )?;
     Ok(id)
 }
+pub(super) fn live_files(dir: &Path, root: &Path) -> Result<Vec<String>> {
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    if dir.parent() != Some(&root) || !dir.join(".git").is_file() {
+        return Err("Рабочая копия недоступна".into());
+    }
+    let bytes = git(&dir, None, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], None)?;
+    Ok(bytes.split(|b| *b == 0).filter_map(|row| row.get(3..))
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .filter(|name| !crate::workspace::is_sensitive_path(Path::new(name)))
+        .take(65).collect())
+}
+
 pub(super) fn snapshot(dir: &Path, root: &Path, base: &str) -> Result<String> {
     let file = index(dir, root, base)?;
     git(dir, Some(&file.0), &["add", "-A", "--", "."], None)?;
@@ -295,6 +308,9 @@ mod tests {
         let second = checkout(&repo, &trees, &base).unwrap();
         fs::write(first.join("a.txt"), "new\n").unwrap();
         fs::write(second.join("b.txt"), "second\n").unwrap();
+        assert_eq!(live_files(&first, &trees).unwrap(), ["a.txt"]);
+        assert_eq!(live_files(&second, &trees).unwrap(), ["b.txt"]);
+        assert!(live_files(&repo, &trees).is_err());
         let a = snapshot(&first, &trees, &base).unwrap();
         let b = snapshot(&second, &trees, &base).unwrap();
         assert_eq!(files(&repo, &base, &a).unwrap(), ["a.txt"]);

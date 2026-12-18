@@ -242,7 +242,7 @@ async function renderConnections(page,localOnly=false) {
           const host=new URL(anthropicBase).hostname;
           const preset=host==="ccode.si"||host==="api.ccode.si"
             ?{name:name.value.trim()||"CCode",alias:alias.value.trim()||"ccode"}:undefined;
-          const card=createClaudeApiProfile("connections",anthropicBase,preset);
+          const card=createClaudeApiProfile("connections",anthropicBase,preset,Boolean(preset));
           anthropic.append(card);
           if(preset) card.querySelector('input[type="password"]')?.focus();
         }
@@ -309,11 +309,10 @@ async function renderConnections(page,localOnly=false) {
       if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
       const data=args();
       const selected=connectionModels(model.value,[])[0];
-      if(!await confirmChatAction("Проверить модель?",selected+" · "+data.baseUrl+"\nСервер получит короткий тестовый запрос без истории чата. Возможен расход токенов.","Отправить"))return;
+      if(!await confirmChatAction("Проверить модель?",selected+" · "+data.baseUrl+"\nСервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов.","Отправить"))return;
       form.disabled=true;
       report("Жду ответа модели…");
-      await settingInvoke("chat_probe",{...data,model:selected});
-      report("Модель ответила. Подключение работает.");
+      report(await settingInvoke("chat_probe", { ...data, model: selected }));
     }));
     const save=settingsButton("Сохранить профиль",()=>task(async()=>{
       const data=args();

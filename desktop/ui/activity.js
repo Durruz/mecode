@@ -1,17 +1,19 @@
 "use strict";
 
 // Only provider events are shown. No guess about completion time or hidden reasoning.
-function commandPurpose(cmd) {
+function commandPurpose(cmd, neutral=false) {
   // Match a single shell invocation without interpreting or evaluating its arguments.
   const body=cmd.replace(/^(?:"[^"]*[\\/](?:powershell|pwsh|bash)(?:\.exe)?"|(?:[^\s]*[\\/])?(?:powershell|pwsh|bash|sh|zsh)(?:\.exe)?)\s+(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*-(?:command|lc|c)\s+/i,"")
     .replace(/^(["'])(.*)\1$/,"$2").trim();
-  if (/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i.test(body)) return "Запускает тесты";
-  if (/^(?:rg|grep|findstr|Select-String)\s/i.test(body)) return "Ищет по проекту";
-  if (/^(?:cat|type|Get-Content|head|tail)\s/i.test(body)) return "Читает файл";
-  if (/^(?:ls|dir|Get-ChildItem|tree)\b/i.test(body)) return "Изучает структуру проекта";
-  if (/^git\s+(?:diff|status|show|log)\b/i.test(body)) return "Проверяет изменения Git";
-  if (/^(?:cargo build|npm run build|pnpm build|yarn build)\b/i.test(body)) return "Собирает проект";
-  if (/^(?:cargo (check|clippy)|npm run lint|eslint)\b/i.test(body)) return "Проверяет код";
+  for (const [pattern,live,history] of [
+    [/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i,"Запускает тесты","Запуск тестов"],
+    [/^(?:rg|grep|findstr|Select-String)\s/i,"Ищет по проекту","Поиск по проекту"],
+    [/^(?:cat|type|Get-Content|head|tail)\s/i,"Читает файл","Чтение файла"],
+    [/^(?:ls|dir|Get-ChildItem|tree)\b/i,"Изучает структуру проекта","Структура проекта"],
+    [/^git\s+(?:diff|status|show|log)\b/i,"Проверяет изменения Git","Изменения Git"],
+    [/^(?:cargo build|npm run build|pnpm build|yarn build)\b/i,"Собирает проект","Сборка проекта"],
+    [/^(?:cargo (check|clippy)|npm run lint|eslint)\b/i,"Проверяет код","Проверка кода"],
+  ]) if (pattern.test(body)) return neutral?history:live;
   return "";
 }
 
@@ -19,16 +21,16 @@ function describeActivity(raw, starting=false) {
   const value=String(raw || "").trim();
   const [first, note] = value.split(/\r?\n/);
   const hidden = /(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|private key|--auth|(?:sk-|ghp_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@)/i.test(raw);
-  if (hidden) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты"};
-  if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:""};
+  if (hidden) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты", kind:"hidden"};
+  if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:"", kind:"think"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
     const changes=file[2].replace(/(^|, )(update|add|delete|edit) /g,(_,p,k)=>p+({update:"~ ",add:"+ ",delete:"− ",edit:"~ "})[k]);
-    return {label:read?"Читает файл":file[1]==="файлы"&&!starting?"Изменения файлов":"Редактирует файлы",detail:changes};
+    return {label:read?"Читает файл":file[1]==="файлы"&&!starting?"Изменения файлов":"Редактирует файлы",detail:changes,read,batch:file[1]==="файлы"&&!starting,kind:"file"};
   }
   if (/^(Grep|Glob|ToolSearch|WebSearch|WebFetch|поиск):/i.test(first)) {
-    return {label:/^Web|^поиск/i.test(first)?"Поиск в интернете":"Поиск по проекту",detail:first.slice(first.indexOf(":")+1).trim()};
+    return {label:/^Web|^поиск/i.test(first)?"Поиск в интернете":"Поиск по проекту",detail:first.slice(first.indexOf(":")+1).trim(),kind:"search"};
   }
   if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
     // Only Bash tool summaries use a second line for a human description.
@@ -36,19 +38,85 @@ function describeActivity(raw, starting=false) {
     const cmd=(bash?first:value).replace(/^(?:Bash:|PowerShell:|\$ )\s*/i,"");
     const result=cmd.match(/ → (-?\d+)$/);
     const detail=cmd.replace(/ → -?\d+$/,"");
-    if (result) return {label:result[1]==="0"?"Команда завершена · код 0":"Команда завершилась с кодом "+result[1],detail,failed:result[1]!=="0"};
-    return {label:(bash&&note?.trim().slice(0,120))||commandPurpose(detail)||"Выполняет команду",detail};
+    if (result) {
+      const exitCode=Number(result[1]);
+      return {label:exitCode===0?"Команда завершена · код 0":"Команда завершилась с кодом "+exitCode,detail,exitCode,failed:exitCode!==0,kind:"command"};
+    }
+    const noteText=(bash&&note?.trim().slice(0,120))||"";
+    return {label:noteText||commandPurpose(detail)||"Выполняет команду",detail,note:noteText,kind:"command"};
   }
-  return {label:"Действие агента",detail:first.slice(0,240)};
+  return {label:"Действие агента",detail:first.slice(0,240),kind:"other"};
+}
+
+function activityBasename(value) {
+  return String(value||"").trim().split(/[\\/]+/).filter(Boolean).pop()||"";
+}
+
+function activityFileNames(detail) {
+  return [...new Set(String(detail||"").split(/,\s*/).map(part=>activityBasename(part.replace(/^(?:update|add|delete|edit)\s+/i,"").replace(/^[~+−-]\s*/,""))).filter(Boolean))];
+}
+
+// Compact neutral preview. Never exposes raw shell, unknown output or hidden reasoning.
+function activityPreview(raw, starting=false) {
+  const value=String(raw||"").trim();
+  const info=describeActivity(value,starting);
+  const label=String(info.label||"");
+  const detail=String(info.detail||"").trim();
+  if (info.kind==="think") return {text:"Размышление",think:true,failed:false};
+  if (info.kind==="hidden") return {text:"Действие с закрытыми данными",think:false,failed:false};
+  if (info.kind==="command") {
+    if (info.exitCode!==undefined) return {text:(commandPurpose(detail,true)||"Команда")+" · код "+info.exitCode,think:false,failed:info.exitCode!==0};
+    return {text:info.note||commandPurpose(detail,true)||"Команда",think:false,failed:false};
+  }
+  if (info.kind==="file") {
+    if (info.read) {
+      const name=activityBasename(detail);
+      return {text:name?"Чтение "+name:"Чтение файла",think:false,failed:false};
+    }
+    const names=activityFileNames(detail).slice(0,2);
+    return {text:names.length?(info.batch?"Изменения ":"Правка ")+names.join(", "):(info.batch?"Изменения файлов":"Правка файлов"),think:false,failed:false};
+  }
+  if (info.kind==="search") return {text:label,think:false,failed:false};
+  return {text:"Действие агента",think:false,failed:false};
+}
+
+// Keeps the last distinct summaries; thinking is dropped as soon as real actions exist.
+function appendActivityPreview(list, raw, limit=3) {
+  const entry=activityPreview(raw);
+  if (!entry.text) return list;
+  if (entry.think && list.some(item=>!item.think)) return list;
+  if (!entry.think) for (let i=list.length-1;i>=0;i--) if (list[i].think) list.splice(i,1);
+  const index=list.findIndex(item=>item.text===entry.text);
+  if (index>=0) list.splice(index,1);
+  list.push(entry);
+  if (list.length>limit) list.splice(0,list.length-limit);
+  return list;
+}
+
+// Safe compact context for the live card; raw tool detail stays in the recent list.
+function activityContext(action) {
+  if (!action) return "";
+  const detail=String(action.detail||"").trim();
+  if (action.kind==="hidden") return "Параметры скрыты";
+  if (action.kind==="file") {
+    if (action.read) return activityBasename(detail);
+    return String(detail).split(/,\s*/).map(part=>{
+      const marker=part.match(/^([~+−])\s*(.*)$/);
+      return marker?marker[1]+" "+activityBasename(marker[2]):activityBasename(part);
+    }).filter(Boolean).join(", ");
+  }
+  if (action.kind==="search") return detail.replace(/\s+/g," ").slice(0,60);
+  if (action.kind==="command" && action.exitCode!==undefined) return commandPurpose(detail,true);
+  return "";
 }
 
 function liveTurn(room, agent, now=Date.now()) {
   const entry=turnEntry(room.id,agent);
-  if(!room.busy?.includes(agent))return {label:"В очереди",detail:"",elapsed:"",warn:false};
+  if(!room.busy?.includes(agent))return {label:"В очереди",detail:"",context:"",elapsed:"",warn:false};
   const action=entry?.action;
   const phase=entry?.writing ? {label:"Пишет ответ",detail:""} : action || {label:entry?.reply?"Завершает работу":"Начинает работу",detail:""};
   const idle=entry?Math.max(0,Math.floor((now-entry.last)/1000)):0;
-  return {...phase,elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
+  return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
     warning:idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
 }
 
@@ -96,6 +164,14 @@ function refreshLiveTurns(){
       const head=node("div","turn-head");
       const spinner=node("span","agent-spinner");spinner.setAttribute("aria-hidden","true");
       head.append(spinner,node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("time","turn-time"));
+      if (!team && terminalSupported()) {
+        const terminal = node("button", "turn-board turn-terminal", ">_");
+        terminal.type = "button";
+        terminal.title = "Открыть терминал агента";
+        terminal.setAttribute("aria-label", terminal.title);
+        terminal.onclick = () => openTerminalPanel("agent");
+        head.append(terminal);
+      }
       if(team){
         const link=node("button","turn-board","Доска");link.type="button";link.onclick=()=>openTeam(rooms.get(team.id));
         head.append(link);
@@ -112,13 +188,13 @@ function refreshLiveTurns(){
       el.hidden=!text;
     };
     set(".turn-phase",(team?room.title+" · ":"")+state.label);
-    set(".turn-detail",state.detail);
+    set(".turn-detail",state.context);
     set(".turn-time",state.elapsed);
     set(".turn-warning",state.warning||"");
     card.classList.toggle("turn-failed",!!state.failed);
     const details=card.querySelector("details");
     const recent=entry?.recent||[];
-    details.hidden=recent.length<2&&!(recent.length&&entry.writing);
+    details.hidden=!recent.length;
     if(!details.hidden&&details.dataset.changes!==String(entry.lastAction)){
       details.dataset.changes=String(entry.lastAction);
       details.querySelector("summary").textContent="Последние действия · "+recent.length;

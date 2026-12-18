@@ -6,7 +6,7 @@
 .turn-name{color:var(--accent);max-width:30%}
 .turn-time{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
 .turn-card code{display:block;font:12px/1.5 Consolas,monospace;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.turn-detail{padding-top:5px;max-height:4.9em;overflow:auto}
+.turn-card .turn-detail{padding-top:4px;max-height:3em;overflow:auto;font:inherit;font-size:12px;line-height:1.5;color:var(--muted)}
 .turn-warning,.turn-failed .turn-phase{display:block;color:light-dark(#964600,#ffc07a);font-size:12px;margin-top:3px}
 .turn-recent{margin-top:5px;color:var(--muted)}
 .turn-recent summary{cursor:pointer;width:fit-content}

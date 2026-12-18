@@ -11,7 +11,7 @@ use anyhow::{Context, bail, ensure};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentEvent, TurnSpec, codex};
@@ -106,7 +106,7 @@ impl Pool {
         &self,
         cfg: &AgentConfig,
         spec: &TurnSpec,
-        tx: &UnboundedSender<AgentEvent>,
+        tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> Option<anyhow::Result<()>> {
         let existing = {
@@ -323,7 +323,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         &mut self,
         session: &str,
         prompt: &str,
-        tx: &UnboundedSender<AgentEvent>,
+        tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
         let mut turn = None;
@@ -360,7 +360,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         &mut self,
         session: &str,
         prompt: &str,
-        tx: &UnboundedSender<AgentEvent>,
+        tx: &Sender<AgentEvent>,
         turn: &mut Option<String>,
     ) -> anyhow::Result<()> {
         let mut pending = VecDeque::new();
@@ -392,7 +392,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             .as_str()
             .context("Codex не вернул ID хода")?;
         *turn = Some(id.to_owned());
-        let _ = tx.send(AgentEvent::Session(session.to_owned()));
+        let _ = tx.send(AgentEvent::Session(session.to_owned())).await;
         let mut usage = crate::tokens::TurnUsage { model: self.model.clone(), ..Default::default() };
 
         loop {
@@ -403,7 +403,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             if let Some(count) = Some(self.take_rejected()).filter(|count| *count > 0) {
                 let _ = tx.send(AgentEvent::Activity(format!(
                     "Отклонён интерактивный запрос Codex: {count}; для подтверждений нужен запуск через CLI"
-                )));
+                ))).await;
             }
             let p = &v["params"];
             if v["method"] == "account/rateLimits/updated" {
@@ -413,7 +413,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                     "resetsAt",
                     "planType",
                 ) {
-                    let _ = tx.send(AgentEvent::Limits(Box::new(limits)));
+                    let _ = tx.send(AgentEvent::Limits(Box::new(limits))).await;
                 }
                 continue;
             }
@@ -437,10 +437,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 if v["method"] == "thread/tokenUsage/updated"
                     && add_usage(&mut usage, &mut self.last_total, &p["tokenUsage"])
                 {
-                    let _ = tx.send(AgentEvent::Usage(usage.clone()));
+                    let _ = tx.send(AgentEvent::Usage(usage.clone())).await;
                 }
                 for event in turn_events(v["method"].as_str().unwrap_or(""), p) {
-                    let _ = tx.send(event);
+                    let _ = tx.send(event).await;
                 }
             }
         }
@@ -501,6 +501,12 @@ fn usage_deduplicates_thread_updates_and_resets_each_turn() {
 
 fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
     match method {
+        "item/commandExecution/outputDelta" => match (params["itemId"].as_str(), params["delta"].as_str()) {
+            (Some(id), Some(text)) => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::Delta {
+                id: id.into(), text: text.into(),
+            })],
+            _ => vec![],
+        },
         "item/agentMessage/delta" => params["delta"]
             .as_str()
             .map(|delta| AgentEvent::Delta(delta.to_owned()))
@@ -540,6 +546,18 @@ mod tests {
     use super::*;
     use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
     use tokio::sync::mpsc;
+
+    #[test]
+    fn shell_notifications_stay_separate_from_chat() {
+        use crate::hub::console::ShellEvent;
+        let item = json!({"id":"i","type":"commandExecution","command":"echo hello"});
+        let start = turn_events("item/started", &json!({"item": item}));
+        assert!(matches!(&start[0], AgentEvent::Terminal(ShellEvent::Start { command, .. }) if command == "echo hello"));
+        let chunk = turn_events("item/commandExecution/outputDelta", &json!({"itemId":"i","delta":"hello\n"}));
+        assert!(matches!(&chunk[0], AgentEvent::Terminal(ShellEvent::Delta { text, .. }) if text == "hello\n"));
+        let end = turn_events("item/completed", &json!({"item":{"id":"i","type":"commandExecution","command":"echo hello","aggregatedOutput":"hello\n","exitCode":0}}));
+        assert!(matches!(end.last(), Some(AgentEvent::Terminal(ShellEvent::End { code: Some(0), output: Some(s), .. })) if s=="hello\n"));
+    }
 
     #[test]
     fn live_progress_is_transient_and_message_text_is_emitted_once() {
@@ -599,7 +617,7 @@ mod tests {
     #[tokio::test]
     async fn streams_before_final_reply_and_reuses_the_session() {
         let (mut client, mut peer) = pair();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(256);
         let cancel = CancellationToken::new();
         let mock = async {
             for prompt in ["first", "second"] {
@@ -652,7 +670,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_interrupts_the_accepted_turn() {
         let (mut client, mut peer) = pair();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(256);
         let cancel = CancellationToken::new();
         let mock = async {
             let request = receive(&mut peer, "turn/start").await;

@@ -1,6 +1,6 @@
 //! Хранение на диске: `rooms/<id>/room.json` и `rooms/<id>/messages.jsonl`.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::model::{Attachment, Message, Room};
@@ -35,8 +35,23 @@ impl Store {
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .read(true)
             .open(self.dir(room_id).join("messages.jsonl"))?;
-        writeln!(f, "{}", serde_json::to_string(msg)?)?;
+        let mut record = serde_json::to_vec(msg)?;
+        record.push(b'\n');
+        let len = f.metadata()?.len();
+        if len > 0 {
+            let mut last = [0u8; 1];
+            f.seek(SeekFrom::Start(len - 1))?;
+            f.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                let mut prefixed = Vec::with_capacity(record.len() + 1);
+                prefixed.push(b'\n');
+                prefixed.extend_from_slice(&record);
+                record = prefixed;
+            }
+        }
+        f.write_all(&record)?;
         Ok(())
     }
 

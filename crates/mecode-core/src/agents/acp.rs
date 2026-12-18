@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{ChildStdin, Command};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 use super::{AgentEvent, clip};
@@ -105,7 +105,7 @@ fn content_text(content: &Value) -> Option<&str> {
 
 /// Переводит `session/update` в события. `message` копит ответ агента для итоговой реплики.
 fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
-    match update["sessionUpdate"].as_str() {
+    let mut events = match update["sessionUpdate"].as_str() {
         Some("agent_message_chunk") => match content_text(&update["content"]) {
             Some(text) if !text.is_empty() => {
                 message.push_str(text);
@@ -127,13 +127,39 @@ fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
             if used.is_some() || window.is_some() { vec![AgentEvent::Context { used, window }] } else { vec![] }
         }
         _ => vec![],
+    };
+    if matches!(update["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update"))
+        && let Some(id) = update["toolCallId"].as_str() {
+        use crate::hub::console::ShellEvent;
+        let title = update["title"].as_str().unwrap_or_default();
+        let command = update["rawInput"]["command"].as_str()
+            .or_else(|| title.strip_prefix("Bash: ").or_else(|| title.strip_prefix("PowerShell: ")))
+            .or_else(|| (update["kind"] == "execute").then_some(title));
+        if let Some(command) = command.filter(|s| !s.is_empty()) {
+            events.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: command.into() }));
+        }
+        let raw = &update["rawOutput"];
+        let text = update["content"].as_array().into_iter().flatten()
+            .filter_map(|p| content_text(&p["content"])).collect::<Vec<_>>().join("\n");
+        if matches!(update["status"].as_str(), Some("completed" | "failed")) {
+            let output = if !text.is_empty() { text }
+                else if let Some(output) = raw.as_str() { output.to_owned() }
+                else { [raw["stdout"].as_str(), raw["stderr"].as_str()].into_iter().flatten().collect::<Vec<_>>().join("\n") };
+            events.push(AgentEvent::Terminal(ShellEvent::End {
+                id: id.into(), output: Some(output), code: raw["exitCode"].as_i64().or_else(|| raw["exit_code"].as_i64()),
+                failed: update["status"] == "failed",
+            }));
+        } else if !text.is_empty() {
+            events.push(AgentEvent::Terminal(ShellEvent::Delta { id: id.into(), text }));
+        }
     }
+    events
 }
 
 struct Session<'a, R> {
     rpc: Rpc,
     lines: Lines<R>,
-    tx: &'a UnboundedSender<AgentEvent>,
+    tx: &'a Sender<AgentEvent>,
     allow_tools: bool,
     message: String,
     mcp_servers: Vec<McpServerConfig>,
@@ -149,7 +175,8 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 Some(token) => tokio::select! {
                     biased;
                     _ = token.cancelled() => return Ok(None),
-                    line = self.lines.next_line() => line?,
+                    line = tokio::time::timeout(std::time::Duration::from_secs(300), self.lines.next_line()) =>
+                        line.context("Агент ACP не отвечал 300 секунд")??,
                 },
                 None => self.lines.next_line().await?,
             };
@@ -165,7 +192,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 (Some("session/update"), None) => {
                     if collect {
                         for event in update_events(&value["params"]["update"], &mut self.message) {
-                            let _ = self.tx.send(event);
+                            let _ = self.tx.send(event).await;
                         }
                     }
                 }
@@ -173,7 +200,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                     let allow = cancel.filter(|token| !token.is_cancelled()).map(|_| self.allow_tools);
                     let (outcome, note) = permission_outcome(&value["params"], allow);
                     self.rpc.respond(id, outcome).await?;
-                    let _ = self.tx.send(AgentEvent::Activity(note));
+                    let _ = self.tx.send(AgentEvent::Activity(note)).await;
                 }
                 (Some(_), Some(id)) => self.rpc.fail(id, -32601, "Метод не поддерживается клиентом").await?,
                 (Some(_), None) => {}
@@ -242,7 +269,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 created["sessionId"].as_str().context("агент не вернул sessionId")?.to_string()
             }
         };
-        let _ = self.tx.send(AgentEvent::Session(session.clone()));
+        let _ = self.tx.send(AgentEvent::Session(session.clone())).await;
 
         let id = self
             .rpc
@@ -263,7 +290,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
             Some("refusal") => "агент отказался продолжать".to_string(),
             Some(other) => other.to_string(),
         };
-        let _ = self.tx.send(AgentEvent::Error(format!("Агент остановился: {reason}")));
+        let _ = self.tx.send(AgentEvent::Error(format!("Агент остановился: {reason}"))).await;
         Ok(())
     }
 }
@@ -271,7 +298,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
 pub async fn run_turn(
     cfg: &AcpConfig,
     spec: AcpTurn,
-    tx: UnboundedSender<AgentEvent>,
+    tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     let spawn = |bin: &str| {
@@ -304,8 +331,8 @@ pub async fn run_turn(
     let mut session = Session { rpc, lines, tx: &tx, allow_tools: spec.allow_tools, message: String::new(), mcp_servers: cfg.mcp_servers.clone() };
 
     let result = session.drive(&spec, &cancel).await;
-    if !session.message.is_empty() {
-        let _ = tx.send(AgentEvent::Text(std::mem::take(&mut session.message)));
+    if result.is_ok() && !cancel.is_cancelled() && !session.message.is_empty() {
+        let _ = tx.send(AgentEvent::Text(std::mem::take(&mut session.message))).await;
     }
     let _ = child.kill().await;
     result
@@ -319,6 +346,17 @@ mod tests {
         let mut message = String::new();
         let events = update_events(&update, &mut message);
         (events, message)
+    }
+
+    #[test]
+    fn terminal_updates_with_matching_call_id() {
+        use crate::hub::console::ShellEvent;
+        let (start, _) = collect(json!({"sessionUpdate":"tool_call","kind":"execute","title":"Shell",
+            "toolCallId":"c1","rawInput":{"command":"cargo test"}}));
+        assert!(matches!(start.last(), Some(AgentEvent::Terminal(ShellEvent::Start { command, .. })) if command=="cargo test"));
+        let (done, _) = collect(json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed",
+            "content":[{"type":"content","content":{"type":"text","text":"passed"}}]}));
+        assert!(matches!(done.last(), Some(AgentEvent::Terminal(ShellEvent::End { id, output: Some(text), .. })) if id=="c1" && text=="passed"));
     }
 
     #[test]
@@ -401,7 +439,7 @@ for raw in sys.stdin:
             mcp_servers: vec![],
         };
         let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: true };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let cancel = CancellationToken::new();
         let trigger = cancel.clone();
         let observe = async {
@@ -443,7 +481,7 @@ for raw in sys.stdin:
             cfg.args.push("resume".into());
         }
         let spec = AcpTurn { workspace: dir.clone(), session: resume.then(|| "s1".into()), prompt: "привет".into(), allow_tools: allow };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(256);
         let result = run_turn(&cfg, spec, tx, CancellationToken::new()).await;
         let mut events = Vec::new();
         while let Ok(event) = rx.try_recv() {
@@ -499,7 +537,7 @@ for raw in sys.stdin:
                     prompt: format!("{prompt} Ничего не редактируй и не запускай."),
                     allow_tools: false,
                 };
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let (tx, mut rx) = tokio::sync::mpsc::channel(256);
                 tokio::time::timeout(Duration::from_secs(120), run_turn(&cfg, spec, tx, CancellationToken::new())).await??;
                 let mut reported_session = None;
                 let mut streamed = String::new();

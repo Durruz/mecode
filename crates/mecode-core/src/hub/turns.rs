@@ -29,7 +29,7 @@ impl Hub {
             anyhow::ensure!(st.uploads.contains_key(id), "вложение {id} не найдено");
         }
         let attachments = opts.attachments.iter()
-            .map(|id| st.uploads.remove(id).expect("проверено под блокировкой").attachment)
+            .map(|id| st.uploads.get(id).expect("проверено под блокировкой").attachment.clone())
             .collect();
         let msg = Message {
             seq: st.next_seq(),
@@ -40,8 +40,14 @@ impl Hub {
             attachments,
             plan: opts.plan,
         };
+        self.store
+            .append_message(&st.room.id, &msg)
+            .context("Не удалось сохранить сообщение. Проверьте доступ к папке чата и свободное место на диске.")?;
+        for id in &opts.attachments {
+            st.uploads.remove(id);
+        }
         self.maybe_title_room(st, &msg);
-        self.push_message(st, msg.clone());
+        self.record_message(st, msg.clone());
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
         let preferences = self.preferences();
@@ -613,7 +619,7 @@ impl Hub {
             secrets.push(key.clone());
         }
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
-        let (etx, mut erx) = mpsc::unbounded_channel();
+        let (etx, mut erx) = mpsc::channel(256);
         let tok = token.clone();
         let hub = Arc::clone(&self);
         let is_freehand = chat_tools.is_some()
@@ -648,6 +654,7 @@ impl Hub {
 
         let mut said = String::new();
         let mut typing = String::new();
+        let mut last_preview: Option<std::time::Instant> = None;
         let mut context_changed = false;
         // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
         let mut provider_error: Option<String> = None;
@@ -669,10 +676,28 @@ impl Hub {
                 continue;
             }
             match ev {
+                AgentEvent::Terminal(event) => {
+                    if self.rooms.lock().unwrap().contains_key(&room_id) {
+                        self.console.lock().unwrap().record(&room_id, agent, event, &redact);
+                    }
+                    continue;
+                }
                 AgentEvent::Delta(chunk) => {
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
-                    typing.push_str(&redact(chunk));
-                    self.emit(Event::Delta { room_id: room_id.clone(), agent, text: typing.clone() });
+                    typing.push_str(&chunk);
+                    let now = std::time::Instant::now();
+                    let emit = match last_preview {
+                        None => true,
+                        Some(prev) => now.duration_since(prev) >= std::time::Duration::from_millis(50),
+                    };
+                    if emit {
+                        last_preview = Some(now);
+                        self.emit(Event::Delta {
+                            room_id: room_id.clone(),
+                            agent,
+                            text: redact(typing.clone()),
+                        });
+                    }
                     continue;
                 }
                 AgentEvent::Limits(l) => {
@@ -687,14 +712,14 @@ impl Hub {
                 _ => {}
             }
             let mut rooms = self.rooms.lock().unwrap();
-            let Some(st) = rooms.get_mut(&room_id) else { break };
+            let Some(st) = rooms.get_mut(&room_id) else { token.cancel(); break };
             match ev {
                 AgentEvent::Session(id) => {
                     accepted = true;
                     st.room.sessions.insert(agent, id);
                     let _ = self.store.save_room(&st.room);
                 }
-                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) => {}
+                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
                     if let Some(u) = used {
@@ -710,6 +735,7 @@ impl Hub {
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     accepted = true;
                     typing.clear();
+                    last_preview = None;
                     said.push_str(&t);
                     said.push('\n');
                     if let Some(signals) = st.workflow_turn.as_mut()
@@ -749,13 +775,23 @@ impl Hub {
             }
         }
 
-        let failure = match task.await {
+        drop(erx);
+        let mut failure = match task.await {
             Ok(_) if model_unavailable && said.trim().is_empty() && provider_error.is_none() =>
                 Some(agents::chat_api::MODEL_NOT_READY.into()),
             Ok(Ok(())) => None,
             Ok(Err(e)) => Some(redact(format!("{e:#}"))),
             Err(e) => Some(format!("сбой задачи: {e}")),
         };
+        if !typing.trim().is_empty() {
+            if let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
+                self.push(st, agent.into(), MessageKind::Chat, format!("Неполный ответ\n\n{}", redact(typing)));
+            }
+            if failure.is_none() && provider_error.is_none() && !token.is_cancelled() {
+                failure = Some("Поток завершился до конца ответа.".into());
+            }
+        }
+        self.console.lock().unwrap().finish_turn(&room_id, agent, token.is_cancelled(), &redact);
         // CLI не запустился или упал до ответа: возвращаем курсор, чтобы сообщение вошло в повторный ход.
         if failure.is_some() && !accepted && !token.is_cancelled()
             && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id)

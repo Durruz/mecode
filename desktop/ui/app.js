@@ -159,7 +159,7 @@ function formatElapsed(ms) {
 
 function agentStatusText(room, agent) {
   const state=liveTurn(room,agent);
-  return {text:[state.label,state.detail,state.elapsed,state.warning].filter(Boolean).join(" · "),warn:state.warn};
+  return {text:[state.label,state.context,state.elapsed,state.warning].filter(Boolean).join(" · "),warn:state.warn};
 }
 setInterval(refreshLiveTurns, 1000);
 const sending = new Set();
@@ -383,6 +383,17 @@ function canExtendReply(group, message, day) {
     && (message.kind === "activity" || (message.kind === "chat" && group.lastKind === "activity")));
 }
 
+function updateStepPreview(group, text) {
+  const list = appendActivityPreview(group.previewEntries ||= [], text);
+  group.previewEl.replaceChildren(...list.map((entry, index) => {
+    const item = node("span", "step-preview-item", entry.text);
+    if (entry.failed) item.classList.add("is-failed");
+    if (index === list.length - 1) item.classList.add("is-latest");
+    return item;
+  }));
+  group.previewEl.hidden = !list.length;
+}
+
 function appendReplyPart(article, group, message) {
   const content = article.querySelector(".message-content");
   if (message.kind === "activity") {
@@ -391,6 +402,9 @@ function appendReplyPart(article, group, message) {
       group.steps.open = (message.author === "claude" && !settingsPreferences.collapseClaude)
         || (message.author === "codex" && !settingsPreferences.collapseCodex);
       group.summary = node("summary");
+      group.summaryTitle = node("span", "step-count");
+      group.previewEl = node("span", "step-preview");
+      group.summary.append(group.summaryTitle, group.previewEl);
       group.breakdown = node("div", "step-breakdown");
       group.items = node("div", "activity-items");
       group.steps.append(group.summary, group.breakdown, group.items);
@@ -409,9 +423,10 @@ function appendReplyPart(article, group, message) {
     group.counts.set(category, (group.counts.get(category) || 0) + 1);
     const count = ++group.count;
     const form = activityPlural.select(count);
-    group.summary.textContent = "Ход работы · " + count + (form === "one" ? " шаг" : form === "few" ? " шага" : " шагов");
+    group.summaryTitle.textContent = "Ход работы · " + count + (form === "one" ? " шаг" : form === "few" ? " шага" : " шагов");
     group.breakdown.textContent = activityOrder.filter(key => group.counts.has(key))
       .map(key => activityCountText(group.counts.get(key), key)).join(" · ");
+    updateStepPreview(group, message.text);
   } else {
     // Пока нет следующего текста, предыдущий остаётся видимым даже при остановке.
     if (group.answer) {
