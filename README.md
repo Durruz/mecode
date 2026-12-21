@@ -1,4 +1,6 @@
-# Mecode
+# Mecode — ИИ-агенты для разработки в Windows
+
+[Официальный сайт Mecode](https://durruz.github.io/mecode/) · [Подключение Codex, Claude Code и локальных моделей](https://durruz.github.io/mecode/agents/)
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
