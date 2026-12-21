@@ -427,6 +427,53 @@ fn read_text_preview(root: &Path, relative: &Path) -> Result<TextPreview, String
     })
 }
 
+fn save_editor_text(root: &Path, relative: &Path, expected: &str, text: &str) -> Result<(), String> {
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITER.lock().map_err(|_| "Редактор временно недоступен")?;
+    if relative.components().any(|c| !matches!(c, Component::Normal(_)))
+        || relative.to_string_lossy().contains(':')
+        || relative.components().any(|part| part.as_os_str().eq_ignore_ascii_case(".git")) {
+        return Err("Недопустимый путь файла".into());
+    }
+    let path = root.join(relative);
+    if path.canonicalize().map_err(|e| e.to_string())? != path
+        || fs::symlink_metadata(&path).map_err(|e| e.to_string())?.permissions().readonly() {
+        return Err("Файл доступен только для чтения или является ссылкой".into());
+    }
+    let original = read_text_preview(root, relative)?;
+    if original.text != expected {
+        return Err("Файл изменился на диске. Сравните версии перед сохранением.".into());
+    }
+    if text.len() as u64 > MAX_TEXT_PREVIEW || looks_sensitive(text)
+        || text.chars().any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t')) {
+        return Err("Проверьте размер файла, управляющие символы и наличие секретов.".into());
+    }
+    let old = fs::read(&path).map_err(|e| e.to_string())?;
+    let bom = old.starts_with(&[0xef, 0xbb, 0xbf]);
+    if old.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&old) != expected.as_bytes() {
+        return Err("Файл изменился на диске. Сохранение отменено.".into());
+    }
+    let mut bytes = if bom { vec![0xef, 0xbb, 0xbf] } else { Vec::new() };
+    bytes.extend_from_slice(text.as_bytes());
+    if bytes.len() as u64 > MAX_TEXT_PREVIEW { return Err("Лимит файла — 256 КиБ".into()); }
+    crate::configs::write_atomic(&path, &bytes).map_err(|_| "Не удалось записать файл".to_string())
+}
+
+#[tauri::command]
+pub async fn workspace_save_text(
+    window: tauri::WebviewWindow,
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    path: String,
+    expected: String,
+    text: String,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("Только для главного окна".into()); }
+    let root = room_workspace(&hub, &room_id)?;
+    tauri::async_runtime::spawn_blocking(move || save_editor_text(&root, Path::new(&path), &expected, &text))
+        .await.map_err(|_| "Не удалось сохранить файл".to_string())?
+}
+
 #[tauri::command]
 pub async fn workspace_read_text(
     hub: State<'_, Arc<Hub>>,
@@ -1127,6 +1174,21 @@ mod tests {
         assert_eq!(status.changes[1].path, "new name.txt");
         assert_eq!(status.changes[1].status, "R.");
         assert_eq!(status.changes[2].path, "file\nwith newline.txt");
+    }
+
+    #[test]
+    fn editor_keeps_bom_and_refuses_stale_or_outside_writes() {
+        let dir = std::env::temp_dir().join(format!("mecode-editor-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let root = dir.canonicalize().unwrap();
+        let path = Path::new("sample.rs");
+        fs::write(root.join(path), b"\xef\xbb\xbfhello").unwrap();
+        save_editor_text(&root, path, "hello", "world").unwrap();
+        assert!(save_editor_text(&root, path, "hello", "lost").is_err());
+        assert!(save_editor_text(&root, Path::new("../sample.rs"), "world", "lost").is_err());
+        assert_eq!(fs::read(root.join(path)).unwrap(), b"\xef\xbb\xbfworld");
+        fs::remove_file(root.join(path)).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 
     #[test]

@@ -76,9 +76,14 @@ function projectBrowser(room) {
     el.setAttribute("aria-label",title);
     return el;
   };
-  const back=button("←","Назад",()=>navigate(history.move(-1)));
-  const forward=button("→","Вперёд",()=>navigate(history.move(1)));
-  const reload=button("↻","Обновить страницу",()=>navigate(history.current));
+  const iconButton=(icon,title,fn)=>{
+    const el=button("",title,fn);
+    el.append(inspectorGlyph(icon));
+    return el;
+  };
+  const back=iconButton("back","Назад",()=>navigate(history.move(-1)));
+  const forward=iconButton("forward","Вперёд",()=>navigate(history.move(1)));
+  const reload=iconButton("reload","Обновить страницу",()=>navigate(history.current));
   const go=button("Открыть","Открыть страницу",()=>navigate(address.value));
   address.onkeydown=e=>{
     if(e.key==="Enter") { e.preventDefault(); go.click(); }
@@ -101,13 +106,13 @@ function projectBrowser(room) {
     status.textContent="Нажмите на элемент страницы. Esc отменяет выбор.";
     channel?.postMessage({type:"pick"});
   });
-  const external=button("↗","Открыть в системном браузере",async()=>{
+  const external=iconButton("external","Открыть в системном браузере",async()=>{
     try {
       const url=browserAddress(history.current);
       await settingInvoke(browserLocal(url)?"preview_open":"settings_open_url",{url:url.href});
     } catch (e) { status.textContent=e.message||String(e); }
   });
-  const close=button("×","Закрыть страницу",()=>unload());
+  const close=iconButton("close","Закрыть страницу",()=>unload());
   bar.append(address,go);
   tools.append(back,forward,reload,width,external,close);
   const action=node("div","browser-action");

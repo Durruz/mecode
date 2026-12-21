@@ -40,6 +40,7 @@ struct IdleServer {
 #[derive(PartialEq, Eq)]
 struct Launch {
     bin: String,
+    account_home: Option<PathBuf>,
     workspace: PathBuf,
     settings: AgentSettings,
     memories: bool,
@@ -61,6 +62,7 @@ impl Launch {
         }
         Some(Self {
             bin: cfg.bin.clone(),
+            account_home: cfg.account_home.clone(),
             workspace: spec.workspace.clone(),
             settings: spec.settings.clone(),
             memories: spec.options.codex_memories,
@@ -84,11 +86,10 @@ impl Launch {
         if !self.settings.effort.is_empty() {
             config["model_reasoning_effort"] = json!(self.settings.effort);
         }
-        if self.priority {
-            config["service_tier"] = json!("priority");
-        }
+        let tier = if self.priority { "priority" } else { "default" };
+        config["service_tier"] = json!(tier);
         let mut params =
-            json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": "never", "config": config });
+            json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": "never", "config": config, "serviceTier":tier });
         if !self.settings.model.is_empty() {
             params["model"] = json!(self.settings.model);
         }
@@ -164,6 +165,7 @@ struct Server {
 impl Server {
     async fn open(launch: &Launch, session: Option<&str>) -> anyhow::Result<(Self, String)> {
         let mut cmd = Command::new(&launch.bin);
+        super::apply_account(&mut cmd, crate::AgentId::Codex, launch.account_home.as_deref());
         cmd.current_dir(&launch.workspace)
             .args(["app-server", "--stdio"])
             .stdin(Stdio::piped())
@@ -188,6 +190,8 @@ struct Protocol<R, W> {
     /// Сколько интерактивных запросов отклонено: они видны в журнале хода.
     rejected: usize,
     model: Option<String>,
+    effort: String,
+    priority: bool,
     last_total: Option<u64>,
 }
 
@@ -199,6 +203,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             next_id: 0,
             rejected: 0,
             model: None,
+            effort: String::new(),
+            priority: false,
             last_total: None,
         }
     }
@@ -297,6 +303,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             "thread/start"
         };
         let result = self.call(method, launch.thread_params(session)?).await?;
+        self.effort = launch.settings.effort.clone();
+        self.priority = launch.priority;
         let sandbox = if launch.settings.permission == Permission::Read {
             "readOnly"
         } else {
@@ -365,15 +373,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
     ) -> anyhow::Result<()> {
         let mut pending = VecDeque::new();
         let start = tokio::time::timeout(ACK_TIMEOUT, async {
-            let request = self
-                .request(
-                    "turn/start",
-                    json!({
-                        "threadId":session, "turnTrigger":"exec",
-                        "input":[{"type":"text", "text":prompt, "text_elements":[]}]
-                    }),
-                )
-                .await?;
+            let mut params = json!({
+                "threadId":session, "turnTrigger":"exec",
+                "serviceTier": if self.priority {"priority"} else {"default"},
+                "input":[{"type":"text", "text":prompt, "text_elements":[]}]
+            });
+            if !self.effort.is_empty() {params["effort"] = json!(self.effort);}
+            let request = self.request("turn/start", params).await?;
             loop {
                 let message = self.read().await?;
                 if message["id"].as_u64() == Some(request) {
@@ -394,11 +400,12 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         *turn = Some(id.to_owned());
         let _ = tx.send(AgentEvent::Session(session.to_owned())).await;
         let mut usage = crate::tokens::TurnUsage { model: self.model.clone(), ..Default::default() };
+        let mut resting_until = Instant::now();
 
         loop {
             let v = match pending.pop_front() {
                 Some(message) => message,
-                None => self.read_within(TURN_IDLE_TIMEOUT).await?,
+                None => self.read_within(TURN_IDLE_TIMEOUT + resting_until.saturating_duration_since(Instant::now())).await?,
             };
             if let Some(count) = Some(self.take_rejected()).filter(|count| *count > 0) {
                 let _ = tx.send(AgentEvent::Activity(format!(
@@ -420,6 +427,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             if p["threadId"] != session {
                 continue;
             }
+            if v["method"] == "thread/compacted"
+                || (v["method"] == "item/completed" && p["item"]["type"] == "contextCompaction") {
+                let _ = tx.send(AgentEvent::ContextCompacted).await;
+            }
             if v["method"] == "turn/completed" && p["turn"]["id"] == id {
                 let t = &p["turn"];
                 return match t["status"].as_str() {
@@ -434,6 +445,9 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 };
             }
             if p["turnId"] == id {
+                if let Some(duration) = codex::rest_duration(v["method"].as_str(), &p["item"]) {
+                    resting_until = Instant::now() + duration;
+                }
                 if v["method"] == "thread/tokenUsage/updated"
                     && add_usage(&mut usage, &mut self.last_total, &p["tokenUsage"])
                 {
@@ -617,6 +631,8 @@ mod tests {
     #[tokio::test]
     async fn streams_before_final_reply_and_reuses_the_session() {
         let (mut client, mut peer) = pair();
+        client.effort = "persistent".into();
+        client.priority = true;
         let (tx, mut rx) = mpsc::channel(256);
         let cancel = CancellationToken::new();
         let mock = async {
@@ -624,6 +640,8 @@ mod tests {
                 let request = receive(&mut peer, "turn/start").await;
                 let params = &request["params"];
                 assert_eq!(params["threadId"], "session");
+                assert_eq!(params["effort"], "persistent");
+                assert_eq!(params["serviceTier"], "priority");
                 assert_eq!(params["input"][0]["text"], prompt);
                 // A notification arriving before the RPC acknowledgement must also reach the UI.
                 for (method, params) in [

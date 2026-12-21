@@ -29,18 +29,24 @@ pub struct TaskSummary {
 }
 
 #[tauri::command]
-pub fn tasks_overview(hub: State<'_, Arc<Hub>>) -> Vec<TaskSummary> {
+pub fn tasks_overview(hub: State<'_, Arc<Hub>>, compact: Option<bool>) -> Vec<TaskSummary> {
+    // На главном экране нужны только состояния запусков. Не запускаем Git для каждой комнаты.
+    let compact = compact.unwrap_or(false);
     hub.inner()
         .list_rooms()
         .into_iter()
         .filter(|room| !room.room.archived)
         .map(|room| {
-            let git = crate::workspace::git_status(&room.room.workspace);
-            let setup = ProjectContext::merged_for(
-                &hub.inner().preferences().project_context,
-                &room.room.workspace,
-            )
-            .setup;
+            let (branch, setup) = if compact {
+                (None, String::new())
+            } else {
+                let git = crate::workspace::git_status(&room.room.workspace);
+                let context = ProjectContext::merged_for(
+                    &hub.inner().preferences().project_context,
+                    &room.room.workspace,
+                );
+                (git.branch_name().map(str::to_owned), context.setup)
+            };
             let runs = hub.runs(Some(&room.room.id), 1);
             let last = runs.first();
             let status = if !room.busy.is_empty() {
@@ -67,7 +73,7 @@ pub fn tasks_overview(hub: State<'_, Arc<Hub>>) -> Vec<TaskSummary> {
                     .agent()
                     .map(|agent| agent.name())
                     .unwrap_or_else(|| "all".into()),
-                branch: git.branch_name().map(str::to_owned),
+                branch,
                 busy: !room.busy.is_empty(),
                 queued: !room.queued.is_empty(),
                 status: status.into(),

@@ -92,6 +92,9 @@ pub struct TokenUsage {
     /// `true` — числа взяты из usage провайдера, `false` — текстовая оценка.
     #[serde(default)]
     pub exact: bool,
+    /// Unicode characters in the standard and delivered Codex prompts. No request text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_prompt_chars: Option<[u64; 2]>,
     /// Разбивка по моделям, если провайдер её сообщил.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelUsage>,
@@ -315,6 +318,7 @@ mod tests {
             cache_read_tokens: None,
             cache_write_tokens: None,
             exact: false,
+            codex_prompt_chars: None,
             models: Vec::new(),
         }
     }
@@ -337,6 +341,7 @@ mod tests {
             cache_read_tokens: Some(cache_read),
             cache_write_tokens: Some(cache_write),
             exact: true,
+            codex_prompt_chars: None,
             models: vec![ModelUsage {
                 model: model.into(),
                 input_tokens: input,
@@ -476,6 +481,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     exact: false,
+                    codex_prompt_chars: None,
                     models: Vec::new(),
                 },
             );

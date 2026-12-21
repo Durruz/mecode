@@ -6,7 +6,7 @@ const fileLimit = 100 * 1024 * 1024;
 const resolvingFiles = new Map();
 const effortLabels = {
   low: "Низкое", medium: "Среднее", high: "Высокое",
-  xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод"
+  xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод", persistent:"Persistent"
 };
 const composerPanels = {
   "chat-mode": "chat-mode-menu",
@@ -25,11 +25,11 @@ let pickedForRoom = null;
 let promptRoom = null;
 let promptsBusy = false;
 
-function modelEntries(agent) {
+function modelEntries(agent, roomId = activeId) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
   if (provider?.chat_api || provider?.claude_api) {
-    const room = rooms.get(activeId);
+    const room = rooms.get(roomId);
     const efforts = room?.chat_tools?.includes(agent) && room.agents?.[agent]?.permission === "full" && !provider?.claude_api ? ["low", "medium", "high"] : [];
     return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
   }
@@ -50,6 +50,24 @@ function isModelApi(agent) {
 function modelEntry(agent, id) {
   const entries = modelEntries(agent);
   return entries.find((entry) => entry.id === id) || (!id ? entries.find((entry) => entry.is_default) : null);
+}
+
+function canUseFast(agent, entry) {
+  return entry?.fast === true && (agent === "claude" || (agent === "codex" && settingsPreferences.allowFast));
+}
+
+function regularEfforts(entry) {
+  return [...new Set(["", ...(entry?.efforts || []).filter(v => v !== "persistent")])];
+}
+
+function rememberedEffort(edit, save = false) {
+  const key = "mecode.prePersistent." + edit.id + "." + edit.model;
+  try {
+    if (save && edit.effort !== "persistent") localStorage.setItem(key, edit.effort || "");
+    const level = localStorage.getItem(key) || "";
+    if (regularEfforts(modelEntry(edit.agent,edit.model)).includes(level)) return level;
+  } catch { /* Storage is optional. Auto is a valid fallback. */ }
+  return "";
 }
 
 function modelLabel(agent, id) {
@@ -78,11 +96,11 @@ function availablePermissions(agent, room) {
   return providerPermissions(agent).filter((mode) => permissionLevels.indexOf(mode) <= permissionLevels.indexOf(maximum));
 }
 
-function effectivePermission(settings, room) {
+function effectivePermission(settings, room, agent = composerAgent) {
   if (!settings) return null;
-  if (settings.enable_files === false && isModelApi(composerAgent)) return "text";
+  if (settings.enable_files === false && isModelApi(agent)) return "text";
   const level = permissionLevels.indexOf(settings.permission);
-  return availablePermissions(composerAgent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
+  return availablePermissions(agent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
 }
 
 function composerAgentSettings(room, agent = composerAgent) {
@@ -114,9 +132,10 @@ function renderComposerControls(room) {
   const agentName = names[composerAgent];
   $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
   const effortLabel = effortLabels[effort] || effort || "Авто";
-  $("effort-current").textContent = effortLabel;
+  const fast = settings?.fast && canUseFast(composerAgent,modelEntry(composerAgent,settings.model));
+  $("effort-current").textContent = (fast ? "⚡ " : "") + effortLabel;
   $("effort-current").hidden = false;
-  const modelSummary = [$("model-current").textContent, effortLabel].filter(Boolean).join(" · ");
+  const modelSummary = [$("model-current").textContent,effortLabel,fast ? "Быстрый режим" : ""].filter(Boolean).join(" · ");
   $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
   $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
   $("model-toggle").hidden = !hasModels;
@@ -190,11 +209,49 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   $("composer-context").replaceChildren(...contents);
 }
 
+// Position footer menus against the actual pane, not the entire desktop. DOMRects
+// include the interface zoom; positioning properties use unscaled CSS pixels.
+let stopComposerFit = null;
+function fitComposerPopover(key) {
+  const button = $(key), menu = $(composerPanels[key]);
+  const form = button.closest("form"), pane = button.closest(".conversation");
+  const place = () => {
+    if (menu.hidden || !menu.isConnected) return;
+    const rect = pane.getBoundingClientRect(), trigger = button.getBoundingClientRect();
+    const box = form.getBoundingClientRect();
+    const scale = form.currentCSSZoom || box.width / form.offsetWidth || 1;
+    const top = Math.max(0, rect.top) + 6 * scale;
+    const bottom = Math.min(innerHeight, rect.bottom) - 6 * scale;
+    const gap = 5 * scale;
+    const above = Math.min(bottom, trigger.top - gap);
+    const below = Math.max(top, trigger.bottom + gap);
+    const upward = above - top >= Math.min(196 * scale,bottom - below);
+    const anchor = upward ? above : below;
+    menu.style.top = upward ? "auto" : (anchor - box.top) / scale - form.clientTop + "px";
+    menu.style.bottom = upward ? (box.bottom - anchor) / scale - form.clientTop + "px" : "auto";
+    menu.style.maxHeight = Math.max(0,Math.min(480,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
+  };
+  place();
+  const observer = new ResizeObserver(place);
+  for (const item of [button,form,pane]) observer.observe(item);
+  const onScroll = e => { if (!menu.contains(e.target)) place(); };
+  window.addEventListener("scroll",onScroll,true);
+  window.addEventListener("resize",place);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("scroll",onScroll,true);
+    window.removeEventListener("resize",place);
+    for (const name of ["top","bottom","max-height"]) menu.style.removeProperty(name);
+  };
+}
+
 function closeComposerPopover(restoreFocus = false) {
   if (!composerPanel) return;
   const opener = $(composerPanel);
   $(composerPanels[composerPanel]).hidden = true;
   opener.setAttribute("aria-expanded", "false");
+  stopComposerFit?.();
+  stopComposerFit = null;
   composerPanel = null;
   modelEdit = null;
   permissionAgent = null;
@@ -209,7 +266,7 @@ function renderChatMode(mode, disabled) {
     const selected = option.dataset.mode === mode;
     option.setAttribute("aria-checked", String(selected));
     if (selected) {
-      $("chat-mode-label").textContent = option.textContent;
+      $("chat-mode-label").textContent = option.dataset.short || option.textContent;
       trigger.setAttribute("aria-label", "Режим чата · " + option.textContent);
     }
   }
@@ -252,6 +309,7 @@ function showComposerPopover(key) {
   composerPanel = key;
   $(key).setAttribute("aria-expanded", "true");
   $(composerPanels[key]).hidden = false;
+  if (key !== "chat-mode") stopComposerFit = fitComposerPopover(key);
   if (key === "chat-mode") {
     const menu = $("chat-mode-menu");
     menu.classList.toggle("below", $(key).getBoundingClientRect().top < menu.offsetHeight + 10);
@@ -259,7 +317,7 @@ function showComposerPopover(key) {
   } else if (key === "model-toggle") {
     $("model-search").value = "";
     loadModelEditor();
-    $("model-search").focus();
+    $("model-search").focus({preventScroll:true});
   } else if (key === "permission-toggle") {
     permissionAgent = composerAgent;
     $("permission-confirm").hidden = true;
@@ -270,7 +328,7 @@ function showComposerPopover(key) {
     renderContextPopover(rooms.get(activeId));
     $("composer-context-panel").focus({ preventScroll: true });
   } else {
-    $("attach-files").focus();
+    $("attach-files").focus({preventScroll:true});
   }
 }
 
@@ -327,6 +385,19 @@ function cancelFullPermission() {
   $("permission-options").querySelector('[data-permission="full"]').focus();
 }
 
+async function persistPermission(id, agent, current, mode, isCurrent) {
+  if (mode === "full" && providerInfo.get(agent)?.chat_api && window.__TAURI__) {
+    await settingInvoke("freehand_setup", {login:false});
+    if (!isCurrent()) return;
+  }
+  const next = { ...current, permission: mode === "text" ? "read" : mode };
+  if (isModelApi(agent) && providerPermissions(agent).includes("edits")) {
+    next.enable_files = mode !== "text";
+    if (mode !== "full") next.effort = "";
+  }
+  await persistAgent(id, agent, next);
+}
+
 async function savePermission(mode) {
   const id = activeId;
   const agent = composerAgent;
@@ -344,16 +415,7 @@ async function savePermission(mode) {
   renderPermissionPicker(current);
   showError("permission-error", null);
   try {
-    if (mode === "full" && providerInfo.get(agent)?.chat_api && window.__TAURI__) {
-      await settingInvoke("freehand_setup", {login:false});
-      if (!isCurrent()) return;
-    }
-    const next = { ...current, permission: textOnly ? "read" : mode };
-    if (apiFiles) {
-      next.enable_files = !textOnly;
-      if (mode !== "full") next.effort = "";
-    }
-    await persistAgent(id, agent, next);
+    await persistPermission(id, agent, current, mode, isCurrent);
     if (isCurrent()) closeComposerPopover(true);
   } catch (error) {
     if (isCurrent()) showError("permission-error", error);
@@ -507,7 +569,7 @@ function renderModelPicker() {
   if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", "Модели не найдены"));
   for (const entry of matches) {
     const item = node("button", "model-option");
-    if (entry.description) item.title = entry.description;
+    item.title = entry.description || entry.name;
     item.type = "button";
     item.disabled = busy;
     item.dataset.model = entry.id;
@@ -521,7 +583,7 @@ function renderModelPicker() {
     item.append(dot, node("span", "", entry.name), check);
     item.addEventListener("click", () => {
       if (edit.model !== entry.id) {
-        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && entry.fast) }, item);
+        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && canUseFast(edit.agent,entry)) }, item);
       }
     });
     const row = node("div", "model-row");
@@ -530,29 +592,42 @@ function renderModelPicker() {
     list.append(row);
   }
   list.scrollTop = scrollTop;
-  const allEfforts = [...new Set(["", ...(activeModel?.efforts || [])])];
-  if (edit.effort && !allEfforts.includes(edit.effort)) allEfforts.push(edit.effort);
+  const allEfforts = regularEfforts(activeModel);
+  const supportsPersistent = edit.agent === "codex" && activeModel?.persistent === true;
+  const persistent = supportsPersistent && edit.effort === "persistent";
+  const unavailable = !edit.loading && edit.effort === "persistent" && !supportsPersistent;
+  $("reset-effort").hidden = !unavailable;
+  $("reset-effort").disabled = busy;
+  const showFast = canUseFast(edit.agent,activeModel);
+  const fast = $("fast-mode");
+  $("fast-option").hidden = !showFast;
+  fast.disabled = busy || !showFast;
+  fast.setAttribute("aria-pressed",String(Boolean(showFast && edit.fast)));
+  $("fast-hint").firstElementChild.textContent = activeModel?.fast_speed ? "Скорость " + activeModel.fast_speed : "Быстрый режим";
+  $("fast-hint").lastElementChild.textContent = edit.agent === "claude" ? "Возможна отдельная оплата кредитами" : "Повышенный расход лимита";
+  $("persistent-option").hidden = !supportsPersistent;
+  $("persistent-mode").disabled = busy || !supportsPersistent;
+  $("persistent-mode").setAttribute("aria-pressed",String(persistent));
+  levels.classList.toggle("is-persistent",persistent);
   const slider = $("reasoning-slider");
   slider.max = allEfforts.length - 1;
-  slider.value = Math.max(0, allEfforts.indexOf(edit.effort));
-  slider.disabled = busy || allEfforts.length < 2;
+  slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
+  slider.disabled = busy || persistent || allEfforts.length < 2;
   const currentLbl = $("reasoning-current");
   const updateLevel = () => {
     const index = slider.valueAsNumber;
-    const v = allEfforts[index];
-    currentLbl.textContent = v ? (effortLabels[v] || v) : "Авто";
+    const v = persistent ? "persistent" : allEfforts[index];
+    currentLbl.textContent = unavailable && index === 0 ? "Persistent недоступен" : v ? (effortLabels[v] || v) : "Авто";
     slider.setAttribute("aria-valuetext", currentLbl.textContent);
     levels.style.setProperty("--effort-position", String(index / Math.max(1, allEfforts.length - 1)));
   };
   updateLevel();
   slider.oninput = updateLevel;
   slider.onchange = () => {
+    if (slider.disabled) return;
     const v = allEfforts[slider.valueAsNumber];
     if (edit.effort !== v) void changeModelSettings({ effort: v }, slider);
   };
-  $("fast-option").hidden = !activeModel?.fast || !settingsPreferences.allowFast;
-  $("fast-mode").disabled = busy;
-  $("fast-mode").checked = Boolean(edit.fast && activeModel?.fast);
   $("handoff").disabled = busy || !connected;
 }
 
@@ -567,7 +642,7 @@ async function changeModelSettings(change, trigger) {
   const value = trigger.dataset[dataKey];
   const restoreFocus = () => {
     if (trigger.id === "reasoning-slider") $("reasoning-slider")?.focus({ preventScroll: true });
-    else if (value === undefined) $("fast-mode").focus({ preventScroll: true });
+    else if (value === undefined) trigger.focus({ preventScroll: true });
     else [...parent.querySelectorAll(".model-option")].find((button) => button.dataset[dataKey] === value)?.focus({ preventScroll: true });
   };
   Object.assign(edit, change);
@@ -669,9 +744,7 @@ function pruneDraftPreviewUrls() {
   }
 }
 
-function attachmentChip(file, remove) {
-  // Чип принадлежит чату, который был активен при построении: активный чат может смениться до клика.
-  const roomId = activeId;
+function attachmentChip(file, remove, roomId = activeId) {
   const image = !file.local && isImageAttachment(file);
   const chip = node("span", "attachment-chip");
   const icon = node("span", "", "↗");
@@ -718,7 +791,7 @@ function attachmentChip(file, remove) {
     chip.tabIndex = 0;
     chip.setAttribute("role", "button");
     chip.title = `Открыть ${file.name} в панели`;
-    const open = () => openInViewer(file.path, file.name);
+    const open = () => openInViewer(file.path, file.name, roomId);
     chip.addEventListener("click", open);
     chip.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
   }
@@ -736,10 +809,10 @@ function attachmentChip(file, remove) {
 }
 
 function attachmentPreview(file, roomId, remove) {
-  if (file.local) return attachmentChip(file, remove);
+  if (file.local) return attachmentChip(file, remove, roomId);
   const kind = file.is_image ? "image" : viewerKind(file.name);
   if (!["image", "video", "audio"].includes(kind) || (!remove && (!roomId || !file.path))) {
-    return attachmentChip(file, remove);
+    return attachmentChip(file, remove, roomId);
   }
   const card = node("div", `attachment-preview attachment-preview-${kind}`);
   const media = node({ image: "img", video: "video", audio: "audio" }[kind]);
@@ -752,12 +825,12 @@ function attachmentPreview(file, roomId, remove) {
     media.setAttribute("aria-label", file.name);
     if (kind === "video") media.playsInline = true;
   }
-  media.addEventListener("error", () => card.replaceWith(attachmentChip(file, remove)), { once: true });
+  media.addEventListener("error", () => card.replaceWith(attachmentChip(file, remove, roomId)), { once: true });
   if (kind === "image") {
     const open = node("button", "attachment-image-button");
     open.type = "button";
     open.setAttribute("aria-label", remove ? `Просмотреть ${file.name}` : `Открыть ${file.name} в панели`);
-    open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name));
+    open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name, roomId));
     open.append(media);
     card.append(open);
   } else {
@@ -966,8 +1039,7 @@ function appendDraftItems(id, files) {
     entries.push({ file: name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }) });
   }
   if (entries.length) pendingFiles.set(id, entries);
-  if (activeId !== id) return;
-  renderDraftFiles();
+  if (activeId === id) renderDraftFiles();
   renderControls();
 }
 
@@ -985,7 +1057,7 @@ async function addDraftFiles(id, files, folders = new Set()) {
     appendDraftItems(id, files.map((file) => items.get(file) || file));
   } catch (error) {
     appendDraftItems(id, files.filter((file) => !links.includes(file)));
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
   } finally {
     const remaining = resolvingFiles.get(id) - 1;
     if (remaining) resolvingFiles.set(id, remaining);
@@ -1007,16 +1079,21 @@ async function pickDraftFolder() {
 function initializeFileDrop() {
   const chat = document.querySelector("main.conversation");
   const clear = () => chat.classList.remove("file-drop-active");
-  const inChat = (event) => chat.contains(event.target) && $("projects-view").hidden &&
-    !document.querySelector("dialog[open]") && !draft.disabled && canAttachFiles(activeId);
+  const dropRoom = event => {
+    if (!$("projects-view").hidden || document.querySelector("dialog[open]")) return undefined;
+    if (chat.contains(event.target) && !draft.disabled && canAttachFiles(activeId)) return activeId;
+    const pane = event.target.closest?.('[data-part="split-chat"]') && paneAt(event.target);
+    if (pane?.id && canAttachFiles(pane.id)) return pane.id;
+    return undefined;
+  };
   const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
   // Не открываем файл вместо приложения, даже если его бросили за пределами чата.
   const hover = (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
-    const allowed = inChat(event);
+    const allowed = dropRoom(event) !== undefined;
     event.dataTransfer.dropEffect = allowed ? "copy" : "none";
-    chat.classList.toggle("file-drop-active", allowed);
+    chat.classList.toggle("file-drop-active", allowed && chat.contains(event.target));
   };
   document.addEventListener("dragenter", hover);
   document.addEventListener("dragover", hover);
@@ -1029,7 +1106,8 @@ function initializeFileDrop() {
     clear();
     if (!hasFiles(event)) return;
     event.preventDefault();
-    if (!inChat(event)) return;
+    const roomId = dropRoom(event);
+    if (roomId === undefined) return;
     const data = event.dataTransfer;
     const items = [...data.items].filter((item) => item.kind === "file");
     const folders = new Set();
@@ -1038,8 +1116,8 @@ function initializeFileDrop() {
       if (file && item.webkitGetAsEntry?.()?.isDirectory) folders.add(file);
       return file;
     }).filter(Boolean);
-    void addDraftFiles(activeId, items.length ? files : [...data.files], folders);
-    draft.focus();
+    void addDraftFiles(roomId, items.length ? files : [...data.files], folders);
+    (roomId === activeId ? draft : paneFor(roomId)?.input || draft).focus();
   });
 }
 
@@ -1059,8 +1137,7 @@ function uniqueAttachmentName(files, wanted) {
   }
 }
 
-function handleDraftPaste(event) {
-  const id = activeId;
+function handleDraftPaste(event, id = activeId) {
   if (!canAttachFiles(id)) return;
   const data = event.clipboardData;
   if (!data) return;
@@ -1346,16 +1423,27 @@ function initializeComposer() {
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
     (options[next] || $("model-search")).focus();
   });
-  $("fast-mode").addEventListener("change", (event) => {
-    void changeModelSettings({ fast: event.target.checked }, event.target);
+  $("fast-mode").addEventListener("click", (event) => {
+    if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model))) return;
+    void changeModelSettings({fast: !modelEdit.fast},event.currentTarget);
+  });
+  $("persistent-mode").addEventListener("click", (event) => {
+    const edit = modelEdit;
+    if (edit?.agent !== "codex" || !modelEntry(edit.agent,edit.model)?.persistent) return;
+    const enabled = edit.effort === "persistent";
+    const previous = rememberedEffort(edit,!enabled);
+    void changeModelSettings({effort:enabled ? previous : "persistent"},event.currentTarget);
+  });
+  $("reset-effort").addEventListener("click", () => {
+    void changeModelSettings({effort:"",fast:false},$("reasoning-slider"));
   });
   $("handoff").addEventListener("click", () => {
     switchModelEditor(composerAgent, true);
-    $("model-search").focus();
+    $("model-search").focus({preventScroll:true});
   });
   $("cancel-handoff").addEventListener("click", () => {
     switchModelEditor(composerAgent, false);
-    $("model-search").focus();
+    $("model-search").focus({preventScroll:true});
   });
   $("confirm-handoff").addEventListener("click", () => {
     if (modelEdit?.handoff) void handoffComposer(modelEdit);

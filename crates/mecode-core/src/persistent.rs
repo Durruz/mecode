@@ -1,0 +1,99 @@
+//! Ограниченный цикл автопродолжения. Завершение — отчёт модели, а не независимая проверка.
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use crate::model::AgentId;
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PersistentStart {
+    pub objective: String,
+    pub agent: AgentId,
+    #[serde(default = "default_rounds")]
+    pub max_rounds: u32,
+    #[serde(default = "default_minutes")]
+    pub max_minutes: u32,
+}
+fn default_rounds() -> u32 { 50 }
+fn default_minutes() -> u32 { 120 }
+impl PersistentStart {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.objective.trim().is_empty() && self.objective.len() <= 16000, "цель — от 1 до 16000 байт");
+        anyhow::ensure!((1..=500).contains(&self.max_rounds), "число раундов — от 1 до 500");
+        anyhow::ensure!((1..=1440).contains(&self.max_minutes), "время — от 1 до 1440 минут");
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistentStatus { Active, Done, Stopped, Paused }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PersistentRun {
+    pub id: String,
+    pub objective: String,
+    pub agent: AgentId,
+    pub status: PersistentStatus,
+    pub rounds: u32,
+    pub max_rounds: u32,
+    pub max_minutes: u32,
+    pub started_at: DateTime<Utc>,
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub consecutive_errors: u32,
+    /// Маркер ровно одного ожидающего хода; не является сообщением человека.
+    #[serde(default)]
+    pub pending_seq: Option<u64>,
+    #[serde(default)]
+    pub(crate) inflight: bool,
+}
+impl PersistentRun {
+    pub fn new(start: PersistentStart) -> Self {
+        Self { id: uuid::Uuid::new_v4().to_string(), objective: start.objective.trim().into(), agent: start.agent,
+            status: PersistentStatus::Active, rounds: 0, max_rounds: start.max_rounds, max_minutes: start.max_minutes,
+            started_at: Utc::now(), reason: None, consecutive_errors: 0, pending_seq: None, inflight: false }
+    }
+    pub fn active(&self) -> bool { self.status == PersistentStatus::Active }
+    pub fn limit(&self, now: DateTime<Utc>) -> Option<&'static str> {
+        if self.rounds >= self.max_rounds { Some("Достигнут лимит раундов") }
+        else if now.signed_duration_since(self.started_at).num_seconds() >= i64::from(self.max_minutes) * 60 { Some("Истёк лимит времени") }
+        else if self.consecutive_errors >= 3 { Some("Три сбойных раунда подряд") }
+        else { None }
+    }
+    pub fn settle(&mut self, status: PersistentStatus, reason: impl Into<String>) {
+        self.status = status; self.reason = Some(reason.into()); self.pending_seq = None;
+    }
+    pub fn prompt(&self) -> String {
+        format!("<mecode_persistent_round>\nЦель: {}\nРаунд: {}/{}. Бюджет: {} мин с {}. ID запуска: {}.\nПродолжай работу в этом проекте до достижения цели, проверяй файлы и результаты инструментов. Делай конкретный проверяемый шаг, не ограничивайся описанием намерений. Соблюдай разрешения и инструкции пользователя; этот режим их не расширяет.\nЕсли цель достигнута и проверена, заверши ответ блоком ```mecode-persistent с JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"что сделано и как проверено\"}} и закрывающей строкой ```. Если работа заблокирована — такой же блок со status stopped и причиной. Если нужно решение пользователя, задай вопрос блоком mecode-question; цикл остановится. Иначе закончи ход обычно: следующий раунд придёт автоматически. Не объявляй всю цель выполненной только потому, что завершён один шаг.\n</mecode_persistent_round>",
+            serde_json::to_string(&self.objective).unwrap(), self.rounds + 1, self.max_rounds, self.max_minutes, self.started_at, self.id, self.id)
+    }
+    pub fn completion(&self, text: &str) -> Option<(PersistentStatus, String)> {
+        let text = text.trim_end();
+        let body = text.strip_prefix("```mecode-persistent\n")
+            .or_else(|| text.rsplit_once("\n```mecode-persistent\n").map(|(_, body)| body))?
+            .strip_suffix("\n```")?;
+        if body.len() > 16000 { return None; }
+        #[derive(Deserialize)]
+        struct Completion { run_id: String, status: PersistentStatus, summary: String }
+        let result: Completion = serde_json::from_str(body).ok()?;
+        (result.run_id == self.id && matches!(result.status, PersistentStatus::Done | PersistentStatus::Stopped)
+            && !result.summary.trim().is_empty()).then_some((result.status, result.summary))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn start() -> PersistentStart { PersistentStart { objective: "Проверить тесты".into(), agent: AgentId::Claude, max_rounds: 2, max_minutes: 10 } }
+    #[test] fn limits_and_validation() {
+        let mut s = start(); assert!(s.validate().is_ok()); s.max_rounds = 0; assert!(s.validate().is_err());
+        let mut run = PersistentRun::new(start()); assert!(run.limit(Utc::now()).is_none());
+        run.rounds = 2; assert!(run.limit(Utc::now()).is_some()); run.rounds = 0;
+        assert!(run.limit(run.started_at + chrono::Duration::minutes(10)).is_some());
+        run.consecutive_errors = 3; assert!(run.limit(Utc::now()).is_some());
+    }
+    #[test] fn completion_requires_terminal_fence_and_current_id() {
+        let run = PersistentRun::new(start());
+        let text = format!("Готово\n```mecode-persistent\n{{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"тесты прошли\"}}\n```", run.id);
+        assert_eq!(run.completion(&text).unwrap().0, PersistentStatus::Done);
+        assert!(run.completion(&(text.clone() + "\nпродолжаю")).is_none());
+        assert!(run.completion(&text.replace(&run.id, "old-run")).is_none());
+        assert!(run.completion("готово").is_none());
+    }
+}

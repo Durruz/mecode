@@ -39,7 +39,7 @@
 .conversation {container-type:inline-size}
 .conversation-header {padding-block:14px}
 .conversation h1 {font-size:16px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.message {margin-bottom:28px}
+.message {margin-bottom:22px}
 .message .message-body {font-size:1.04rem;line-height:var(--ui-line-height,1.65);overflow-wrap:anywhere}
 .message-content,.message-meta {min-width:0}
 .message-meta {flex-wrap:wrap}
@@ -59,13 +59,13 @@
 .composer textarea::placeholder {color:var(--muted);opacity:1}
 .composer .composer-icon {border-radius:50%;width:34px;height:34px;display:grid;place-items:center;flex:none;padding:0}
 .composer #tools-toggle {background:var(--hover);border:none;color:var(--text)}
-.composer #send {color:var(--page);background:var(--text)}
-.composer #send:disabled {background:var(--line-strong);color:var(--muted)}
-.composer #send:enabled:hover {background:var(--accent);color:var(--accent-ink)}
+.composer :is(#send,:is(#split-send,[data-part="split-send"])) {color:var(--accent-ink);background:var(--accent)}
+.composer :is(#send,:is(#split-send,[data-part="split-send"])):disabled {background:var(--selected);color:var(--muted)}
+.composer :is(#send,:is(#split-send,[data-part="split-send"])):enabled:hover {background:var(--accent-hover);color:var(--accent-ink)}
 .model-control {border:0;border-radius:9px}
 .composer .model-control,.composer .permission-control {font-size:13px}
 .composer-popover,.mention-list {border-radius:15px;max-height:min(480px,calc(100dvh - 265px));overflow:auto}
-.composer-note {font-size:11px}
+.composer-note {font-size:12px}
 /* Empty chat. The activity and stats screens retain their normal scroll area. */
 .start-screen {padding:12px 0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .start-container {width:100%;border-radius:14px;background:var(--panel);padding:8px}
@@ -147,7 +147,7 @@
   height: 27px;
   transform-origin: center bottom;
   translate: var(--companion-x, 0px) var(--companion-y, 0px);
-  transition: translate 380ms cubic-bezier(.28,1.55,.47,1);
+  transition: translate 180ms ease-out;
   cursor: grab;
   touch-action: none;
 }
@@ -265,10 +265,8 @@
 .composer .targets {margin-left:auto;gap:2px}
 .composer .targets label>span,.composer .targets summary {font-size:13px;border-radius:5px;padding:4px 9px}
 .composer .targets input:checked+span {border-color:transparent;background:var(--selected);color:var(--accent)}
-.composer textarea#draft {font-size:1.14rem;line-height:1.55;min-height:77px;padding:15px 4px 5px}
+.composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) {font-size:1.12rem;line-height:1.55;min-height:72px;padding:12px 4px 5px}
 .composer .composer-icon {border-radius:8px}
-.composer #send {background:#9dc9ff;color:#0c1a32}
-.composer #send:disabled {background:var(--selected);color:var(--accent)}
 .composer #tools-toggle {background:transparent;color:var(--body);border:1px solid var(--line-strong)}
 .composer #tools-toggle:hover {background:var(--hover)}
 .composer .model-control strong {font-weight:550}
@@ -297,12 +295,12 @@
 .sidebar .search-mode {height:28px;width:30px;flex:none}
 .sidebar .search-mode:is(:hover,[aria-pressed=true]) {background:var(--selected);color:var(--accent)}
 .sidebar .room-button {font-size:14px;gap:11px;padding:9px 10px}
-.sidebar .room-row:has([aria-current=true]) {box-shadow:inset 2px 0 var(--accent)}
+.sidebar .room-row:has([aria-current=true]) {background:var(--selected);box-shadow:inset 0 0 0 1px var(--selected-border)}
 @media (hover:hover) {.room-row:not(:hover,:focus-within) :is(.room-pin[aria-pressed=false],.room-more:not([aria-expanded=true])) {opacity:0}}
 @media (max-height:640px) {
  :root:not([data-mode=light]) .conversation:has(.home-idle) {background-size:min(100%,740px) auto,auto,auto}
  .conversation:has(.home-idle) .composer-area {padding-block:34px 40px}
- .composer textarea#draft {min-height:55px;padding-top:10px}
+ .composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) {min-height:55px;padding-top:10px}
  .sidebar .sidebar-nav {display:flex;gap:0}
  .sidebar .sidebar-nav-item {gap:5px;font-size:13px}
  .conversation:has(.home-idle)::after {height:23%}
@@ -312,7 +310,7 @@
  .composer .targets label>span {padding-inline:5px;font-size:12px}
  .composer .composer-routing {gap:5px}
  .composer .composer-workspace {max-width:145px}
- .composer textarea#draft {font-size:1rem}
+ .composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) {font-size:1rem}
 }
 
 /* History — retain the folder and time even for identical chat names. */
@@ -324,7 +322,7 @@
 .sidebar .room-row>.room-button {margin:0;padding:7px 5px 7px 11px;gap:6px}
 .history-copy {min-width:0;display:grid;gap:3px;grid-template-columns:minmax(0,1fr);flex:1}
 .history-copy .room-name {font-size:14px;color:var(--text);line-height:19px}
-.history-details {display:flex;align-items:baseline;color:var(--muted);gap:7px;font-size:11.5px;line-height:16px}
+.history-details {display:flex;align-items:baseline;color:var(--muted);gap:7px;font-size:12px;line-height:16px}
 .history-folder {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .history-details time {flex:none;font-variant-numeric:tabular-nums}
 .history-details time::before {content:'·';margin-right:7px}
@@ -340,10 +338,10 @@
 .message.user.chat .message-branch {order:-1;margin-left:0;margin-right:auto}
 .message .message-meta time {font-variant-numeric:tabular-nums;color:var(--muted)}
 .message .markdown :is(p,li) {font-size:inherit}
-.conversation .message.chat .avatar {border-radius:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.conversation .message .avatar {border-radius:8px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);font-size:12px}
 .conversation:not(:has(.start-screen)) .composer {background:color-mix(in srgb,var(--raised) 70%,var(--page));border-color:var(--line-strong)}
 .conversation:not(:has(.start-screen)) .composer:focus-within {border-color:color-mix(in srgb,var(--accent) 53%,var(--line))}
-@media (min-width:1800px) {.conversation .message .message-body {font-size:max(16px,1.14rem)} .message {margin-bottom:32px}}
+@media (min-width:1800px) {.conversation .message .message-body {font-size:max(16px,1.14rem)} .message {margin-bottom:24px}}
 @container (max-width:550px) {.conversation:not(:has(.start-screen)) .conversation-header {padding-inline:14px}.conversation-header .participants {font-size:11px}}
 /* Context uses one toolbar; the title identifies the selected tool. */
 .inspector {scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
@@ -394,17 +392,21 @@
 .run-state.failed::before,.run-state.interrupted::before {background:#e97f79}
 
 /* 0.5 · действия сообщения, компактная активность и навигация */
-.chat-tools { display:flex; align-items:center; flex-wrap:wrap; gap:2px; margin:7px 0 0 -6px; }
+.chat-tools { display:flex; align-items:center; flex-wrap:wrap; gap:3px; margin:4px 0 0 -6px; }
 .chat-tools:empty { display:none; }
-.message.user .chat-tools { justify-content:flex-end; margin:5px -5px 0 0; }
-.chat-tools .chat-tool { display:grid; place-items:center; width:29px; height:29px; padding:0; border-radius:8px; }
+.message.user .chat-tools { justify-content:flex-end; margin:0; }
+.message.user .message-meta .chat-tools { order:-1; }
+.message.user .message-meta .chat-tool { width:26px; height:26px; }
+.chat-tools .chat-tool { display:grid; place-items:center; width:30px; height:30px; padding:0; border-radius:7px; }
 .chat-tools svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
 .chat-tools .copied svg { display:none; }
 .chat-tools .copied::after { content:"✓"; font-size:16px; }
 .chat-tool { color:var(--muted); font-size:11.5px; font-weight:500; line-height:1.35; background:none; border:1px solid transparent; border-radius:6px; padding:3px 6px; }
 .chat-tool:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); border-color:var(--line); }
 .chat-tool.copied,.room-origin { color:var(--accent); }
-@media (hover:hover) { .message:not(:hover,:focus-within) .chat-tools { opacity:.78; } }
+.message.error .message-meta { min-height: 28px; }
+.message.error .message-meta .chat-tools { margin: 0 0 0 auto; }
+.message.error .message-meta .chat-tool { width: 28px; height: 28px; }
 .message.chat .message-meta { margin-bottom:5px; }
 .message .message-content .snippet-head { display:flex; align-items:center; justify-content:space-between; padding:5px 9px 5px 13px; font-size:12px; color:var(--muted); border:1px solid var(--line); background:var(--raised); border-radius:10px 10px 0 0; margin-top:12px; }
 .message .message-content .snippet-body { margin-top:0; border-top:0; border-radius:0 0 10px 10px; }
@@ -489,3 +491,75 @@
 .chat-confirm p { color:var(--body); line-height:1.55; margin:10px 0 20px; font-size:14px; }
 .chat-confirm-actions { display:flex; gap:8px; justify-content:flex-end; }
 .chat-confirm-actions button { padding:8px 14px; font-size:13px; }
+
+.file-editor { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; overflow-wrap:anywhere; }
+.file-editor > button { justify-self:start; }
+.editor-tree { max-height:35vh; overflow:auto; }
+.editor-tree details, .editor-tree button { display:block; margin-inline-start:14px; }
+.editor-tree summary { cursor:pointer; padding:5px; }
+.editor-actions { display:flex; flex-wrap:wrap; gap:5px; margin-block:8px; }
+.editor-actions .bb-input { min-width:90px; flex:1 1 120px; }
+.editor-actions button[aria-pressed=true] { color:var(--accent); background:var(--selected); }
+.editor-source { width:100%; min-height:300px; height:48vh; resize:vertical; margin:0; border:1px solid var(--line); border-radius:8px; padding:10px; white-space:pre; tab-size:4; overflow:auto; color:var(--body); background:var(--page); font:14px/1.55 var(--mono); }
+.editor-status { color:var(--body); margin:0; }
+
+/* Keep the trigger, keyboard focus and the catalog readable in both modes. */
+.composer .composer-footer [aria-expanded="true"] { background:var(--selected); color:var(--text); }
+.composer .picker-agents button:hover:enabled { color:var(--text); background:var(--hover); }
+.composer .picker-handoff { border-color:var(--line); }
+.composer .model-row .model-option { min-height:32px; }
+.composer .model-list-head { font-size:12px; }
+.composer .model-popover { overscroll-behavior:contain; }
+.composer .model-popover .picker-models { flex:1 1 auto; min-height:72px; }
+.composer .model-popover .model-options { flex:1 1 auto; min-height:0; max-height:min(230px,30dvh); }
+:root[data-mode=light][data-design=classic] .composer .targets input:checked+span {
+  color:color-mix(in srgb,var(--accent) 78%,var(--text));
+}
+
+.composer .model-option > span:nth-child(2) {
+  min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+}
+/* Ticks remain visually light, but are no longer 12px-tall targets. */
+.conversation .chat-timeline {
+  max-height:72%; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none;
+}
+.conversation .chat-timeline button { width:24px; height:24px; }
+.conversation .chat-timeline button:focus-visible { outline-offset:-2px; }
+.composer .attachment-chip { font-size:12px; }
+.attachment-chip > button,.attachment-chip.attachment-open { min-height:24px; }
+.attachment-chip > button { flex:none; min-width:24px; border-radius:4px; }
+.attachment-chip > button:is(:hover,:focus-visible) { background:var(--hover);color:var(--text); }
+/* A short chat window is a composition problem, not a smaller desktop.
+   Retain all actions; reserve a real history viewport and allow tall drafts to scroll. */
+@media (max-height:720px) {
+  #chat-panes > main.conversation:not(:has(.home-idle)) .conversation-header { min-height:32px; padding-block:4px; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) .composer-area {
+    padding-block:3px 4px; min-height:0; max-height:72%; overflow-y:auto; overscroll-behavior:contain;
+  }
+  #chat-panes > main.conversation:not(:has(.home-idle)) .composer-area:has(.composer-popover:not([hidden]),.mention-list:not([hidden]),details[open]) { overflow:visible; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) #composer { padding:5px 8px; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) #composer .composer-routing { row-gap:1px; column-gap:4px; padding-bottom:3px; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) #composer .targets :is(label>span,summary) { padding:3px 5px; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) #draft { min-height:38px; height:38px; max-height:65px; padding-block:6px; }
+  #chat-panes > main.conversation:not(:has(.home-idle)) .composer-note:has(#queue-status:empty) { display:none; }
+  @container (min-width:340px) {
+    #chat-panes > main.conversation:not(:has(.home-idle)) #composer .composer-routing { flex-wrap:nowrap; }
+    #chat-panes > main.conversation:not(:has(.home-idle)) #change-workspace { flex:0 1 auto; min-width:28px; overflow:hidden; }
+    #chat-panes > main.conversation:not(:has(.home-idle)) #composer .targets { flex:0 1 auto; min-width:0; margin-left:auto; }
+    #chat-panes > main.conversation:not(:has(.home-idle)) .composer-footer { flex-wrap:nowrap; gap:4px; }
+    #chat-panes > main.conversation:not(:has(.home-idle)) .composer-tools { flex:1 1 36%; gap:2px; }
+    #chat-panes > main.conversation:not(:has(.home-idle)) .message-actions { min-width:0; max-width:62%; gap:1px; }
+  }
+}
+
+/* The model name and permission must never paint over each other in compact
+   composers. The redundant caption/effort stay accessible in the menu. */
+@container (max-width:480px) {
+  .composer-footer .composer-tools { min-width:0; }
+  .composer-footer #model-toggle { flex:1 1 auto; min-width:0; max-width:100%; overflow:hidden; gap:4px; padding-inline:4px; }
+  .composer-footer #model-toggle .routing-caption,
+  .composer-footer #model-toggle #effort-current { display:none; }
+  .composer-footer #model-current { flex:1 1 auto; min-width:0; }
+  .composer-footer #permission-toggle { min-width:0; flex:1 1 auto; }
+  .composer-footer :is(#send,#voice-input,#context-toggle) { flex-shrink:0; }
+}

@@ -44,6 +44,7 @@ const settingsSections = [
   ["first-setup", "Мастер настройки", "WinGet GitHub языки программирования Python Node.js плагины браузер Browser Use обновления", renderSetupSettings, true],
   ["configs", "Конфиги", "Configs экспорт импорт перенос профили пути команды", (page) => renderConfigsSettings(page), true],
   ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
+  ["accounts", "Аккаунты", "Codex Claude Code переключение пороги резерв подписки логин лимиты", (page) => cliAccounts.render(page), true],
   ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
   ["appearance", "Внешний вид", "Appearance палитра тема шрифт дизайн Orbit Studio Paper тёмная светлая", renderAppearanceSettings],
   ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации анимация уменьшить движение панели кнопки", (page) => renderUiConfigEditor(page), true],
@@ -58,7 +59,7 @@ const settingsSections = [
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
   ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
   ["marketplaces", "Магазин расширений", "Plugin marketplaces каталоги расширений Skills навыки MCP", renderMarket],
-  ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP", renderExperimentalSettings, true],
+  ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP Непрерывная работа непрерывный режим автопродолжение цикл раунды persistent", renderExperimentalSettings, true],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
   ["guide", "Справка Mecode", "справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
@@ -66,7 +67,7 @@ const settingsSections = [
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
   ["connections", "Подключения моделей", "Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter CCode OpenAI Chat Completions API ключ локальные модели", renderConnections, true],
   ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
-  ["codex-provider", "Провайдер Codex", "Codex provider память субагенты", (page) => renderProviderOptions(page, "codex"), true],
+  ["codex-provider", "Провайдер Codex", "Codex provider память субагенты оптимизация контекста промпт экономия умный чистый", (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", "Уведомления", "Push notifications уведомления рабочего стола", renderNotificationSettings, true],
   ["storage", "Хранилище и очистка", "Storage retention архив удалять старые чаты", renderStorageSettings, true],
   ["concurrency", "Параллельность", "Concurrency limit", renderConcurrencySettings, true],
@@ -81,7 +82,7 @@ const settingsSections = [
 
 const settingsGroups = [
   ["Приложение", ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
-  ["Модели и агенты", ["connections", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  ["Модели и агенты", ["connections", "accounts", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
   ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
@@ -204,7 +205,8 @@ function initializeSettings() {
     if (!first) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      first.focus();
+      const jump = $("prefs-jump");
+      (jump.getClientRects().length ? jump : first).focus();
     } else if (event.key === "Enter" && event.currentTarget.value.trim()) {
       event.preventDefault();
       first.click();
@@ -662,8 +664,7 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
           if (!valid()) return;
           const file = await settingInvoke("workspace_read_text", { roomId, path: entry.path });
           if (!valid()) return;
-          const back = settingsButton("← В список файлов", () => openFolder(listing.directory));
-          page.replaceChildren(back, node("h4", "", file.path), node("pre", "settings-code", file.text));
+          openWorkspaceEditor(page, roomId, file, () => openFolder(listing.directory));
           reportError(null);
         } catch (error) {
           if (page.isConnected) reportError(error);

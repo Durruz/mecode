@@ -2,7 +2,16 @@
 dialog.monitor {width:min(780px,95vw);max-height:90dvh;font-size:13px;font-variant-numeric:tabular-nums}
 .monitor .brain-body {gap:10px}
 .monitor .brain-scope:empty {display:none}
+.monitor .brain-body {container:monitor-body / inline-size}
 .monitor-grid,.monitor-rates {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.monitor-tile {min-width:0;overflow-wrap:anywhere}
+.monitor-tile:has(progress[hidden]) strong {font-size:14px;line-height:1.35;letter-spacing:normal;color:var(--muted)}
+@container monitor-body (max-width:580px) {
+  .monitor-grid,.monitor-rates {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container monitor-body (max-width:244px) {
+  .monitor-grid,.monitor-rates {grid-template-columns:minmax(0,1fr)}
+}
 .monitor-tile {display:grid;grid-template-rows:auto auto 5px auto;gap:7px;align-content:start;padding:13px;border-radius:12px;background:var(--page);border:1px solid var(--line)}
 .monitor-tile strong {font-size:clamp(16px,2.1vw,24px);letter-spacing:-.03em}
 .monitor-tile small {font-size:11px;color:var(--muted);overflow-wrap:anywhere;grid-row:4}
@@ -26,8 +35,7 @@ dialog.monitor {width:min(780px,95vw);max-height:90dvh;font-size:13px;font-varia
 .monitor-rates {padding:9px 0;align-items:end}
 .monitor-rates label {display:grid;gap:6px;min-width:0}
 .monitor-rates input {width:100%;box-sizing:border-box}
-@media (max-width:740px) {
-  .monitor-grid,.monitor-rates {grid-template-columns:repeat(2,minmax(0,1fr))}
+@container monitor-body (max-width:580px) {
   .monitor-row summary {grid-template-columns:minmax(0,1fr) auto}
   .monitor-row summary div {grid-row:span 2}
   .monitor-row summary::after {display:none}

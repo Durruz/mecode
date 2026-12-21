@@ -20,7 +20,7 @@
     return Number.isFinite(number) ? number : null;
   };
   // Ниже этих ширин панели уже живут в overlay-режиме из styles.css.
-  const overlay = (name) => window.matchMedia(name === "sidebar" ? "(max-width: 650px)" : "(max-width: 940px)").matches;
+  const overlay = (name) => shell.classList.contains(`effective-${name}-drawer`) || (name === "sidebar" && shell.classList.contains("split-navigation")) || window.matchMedia(name === "sidebar" ? "(max-width: 650px)" : "(max-width: 940px)").matches;
   const hidden = (name) => shell.classList.contains(`hide-${name}`);
   const inGrid = (name) => !overlay(name) && !hidden(name);
   const preference = (name) => {
@@ -192,6 +192,7 @@
   }
 
   window.addEventListener("resize", () => render());
+  new ResizeObserver(() => { if (!dragging) render(); }).observe(shell);
   // Ширины приходят и из localStorage, и из ui-config/настроек (--*-user),
   // и меняются при скрытии/показе панелей: пересчитываем эффективные значения.
   // Собственные классы перетаскивания уже отражены в ширинах — их не пересчитываем.

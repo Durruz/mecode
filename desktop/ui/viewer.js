@@ -62,14 +62,13 @@ function normalizeViewerTarget(value) {
   return text;
 }
 
-function openInViewer(rawTarget, titleHint) {
-  const roomId = activeId;
+function openInViewer(rawTarget, titleHint, roomId = activeId) {
   const target = normalizeViewerTarget(rawTarget);
   if (!roomId || !target) return;
   const tabs = viewerTabs.get(roomId) || [];
   let tab = tabs.find((item) => item.target === target);
   if (!tab) {
-    tab = { id: `v${++viewerCounter}`, kind: viewerKind(target), title: titleHint && titleHint.length < 60 ? titleHint : viewerTitle(target), target };
+    tab = { id: `v${++viewerCounter}`, roomId, kind: viewerKind(target), title: titleHint && titleHint.length < 60 ? titleHint : viewerTitle(target), target };
     if (isWebUrl(target) && tab.kind === "web") tab.title = viewerTitle(target);
     if (tab.kind !== "web" && !isWebUrl(target)) tab.title = viewerTitle(target);
     tabs.push(tab);
@@ -79,30 +78,35 @@ function openInViewer(rawTarget, titleHint) {
   selectPanel(`viewer:${tab.id}`);
 }
 
-function closeViewerTab(tabId) {
+function visibleViewerTabs() {
   const tabs = viewerTabs.get(activeId) || [];
-  viewerTabs.set(activeId, tabs.filter((tab) => tab.id !== tabId));
+  return tabs.concat(chatPanes.flatMap(pane => pane.id ? viewerTabs.get(pane.id) || [] : []));
+}
+
+function closeViewerTab(tabId, roomId) {
+  const tabs = viewerTabs.get(roomId) || [];
+  viewerTabs.set(roomId, tabs.filter((tab) => tab.id !== tabId));
   if (panel === `viewer:${tabId}`) selectPanel("activity");
   else renderViewerTabs();
 }
 
 function renderViewerTabs() {
   const strip = $("viewer-tabs");
-  const tabs = viewerTabs.get(activeId) || [];
+  const tabs = visibleViewerTabs();
   strip.replaceChildren();
   strip.hidden = !tabs.length;
   for (const tab of tabs) {
     const holder = node("span", "viewer-tab");
     const select = node("button", "", tab.title);
     select.type = "button";
-    select.title = tab.target;
+    select.title = chatPanes.some(pane => pane.id) ? rooms.get(tab.roomId)?.title + " · " + tab.target : tab.target;
     select.dataset.panel = `viewer:${tab.id}`;
     select.setAttribute("aria-pressed", String(panel === `viewer:${tab.id}`));
     select.addEventListener("click", () => selectPanel(`viewer:${tab.id}`));
     const close = node("button", "viewer-close", "×");
     close.type = "button";
     close.setAttribute("aria-label", `Закрыть ${tab.title}`);
-    close.addEventListener("click", () => closeViewerTab(tab.id));
+    close.addEventListener("click", () => closeViewerTab(tab.id, tab.roomId));
     holder.append(select, close);
     strip.append(holder);
   }
@@ -116,13 +120,13 @@ function openExternally(target) {
 }
 
 function renderViewerPanel(content, tabId) {
-  const tab = (viewerTabs.get(activeId) || []).find((item) => item.id === tabId);
+  const tab = visibleViewerTabs().find((item) => item.id === tabId);
   content.replaceChildren();
   if (!tab) {
     queueMicrotask(() => selectPanel("activity"));
     return;
   }
-  const source = viewerSource(activeId, tab.target, tab.kind);
+  const source = viewerSource(tab.roomId, tab.target, tab.kind);
   const bar = node("div", "viewer-bar");
   const label = node("small", "viewer-target", isWebUrl(tab.target) ? tab.target : viewerPathOf(tab.target));
   label.title = label.textContent;
@@ -201,12 +205,12 @@ function isLocalMediaSource(value) {
 }
 
 // Картинки из ответов агентов: локальные пути показываем через сервер, клик открывает в панели.
-function decorateMessageMedia(root) {
+function decorateMessageMedia(root, roomId = activeId) {
   for (const image of root.querySelectorAll("img")) {
     const original = image.getAttribute("src") || "";
-    if (isLocalMediaSource(original)) image.src = viewerSource(activeId, original, "image");
+    if (isLocalMediaSource(original)) image.src = viewerSource(roomId, original, "image");
     image.classList.add("message-image");
-    image.addEventListener("click", () => openInViewer(original));
+    image.addEventListener("click", () => openInViewer(original, undefined, roomId));
   }
 }
 

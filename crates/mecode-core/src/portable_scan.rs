@@ -257,6 +257,7 @@ mod tests {
 
     fn preferences() -> Preferences {
         Preferences {
+            persistent_mode_enabled: false,
             custom_instructions: "Отвечай кратко".into(),
             max_agent_hops: 4,
             max_concurrent_agents: Some(2),

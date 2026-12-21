@@ -1,9 +1,11 @@
 'use strict';
 const workDesigns = {
   classic:['Mecode','Исходный вид и ваша палитра'],
-  orbit:['Orbit','Ночной пейзаж и чат'],
+  orbit:['Orbit','Ночная обсерватория и недавние чаты'],
   studio:['Studio','Инструменты и изменения Git'],
-  paper:['Paper','Светлая тема и вкладки чатов']
+  paper:['Paper','Светлая тема и вкладки чатов'],
+  focus:['Focus','Тёплый спокойный фон и янтарный акцент'],
+  terminal:['Terminal','Консоль с фосфорно-зелёным акцентом']
 };
 function savedDesign() {
   const key=localStorage.getItem('mecode.design');
@@ -21,6 +23,7 @@ function chooseDesign(key) {
   if(!Object.hasOwn(workDesigns,key)) return;
   localStorage.setItem('mecode.design',key);
   applySettingsPreferences();
+  if (key === 'orbit' && feed.querySelector('.home-idle')) updateResumeChat();
   for(const id of ['sidebar','inspector']) syncPanelLayout($(id));
   if(key==='studio' && ['activity','events'].includes(panel)) selectPanel('changes');
   else if(panel==='preview' && $('inspector').inert) window.dispatchEvent(new Event('mecode-preview-panel-closed'));
@@ -28,6 +31,210 @@ function chooseDesign(key) {
   updatePaperTabs();
   window.dispatchEvent(new Event('resize'));
   document.querySelectorAll('[data-design-choice]').forEach(b=>b.setAttribute('aria-pressed',String(key===b.dataset.designChoice)));
+}
+function readOrbitPins() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('mecode.orbit.pins') || '[]');
+    return new Set(Array.isArray(saved) ? saved.filter(key => typeof key === 'string') : []);
+  } catch { return new Set(); }
+}
+const orbitPins = readOrbitPins();
+const orbitRuns = new Map();
+let orbitView = localStorage.getItem('mecode.orbit.view');
+if (!['recent', 'projects', 'work'].includes(orbitView)) orbitView = 'recent';
+let orbitFolded = localStorage.getItem('mecode.orbit.folded') === 'true';
+let orbitLoaded = false, orbitLoading = false, orbitLoadFailed = false;
+let lastOrbitRows = '', lastOrbitProjects = '', lastOrbitWork = '';
+
+function initializeOrbitHome() {
+  $('orbit-views').addEventListener('click', event => {
+    const button = event.target.closest('button[data-view]');
+    if (!button) return;
+    orbitView = button.dataset.view;
+    orbitFolded = false;
+    localStorage.setItem('mecode.orbit.view', orbitView);
+    localStorage.setItem('mecode.orbit.folded', 'false');
+    updateResumeChat();
+  });
+  $('orbit-fold').onclick = () => {
+    orbitFolded = !orbitFolded;
+    localStorage.setItem('mecode.orbit.folded', String(orbitFolded));
+    updateResumeChat();
+  };
+}
+
+function renderOrbitHome(candidates) {
+  for (const button of $('orbit-views').children) {
+    button.setAttribute('aria-pressed', String(!orbitFolded && button.dataset.view === orbitView));
+  }
+  const fold = $('orbit-fold');
+  fold.title = orbitFolded ? 'Показать списки' : 'Скрыть списки';
+  fold.setAttribute('aria-label', fold.title);
+  fold.setAttribute('aria-expanded', String(!orbitFolded));
+  for (const key of ['recent','projects','work']) {
+    $('orbit-' + key).hidden = orbitFolded || key !== orbitView;
+  }
+  $('orbit-actions').hidden = true;
+  if (orbitFolded) return;
+  candidates.sort((a,b) => roomActivityAt(b) - roomActivityAt(a));
+  if (orbitView === 'projects') renderOrbitProjects(candidates);
+  else if (orbitView === 'work') renderOrbitWork(candidates);
+  else renderOrbitRecent(candidates);
+}
+
+function orbitButton(label, className, action) {
+  const button = node('button', className, label);
+  button.type = 'button';
+  button.onclick = action;
+  return button;
+}
+
+function renderOrbitProjects(candidates) {
+  const list = $('orbit-projects');
+  const folders = new Map();
+  for (const room of candidates) {
+    const key = workspaceKey(room.workspace);
+    if (!key) continue;
+    if (!folders.has(key)) folders.set(key, {path: room.workspace, count: 0});
+    folders.get(key).count++;
+  }
+  for (const project of projectViews) {
+    const key = workspaceKey(project.workspace);
+    if (key) folders.set(key, {path: project.workspace, name: project.name,
+      count: folders.get(key)?.count || 0, unavailable: project.available === false});
+  }
+  const rows = [...folders].map(([key, folder]) => ({
+    ...folder, key, pinned: orbitPins.has(key), title: folder.name || workspaceName(folder.path)
+  })).sort((a,b) => Number(b.pinned) - Number(a.pinned));
+  const signature = JSON.stringify(rows);
+  if (signature === lastOrbitProjects) return;
+  lastOrbitProjects = signature;
+  const focusKey = document.activeElement?.dataset.orbitPin;
+  const scroll = list.scrollTop;
+  list.replaceChildren();
+  for (const row of rows) {
+    const item = node('div', 'orbit-project');
+    const open = orbitButton('', 'orbit-open', () => {
+      if ($('change-workspace').disabled) return;
+      if (activeId) openNewChatDraft();
+      newChatWorkspace = row.path;
+      renderControls();
+      draft.focus();
+    });
+    open.disabled = Boolean(row.unavailable);
+    open.title = row.path;
+    open.setAttribute('aria-label', 'Выбрать проект ' + row.title + ' · ' + row.path);
+    const copy = node('span','orbit-project-copy');
+    copy.append(node('strong','',row.title), node('small','',row.path));
+    open.append(node('span','folder-icon'), copy, node('span','orbit-count',
+      row.unavailable ? 'Недоступен' : row.count + ' ' + chatCountLabel(row.count)));
+    const pin = orbitButton('', 'orbit-pin', () => {
+      if (row.pinned) orbitPins.delete(row.key);
+      else orbitPins.add(row.key);
+      localStorage.setItem('mecode.orbit.pins', JSON.stringify([...orbitPins]));
+      updateResumeChat();
+    });
+    pin.dataset.orbitPin = row.key;
+    pin.innerHTML = PIN_ICON;
+    pin.title = (row.pinned ? 'Открепить ' : 'Закрепить ') + row.title;
+    pin.setAttribute('aria-label', pin.title);
+    pin.setAttribute('aria-pressed', String(row.pinned));
+    item.append(open, pin);
+    list.append(item);
+  }
+  if (!rows.length) list.append(node('p','orbit-empty','Здесь появятся проекты и папки из ваших чатов.'));
+  list.append(orbitButton('Все проекты и настройки', 'orbit-more', () => setProjectsView(true)));
+  list.scrollTop = scroll;
+  if (focusKey) [...list.querySelectorAll('.orbit-pin')].find(el => el.dataset.orbitPin === focusKey)?.focus();
+}
+
+function updateOrbitRun(run) {
+  if (!orbitLoaded && !orbitLoading) return;
+  orbitRuns.set(run.room_id, run.status);
+  if (orbitView === 'work' && feed.querySelector('.home-idle')) updateResumeChat();
+}
+
+async function loadOrbitWork() {
+  orbitLoading = true;
+  orbitLoadFailed = false;
+  try {
+    const tasks = await settingInvoke('tasks_overview', {compact: true});
+    // Live notifications received while the overview was loading take precedence.
+    for (const task of tasks) if (!orbitRuns.has(task.room_id)) orbitRuns.set(task.room_id, task.status);
+  } catch { orbitLoadFailed = true; }
+  finally {
+    orbitLoaded = true;
+    orbitLoading = false;
+    if (feed.querySelector('.home-idle')) updateResumeChat();
+  }
+}
+
+function renderOrbitWork(candidates) {
+  if (!orbitLoaded && !orbitLoading && window.__TAURI__?.core?.invoke) void loadOrbitWork();
+  const rows = [];
+  for (const room of candidates) {
+    const status = room.busy?.length ? 'В работе' : room.queued?.length ? 'В очереди'
+      : hasRoomDraft(room.id) ? 'Черновик' : ({failed:'Ошибка', interrupted:'Прервано'})[orbitRuns.get(room.id)];
+    if (status) rows.push({id:room.id, title:room.title || 'Новый чат', folder:workspaceName(room.workspace), status});
+  }
+  const signature = JSON.stringify([rows, orbitLoading, orbitLoadFailed]);
+  if (lastOrbitWork === signature) return;
+  lastOrbitWork = signature;
+  const list = $('orbit-work');
+  const focused = document.activeElement?.dataset.resume;
+  const scroll = list.scrollTop;
+  list.replaceChildren();
+  for (const row of rows) {
+    const open = orbitButton('', 'orbit-resume', () => {
+      selectRoom(row.id);
+      if (!draft.disabled) draft.focus();
+    });
+    open.dataset.resume = row.id;
+    open.title = row.title;
+    const text = node('span', 'orbit-project-copy');
+    text.append(node('strong','',row.title), node('small','',row.folder + ' · ' + row.status));
+    const live = row.status === 'В работе' || row.status === 'В очереди';
+    open.append(sidebarGlyph(live ? 'busy' : 'clock'), text, node('span', 'orbit-go', live ? 'Открыть' : 'Продолжить'));
+    list.append(open);
+  }
+  if (orbitLoadFailed) list.append(orbitButton('Не удалось загрузить журнал. Повторить', 'orbit-more', () => {
+    if (!orbitLoading) void loadOrbitWork();
+  }));
+  else if (!rows.length) list.append(node('p', 'orbit-empty', orbitLoading ? 'Загружаем задачи…' : 'Нет незавершённых задач и черновиков.'));
+  list.scrollTop = scroll;
+  if (focused) [...list.children].find(el => el.dataset.resume === focused)?.focus({preventScroll:true});
+}
+
+function renderOrbitRecent(candidates) {
+  const list = $('orbit-recent');
+  const recent = candidates.slice(0, 3);
+  $('orbit-actions').hidden = Boolean(recent.length);
+  list.hidden = !recent.length;
+  const rows = recent.map(room => {
+    const stamp = roomActivityAt(room);
+    const day = roomDayGroup(stamp);
+    const when = !stamp ? '' : day === 'Сегодня' ? clock.format(stamp)
+      : day === 'Вчера' ? day : new Date(stamp).toLocaleDateString('ru', {day:'numeric', month:'short'});
+    const status = room.busy?.length ? 'В работе' : room.queued?.length ? 'В очереди'
+      : hasRoomDraft(room.id) ? 'Черновик' : '';
+    return {id:room.id, title:room.title || 'Новый чат', folder:shortWorkspace(room.workspace), when, status};
+  });
+  const signature = JSON.stringify(rows);
+  if (lastOrbitRows === signature) return;
+  lastOrbitRows = signature;
+  const focused = list.contains(document.activeElement) && document.activeElement.dataset.recent;
+  list.replaceChildren(...rows.map(row => {
+    const button = node('button','orbit-recent-row');
+    button.type = 'button';
+    button.dataset.recent = row.id;
+    button.title = [row.title,row.folder].join(' · ');
+    button.append(sidebarGlyph(row.status === 'В работе' ? 'busy' : 'clock'),
+      node('span','orbit-title',row.title), node('span','orbit-folder',row.folder),
+      node('span',row.status ? 'orbit-status' : 'orbit-time',row.status || row.when));
+    button.onclick = () => selectRoom(row.id);
+    return button;
+  }));
+  if (focused) [...list.children].find(button => button.dataset.recent === focused)?.focus({preventScroll:true});
 }
 function designPicker() {
   const row=node('div','design-options');
@@ -98,4 +305,19 @@ function initWorkDesigns(){
   }
   document.querySelector('.shell').before(tools);
   updatePaperTabs();
+  trackTopbarHeight();
+}
+// The Paper design wraps the topbar to two rows on narrow windows; drawers must start below the real header.
+function trackTopbarHeight(){
+  const bar=document.querySelector('.topbar');
+  if(!bar)return;
+  const apply=()=>{
+    const height=Math.round(bar.getBoundingClientRect().height);
+    document.documentElement.style.setProperty('--topbar-live', height > 0 ? height+'px' : '');
+  };
+  if(typeof ResizeObserver==='function'){
+    new ResizeObserver(apply).observe(bar);
+  }
+  window.addEventListener?.('resize',apply);
+  apply();
 }

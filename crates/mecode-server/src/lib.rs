@@ -24,6 +24,7 @@ mod lan;
 pub use lan::{Lan, LanStatus, serve_desktop};
 mod files;
 mod mcp_api;
+mod persistent;
 mod preferences;
 mod push;
 mod remote;
@@ -112,6 +113,7 @@ fn router_with_origin(
         .route("/api/tokens/daily", post(daily_tokens))
         .route("/api/events", get(events))
         .merge(preferences::routes())
+        .merge(persistent::routes())
         .merge(skills::routes())
         .merge(files::routes())
         .merge(mcp_api::routes());

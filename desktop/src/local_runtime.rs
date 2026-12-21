@@ -681,6 +681,27 @@ fn inspect_servers(state: Arc<Mutex<Pool>>, ports: BTreeMap<Kind, u16>) -> Resul
     Ok::<_, String>(json!(entries))
 }
 
+// The main window receives names only. Process details remain in Services.
+#[tauri::command]
+pub async fn runtime_overview(
+    window: tauri::WebviewWindow,
+    servers: State<'_, Servers>,
+    ports: BTreeMap<Kind, u16>,
+) -> Result<Vec<Kind>, String> {
+    if window.label() != "main" {
+        return Err("Только для главного окна".into());
+    }
+    let state = servers.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = inspect_servers(state, ports)?;
+        Ok(KINDS.into_iter().filter(|kind| {
+            serde_json::to_value(kind).ok().and_then(|key| {
+                status.get(key.as_str()?)?.get("listening")?.as_bool()
+            }) == Some(true)
+        }).collect())
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub async fn runtime_status(
     window: tauri::WebviewWindow,

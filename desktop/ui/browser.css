@@ -13,7 +13,7 @@
   flex:1; min-width:0; width:0; font:12px/1.5 var(--mono); padding:7px 10px;
 }
 #inspector .browser-tools .bb-button {
-  padding:0; min-width:28px; min-height:29px; font:17px/1 'Segoe UI',sans-serif;
+  padding:0; min-width:32px; min-height:32px;
 }
 #inspector .browser-tools select {flex:1; min-width:0; width:0; font-size:12px; padding:5px}
 #inspector .browser-action {flex-wrap:wrap; gap:7px}

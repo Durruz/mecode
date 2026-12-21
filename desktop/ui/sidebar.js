@@ -1,7 +1,52 @@
 'use strict';
 
 // Collapse only the history groups the user chooses. Search always looks through all groups.
-const collapsedHistory = new Set();
+function historyKeys() {
+  try {
+    const saved=JSON.parse(localStorage.getItem("mecode.history.collapsed"));
+    return new Set(Array.isArray(saved) ? saved.filter(k=>typeof k==="string") : []);
+  } catch { return new Set(); }
+}
+const collapsedHistory = historyKeys();
+let historyProjects = localStorage.getItem("mecode.history.projects")==="true";
+let historyCompact = localStorage.getItem("mecode.history.compact")==="true";
+document.addEventListener("DOMContentLoaded", () => {
+  const projects=$("history-projects"), compact=$("history-compact");
+  function sync() {
+    projects.setAttribute("aria-pressed",String(historyProjects));
+    compact.setAttribute("aria-pressed",String(historyCompact));
+    $("room-list").classList.toggle("compact-history",historyCompact);
+  }
+  projects.onclick=()=>{
+    historyProjects=!historyProjects;
+    localStorage.setItem("mecode.history.projects",String(historyProjects));
+    sync(); renderRooms();
+  };
+  compact.onclick=()=>{
+    historyCompact=!historyCompact;
+    localStorage.setItem("mecode.history.compact",String(historyCompact));
+    sync();
+  };
+  sync();
+});
+function historyDropTarget(element,workspace) {
+  element.addEventListener("dragover",event=>{
+    if (!event.dataTransfer.types.includes("text/mecode-room")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect="move";
+    element.classList.add("drop-over");
+  });
+  element.addEventListener("dragleave",event=>{
+    if (!element.contains(event.relatedTarget)) element.classList.remove("drop-over");
+  });
+  element.addEventListener("drop",event=>{
+    element.classList.remove("drop-over");
+    const id=event.dataTransfer.getData("text/mecode-room");
+    if (!id || !rooms.has(id)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (workspaceKey(rooms.get(id).workspace)!==workspaceKey(workspace)) void moveRoomToProject(id,workspace);
+  });
+}
 function sidebarGlyph(name) {
   const paths = {
     sort:'M4 6h11M4 11h7M4 16h4m10-9v12m-4-4 4 4 4-4',
@@ -20,7 +65,7 @@ function appendRoomGroups(list, sorted, query, buildRow) {
   const pinnedLabel='Закреплённые';
   const groups = new Map([[pinnedLabel,[]]]);
   for (const room of sorted) {
-    const name=pinnedRooms.has(room.id) ? pinnedLabel : roomDayGroup(roomStamp(room));
+    const name=pinnedRooms.has(room.id) ? pinnedLabel : historyProjects ? "path:"+workspaceKey(room.workspace) : roomDayGroup(roomStamp(room));
     if (!groups.has(name)) groups.set(name,[]);
     groups.get(name).push(room);
   }
@@ -33,7 +78,15 @@ function appendRoomGroups(list, sorted, query, buildRow) {
     if (label===pinnedLabel) {
       const marker=node('span','history-pinned');marker.innerHTML=PIN_ICON;heading.append(marker);
     }
-    heading.append(node('span','history-group-label',label),count);
+    const path=label.startsWith("path:") && items[0].workspace;
+    const title=path ? projectForWorkspace(path)?.name || workspaceName(path) :
+      label.startsWith("path:") ? "Без проекта" : label;
+    heading.append(node('span','history-group-label',title),count);
+    if(path) {
+      heading.title=path;
+      historyDropTarget(heading,path);
+      historyDropTarget(group,path);
+    }
     if (!query) {
       heading.type='button';heading.append(sidebarGlyph('down'));
       function toggle(expand) {
@@ -49,6 +102,7 @@ function appendRoomGroups(list, sorted, query, buildRow) {
       heading.addEventListener('click',()=>{
         const expand=group.hidden;
         if (expand) collapsedHistory.delete(key);else collapsedHistory.add(key);
+        localStorage.setItem("mecode.history.collapsed",JSON.stringify([...collapsedHistory]));
         toggle(expand);
       });
     } else for (const item of items) group.append(buildRow(item));

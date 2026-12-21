@@ -3,6 +3,8 @@
 // One selector for the top-bar views and the inspector's own tools.
 function inspectorGlyph(name) {
   const icons = {
+    back:'m14 5-7 7 7 7m-7-7h14', forward:'m10 5 7 7-7 7m7-7H3',
+    reload:'M20 5v5h-5m5 0a8 8 0 1 0-1 7', close:'m6 6 12 12M18 6 6 18', up:'m5 14 7-7 7 7M12 7v14',
     play: 'M6 4v16l13-8z', stop: 'M5 5h14v14H5z', external:'M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
     note:'M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3zM8 8h8M8 12h5',
     plan:'M9 6h11M9 12h11M9 18h11M3 6l1 1 2-3M3 12l1 1 2-3M3 18l1 1 2-3',

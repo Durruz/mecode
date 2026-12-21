@@ -5,6 +5,7 @@
   --side-soft:color-mix(in srgb,var(--raised) 56%,var(--panel));
   --side-muted:color-mix(in srgb,var(--muted) 86%,var(--text));
   --side-edge:12px;
+  --side-accent-text:color-mix(in srgb,var(--accent) 72%,var(--text));
   background:var(--panel);color:var(--body);
 }
 #sidebar [hidden] {display:none!important}
@@ -15,7 +16,7 @@
 #sidebar .new-room {height:40px;padding:0 12px;gap:8px;align-items:center;color:var(--accent-ink);background:var(--accent);border:0;border-radius:11px;font:620 14px/1.3 'Segoe UI',sans-serif;box-shadow:0 2px 6px -4px color-mix(in srgb,var(--accent) 45%,transparent)}
 #sidebar .new-room:enabled:hover {background:var(--accent-hover);color:var(--accent-ink)}
 #sidebar .new-room svg {color:inherit;stroke-width:2}
-#sidebar .new-room kbd {margin-left:auto;max-width:44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;padding:1px 5px;font:550 11px/1.5 'Segoe UI',sans-serif;opacity:.82}
+#sidebar .new-room kbd {margin-left:auto;max-width:44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:transparent;color:inherit;padding:1px 5px;font:550 11px/1.5 'Segoe UI',sans-serif}
 #sidebar .new-room kbd:empty {display:none}
 #sidebar .sidebar-nav {display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;margin:0 0 13px;border:1px solid var(--line);border-radius:11px;background:var(--side-soft)}
 #sidebar .sidebar-nav-item,#sidebar .sidebar-bottom-item {display:flex;align-items:center;justify-content:center;height:32px;min-height:0;padding:0 4px;gap:7px;white-space:nowrap;min-width:0;font:550 12.5px/1.4 'Segoe UI',sans-serif;border:0;border-radius:8px;background:transparent;color:var(--body)}
@@ -48,7 +49,7 @@
 #sidebar .room-row:has([aria-current=true]) {background:var(--selected);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 19%,transparent) inset}
 #sidebar .room-row:has([aria-current=true])::before {content:'';position:absolute;left:1px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--accent);pointer-events:none}
 #sidebar .room-row>.room-button {border:0;min-height:53px;padding:8px 10px 8px 12px;gap:6px;border-radius:inherit}
-#sidebar .room-button:focus-visible,#sidebar .room-group-title:focus-visible {outline:1px solid var(--accent);outline-offset:-1px}
+#sidebar :is(.room-button,.room-group-title,.history-layout button):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
 #sidebar .history-copy {gap:3px;grid-template-columns:minmax(0,1fr)}
 #sidebar .room-name {font:500 13.5px/19px 'Segoe UI',sans-serif;color:var(--body);letter-spacing:-.08px}
 #sidebar .room-row.unread .room-name,#sidebar .room-button[aria-current=true] .room-name {color:var(--text);font-weight:620}
@@ -59,7 +60,7 @@
 #sidebar .history-details time:before {display:none}
 #sidebar .room-origin,#sidebar .room-working {display:grid;place-items:center;color:var(--accent);flex:none}
 #sidebar .room-origin svg {width:13px;height:13px}
-#sidebar .room-draft {font-weight:600;font-size:10.5px;border-radius:4px;color:var(--accent)}
+#sidebar .room-draft {font-weight:600;font-size:10.5px;border-radius:4px;color:var(--side-accent-text)}
 #sidebar .room-unread-dot {margin:0;width:6px;height:6px;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
 #sidebar .room-row :is(.room-pin,.room-more) {display:grid;place-items:center;position:absolute;margin:0;top:5px;right:4px;border-radius:6px;width:25px;height:24px;color:var(--side-muted);background:none;opacity:0;pointer-events:none}
 #sidebar .room-row .room-pin {right:29px}
@@ -80,7 +81,7 @@
 #sidebar-limits .limits-scope {margin:0 auto 0 2px;font:550 11px/1.4 'Segoe UI',sans-serif;letter-spacing:0;color:var(--side-muted)}
 #sidebar-limits .limits-icon {color:var(--side-muted);width:24px;height:26px}
 #sidebar-limits .limits-tabs button {min-width:25px;height:26px;padding:0 5px;font-size:11px;font-weight:600}
-#sidebar-limits .limits-tabs button[aria-selected=true] {background:var(--selected);box-shadow:none;color:var(--accent)}
+#sidebar-limits .limits-tabs button[aria-selected=true] {background:var(--selected);box-shadow:none;color:var(--side-accent-text)}
 #sidebar-limits .limits-tabs button[data-profile] {min-width:20px;padding:0 2px}
 #sidebar-limits .limits-icon:hover:not(:disabled),#sidebar-limits .limits-tabs button:hover {background:var(--hover);color:var(--text)}
 #sidebar-limits .limits-icon[aria-expanded=false] svg {transform:rotate(180deg)}
@@ -143,3 +144,14 @@
   #sidebar-limits {max-height:26dvh;margin-top:3px}
   #sidebar .room-row>.room-button {padding-block:5px;min-height:46px}
 }
+
+.history-layout { display:flex; flex-wrap:wrap; gap:4px; padding:0 var(--side-edge,10px) 6px; }
+.history-layout button { flex:1; white-space:nowrap; padding:4px 6px; font-size:12px; color:var(--muted); border:0; background:transparent; }
+.history-layout button:hover { background:var(--hover); color:var(--text); }
+.history-layout button[aria-pressed=true] { color:var(--side-accent-text); background:var(--selected); }
+#sidebar .compact-history .room-row { min-height:28px; margin-block:0; }
+#sidebar .compact-history .room-row .room-button { min-height:28px; padding-block:2px; font-size:13px; }
+#sidebar .compact-history .room-row .room-name { font-size:13px; line-height:1.35; }
+#sidebar .compact-history .history-stack { gap:1px; }
+#sidebar :is(.history-stack,.room-group-title).drop-over { outline:2px solid var(--accent); outline-offset:-2px; background:var(--selected); }
+#sidebar .history-group-label { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }

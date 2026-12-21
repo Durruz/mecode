@@ -11,6 +11,7 @@ impl Hub {
         let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
         self.console.lock().unwrap().forget(room_id);
         st.room.sessions.clear();
+        st.room.codex_prompt = None;
         st.room.context.clear();
         // Действующая сводка тоже отменяется: иначе ход после очистки продолжался бы
         // со сводки сжатия прежнего разговора.
@@ -122,6 +123,7 @@ impl Hub {
         });
         // Пересоздание сессий: следующий ход получит сводку вместо полной истории CLI.
         st.room.sessions.clear();
+        st.room.codex_prompt = None;
         st.room.context.clear();
         st.room.cursors.values_mut().for_each(|cursor| *cursor = end);
         st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, end)));
@@ -132,23 +134,32 @@ impl Hub {
     /// Отключается настройкой `context_compaction.auto_percent`; в чатах сценариев не работает.
     /// Для включения пользователь должен установить `context_compaction.safety_gate = true`.
     pub(crate) fn maybe_auto_compact(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId]) {
+        if let Some((summary, preserve)) = Self::auto_summary(st, &st.room, agent, preferences, pending, None) {
+            self.apply_compaction(st, &summary, true, &preserve, st.messages.last().map_or(0, |message| message.seq));
+        }
+    }
+
+    /// Simulate the same decision for a draft without persisting any changes.
+    pub(super) fn auto_summary(st: &RoomState, room: &Room, agent: AgentId, preferences: &Preferences,
+        pending: &[AgentId], draft: Option<&Message>) -> Option<(String, Vec<AgentId>)> {
         let policy = &preferences.context_compaction;
-        if !policy.safety_gate { return; }
-        let Some(percent) = policy.auto_percent else { return; };
-        if st.room.workflow || !st.running.is_empty() {
-            return;
+        if !policy.safety_gate { return None; }
+        let percent = policy.auto_percent?;
+        if room.workflow || !st.running.is_empty() {
+            return None;
         }
         let covered = covered_end(st);
         let visible: Vec<&Message> = st
             .messages
             .iter()
+            .chain(draft)
             .filter(|m| m.seq > covered && m.kind == MessageKind::Chat)
             .collect();
         if visible.is_empty() {
-            return;
+            return None;
         }
-        let usage = st.room.context.get(&agent).copied().unwrap_or_default();
-        let Some(window) = usage.window.or(policy.assume_window) else { return };
+        let usage = room.context.get(&agent).copied().unwrap_or_default();
+        let window = usage.window.or(policy.assume_window)?;
         // Заполненность контекста: точное измерение провайдера или оценка по тексту разговора.
         let used = if usage.used > 0 {
             usage.used
@@ -157,18 +168,15 @@ impl Hub {
             crate::tokens::estimate_tokens(&text)
         };
         if used < window.saturating_mul(percent as u64) / 100 {
-            return;
+            return None;
         }
         let mut preserve = pending.to_vec();
         if !preserve.contains(&agent) { preserve.push(agent); }
         let boundary = preserve.iter().map(|id| st.room.cursors.get(id).copied().unwrap_or(covered)).min().unwrap_or(covered);
         let processed: Vec<_> = visible.into_iter().filter(|message| message.seq <= boundary).collect();
-        if processed.is_empty() { return; }
+        if processed.is_empty() { return None; }
         let summary = build_summary(&processed);
-        if summary.trim().is_empty() {
-            return;
-        }
-        self.apply_compaction(st, &summary, true, &preserve, st.messages.last().map_or(0, |message| message.seq));
+        (!summary.trim().is_empty()).then_some((summary, preserve))
     }
 }
 

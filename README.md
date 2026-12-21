@@ -4,14 +4,23 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-[![Скачать Mecode 0.9.19 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.9.19-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.9.19/Mecode_0.9.19_x64-setup.exe)
+[![Скачать Mecode 0.10.0 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.10.0-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe)
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
-[Что нового в 0.9.19](docs/RELEASE-0.9.19.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+[Что нового в 0.10.0](docs/RELEASE-0.10.0.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
 ![Рабочее окно Mecode в теме Orbit](docs/screenshots/orbit.png)
 
-## Команда агентов в 0.9.19
+## Что нового в 0.10.0
+
+- **Два чата рядом.** Откройте вторую переписку, чтобы вести две задачи в одном окне.
+- **Аккаунты и лимиты.** Нажмите **Ctrl+Shift+U**. У Codex и Claude Code отдельные профили и пороги переключения. Например, оставьте на основном аккаунте 20% пятичасового лимита и 10% недельного, а на других установите оба порога в 0%.
+- **Выбор модели.** Вернулся ползунок рассуждения со звёздами. Fast и ∞ Persistent для GPT-6.3 Astra появляются при подтверждении поддержки в текущем профиле. Ускорение может увеличить расход лимита.
+- **Контекст Codex.** В меню **+ → Что получит Codex** проверьте текст до отправки. Умный режим сокращает повторные инструкции.
+
+[Подробности и обновление с предыдущей версии](docs/RELEASE-0.10.0.md)
+
+## Команда агентов
 
 Например, поручите одному агенту добавить поиск по файлам, второму — написать тесты, а третьему — проверить общий результат. Вы утверждаете план и решаете, когда перенести изменения в проект.
 
@@ -24,7 +33,7 @@
 
 ## Что видно во время работы
 
-В чате показаны три последних действия агента. Нажмите `>_` в его карточке, чтобы открыть команды, вывод и ошибки. Для своих команд выберите **Мой терминал**.
+В карточке агента раскройте **Последние действия**, чтобы увидеть до пяти недавних событий. Нажмите `>_` в его карточке, чтобы открыть команды, вывод и ошибки. Для своих команд выберите **Мой терминал**.
 
 ![Команды и вывод в терминале агента](docs/screenshots/agent-terminal.png)
 
@@ -43,7 +52,7 @@
 
 ## Первый запуск
 
-1. Скачайте **[Mecode_0.9.19_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.9.19/Mecode_0.9.19_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
+1. Скачайте **[Mecode_0.10.0_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
 2. В [мастере Windows](docs/RELEASE-0.6.0.md) выберите дизайн и инструменты. Все шаги можно пропустить. Если обновляетесь, сначала сделайте резервную копию важных данных и закройте Mecode.
 3. Подключите одного агента из таблицы ниже. Выберите папку в **Проектах**, создайте чат и укажите адресата. Подписки и API-ключи в приложение не входят.
 
@@ -55,10 +64,10 @@
 Установщик без цифровой подписи. В папке загрузки выполните:
 
 ```powershell
-Get-FileHash .\Mecode_0.9.19_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.10.0_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.9.19/Mecode_0.9.19_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Подключить агента

@@ -11,6 +11,8 @@ connect-corti.ps1
 /dist/
 /outputs/
 /.tmp_check/
+/.ccode/
+cli-accounts/
 /NUL
 /configure-neurly.ps1
 /harness-desktop-before-neurly.yml

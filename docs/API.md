@@ -158,6 +158,18 @@ interface Limits { plan: string | null; account: string | null;
 
 `Source` содержит `title`, `url`, `snippet`, `fetched_at`. Черновик вставляется в композер. Отправка агенту идёт через обычный маршрут сообщений. Сервер сохраняет метаданные открытых источников в `research.jsonl`.
 
+### Непрерывная работа
+
+| Метод и путь | Назначение |
+|---|---|
+| `GET /api/rooms/{id}/persistent` | Состояние цикла или `null`, если запусков ещё нет |
+| `POST /api/rooms/{id}/persistent` | Запустить цикл. Передайте `objective`, `agent` и при необходимости `max_rounds` (1–500, по умолчанию 50) и `max_minutes` (1–1440, по умолчанию 120) |
+| `POST /api/rooms/{id}/persistent/stop` | Остановить цикл в выбранном чате |
+
+Цикл требует включённой настройки `persistent_mode_enabled`. Уровень рассуждения Persistent в каталоге Codex выбирается отдельно.
+
+Для управления аккаунтами десктоп вызывает команду Tauri `cli_accounts` с `provider` (`codex` или `claude`) и `op`. Для предпросмотра запроса Codex используется команда `codex_request`. [Настройка профилей и контекста](SETTINGS.md#аккаунты-codex-и-claude-code).
+
 ## События: WebSocket `ws://127.0.0.1:7878/api/events`
 
 Один сокет на все комнаты, JSON по одному событию в сообщении:

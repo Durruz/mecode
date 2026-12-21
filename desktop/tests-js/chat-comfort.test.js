@@ -45,13 +45,23 @@ test('Markdown-ссылка на локальную сборку активна 
   const ctx = vm.createContext({ markdown, window });
   vm.runInContext(app.slice(app.indexOf('function markdownWorkspacePath('),
     app.indexOf('markdown.renderer.rules.image')), ctx);
-  const link = '[mecode.exe](<D:/claud Ai база данных/mecode (beta)/desktop/target/release/mecode.exe>)';
-  assert.match(markdown.render(link), /data-workspace-path="D:\/claud Ai база данных\/mecode \(beta\)\/desktop\/target\/release\/mecode\.exe"/);
+  const link = '[mecode.exe](<D:/Примеры с пробелами/mecode (beta)/desktop/target/release/mecode.exe>)';
+  assert.match(markdown.render(link), /data-workspace-path="D:\/Примеры с пробелами\/mecode \(beta\)\/desktop\/target\/release\/mecode\.exe"/);
   assert.match(markdown.render('[Код](/workspace/main.rs:21)'), /data-workspace-path="\/workspace\/main.rs"/);
+  const rawPath = String.raw`D:\Примеры с пробелами\Тестовый_проект\1_Описание_проекта.txt`;
+  const rawLink = '[Файл](' + rawPath + ')';
+  const result = markdown.render('Создал ' + rawLink + '.');
+  assert.ok(result.includes('data-workspace-path="' + rawPath + '"'), result);
+  assert.ok(result.includes('>Файл</span>.'));
+  assert.match(markdown.render('[Сборка](D:/Проект 1/mecode (beta)/build.exe:13)'), /data-workspace-path="D:\/Проект 1\/mecode \(beta\)\/build.exe"/);
+  assert.doesNotMatch(markdown.render('`' + rawLink + '`'), /data-workspace-path/);
+  assert.doesNotMatch(markdown.render('~~~md\n' + rawLink + '\n~~~'), /data-workspace-path/);
+  assert.doesNotMatch(markdown.render('[Файл](D:/no end\nother file)'), /data-workspace-path/);
   assert.match(markdown.render('[Документация](https://example.test/)'), /data-href="https:\/\/example\.test\//);
   assert.doesNotMatch(markdown.render('[Сетевой путь](//example.test/file.exe)'), /data-workspace-path/);
   window.__TAURI__ = undefined;
   assert.doesNotMatch(markdown.render(link), /data-workspace-path/);
+  assert.doesNotMatch(markdown.render(rawLink), /data-workspace-path/);
 });
 
 test('Потоковый ответ сворачивает пустые строки вне блока кода', () => {

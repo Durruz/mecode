@@ -12,6 +12,9 @@ use crate::model::{AgentId, AgentSettings, EnvironmentVars, Permission, Provider
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
+    /// Разрешить ручной запуск непрерывной работы (выключено по умолчанию).
+    #[serde(default)]
+    pub persistent_mode_enabled: bool,
     pub custom_instructions: String,
     pub max_agent_hops: u32,
     /// Число одновременно запущенных ходов во всех чатах. None сохраняет режим без лимита.
@@ -200,6 +203,7 @@ impl Preferences {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Self {
+                    persistent_mode_enabled: false,
                     custom_instructions: String::new(),
                     max_agent_hops: cfg.max_agent_hops,
                     max_concurrent_agents: None,
@@ -245,10 +249,6 @@ impl Preferences {
         anyhow::ensure!(
             self.provider_start_retries <= 3,
             "можно включить до трёх повторов запуска"
-        );
-        anyhow::ensure!(
-            !self.agent_defaults.claude.fast,
-            "Fast mode доступен только Codex"
         );
         for days in [self.retention.archive_after_days, self.retention.delete_archived_after_days].into_iter().flatten() {
             anyhow::ensure!((1..=3650).contains(&days), "срок хранения должен быть от 1 до 3650 дней");
@@ -407,7 +407,8 @@ mod tests {
         Preferences {
             context_compaction: crate::model::CompactionPolicy::default(),
             memory_budget_chars: 0,
-            custom_instructions: String::new(),
+            persistent_mode_enabled: false,
+                    custom_instructions: String::new(),
             max_agent_hops: 1,
             max_concurrent_agents: None,
             default_target: Target::All,

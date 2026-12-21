@@ -46,8 +46,11 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     }
     if s.fast && !spec.options.codex_disable_fast {
         cmd.args(["-c", "service_tier=\"priority\""]);
+    } else {
+        cmd.args(["-c", "service_tier=\"default\""]);
     }
     cmd.envs(spec.env.iter().cloned());
+    super::apply_account(&mut cmd, crate::AgentId::Codex, cfg.account_home.as_deref());
     cmd.args(["-c", if spec.options.codex_memories { "features.memories=true" } else { "features.memories=false" }]);
     if spec.options.codex_disable_subagents {
         cmd.args(["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"]);
@@ -72,9 +75,24 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
 }
 
 pub(super) fn prompt(spec: &TurnSpec) -> String {
-    match spec.session {
-        None => format!("{}\n\n---\n\n{}", spec.system, spec.prompt),
-        Some(_) => spec.prompt.clone(),
+    if spec.session.is_none() && !spec.system.is_empty() {
+        format!("{}\n\n---\n\n{}", spec.system, spec.prompt)
+    } else {
+        spec.prompt.clone()
+    }
+}
+
+/// A clock.sleep interval is intentional inactivity. Retain the normal idle
+/// watchdog after the scheduled wakeup and keep cancellation interruptible.
+pub(super) fn rest_duration(event: Option<&str>, item:&Value) -> Option<std::time::Duration> {
+    if item["type"] != "sleep" {return None;}
+    match event? {
+        "item/started" | "item.started" => {
+            let ms=item["durationMs"].as_u64().or_else(||item["duration_ms"].as_u64())?;
+            Some(std::time::Duration::from_millis(ms.min(43_200_000)))
+        }
+        "item/completed" | "item.completed" => Some(std::time::Duration::ZERO),
+        _ => None,
     }
 }
 
@@ -122,6 +140,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                 }));
             }
         }
+        Some("thread.compacted" | "context_compacted") => out.push(AgentEvent::ContextCompacted),
         Some("thread.started") => {
             if let Some(id) = v["thread_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
@@ -145,6 +164,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
         Some("item.completed") => {
             let item = &v["item"];
             match item["type"].as_str() {
+                Some("context_compaction" | "context_compacted") => out.push(AgentEvent::ContextCompacted),
                 Some("agent_message") => {
                     let t = item["text"].as_str().unwrap_or("").trim();
                     if !t.is_empty() {
@@ -234,8 +254,8 @@ fn find_rollout(sessions: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// Контекст и лимиты из последнего `token_count` в файле сессии Codex.
-pub fn read_rollout_stats(id: &str) -> Vec<AgentEvent> {
-    let Some(path) = codex_home().and_then(|h| find_rollout(&h.join("sessions"), id)) else { return Vec::new() };
+pub fn read_rollout_stats(id: &str, home: Option<PathBuf>) -> Vec<AgentEvent> {
+    let Some(path) = home.or_else(codex_home).and_then(|h| find_rollout(&h.join("sessions"), id)) else { return Vec::new() };
     let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
     let Some(v) = raw
         .lines()
@@ -306,6 +326,15 @@ mod tests {
         }}));
         let AgentEvent::Usage(u) = &events[0] else { panic!("missing usage") };
         assert_eq!((u.total_input(),u.cache_read_tokens,u.output_tokens),(120,80,5));
+    }
+
+    #[test]
+    fn codex_clock_sleep_keeps_the_watchdog_after_wakeup() {
+        let sleep = json!({"type":"sleep","durationMs":420000});
+        assert_eq!(rest_duration(Some("item/started"),&sleep),Some(std::time::Duration::from_secs(420)));
+        assert_eq!(rest_duration(Some("item/completed"),&sleep),Some(std::time::Duration::ZERO));
+        assert_eq!(rest_duration(Some("item.started"),&json!({"type":"sleep","duration_ms":900})), Some(std::time::Duration::from_millis(900)));
+        assert_eq!(rest_duration(Some("item.started"),&json!({"type":"file_change"})),None);
     }
 
     #[test]

@@ -269,8 +269,8 @@ function openTeam(room,pilot=false) {
     function draw(){
       add.disabled=rows.length>=8;cards.replaceChildren();
       rows.forEach((row,i)=>{
-        const up=btn('↑',()=>{[rows[i],rows[i-1]]=[rows[i-1],rows[i]];modified=true;draw();});up.disabled=i===0||Boolean(locked(i)||locked(i-1));up.setAttribute('aria-label','Поднять шаг');
-        const remove=btn('×',()=>{rows.splice(i,1);modified=true;draw();});remove.disabled=Boolean(locked(i))||rows.length<=1+Number(leader.checked)+Number(reviewer.checked);remove.setAttribute('aria-label','Удалить шаг');
+        const up=btn('',()=>{[rows[i],rows[i-1]]=[rows[i-1],rows[i]];modified=true;draw();});up.disabled=i===0||Boolean(locked(i)||locked(i-1));up.setAttribute('aria-label','Поднять шаг');up.title='Поднять шаг';up.append(inspectorGlyph('up'));
+        const remove=btn('',()=>{rows.splice(i,1);modified=true;draw();});remove.disabled=Boolean(locked(i))||rows.length<=1+Number(leader.checked)+Number(reviewer.checked);remove.setAttribute('aria-label','Удалить шаг');remove.title='Удалить шаг';remove.append(inspectorGlyph('close'));
         cards.append(taskEditor(row,i,[up,remove],locked(i)));
       });
       warn();

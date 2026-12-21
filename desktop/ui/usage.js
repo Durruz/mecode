@@ -40,7 +40,13 @@ function dailySummary(rows, edges, labelFor) {
 
 const usagePending = new Map();
 function loadTokenSummary(period) {
-  const edges = usageEdges(period);
+  // The server accepts 7, 30 or 90 days. Slice the last local calendar day
+  // before aggregating, so input and output rates use only today's tokens.
+  const edges = usageEdges(period === 1 ? 7 : period);
+  if (period === 1) {
+    return request('/api/tokens/daily', 'POST', edges).then(rows =>
+      dailySummary(rows.slice(-1), edges.slice(-2), id => providerInfo.get(id)?.name || names[id]));
+  }
   const key = edges.join(',');
   if (!usagePending.has(key)) {
     const query = request('/api/tokens/daily', 'POST', edges)

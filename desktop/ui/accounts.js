@@ -1,0 +1,329 @@
+"use strict";
+// Subscription profiles are desktop-only. The native command owns validation,
+// login, quota checks and the active CLI home for each provider.
+window.cliAccounts = (() => {
+  const providers = ["codex", "claude"];
+  const labels = {codex:"Codex", claude:"Claude Code"};
+  const books = new Map(), pending = new Set(), retry = new Map(), hold = new Set();
+  const native = !!window.__TAURI__?.core?.invoke;
+  const managed = agent => native && providers.includes(agent);
+  const active = book => book?.profiles.find(p => p.id === book.active);
+  const button = (text, fn, cls = "ca-button") => settingsButton(text, fn, cls);
+  let selected = "codex", timer, noticeTimer;
+
+  function notice(text) {
+    let box = document.getElementById("ca-notice");
+    if (!box) {
+      box = node("div");
+      box.id = "ca-notice";
+      box.setAttribute("role", "status");
+      document.body.append(box);
+    }
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {box.hidden = true;}, 4600);
+  }
+
+  async function run(agent, action, fields = {}) {
+    const book = await settingInvoke("cli_accounts", {provider: agent, op: {action, ...fields}});
+    if (!Array.isArray(book?.profiles)) throw Error("Обновите Mecode для работы с аккаунтами.");
+    const previous = books.get(agent);
+    if (previous && previous.revision > book.revision) return previous;
+    books.set(agent, book);
+    const switched = previous && previous.active !== book.active;
+    if (switched || action === "auto" || action === "edit" || !book.reached) {
+      retry.delete(agent);
+      hold.delete(agent);
+    }
+    if (action === "login" || action === "refresh") retry.delete(agent);
+    if (action === "select" && book.reached) hold.add(agent);
+    if (switched) {
+      modelCatalog = null;
+      modelCatalogLoadedAt = 0;
+      catalogRequest = null;
+      const picker = modelEdit?.agent === agent ? modelEdit : null;
+      if (picker) renderModelPicker();
+      void loadModels().then(() => {
+        if (picker && modelEdit === picker) renderModelPicker();
+      }).catch(() => {});
+      failedLimitProviders.delete(agent);
+      if (quotas) delete quotas[agent];
+      notice(labels[agent] + " · " + active(book).name + (action === "check" ? " · переключено по лимиту" : " · выбран аккаунт"));
+    }
+    if (book.limits) mergeQuotas({[agent]:book.limits});
+    else mergeQuotas({});
+    const profile = active(book);
+    if (action === "list" || action === "refresh") {
+      const current = document.querySelector('.ca-page[data-provider="'+agent+'"] .ca-select[data-profile="'+book.active+'"]');
+      if (current && profile) {
+        current.querySelector(".ca-balance").textContent = details(profile);
+        current.querySelector(".ca-low").hidden = !book.reached;
+      }
+    }
+    // The global refresh button may be busy with another provider. Probe the
+    // selected account directly, including on startup with expired quota data.
+    const needsQuota = book.auto && profile?.include && profile.margin === null;
+    if ((!previous || action === "auto") && needsQuota ||
+        (switched && action === "select" && (agent === "codex" || book.auto))) {
+      void run(agent, "refresh", {id:book.active}).catch(() => {
+        if (books.get(agent)?.active === book.active)
+          notice(labels[agent] + " · Не удалось проверить лимиты. Проверьте вход в настройках аккаунта.");
+      });
+    }
+    return book;
+  }
+  function sync(agent) {
+    return run(agent, "list").catch(() => {});
+  }
+  function schedule() {
+    if (!native || ![...books.values()].some(b => b.reached && b.auto)) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => providers.forEach(check), 400);
+  }
+  async function check(agent) {
+    const b = books.get(agent);
+    if (!b?.auto || !b.reached || pending.has(agent) || hold.has(agent) ||
+        Date.now() < (retry.get(agent) || 0) || document.querySelector("dialog[open]") ||
+        [...rooms.values()].some(r => r.busy?.includes(agent) || r.queued?.includes(agent))) return;
+    pending.add(agent);
+    try {
+      const next = await run(agent, "check");
+      if (!next.changed && next.reached) {
+        retry.set(agent, Date.now() + 120000);
+        notice(labels[agent] + " · Нет аккаунта с подтверждённым остатком. Проверим через две минуты.");
+      }
+    } catch (e) {
+      retry.set(agent, Date.now() + 15000);
+      notice(String(e));
+    } finally {pending.delete(agent);}
+  }
+  function profileButton(group, agent) {
+    if (!managed(agent)) return;
+    const book = books.get(agent);
+    const text = active(book)?.name || "Основной";
+    const change = button("", () => open(agent), "ca-current");
+    change.append(node("span", "", labels[agent] + " · " + text));
+    change.title = "Сменить аккаунт " + labels[agent] + " · " + text;
+    change.setAttribute("aria-label", change.title);
+    if (book?.reached) change.append(node("small", "", "Порог"));
+    group.append(change);
+  }
+  function open(agent = selected) {
+    selected = agent;
+    openSettings("accounts");
+  }
+
+  function editor(agent, profile, after) {
+    const adding = !profile;
+    const dlg = node("dialog", "ca-editor"), form = node("form");
+    const heading = node("h2", "", (adding ? "Добавить аккаунт" : "Пороги") + " · " + labels[agent]);
+    heading.id = "ca-editor-title";
+    dlg.setAttribute("aria-labelledby", heading.id);
+    const name = node("input");
+    name.name = "name";
+    name.maxLength = 40;
+    name.required = true;
+    name.value = profile?.name || "";
+    name.placeholder = "Например, Рабочий";
+    const label = (title, input) => {
+      const line = node("label");
+      line.append(node("span", "", title), input);
+      return line;
+    };
+    form.append(heading, label("Название", name));
+    const include = node("input");
+    include.type = "checkbox";
+    include.checked = profile?.include ?? true;
+    const hours = node("input"), week = node("input");
+    if (adding) {
+      form.append(node("p", "", "Вход откроется в браузере через CLI. У нового профиля оба порога равны 0%."));
+    } else {
+      form.append(label("Участвует в автопереключении", include),
+        node("p", "", "Оставить в запасе. При достижении любого порога Mecode выбирает другой аккаунт."));
+      for (const [field, key, title] of [[hours, "hours", "За 5 часов, %"], [week, "week", "За неделю, %"]]) {
+        field.type = "number";
+        field.name = key;
+        field.min = "0";
+        field.max = "100";
+        field.value = profile[key];
+        field.required = true;
+        form.append(label(title, field));
+      }
+      const presets = node("div", "ca-actions");
+      for (const [title, h, w] of [["Оставить 20% и 10%", 20, 10], ["До нуля", 0, 0]]) {
+        presets.append(button(title, () => {hours.value = h; week.value = w;}));
+      }
+      include.onchange = () => {
+        for (const el of [hours, week, ...presets.children]) el.disabled = !include.checked;
+      };
+      include.onchange();
+      form.append(presets);
+    }
+    const actions = node("div", "ca-actions"), save = node("button", "ca-button ca-primary", adding ? "Войти" : "Сохранить");
+    save.type = "submit";
+    const error = node("div", "ca-error");
+    error.setAttribute("role", "alert");
+    actions.append(button("Отмена", () => dlg.close()), save);
+    form.append(error, actions);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        const data = await run(agent, adding ? "add" : "edit", adding ? { name:name.value } : {
+          id:profile.id, name:name.value, hours:include.checked ? hours.valueAsNumber : profile.hours,
+          week:include.checked ? week.valueAsNumber : profile.week, include:include.checked
+        });
+        dlg.close();
+        after(data);
+      } catch (e) { error.textContent = String(e); save.disabled = false; }
+    };
+    dlg.append(form);
+    document.body.append(dlg);
+    dlg.onclose = () => dlg.remove();
+    dlg.showModal();
+    (adding ? name : include.checked ? hours : include).focus();
+  }
+
+  const percentage = new Intl.NumberFormat("ru-RU", {maximumFractionDigits:2});
+  function details(p) {
+    if (!p.ready) return "Завершите вход в браузере";
+    const remaining = (p.windows || []).filter(w => Number.isFinite(w.used_percent)).map(w =>
+      (w.id === "5h" ? "5 ч" : w.id === "7d" ? "Неделя" : w.id) + " · " +
+      percentage.format(Math.max(0,100-w.used_percent)) + "%");
+    return remaining.length ? (p.margin === null ? "Ранее · " : "Осталось · ") + remaining.join("    /    ") : "Лимиты ещё не получены";
+  }
+  async function render(page) {
+    const agent = selected;
+    const root = node("section","ca-page");
+    root.dataset.provider = agent;
+    const tabs = node("div","ca-tabs"), status = node("p","ca-status");
+    status.setAttribute("role","status");
+    for (const key of providers) {
+      const tab = button(labels[key], () => {selected=key; void render(page).catch(e=>showError("settings-error",e));});
+      tab.setAttribute("aria-pressed", String(key === agent));
+      tab.prepend(providerIcon(key));
+      tabs.append(tab);
+    }
+    root.append(tabs);
+    page.replaceChildren(root);
+    const initial = await run(agent,"list");
+    if (!root.isConnected) return;
+    const toggle = node("input", "bb-switch");
+    toggle.type = "checkbox";
+    toggle.id = "ca-auto";
+    toggle.setAttribute("role","switch");
+    toggle.setAttribute("aria-label", "Автопереключение " + labels[agent]);
+    toggle.checked = initial.auto;
+    const summary = "При достижении любого порога будет выбран свободный аккаунт с запасом выше его порогов." +
+      (agent === "claude" ? " Проверка Claude отправляет короткий запрос Haiku и расходует часть лимита." : "");
+    root.append(bbCard("Лимиты", bbRow("Автопереключение", summary, toggle)));
+    const tools = node("div","ca-tools"), search = node("input","bb-input");
+    search.type = "search";
+    search.placeholder = "Найти аккаунт";
+    search.setAttribute("aria-label", search.placeholder);
+    const add = button("Добавить аккаунт", () => editor(agent, null, book => {
+      search.value = "";
+      draw();
+      void login(book.created);
+    }), "ca-button ca-primary");
+    tools.append(search, add);
+    const rows = node("div","ca-rows");
+    root.append(tools, status, rows, node("p","ca-help",
+      "Основной профиль использует вход CLI. Чаты остаются в Mecode. При смене аккаунта следующий запрос начнёт новый сеанс CLI без автоматической пересылки истории."));
+    function report(text, failed=false) {
+      status.textContent = text;
+      status.classList.toggle("ca-error", failed);
+    }
+    async function login(id) {
+      report("Завершите вход через " + labels[agent] + " в системном браузере.");
+      add.disabled = true;
+      try {
+        await run(agent,"login",{id});
+        report("Аккаунт подключён. Нажмите на него, чтобы выбрать.");
+      } catch (e) {report(String(e),true);}
+      finally {add.disabled=false; draw();}
+    }
+    toggle.onchange = async () => {
+      toggle.disabled = true;
+      try {
+        await run(agent,"auto",{enabled:toggle.checked});
+        report(toggle.checked ? "Автопереключение включено." : "Ручной выбор аккаунта.");
+        draw();
+      } catch (e) {toggle.checked = !toggle.checked; report(String(e),true);}
+      finally {toggle.disabled = false;}
+    };
+    function draw() {
+      const book = books.get(agent);
+      const term = search.value.toLowerCase().trim();
+      rows.replaceChildren();
+      const sorted = [...book.profiles].sort((a,b) => Number(b.id===book.active) - Number(a.id===book.active));
+      for (const p of sorted) {
+        if (!p.name.toLowerCase().includes(term)) continue;
+        const current = p.id === book.active;
+        const row = node("div","ca-row");
+        const choose = button("", async () => {
+          if (current) return;
+          if (!p.ready) return login(p.id);
+          choose.disabled = true;
+          try {
+            await run(agent,"select",{id:p.id});
+            report("Выбран аккаунт «" + p.name + "».");
+            draw();
+          } catch (e) {choose.disabled=false; report(String(e),true);}
+        },"ca-select");
+        choose.setAttribute("aria-pressed",String(current));
+        choose.dataset.profile = p.id;
+        const info = node("span","ca-info"), title = node("strong","",p.name);
+        const text = current ? "Активен" : !p.ready ? "Войти" : "Выбрать";
+        const reserve = p.include ? "Резерв на 5 ч " + p.hours + "% · на неделю " + p.week + "%" : "Только вручную";
+        info.append(title,node("small","ca-balance",details(p)),node("small","",reserve));
+        const low = node("small","ca-low","Достигнут порог");
+        low.hidden = !(p.margin !== null && p.margin <= 0 && p.include && book.auto);
+        info.append(low);
+        choose.append(info,node("span","ca-state",text));
+        const edit = button("Пороги",()=>editor(agent,p,()=>{
+          draw();
+          rows.querySelector('[data-profile="'+p.id+'"]')?.focus();
+          report("Сохранено." + (books.get(agent).auto ? "" : " Автопереключение выключено."));
+        }));
+        edit.setAttribute("aria-label","Пороги · "+p.name);
+        const actions = node("div","ca-actions");
+        if (p.ready) {
+          const refresh = button("Обновить", async () => {
+            refresh.disabled = true;
+            report("Проверяю лимиты «" + p.name + "»…");
+            try {
+              await run(agent,"refresh",{id:p.id});
+              report("Лимиты «" + p.name + "» обновлены.");
+              draw();
+              rows.querySelector('[data-profile="'+p.id+'"]')?.focus({preventScroll:true});
+            } catch (e) {refresh.disabled=false; report(String(e),true);}
+          });
+          refresh.setAttribute("aria-label","Обновить лимиты · "+p.name);
+          actions.append(refresh);
+        }
+        actions.append(edit);
+        row.append(choose,actions);
+        rows.append(row);
+      }
+      if (!rows.childElementCount) rows.append(node("p","ca-help","Аккаунт не найден."));
+    }
+    search.oninput=draw;
+    search.onkeydown=e=>{
+      if (!e.isComposing && e.key==="Enter") {
+        e.preventDefault();
+        rows.querySelector('.ca-select[aria-pressed="false"]')?.click();
+      }
+    };
+    draw();
+    search.focus({preventScroll:true});
+  }
+  if (native) window.addEventListener("DOMContentLoaded", () => {
+    for (const agent of providers) void sync(agent);
+    document.addEventListener("close", schedule, true);
+    setInterval(schedule, 15000);
+  }, {once:true});
+  return {render,open,button:profileButton,schedule,sync,managed,
+    outdated:(agent,owner)=>books.has(agent)&&books.get(agent).active!==owner};
+})();

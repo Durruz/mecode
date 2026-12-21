@@ -150,7 +150,7 @@ function messageTools(message) {
   const tools = node("div", "chat-tools");
   const id = activeId;
   if (message.text) tools.append(chatAction("Копировать", "Копировать исходный текст сообщения", (button) => copyChatText(message.text, button)));
-  if (message.kind !== "chat" || !message.seq) return tools;
+  if (message.kind !== "chat" || !message.seq || (message.room_id && message.room_id !== id)) return tools;
   if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
     if(message.author!=="user" && typeof proposeLocalImage==="function"){
       tools.append(chatAction("Изображение", "Открыть описание из ответа в ComfyUI", ()=>proposeLocalImage(message.text)));

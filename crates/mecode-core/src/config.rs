@@ -33,6 +33,9 @@ impl Default for Config {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {
+    /// Assigned by the desktop account selector. Never accept a path from imported settings.
+    #[serde(skip)]
+    pub account_home: Option<PathBuf>,
     pub bin: String,
     pub model: String,
     pub effort: String,
@@ -49,6 +52,7 @@ impl Default for AgentConfig {
 impl AgentConfig {
     fn new(bin: &str) -> Self {
         Self {
+            account_home: None,
             bin: bin.into(),
             model: String::new(),
             effort: String::new(),

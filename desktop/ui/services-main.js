@@ -8,7 +8,31 @@ document.getElementById("open-services").addEventListener("click",openServiceWin
 
 (()=>{
   const channel=new BroadcastChannel("mecode-local-services-v1");
+  // The secondary WebView shares the active palette (including project overrides),
+  // never provider configuration or user content.
+  let watching=false, pending=false, previous="";
+  const publish=force=>{
+    pending=false;
+    const css=getComputedStyle(document.documentElement);
+    const colors={};
+    for(const key of ["page","panel","raised","hover","line","line-strong","text","body","muted","accent","accent-hover","accent-ink","selected","selected-border","warning"]) {
+      colors[key]=css.getPropertyValue("--"+key).trim();
+    }
+    const appearance={colors,scheme:css.colorScheme,scale:Number.parseFloat(css.zoom)||1,font:css.fontFamily};
+    const signature=JSON.stringify(appearance);
+    if(force||signature!==previous)channel.postMessage({type:"appearance",appearance});
+    previous=signature;
+  };
   channel.onmessage=({data})=>{
+    if(data?.type==="request-appearance"){
+      if(!watching){
+        watching=true;
+        new MutationObserver(()=>{
+          if(!pending){pending=true;queueMicrotask(()=>publish(false));}
+        }).observe(document.documentElement,{attributes:true});
+      }
+      publish(true);return;
+    }
     if(data?.type!=="insert")return;
     let error="";
     if(!canAttachFiles(activeId)||draft.disabled)error="Откройте доступный чат в основном окне.";

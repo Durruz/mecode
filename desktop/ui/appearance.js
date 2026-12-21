@@ -62,7 +62,7 @@ function applyUiConfig(config) {
   if (appearance.color_mode) settingsPreferences.colorMode = appearance.color_mode;
   if (appearance.text_size) settingsPreferences.textSize = appearance.text_size;
   applySettingsPreferences();
-  root.dataset.uiFont = appearance.font_family || "system";
+  applyDisplayFont(appearance.font_family || "system");
   root.dataset.animations = String(appearance.animations !== false && !appearance.reduce_motion);
   root.style.fontSize = `${(appearance.text_size === "large" ? 16 : 14) * (Number(appearance.font_scale) || 1)}px`;
   root.style.setProperty("--ui-line-height", String(Number(appearance.line_height) || 1.45));

@@ -15,13 +15,27 @@ const bbFaviconLabels = [
   ["teal", "Бирюзовый"], ["blue", "Синий"], ["purple", "Фиолетовый"], ["pink", "Розовый"]
 ];
 
+let bbControlSequence = 0;
 function bbRow(title, description, control) {
   const row = node("div", "bb-row");
   const text = node("div", "bb-row-text");
   text.append(node("strong", "", title));
   if (description) text.append(node("small", "", description));
   row.append(text);
-  if (control) row.append(control);
+  if (control) {
+    row.append(control);
+    if (control.matches('select,input,textarea')) {
+      const prefix = 'pref-control-' + (++bbControlSequence);
+      if (!control.hasAttribute('aria-label') && !control.hasAttribute('aria-labelledby')) {
+        text.firstElementChild.id = prefix + '-label';
+        control.setAttribute('aria-labelledby', text.firstElementChild.id);
+      }
+      if (description && !control.hasAttribute('aria-describedby')) {
+        text.lastElementChild.id = prefix + '-hint';
+        control.setAttribute('aria-describedby', text.lastElementChild.id);
+      }
+    }
+  }
   row.dataset.search = `${title} ${description || ""}`.toLocaleLowerCase();
   return row;
 }
@@ -121,8 +135,46 @@ async function renderCoreGeneral(page) {
     bbRow("Возобновлять прерванные чаты после перезапуска", "Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании.", resume)));
 }
 
+const displayOptions = {
+  font: ["Шрифт интерфейса", [["default","Из темы"],["system","Системный"],["verdana","Verdana"],["arial","Arial"]]],
+  scale: ["Масштаб интерфейса", ["90","100","110","125","150"].map(n=>[n,n+"%"])],
+  density: ["Плотность", [["normal","Обычная"],["compact","Компактная"],["roomy","Свободная"]]]
+};
+function displayPreference(key) {
+  const saved = localStorage.getItem("mecode.display."+key);
+  return displayOptions[key][1].some(([id])=>id===saved) ? saved : key==="scale" ? "100" : displayOptions[key][1][0][0];
+}
+let configuredDisplayFont = "default";
+function applyDisplayFont(configured) {
+  if (configured !== undefined) configuredDisplayFont = configured;
+  const preference = displayPreference("font");
+  document.documentElement.dataset.uiFont = preference === "default" ? configuredDisplayFont : preference;
+}
+function applyDisplayOptions() {
+  const root=document.documentElement;
+  applyDisplayFont();
+  root.dataset.density=displayPreference("density");
+  const scale=Number(displayPreference("scale"))/100;
+  root.style.zoom=scale===1 ? "" : String(scale);
+}
+function displayCard() {
+  return bbCard("Чтение и компоновка",...Object.entries(displayOptions).map(([key,[label,items]])=>{
+    const select=node("select","bb-select");
+    select.setAttribute("aria-label",label);
+    for (const [value,name] of items) select.add(new Option(name,value));
+    select.value=displayPreference(key);
+    select.onchange=()=>{
+      localStorage.setItem("mecode.display."+key,select.value);
+      applyDisplayOptions();
+    };
+    return bbRow(label,"",select);
+  }));
+}
+applyDisplayOptions();
+
 function renderAppearanceSettings(page) {
   page.append(designPicker());
+  page.append(displayCard());
   page.append(
     bbCard("Внешний вид",
       bbSelect("colorMode", "Тема", "Системная, светлая или тёмная.", [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]),
@@ -165,7 +217,11 @@ function renderKeyboardSettings(page) {
 }
 
 function renderExperimentalSettings(page) {
-  return renderFreehandSettings(page);
+  // Карточка «Непрерывная работа» живёт в отдельном файле (persistent.js) и подключается в index.html.
+  const freehand = renderFreehandSettings(page);
+  return typeof renderPersistentSettings === "function"
+    ? Promise.resolve(freehand).then(() => renderPersistentSettings(page))
+    : freehand;
 }
 
 function applyStreamerMode() {
@@ -203,7 +259,7 @@ function applyFavicon() {
 function applyColorMode() {
   const design=savedDesign();
   document.documentElement.dataset.design=design;
-  const mode = design==='classic'?settingsPreferences.colorMode:design==='paper'?'light':'dark';
+  const mode = design === "paper" ? "light" : design === "studio" || design === "terminal" ? "dark" : settingsPreferences.colorMode;
   const light = mode === "light" || (mode === "system" && window.matchMedia?.("(prefers-color-scheme: light)").matches);
   document.documentElement.dataset.mode = light ? "light" : "dark";
   document.documentElement.dataset.palette = design==='classic'?settingsPreferences.palette:'default';
@@ -245,6 +301,7 @@ const providerOptionRows = {
 async function renderProviderOptions(page, agent) {
   const config = await request("/api/settings");
   const options = { ...(config.provider_options || {}) };
+  if (agent === "codex") window.codexPrompt?.settings(page, options);
   const rows = providerOptionRows[agent].map(([key, title, description]) => {
     const input = node("input");
     input.type = "checkbox";
@@ -917,10 +974,11 @@ async function bbCycleAgentSettings(kind, direction) {
     const entries = [{ id: "" }, ...(catalog[composerAgent] || []).filter((entry) => entry.id)];
     const target = bbCycle(entries.map((entry) => entry.id), current.model, direction);
     const entry = entries.find((item) => item.id === target);
-    next = { ...current, model: target, effort: "", fast: Boolean(current.fast && entry?.fast) };
+    next = { ...current, model: target, effort: "", fast: Boolean(current.fast && canUseFast(composerAgent,entry)) };
   } else {
     const model = modelEntry(composerAgent, current.model);
-    const levels = ["", ...(model?.efforts || [])];
+    if (current.effort === "persistent" && model?.persistent) return;
+    const levels = regularEfforts(model);
     next = { ...current, effort: bbCycle(levels, current.effort, direction) };
   }
   try {
@@ -957,6 +1015,7 @@ const bbSettingsPages = [
 ];
 
 const bbShortcutDefs = [
+  { id: "cliAccounts", group: 3, label: "Сменить аккаунт", desc: "Выбрать профиль Codex или Claude Code.", combo: "Ctrl+Shift+U", run: () => cliAccounts.open() },
   { id: "newChat", group: 0, label: "Новый чат", desc: "Открыть черновик нового чата.", combo: "Ctrl+N", run: () => openNewChatDraft() },
   { id: "search", group: 0, label: "Поиск чатов", desc: "Перейти к поиску в списке чатов.", combo: "Ctrl+K", run: () => {
     setPanelVisibility($("sidebar"), true, $("navigation-toggle"));

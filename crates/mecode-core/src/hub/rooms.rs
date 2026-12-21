@@ -278,6 +278,7 @@ impl Hub {
         };
         let preferences = self.preferences();
         Ok(Room {
+            persistent: None,
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,
@@ -292,6 +293,8 @@ impl Hub {
             created: Utc::now(),
             default_target: preferences.resolve_chat_target(preferences.default_target),
             sessions: HashMap::new(),
+            session_accounts: HashMap::new(),
+            codex_prompt: None,
             cursors: HashMap::new(),
             agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
                 .map(|a| (a, preferences.room_agent_defaults(a))).collect(),
@@ -351,6 +354,10 @@ impl Hub {
     pub fn set_archived(&self, room_id: &str, archived: bool) -> anyhow::Result<Room> {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        if archived {
+            let mut turns = self.turns.lock().unwrap();
+            self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Чат отправлен в архив");
+        }
         st.room.archived = archived;
         st.room.archived_at = archived.then(Utc::now);
         self.store.save_room(&st.room)?;

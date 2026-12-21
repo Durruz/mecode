@@ -49,7 +49,7 @@
 .team-log,.team-patch{background:color-mix(in srgb,var(--text) 5%,transparent);border-radius:10px;padding:12px;font-size:12px;line-height:1.55}
 .team-patch{white-space:pre-wrap;overflow-wrap:anywhere}
 .team-dialog .team-notices:empty{display:none}
-.team-dialog .team-warning{display:block;color:var(--text);border-left:3px solid #db9035;background:color-mix(in srgb,#db9035 10%,transparent);padding:7px 10px;border-radius:4px;margin:5px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.team-dialog .team-warning{display:block;color:var(--text);border:1px solid color-mix(in srgb,var(--warning) 45%,var(--line));background:color-mix(in srgb,var(--warning) 10%,transparent);padding:7px 10px;border-radius:4px;margin:5px 0;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .team-dialog .team-role{display:block;color:var(--accent);font-weight:600;letter-spacing:.02em;margin-bottom:5px}
 .team-dialog .team-paths{display:grid;min-width:0;gap:4px;margin:8px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--text) 5%,transparent);font-size:12px;max-height:150px;overflow:auto}
 .team-dialog .team-paths strong,.team-dialog .team-live{font-size:12px;color:var(--muted)}
@@ -57,4 +57,13 @@
 .team-dialog .team-launch{margin:10px 0}
 .team-dialog .team-launch small{flex:1 1 270px;line-height:1.45}
 .team-patch .plus{background:#35b87428}.team-patch .minus{background:#e3535328}
-@media(max-width:620px){.team-options{grid-template-columns:1fr}.team-dialog .team-fields{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) auto auto}.team-dialog .brain-actions{gap:4px}}
+/* Let the editor use the dialog's real width, including application zoom. */
+.team-dialog .brain-body {container:team-body / inline-size}
+@container team-body (max-width:550px) {
+  .team-options {grid-template-columns:minmax(0,1fr)}
+  .team-dialog .team-fields {grid-template-columns:auto minmax(0,1fr) auto auto}
+  .team-fields>select {grid-column:2 / -1;grid-row:2}
+  .team-fields>button {grid-row:1;min-width:30px;min-height:30px}
+  .team-dialog .team-grid {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:620px){.team-dialog .brain-actions{gap:4px}}

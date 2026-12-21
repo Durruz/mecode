@@ -5,6 +5,25 @@ use std::path::PathBuf;
 use mecode_core::{Config, Hub};
 use tauri::{Manager, WebviewWindowBuilder};
 
+#[tauri::command]
+async fn codex_request(hub: tauri::State<'_, std::sync::Arc<Hub>>, op: serde_json::Value)
+    -> Result<serde_json::Value, String> {
+    let hub = hub.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || hub.codex_request(op))
+        .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: String, op: serde_json::Value)
+    -> Result<serde_json::Value, String> {
+    let agent = match provider.as_str() {
+        "codex" => mecode_core::AgentId::Codex,
+        "claude" => mecode_core::AgentId::Claude,
+        _ => return Err("Неизвестный провайдер".into()),
+    };
+    hub.cli_accounts(agent, op).await.map_err(|e| e.to_string())
+}
+
 mod mcp_check;
 mod chat_api;
 mod local_services;
@@ -77,6 +96,8 @@ fn main() {
         .manage(local_runtime::Servers::default())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
+            cli_accounts,
+            codex_request,
             attachments::attach_local_reference,
             brain::project_map,
             brain::project_memory,
@@ -152,6 +173,7 @@ fn main() {
             workspace::workspace_projects,
             workspace::workspace_list,
             workspace::workspace_read_text,
+            workspace::workspace_save_text,
             workspace::workspace_git_status,
             workspace::workspace_git_diff,
             workspace::workspace_git_overview,
@@ -188,6 +210,7 @@ fn main() {
             github::github_issues,
             local_runtime::runtime_inventory,
             local_runtime::runtime_status,
+            local_runtime::runtime_overview,
             local_runtime::runtime_manage,
             local_runtime::runtime_pick,
             local_services::open_local_services,

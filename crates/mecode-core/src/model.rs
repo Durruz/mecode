@@ -126,6 +126,8 @@ impl From<AgentId> for Author {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MessageKind {
+    /// Синтетический раунд; только назначенному агенту, пока запуск активен.
+    Persistent,
     /// Обычная реплика в чате.
     Chat,
     /// Действие агента: команда, правка файла, вызов инструмента.
@@ -332,7 +334,7 @@ pub struct AgentSettings {
     /// "" = уровень рассуждения по умолчанию.
     pub effort: String,
     pub permission: Permission,
-    /// Быстрый режим (сейчас только Codex: service_tier="priority", расходует лимит быстрее).
+    /// Fast is opt-in. The active CLI catalog must confirm support before dispatch.
     pub fast: bool,
 }
 
@@ -351,6 +353,28 @@ impl AgentSettings {
 pub struct ContextUsage {
     pub used: u64,
     pub window: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodexPromptMode {
+    Standard,
+    #[default]
+    Smart,
+    Clean,
+}
+
+/// Only fingerprints of instructions confirmed by a completed Codex turn.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct CodexPromptState {
+    pub session: String,
+    pub scope: String,
+    pub base: String,
+    pub global: String,
+    pub project: String,
+    pub image: bool,
+    pub mode: CodexPromptMode,
 }
 
 /// Дополнительные параметры запуска CLI-провайдеров (страницы Claude Code и Codex в настройках).
@@ -375,6 +399,7 @@ pub struct ProviderOptions {
     pub codex_disable_subagents: bool,
     /// Не включать быстрый тариф Codex, даже если он сохранён в чате.
     pub codex_disable_fast: bool,
+    pub codex_prompt_mode: CodexPromptMode,
 }
 
 /// Заметка памяти проекта.
@@ -665,6 +690,9 @@ pub struct BranchOrigin {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Room {
+    /// Экспериментальный цикл; после перезапуска всегда на паузе.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent: Option<crate::persistent::PersistentRun>,
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -696,6 +724,11 @@ pub struct Room {
     /// ID сессий CLI, чтобы продолжать разговор, а не начинать заново.
     #[serde(default)]
     pub sessions: HashMap<AgentId, String>,
+    /// Old rooms belong to the default CLI profile. Never resume a session in another home.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub session_accounts: HashMap<AgentId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) codex_prompt: Option<CodexPromptState>,
     /// Последнее сообщение, которое агент уже видел.
     #[serde(default)]
     pub cursors: HashMap<AgentId, u64>,

@@ -68,7 +68,10 @@ function openSetupWizard(start = 0) {
   dialog.setAttribute("aria-labelledby", "setup-title");
   const head = node("header", "setup-header");
   const title = node("h2"); title.id = "setup-title";
-  const steps = node("div", "setup-steps");
+  const steps = node("ol", "setup-steps");
+  steps.setAttribute("aria-label", "Этапы настройки");
+  const progress = node("span", "setup-progress-label");
+  progress.setAttribute("aria-hidden", "true");
   const body = node("div", "setup-body");
   const foot = node("footer", "setup-footer");
   const names = ["Дизайн", "Программы", "Расширения", "Подтверждение"];
@@ -90,7 +93,7 @@ function openSetupWizard(start = 0) {
   dialog.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dialog.addEventListener("close", () => dialog.remove(), {once:true});
   const skip = action("Пропустить", close);
-  head.append(node("span", "setup-brand", "Mecode  /  Настройка"), skip, title, steps);
+  head.append(node("span", "setup-brand", "Mecode  /  Настройка"), skip, title, progress, steps);
   const back = action("Назад", () => { if (!busy && page > 0) { page--; render(); } });
   const next = settingsButton("Далее", advance, "send");
   const count = node("span", "setup-count");
@@ -193,8 +196,15 @@ function openSetupWizard(start = 0) {
     if (!plugins.size && !selected().length) body.append(sub("Никакие программы и расширения устанавливаться не будут."));
   }
   function render() {
+    dialog.dataset.step = String(page);
     title.textContent = titles[page];
-    steps.replaceChildren(...names.map((label,i)=> node("span", i <= page ? "current" : "", `${i+1}. ${label}`)));
+    progress.textContent = `Шаг ${page+1} из ${names.length} · ${names[page]}`;
+    steps.replaceChildren(...names.map((label,i) => {
+      const item = node("li", i < page ? "complete" : "");
+      if (i === page) item.setAttribute("aria-current", "step");
+      item.append(node("span", "", `${i+1}. ${label}`));
+      return item;
+    }));
     body.replaceChildren(); body.scrollTop = 0;
     [appearance,programs,extensions,review][page]();
     back.hidden = page === 0;

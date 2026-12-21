@@ -41,6 +41,7 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
         cmd.args(["--resume", s]);
     }
     cmd.envs(spec.env.iter().cloned());
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
     let o = &spec.options;
     let mut denied = Vec::new();
     if o.claude_disable_subagents {
@@ -53,8 +54,15 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
         cmd.args(["--disallowedTools", &denied.join(",")]);
     }
     cmd.arg(if o.claude_chrome { "--chrome" } else { "--no-chrome" });
+    let mut settings = serde_json::json!({});
+    if spec.agent == crate::AgentId::Claude && s.fast {
+        settings["fastMode"] = serde_json::json!(true);
+    }
     if o.claude_sandbox && matches!(s.permission, Permission::Edits | Permission::Auto) {
-        cmd.args(["--settings", r#"{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true}}"#]);
+        settings["sandbox"] = serde_json::json!({"enabled":true,"autoAllowBashIfSandboxed":true});
+    }
+    if settings.as_object().is_some_and(|s|!s.is_empty()) {
+        cmd.arg("--settings").arg(settings.to_string());
     }
     if o.claude_disable_1m {
         cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");

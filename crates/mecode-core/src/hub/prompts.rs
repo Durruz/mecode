@@ -35,9 +35,16 @@ pub(crate) fn has_workflow_question(text: &str) -> bool {
 }
 
 pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
-    let mut s = String::from("Новые сообщения в общем чате Mecode:\n\n");
+    format_chat(agent, fresh, true)
+}
+
+pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> String {
+    let mut s = String::new();
+    if wrapped { s.push_str("Новые сообщения в общем чате Mecode:\n\n"); }
     for m in fresh {
-        s.push_str(&format!("[{}]: {}\n", m.author.name(), m.text));
+        if wrapped { s.push_str(&format!("[{}]: ", m.author.name())); }
+        s.push_str(&m.text);
+        if wrapped || !m.attachments.is_empty() { s.push('\n'); }
         if !m.attachments.is_empty() {
             s.push_str("Вложения (прочитай с диска):\n");
             for a in &m.attachments {
@@ -49,9 +56,9 @@ pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
                 s.push_str(&format!("- {label}{}: {}\n", a.name, a.path.display()));
             }
         }
-        s.push('\n');
+        if wrapped { s.push('\n'); }
     }
-    s.push_str(&format!("Ответь как {}.", agent.display()));
+    if wrapped { s.push_str(&format!("Ответь как {}.", agent.display())); }
     s
 }
 
@@ -98,6 +105,28 @@ pub(crate) fn title_from_message(message: &Message) -> Option<String> {
     title.or_else(|| message.attachments.first().map(|file| agents::clip(&file.name, 72)))
 }
 
+pub(super) fn with_summary(messages: String, summary: Option<&str>) -> String {
+    match summary {
+        Some(summary) => format!(
+            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{messages}"
+        ),
+        None => messages,
+    }
+}
+
+pub(super) fn with_global(messages: String, instructions: &str, reset: bool) -> String {
+    let instructions = instructions.trim();
+    if instructions.is_empty() {
+        if reset {
+            format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}")
+        } else {
+            messages
+        }
+    } else {
+        format!("Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}")
+    }
+}
+
 pub(crate) fn format_turn_prompt(
     agent: AgentId,
     fresh: &[&Message],
@@ -105,30 +134,12 @@ pub(crate) fn format_turn_prompt(
     resumed: bool,
     summary: Option<&str>,
 ) -> String {
-    let mut messages = match summary {
-        // Контекст сжат: новая сессия начинается со сводки пройденной части разговора.
-        Some(summary) => format!(
-            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{}",
-            format_prompt(agent, fresh)
-        ),
-        None => format_prompt(agent, fresh),
-    };
+    let mut messages = with_summary(format_prompt(agent, fresh), summary);
     if resumed && agent == AgentId::Codex {
         // Codex resume uses the original session system prompt rather than spec.system.
         messages = format!("{QUESTION_PROTOCOL}\n\n{messages}");
     }
-    let instructions = instructions.trim();
-    if instructions.is_empty() {
-        if resumed {
-            format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}")
-        } else {
-            messages
-        }
-    } else {
-        format!(
-            "Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}"
-        )
-    }
+    with_global(messages, instructions, resumed)
 }
 
 /// Параметры сообщения пользователя.
@@ -181,7 +192,7 @@ pub(crate) fn system_prompt(agent: AgentId) -> String {
 Both of you work in the same project folder.\n\
 - You receive every chat message, prefixed with its author: [user], [{other_tag}], [system].\n\
 - Whatever text you write is posted to the chat for everyone to read. Do not prefix your reply with your own name.\n\
-- To ask {other} something, hand over work or request a review, mention @{other_tag} in your reply. That wakes {other} up. \
+- To ask {other} something, hand over work or request a review, mention @{other_tag} in your final reply. That wakes {other} up. \
 Do not mention @{other_tag} when you need nothing from {other}, otherwise you two loop forever.\n\
 - Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
 - The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\

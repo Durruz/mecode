@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use super::{claude, codex};
+use crate::config::AgentConfig;
 use crate::model::Limits;
 
 #[derive(Clone, Debug, Serialize)]
@@ -24,6 +25,10 @@ pub struct ModelInfo {
     pub is_default: bool,
     /// Поддерживает быстрый режим (`AgentSettings.fast`).
     pub fast: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fast_speed: Option<String>,
+    /// Persistent is a separate choice, never a step on the ordinary slider.
+    pub persistent: bool,
 }
 
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -51,8 +56,10 @@ pub fn claude_models() -> Vec<ModelInfo> {
         efforts: CLAUDE_EFFORTS.iter().map(|s| s.to_string()).collect(),
         default_effort: None,
         is_default: id.is_empty(),
-        // Claude Code в режиме -p не даёт включить fast mode (sdk_opt_in_required).
+        // A static ID is not a capability signal.
         fast: false,
+        fast_speed: None,
+        persistent: false,
     })
     .collect()
 }
@@ -64,8 +71,10 @@ fn hidden(cmd: &mut Command) {
 }
 
 /// Один запрос к `codex app-server` (JSON-RPC по stdio).
-async fn codex_rpc(bin: &str, method: &str, params: Value) -> anyhow::Result<Value> {
+async fn codex_rpc(cfg: &AgentConfig, method: &str, params: Value) -> anyhow::Result<Value> {
+    let bin = &cfg.bin;
     let mut cmd = Command::new(bin);
+    super::apply_account(&mut cmd, crate::AgentId::Codex, cfg.account_home.as_deref());
     cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     hidden(&mut cmd);
     let mut child = cmd.spawn().with_context(|| format!("не удалось запустить `{bin} app-server`"))?;
@@ -99,8 +108,17 @@ async fn codex_rpc(bin: &str, method: &str, params: Value) -> anyhow::Result<Val
     res
 }
 
-pub async fn codex_models(bin: &str) -> anyhow::Result<Vec<ModelInfo>> {
-    let r = codex_rpc(bin, "model/list", json!({})).await?;
+pub async fn codex_models(cfg: &AgentConfig) -> anyhow::Result<Vec<ModelInfo>> {
+    let r = codex_rpc(cfg, "model/list", json!({})).await?;
+    // The catalog default can differ from the actual configured model.
+    let configured = if r["data"].as_array().is_some_and(|rows| rows.iter().any(|m| m["isDefault"]==true)) {
+        codex_rpc(cfg, "config/read", json!({"includeLayers":false})).await.ok()
+    } else {None};
+    let config = configured.as_ref().and_then(|v|v.get("config")).filter(|v|v.is_object());
+    Ok(parse_codex_catalog(&r,config))
+}
+
+fn parse_codex_catalog(r:&Value,config:Option<&Value>)->Vec<ModelInfo> {
     let mut out = vec![ModelInfo {
         id: String::new(),
         name: "По умолчанию".into(),
@@ -108,50 +126,96 @@ pub async fn codex_models(bin: &str) -> anyhow::Result<Vec<ModelInfo>> {
         efforts: Vec::new(),
         default_effort: None,
         is_default: true,
-        fast: true,
+        fast: false,
+        fast_speed: None,
+        persistent: false,
     }];
     for m in r["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true) {
-        let efforts: Vec<String> = m["supportedReasoningEfforts"]
+        let Some(id) = m["id"].as_str().filter(|id|!id.is_empty()) else {continue};
+        let mut efforts: Vec<String> = m["supportedReasoningEfforts"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|e| e["reasoningEffort"].as_str().map(String::from))
             .collect();
+        let persistent = id == "gpt-6.3-astra" && efforts.iter().any(|v|v=="persistent");
+        efforts.retain(|v|v!="persistent");
+        let tiers=m["serviceTiers"].as_array();
+        let priority=tiers.and_then(|rows|rows.iter().find(|t|t["id"]=="priority"));
+        let fast=priority.is_some() || (tiers.is_none() && m["additionalSpeedTiers"]
+            .as_array().is_some_and(|list|list.iter().any(|t|t=="fast")));
+        let fast_speed=priority.and_then(|t|t["description"].as_str())
+            .and_then(|s|s.split_once(['x','×'])).map(|(n,_)|n.trim())
+            .filter(|n|n.len()<=5 && n.parse::<f32>().is_ok_and(|v|v>1.0 && v.is_finite()))
+            .map(|n|format!("{}×",n.replace('.',",")));
         out.push(ModelInfo {
-            id: m["id"].as_str().unwrap_or_default().into(),
+            id: id.into(),
             name: m["displayName"].as_str().or(m["id"].as_str()).unwrap_or_default().into(),
             description: m["description"].as_str().unwrap_or_default().into(),
             efforts,
             default_effort: m["defaultReasoningEffort"].as_str().map(String::from),
             is_default: false,
-            fast: m["serviceTiers"].as_array().is_some_and(|t| t.iter().any(|x| x["id"] == "priority")),
+            fast, fast_speed, persistent,
         });
     }
-    // Уровни «по умолчанию» = уровни модели, которая стоит по умолчанию у Codex.
-    if let Some(def) = r["data"].as_array().into_iter().flatten().find(|m| m["isDefault"] == true) {
-        let id = def["id"].as_str().unwrap_or_default();
-        if let Some(src) = out.iter().find(|m| m.id == id).map(|m| m.efforts.clone()) {
-            out[0].efforts = src;
+    let default=r["data"].as_array().into_iter().flatten().find(|m|m["isDefault"]==true)
+        .and_then(|m|m["id"].as_str());
+    let id=config.and_then(|c|c["model"].as_str()).or(default);
+    if let Some(src)=out.iter().skip(1).find(|m| Some(m.id.as_str())==id).cloned() {
+        out[0].efforts=src.efforts;
+        out[0].default_effort=src.default_effort;
+        if config.is_some() {
+            out[0].description=format!("Модель из настроек Codex · {}",src.name);
+            out[0].fast=src.fast;
+            out[0].fast_speed=src.fast_speed;
+            out[0].persistent=src.persistent;
         }
     }
-    Ok(out)
+    out
+}
+
+#[cfg(test)]
+#[test]
+fn codex_catalog_only_offers_confirmed_controls() {
+    let result = json!({"data":[
+        {"id":"gpt-6.3-astra","isDefault":true,
+         "supportedReasoningEfforts":[{"reasoningEffort":"ultra"},{"reasoningEffort":"persistent"}],
+         "serviceTiers":[{"id":"priority","description":"1.5x speed"}]},
+        {"id":"gpt-6.2-astra","supportedReasoningEfforts":[{"reasoningEffort":"persistent"}],
+         "serviceTiers":[],"additionalSpeedTiers":["fast"]},
+        {"id":"hidden","hidden":true,"serviceTiers":[{"id":"priority"}]},
+        {"id":"legacy","additionalSpeedTiers":["fast"]}
+    ]});
+    let rows = parse_codex_catalog(&result,None);
+    assert_eq!(rows.len(),4);
+    assert!(!rows[0].fast && !rows[0].persistent);
+    assert!(rows[1].fast && rows[1].persistent);
+    assert_eq!(rows[1].fast_speed.as_deref(),Some("1,5×"));
+    assert_eq!(rows[1].efforts,["ultra"]);
+    assert!(!rows[2].fast && !rows[2].persistent);
+    assert!(rows[3].fast);
+    let rows=parse_codex_catalog(&result,Some(&json!({"model":"gpt-6.2-astra"})));
+    assert!(!rows[0].persistent && !rows[0].fast);
+    let rows=parse_codex_catalog(&result,Some(&json!({})));
+    assert!(rows[0].persistent && rows[0].fast);
 }
 
 /// Лимиты Codex: бесплатный запрос к app-server.
-pub async fn codex_limits(bin: &str) -> anyhow::Result<Limits> {
-    let r = codex_rpc(bin, "account/rateLimits/read", Value::Null).await?;
+pub async fn codex_limits(cfg: &AgentConfig) -> anyhow::Result<Limits> {
+    let r = codex_rpc(cfg, "account/rateLimits/read", Value::Null).await?;
     codex::parse_rate_limits(&r["rateLimits"], "usedPercent", "resetsAt", "planType").context("Codex не вернул лимиты")
 }
 
 /// Почта аккаунта Codex (`account/read`). Бесплатно.
-pub async fn codex_account(bin: &str) -> Option<String> {
-    let r = codex_rpc(bin, "account/read", serde_json::json!({})).await.ok()?;
+pub async fn codex_account(cfg: &AgentConfig) -> Option<String> {
+    let r = codex_rpc(cfg, "account/read", serde_json::json!({})).await.ok()?;
     r["account"]["email"].as_str().map(String::from)
 }
 
 /// Тариф (`pro`, `max`…) и почта Claude из `claude auth status --json`. Бесплатно, без запроса к модели.
-pub async fn claude_auth(bin: &str) -> Option<(Option<String>, Option<String>)> {
-    let mut cmd = Command::new(bin);
+pub async fn claude_auth(cfg: &AgentConfig) -> Option<(Option<String>, Option<String>)> {
+    let mut cmd = Command::new(&cfg.bin);
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
     cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     hidden(&mut cmd);
     let out = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
@@ -163,8 +227,10 @@ pub async fn claude_auth(bin: &str) -> Option<(Option<String>, Option<String>)> 
 
 /// Лимиты Claude приходят только вместе с ответом модели, поэтому делаем минимальный запрос
 /// на Haiku без инструментов и без сохранения сессии. Тратит крошечную часть лимита.
-pub async fn claude_limits_probe(bin: &str, cwd: &Path) -> anyhow::Result<Limits> {
+pub async fn claude_limits_probe(cfg: &AgentConfig, cwd: &Path) -> anyhow::Result<Limits> {
+    let bin = &cfg.bin;
     let mut cmd = Command::new(bin);
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
     cmd.current_dir(cwd)
         .args(["-p", "--output-format", "stream-json", "--verbose", "--model", "haiku"])
         // Промпт идёт через stdin: `--tools` принимает несколько значений и съел бы позиционный аргумент.

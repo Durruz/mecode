@@ -192,6 +192,7 @@ const feedScroll = $("feed-scroll");
 const dialog = $("room-dialog");
 const roomForm = $("room-form");
 const markdown = window.markdownit({ breaks: true, html: false });
+installCodeBlocks(markdown);
 const clock = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", year: "numeric" });
 let activeId = null;
@@ -237,13 +238,34 @@ function markdownWorkspacePath(href) {
   return path.replace(/:\d+$/, "");
 }
 
+// CLI часто оставляет пробелы и скобки в путях Windows без угловых скобок.
+// Расширяем только разбор адреса ссылки, сохраняя блоки кода и обычный Markdown.
+const parseDestination = markdown.helpers.parseLinkDestination;
+markdown.helpers = { ...markdown.helpers, parseLinkDestination(source, start, end) {
+  const normal = parseDestination(source, start, end);
+  if (!/^\/?[a-z]:[\\/]/i.test(source.slice(start, start + 4))) return normal;
+  if (normal.ok && source[normal.pos] === ")") return normal;
+  let depth = 0;
+  for (let pos = start; pos < end && pos - start < 32768; pos++) {
+    const ch = source[pos];
+    if (/[\u0000-\u001f<>"|]/.test(ch)) break;
+    if (ch === "(") depth++;
+    if (ch === ")") {
+      if (depth === 0) return {ok: true, pos, str: source.slice(start, pos).trimEnd()};
+      depth--;
+    }
+  }
+  return normal;
+}};
+
 markdown.renderer.rules.link_open = (tokens, index) => {
   const href = tokens[index].attrGet("href") || "";
   const url = markdown.utils.escapeHtml(href);
   const path = window.__TAURI__ && markdownWorkspacePath(href);
   const open = /^https?:\/\//i.test(href) ? ` data-href="${url}" role="link" tabindex="0"`
     : path ? ` data-workspace-path="${markdown.utils.escapeHtml(path)}" role="link" tabindex="0"` : "";
-  return `<span class="markdown-link" title="${url}"${open}>`;
+  const title = path ? markdown.utils.escapeHtml(path) : url;
+  return `<span class="markdown-link" title="${title}"${open}>`;
 };
 markdown.renderer.rules.link_close = () => "</span>";
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
@@ -287,6 +309,18 @@ function roomPath(id, suffix = "") {
 function avatar(author) {
   const element = node("span", `avatar ${author}`, initials[author]);
   element.setAttribute("aria-hidden", "true");
+  if (author === "codex" || author === "claude") {
+    const logo = document.querySelector(`#limits-tabs [data-filter="${author}"] svg`);
+    if (logo) {
+      if (!logo.id) logo.id = `provider-logo-${author}`;
+      const icon = document.createElementNS(logo.namespaceURI, "svg");
+      const use = document.createElementNS(logo.namespaceURI, "use");
+      use.setAttribute("href", "#" + logo.id);
+      icon.append(use);
+      icon.classList.add("orbit-agent");
+      element.append(icon);
+    }
+  }
   return element;
 }
 
@@ -307,21 +341,22 @@ function splitAgentQuestion(text) {
 function agentAnswerButtons() {
   return localStorage.getItem('mecode.agent-answers') !== 'text';
 }
-function showAgentQuestion(card, author) {
+function showAgentQuestion(card, author, roomId = activeId) {
+  const input = roomId === activeId ? draft : paneFor(roomId)?.input;
   const question = node("div", "agent-question");
   const options = node("div", "settings-row");
   const profile = acpProfiles.find(({ id }) => id === author);
   for (const option of card.options) {
-    if (!agentAnswerButtons() || rooms.get(activeId)?.workflow || (author.startsWith("acp-") && !profile?.enabled)) {
+    if (!agentAnswerButtons() || rooms.get(roomId)?.workflow || (author.startsWith("acp-") && !profile?.enabled)) {
       options.append(node("span", "", option));
       continue;
     }
     options.append(settingsButton(option, () => {
       const alias = profile?.alias || author;
       const text = `@${alias} ${option}`;
-      draft.value = [draft.value, text].filter(Boolean).join("\n\n");
-      draft.dispatchEvent(new Event("input", { bubbles: true }));
-      draft.focus();
+      input.value = [input.value, text].filter(Boolean).join("\n\n");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
     }));
   }
   question.append(node("p", "", card.question), options);
@@ -372,7 +407,7 @@ function activityItem(message, previousTs) {
 }
 
 function previousMessageTs(message) {
-  const known = history.get(activeId);
+  const known = history.get(message.room_id || activeId);
   if (!known) return null;
   for (let seq = message.seq - 1; seq > 0 && seq > message.seq - 60; seq--) {
     const previous = known.get(seq);
@@ -447,10 +482,10 @@ function appendReplyPart(article, group, message) {
       const body = node("div", "markdown");
       body.innerHTML = markdown.render(answer.text);
       decorateCodeBlocks(body);
-      decorateMessageMedia(body);
+      decorateMessageMedia(body, message.room_id);
       part.append(body);
     }
-    if (answer.question) part.append(showAgentQuestion(answer, message.author));
+    if (answer.question) part.append(showAgentQuestion(answer, message.author, message.room_id));
     appendMessageFiles(part, message);
     part.append(messageTools(message));
     content.append(part);
@@ -473,10 +508,16 @@ function appendMessageFiles(parent, message) {
   parent.append(files);
 }
 
-// Разбор текста ошибки провайдера: истёкший вход, лимит или прерванный ход.
-// Нужен, чтобы под ошибкой показать действие, а не только исходный текст CLI.
 function providerIssue(text) {
   const t = String(text || "").toLowerCase();
+  if (t.includes("request blocked before it reached anthropic") && /\b403\b/.test(t)) {
+    return { id: "network", label: "Anthropic отклонил запрос из этой сети", code: "HTTP 403",
+      hint: "Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет." };
+  }
+  if (/\b403\b/.test(t)) {
+    return { id: "forbidden", label: "Провайдер отклонил запрос", code: "HTTP 403",
+      hint: "Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера." };
+  }
   if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк/.test(t)) {
     return { id: "auth", label: "Вход истёк", hint: "войдите в провайдера заново и повторите ход." };
   }
@@ -489,13 +530,24 @@ function providerIssue(text) {
   return null;
 }
 
-function issueHint(message) {
-  if (message.kind !== "error") return null;
-  const issue = providerIssue(message.text);
-  if (!issue) return null;
-  const hint = node("p", "issue-hint", `${issue.label} — ${issue.hint}`);
-  hint.dataset.issue = issue.id;
-  return hint;
+function providerDiagnostic(issue, text) {
+  const card = node("div", "provider-diagnostic");
+  card.dataset.issue = issue.id;
+  const heading = node("div", "diagnostic-heading");
+  heading.append(node("strong", "", issue.label));
+  if (issue.code) heading.append(node("span", "diagnostic-code", issue.code));
+  const details = node("details");
+  details.append(node("summary", "", "Технические подробности"), node("pre", "", text));
+  details.addEventListener("toggle", () => {
+    const scroll = card.closest(".feed-scroll");
+    if (!details.open || !scroll) return;
+    const bounds = scroll.getBoundingClientRect();
+    const overflow = card.getBoundingClientRect().bottom - bounds.bottom + 8;
+    const room = details.getBoundingClientRect().top - bounds.top - 8;
+    scroll.scrollTop += Math.max(0, Math.min(overflow, room));
+  });
+  card.append(heading, node("p", "", issue.hint), details);
+  return card;
 }
 
 function messageNode(message, day) {
@@ -518,6 +570,9 @@ function messageNode(message, day) {
     divider.dataset.day = date.format(new Date(message.ts));
     return divider;
   }
+  if (message.kind === "persistent" && typeof persistentRoundNode === "function") {
+    return persistentRoundNode(message);
+  }
   if (agentReply) {
     const group = {author:message.author, day, count:0, counts:new Map()};
     replyGroups.set(article, group);
@@ -525,12 +580,12 @@ function messageNode(message, day) {
     return article;
   }
   if (message.text) {
-    content.append(node("p", "message-body", message.text));
-    const hint = issueHint(message);
-    if (hint) content.append(hint);
+    const issue = message.kind === "error" && providerIssue(message.text);
+    content.append(issue ? providerDiagnostic(issue, message.text) : node("p", "message-body", message.text));
   }
   appendMessageFiles(content, message);
-  if (message.kind === "chat" || message.kind === "error") content.append(messageTools(message));
+  if (message.kind === "error" || (message.kind === "chat" && message.author === "user")) meta.append(messageTools(message));
+  else if (message.kind === "chat") content.append(messageTools(message));
   return article;
 }
 
@@ -596,13 +651,24 @@ function toggleStartStats(open) {
 }
 function updateResumeChat() {
   const button = $('resume-chat');
-  const recent = [...rooms.values()].filter(room => room.id !== activeId && !room.archived && isListedRoom(room))
-    .reduce((latest, room) => !latest || roomActivityAt(room) > roomActivityAt(latest) ? room : latest, null);
+  const candidates = [...rooms.values()].filter(room => room.id !== activeId && !room.archived && isListedRoom(room));
+  const recent = candidates.reduce((latest, room) => !latest || roomActivityAt(room) > roomActivityAt(latest) ? room : latest, null);
   button.hidden = !recent;
   button.querySelector('strong').textContent = recent?.title || '';
   button.onclick = recent ? () => selectRoom(recent.id) : null;
+  if (savedDesign() === 'orbit') {
+    renderOrbitHome(candidates);
+    renderOrbitWidgets();
+  }
 }
-document.querySelector('[data-quick=stats]').onclick = () => toggleStartStats(true);
+initializeOrbitHome();
+$('orbit-actions').addEventListener('click', event => {
+  const target = event.target.closest('button[data-action]');
+  if (target) $(target.dataset.action).click();
+});
+const homeStatsButton = document.querySelector('[data-quick=stats]');
+homeStatsButton.title = 'Статистика';
+homeStatsButton.onclick = () => toggleStartStats(true);
 function renderStartScreen() {
   const loading = activeId && historySync === activeId;
   if (loading) {
@@ -612,6 +678,7 @@ function renderStartScreen() {
     return;
   }
 
+  if (chatPanes.some(pane => pane.id)) return;
   const screen = node("div", "start-screen");
 
   if (!showStartStats) {
@@ -938,21 +1005,48 @@ function renderQuotasContent(area) {
 }
 
 let renderedMessages = 0;
-function appendMessage(message) {
-  renderedMessages++;
+// В старых журналах Claude один отказ записан как ответ, ошибка и код выхода.
+// Сохраняем номера всех записей для поиска и переходов без изменения истории.
+const legacyDiagnostics = new WeakMap();
+function mergeClaudeDiagnostic(last, message) {
+  const previous = legacyDiagnostics.get(last);
+  if (!previous || message.kind !== "error" || message.author !== previous.author
+      || message.seq !== previous.seq + 1 || message.attachments?.length) return false;
+  const text = message.text.trim();
+  const exit = /^`(?:[^`]*[\\/])?claude(?:\.exe)?` завершился с кодом Some\(\d+\)$/i.test(text);
+  if (!exit && (previous.kind !== "chat" || text !== previous.text)) return false;
+  const anchor = node("span", "diagnostic-anchor");
+  anchor.dataset.seq = message.seq;
+  last.querySelector(".message-meta").append(anchor);
+  last.dataset.lastSeq = message.seq;
+  if (exit) legacyDiagnostics.delete(last);
+  else {
+    previous.seq = message.seq;
+    previous.kind = message.kind;
+  }
+  return true;
+}
+
+function appendMessage(message, destination = feed) {
+  if (destination === feed) renderedMessages++;
   const day = date.format(new Date(message.ts));
-  const last = feed.lastElementChild;
+  const last = destination.lastElementChild;
+  if (mergeClaudeDiagnostic(last, message)) return;
+  const diagnostic = (message.author === "claude" || message.author.startsWith("acp-"))
+    && (message.kind === "chat" || message.kind === "error")
+    && message.text.startsWith("API Error: Request blocked before it reached Anthropic");
   const group = replyGroups.get(last);
-  if (canExtendReply(group, message, day)) {
+  if (!diagnostic && canExtendReply(group, message, day)) {
     appendReplyPart(last, group, message);
     return;
   }
-  if (last?.dataset.day !== day) feed.append(node("div", "day-divider", day));
-  const article = messageNode(message, day);
+  if (last?.dataset.day !== day) destination.append(node("div", "day-divider", day));
+  const article = messageNode(diagnostic ? {...message, kind: "error"} : message, day);
+  if (diagnostic) legacyDiagnostics.set(article, {author: message.author, seq: message.seq, kind: message.kind, text: message.text.trim()});
   article.dataset.day = day;
   if (replyGroups.has(article)) article.dataset.firstSeq = message.seq;
   else article.dataset.seq = message.seq;
-  feed.append(article);
+  destination.append(article);
 }
 
 let streamFrame = 0;
@@ -977,17 +1071,21 @@ function scheduleStreams() {
 function renderStreams() {
   if (streamFrame) cancelAnimationFrame(streamFrame);
   streamFrame = 0;
-  const live = $("live-drafts");
-  const current = streams.get(activeId);
+  paintChatStreams(activeId, $("live-drafts"), () => feed.lastElementChild);
+  refreshLiveTurns();
+}
+
+function paintChatStreams(roomId, live, lastMessage) {
+  const current = streams.get(roomId);
   const existing = new Map([...live.children].map(el => [el.dataset.author,el]));
   for (const author of messageAgents) {
     const output = current?.get(author);
     if (output === undefined) continue;
-    const tail = replyGroups.get(feed.lastElementChild);
+    const tail = replyGroups.get(lastMessage());
     const continuing = tail?.author === author && tail.lastKind === "activity" && current.size === 1
       && (settingsPreferences.showActivity || tail.answer);
     const row = existing.get(author);
-    if (row && row.dataset.room === activeId) {
+    if (row && row.dataset.room === roomId) {
       existing.delete(author);
       row.classList.toggle("reply-continuation", continuing);
       renderStreamBody(row.querySelector(".markdown"), output);
@@ -996,7 +1094,7 @@ function renderStreams() {
     const message = node("article", `message ${author} live-message`);
     message.classList.toggle("reply-continuation", continuing);
     message.dataset.author = author;
-    message.dataset.room = activeId;
+    message.dataset.room = roomId;
     const content = node("div", "message-content");
     const meta = node("div", "message-meta");
     meta.append(node("strong", "", names[author]), node("span", "destination", "печатает…"));
@@ -1007,7 +1105,6 @@ function renderStreams() {
     live.append(message);
   }
   for (const row of existing.values()) row.remove();
-  refreshLiveTurns();
 }
 
 let showArchive = false;
@@ -1252,6 +1349,13 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   title.setAttribute("role", "presentation");
   roomMenu.append(title);
 
+  if (activeId && roomId !== activeId && !room.workflow && !room.archived) {
+    addRoomMenuItem("Открыть рядом", () => {
+      closeRoomMenu({ restoreFocus: false });
+      setDrawer($("sidebar"), false);
+      splitChat.open(roomId);
+    });
+  }
   const pinned = pinnedRooms.has(roomId);
   addRoomMenuItem(pinned ? "Открепить" : "Закрепить", () => {
     closeRoomMenu({ restoreFocus: false });
@@ -1470,6 +1574,7 @@ function isListedRoom(room) {
 
 function renderRooms() {
   updatePaperTabs();
+  chatPanes.forEach(pane => pane.updateRooms());
   if (feed.querySelector(".home-idle")) updateResumeChat();
   const list = $("room-list");
   if (searchingMessages) {
@@ -1842,6 +1947,7 @@ function scheduleMessageSearch() {
 }
 
 function renderControls() {
+  chatPanes.forEach(pane => pane.renderControls());
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
@@ -1868,6 +1974,7 @@ function renderControls() {
     radio.disabled = targetDisabled;
   }
   renderProfileTargets(target, targetDisabled);
+  if (!room && !activeId) renderOrbitWidgets();
   renderChatMode(workflow?.team?.autopilot?"autopilot":workflow?.team?"team":target==="all"?"all":"single",targetDisabled);
   const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
   $("missing-target").hidden = !missingTarget;
@@ -2039,6 +2146,7 @@ function mergeQuotas(next) {
   for (const source of sources) {
     for (const [agent, latest] of Object.entries(source)) {
       if (!latest || typeof latest !== "object" || !("windows" in latest)) continue;
+      if (next?.owners?.[agent] && window.cliAccounts?.outdated(agent, next.owners[agent])) continue;
       const current = quotas[agent];
       const latestAt = latest.updated_at ? Date.parse(latest.updated_at) : NaN;
       const currentAt = current?.updated_at ? Date.parse(current.updated_at) : NaN;
@@ -2048,10 +2156,11 @@ function mergeQuotas(next) {
   const usage = agents.flatMap((agent) => {
     if (expiredClaude(agent, quotas[agent])) return [];
     const percent = remainingPercent( quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent);
-    return Number.isFinite(percent) ? [`${initials[agent]} ${Math.round(percent)}%`] : [];
+    return Number.isFinite(percent) ? [`${initials[agent]} ${percent.toLocaleString("ru-RU",{maximumFractionDigits:2})}%`] : [];
   });
   $("status-limits").textContent = usage.length ? `Осталось за 5ч · ${usage.join(" / ")}` : "";
   renderLimits();
+  window.cliAccounts?.schedule();
 }
 
 let limitsFilter = "all";
@@ -2144,6 +2253,7 @@ function renderQuotaCards(content, providers) {
     const info = providerInfo.get(agent);
     const isProfile = Boolean(info?.visible_models);
     const group = node("section", `quota-card ${agent}`);
+    window.cliAccounts?.button(group, agent);
     const heading = node("div", "quota-heading");
     const title = node("strong", "quota-account", limits?.account || providerLabel(agent));
     title.prepend(providerIcon(agent));
@@ -2167,7 +2277,7 @@ function renderQuotaCards(content, providers) {
         const window = limits.windows.find((item) => item.id === id);
         const value = remainingPercent(window?.used_percent);
         const row = node("div", "quota-window");
-        const used = node("span", "quota-used", value === null ? "—" : `${Math.round(value)}%`);
+        const used = node("span", "quota-used", value === null ? "—" : `${value.toLocaleString("ru-RU",{maximumFractionDigits:2})}%`);
         used.title = "Осталось";
         const reset = node("span", "quota-reset", resetText(window?.resets_at));
         reset.title = window?.resets_at ? `Сброс: ${new Date(window.resets_at * 1000).toLocaleString()}` : "Время сброса неизвестно";
@@ -2341,22 +2451,7 @@ async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket 
     if (historyRequest !== pending || activeId !== id || !rooms.has(id)) return false;
     if (restoreSocket && restoreSocket.readyState !== WebSocket.OPEN) return false;
     if (restoreSocket && page.previews) streams.set(id, new Map(Object.entries(page.previews)));
-    delete page.previews;
-    const messages = new Map(page.rows.map(m => [m.seq,m]));
-    delete page.rows;
-    for (const m of pending.updates) {
-      if (m.seq <= page.latest) continue;
-      updateHistoryPage(page,m);
-      if (page.next === null) {
-        messages.set(m.seq,m);
-        if (messages.size > 240) {
-          page.previous = messages.keys().next().value;
-          messages.delete(page.previous);
-        }
-      }
-    }
-    history.set(id,messages);
-    historyPages.set(id,page);
+    storeHistory(id, page, pending.updates);
     return true;
   } finally {
     if (historyRequest === pending) {
@@ -2370,7 +2465,27 @@ async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket 
   }
 }
 
+function storeHistory(id, page, updates) {
+  delete page.previews;
+  const messages = new Map(page.rows.map(m => [m.seq,m]));
+  delete page.rows;
+  for (const m of updates) {
+    if (m.seq <= page.latest) continue;
+    updateHistoryPage(page,m);
+    if (page.next === null) {
+      messages.set(m.seq,m);
+      if (messages.size > 240) {
+        page.previous = messages.keys().next().value;
+        messages.delete(page.previous);
+      }
+    }
+  }
+  history.set(id,messages);
+  historyPages.set(id,page);
+}
+
 function selectRoom(id, { load = true, syncing = false } = {}) {
+  for (const pane of chatPanes) if (pane.id && (!id || id === pane.id)) pane.close();
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
   closeComposerPopover();
@@ -2379,8 +2494,8 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   if (switchingChat) {
     historyRequest = null;
     historySync = id && (load || syncing) ? id : null;
-    history.clear();
-    historyPages.clear();
+    history.delete(activeId);
+    historyPages.delete(activeId);
   }
   activeId = id;
   markRoomRead(rooms.get(id));
@@ -2411,6 +2526,7 @@ function forgetRoom(id) {
   try {
     roomReadApi()?.forget?.(id);
   } catch { /* состояние прочтения не критично */ }
+  paneFor(id)?.close();
   rooms.delete(id);
   paperIds=paperIds.filter(key=>key!==id);
   localStorage.setItem("mecode.paper.tabs",JSON.stringify(paperIds));
@@ -2430,6 +2546,7 @@ function forgetRoom(id) {
 function applyEvent(event) {
   const id = event.room_id;
   const room = rooms.get(id);
+  if (event.type === "run_updated") updateOrbitRun(event.run);
   if(event.type==="run_updated" && event.run.status==="running"){
     const run=event.run;
     const entry=turnEntry(run.room_id,run.agent,true);
@@ -2471,7 +2588,8 @@ function applyEvent(event) {
       if (event.room.id === activeId) renderContext();
     }
   } else if (event.type === "limits" && limitAgentIds().includes(event.agent)) {
-    if (event.limits) mergeQuotas({ [event.agent]: event.limits });
+    if (window.cliAccounts?.managed(event.agent)) void cliAccounts.sync(event.agent);
+    else if (event.limits) mergeQuotas({ [event.agent]: event.limits });
   } else if (event.type === "room_deleted") {
     forgetRoom(id);
   } else if (event.type === "agent_queued" && room) {
@@ -2479,6 +2597,7 @@ function applyEvent(event) {
     if (event.queued) queued.add(event.agent);
     else queued.delete(event.agent);
     room.queued = [...queued];
+    paneFor(id)?.renderControls();
     refreshLiveTurns();
     renderRooms();
     if (activeId === id) {
@@ -2493,12 +2612,17 @@ function applyEvent(event) {
       turnEntry(id, event.agent, true);
     } else {
       busy.delete(event.agent);
+      window.cliAccounts?.schedule();
       streams.get(id)?.delete(event.agent);
       const reply = turnEntry(id, event.agent)?.reply;
       turnInfo.get(id)?.delete(event.agent);
       void notifyTurnFinished(id, event.agent, reply);
     }
     room.busy = [...busy];
+    if (!!paneFor(id)) {
+      chatPanes.forEach(pane => pane.renderControls());
+      paneFor(id).scheduleStreams();
+    }
     refreshLiveTurns();
     renderRooms();
     if (activeId === id) {
@@ -2519,14 +2643,16 @@ function applyEvent(event) {
     streams.get(id).set(event.agent, event.text);
     turnSignal(id, event.agent);
     if (activeId === id) scheduleStreams();
+    paneFor(id)?.scheduleStreams();
   } else if (event.type === "message" && room) {
     const message = event.message;
     // The HTTP snapshot may already contain messages buffered by the socket.
     // Avoid replaying their activity, notifications and timeline entries.
-    if (activeId === id && message.seq <= (historyPages.get(id)?.latest ?? -1)) {
+    if ((activeId === id || !!paneFor(id)) && message.seq <= (historyPages.get(id)?.latest ?? -1)) {
       if (message.kind === "chat" || message.kind === "error") {
         streams.get(id)?.delete(message.author);
-        scheduleStreams();
+        if (paneFor(id)) paneFor(id).scheduleStreams();
+        else scheduleStreams();
       }
       return;
     }
@@ -2534,7 +2660,7 @@ function applyEvent(event) {
       const at = Date.parse(message.ts) || 0;
       if (at > (Date.parse(room.last_activity || "") || 0)) room.last_activity = message.ts;
       try {
-        roomReadApi()?.noteActivity?.(room, id === activeId);
+        roomReadApi()?.noteActivity?.(room, id === activeId || !!paneFor(id));
       } catch { /* состояние прочтения не критично */ }
       if (roomSort === "activity" || id !== activeId) renderRooms();
     }
@@ -2546,6 +2672,7 @@ function applyEvent(event) {
         turnEntry(id, message.author, true).reply = message;
       }
     }
+    paneFor(id)?.receive(message);
     if (activeId !== id) { if(room.workflow && message.kind==="activity")refreshLiveTurns(); return; }
     if (historyRequest?.id === id) historyRequest.updates.push(message);
     const page = historyPages.get(id);
@@ -2659,7 +2786,11 @@ function connect() {
       }
       markRoomRead(rooms.get(id));
       streams.clear();
-      if (id) await loadHistory(id, true, null, socket);
+      restoreChatGrid();
+      await Promise.all([
+        id && loadHistory(id, true, null, socket),
+        ...chatPanes.filter(pane => pane.id).map(pane => pane.load(null, socket))
+      ]);
       if (socket.readyState !== WebSocket.OPEN) return;
       const queued = pendingEvents;
       previews.clear();
@@ -2697,6 +2828,7 @@ function connect() {
     previews.clear();
     setConnection(false);
     streams.clear();
+    chatPanes.forEach(pane => { if (pane.id) pane.scheduleStreams(); });
     turnInfo.clear();
     renderStreams();
     setTimeout(connect, 1500);
@@ -2745,6 +2877,33 @@ function acceptMention(token) {
   draft.focus();
 }
 
+function fitMentions() {
+  const list = $("mention-list");
+  if (list.hidden) return;
+  // DOMRect is measured after interface zoom; max-height is in local CSS pixels.
+  const pane = draft.closest(".conversation").getBoundingClientRect();
+  const scale = list.currentCSSZoom || parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+  const anchor = $("composer").getBoundingClientRect().top;
+  const visibleTop = Math.max(0, pane.top);
+  const visibleBottom = Math.min(innerHeight, pane.bottom);
+  // On a very short window the routing bar can leave less than a single option
+  // above the whole form. Anchor above the textarea instead, never over the typed text.
+  const target = (anchor - visibleTop) / scale < 70 ? draft.getBoundingClientRect().top : anchor;
+  const lift = (anchor - Math.min(target, visibleBottom)) / scale;
+  list.style.marginBottom = lift + "px";
+  const available = (anchor - visibleTop) / scale - lift - 14;
+  list.style.maxHeight = Math.max(0, Math.min(480, available)) + "px";
+  const selected = list.children[mentionIndex];
+  if (!selected) return;
+  const top = selected.offsetTop;
+  const bottom = top + selected.offsetHeight;
+  if (top < list.scrollTop) list.scrollTop = top;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+const mentionBounds = new ResizeObserver(fitMentions);
+mentionBounds.observe(draft.closest(".conversation"));
+mentionBounds.observe($("composer"));
+
 function renderMentions(reset = false) {
   const mention = mentionAtCursor();
   const available = mentions.filter(({ token }) => !(token.slice(1) in disabledAgentMap));
@@ -2766,6 +2925,7 @@ function renderMentions(reset = false) {
     list.append(option);
   });
   list.hidden = false;
+  fitMentions();
   draft.setAttribute("aria-activedescendant", `mention-option-${mentionIndex}`);
 }
 
@@ -2840,8 +3000,7 @@ async function changeChatMode(mode) {
   if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}
   await changeComposerTarget(mode==='all'?'all':single);
 }
-async function changeComposerTarget(target) {
-  const id = activeId;
+async function changeComposerTarget(target, id = activeId) {
   if (!id) {
     homeTarget = target;
     if (messageAgents.includes(target)) composerAgent = target;
@@ -2860,7 +3019,7 @@ async function changeComposerTarget(target) {
     }
     return true;
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
     return false;
   } finally {
     savingTarget.delete(id);
@@ -2880,16 +3039,25 @@ composer.addEventListener("submit", async (event) => {
   const raw = draft.value;
   const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
   if (!id) return;
-  const files = pendingFiles.get(id) || [];
-  const plan = plannedRooms.has(id);
   const invert = composer.dataset.invert === "1";
   composer.dataset.invert = "";
+  closeMentions();
+  await sendChatMessage(id, raw, invert);
+});
+
+function showChatError(id, error) {
+  if (id === activeId) showError("inline-error", error);
+  else if (id && !!paneFor(id)) showError(paneFor(id).el("split-error").id, error);
+}
+
+async function sendChatMessage(id, raw, invert) {
+  const files = pendingFiles.get(id) || [];
+  const plan = plannedRooms.has(id);
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
   const steer = busy && ((settingsPreferences.followup === "steer") !== invert);
   sending.add(id);
-  renderDraftFiles();
-  closeMentions();
-  showError("inline-error", null);
+  if (activeId === id) renderDraftFiles();
+  showChatError(id, null);
   renderControls();
   try {
     const payload = { text: raw.trim() };
@@ -2906,18 +3074,20 @@ composer.addEventListener("submit", async (event) => {
     if (drafts.get(id) === raw) {
       drafts.delete(id);
       if (activeId === id) draft.value = "";
+      if (!!paneFor(id)) paneFor(id).input.value = "";
     }
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
   } finally {
     sending.delete(id);
     if (activeId === id) renderDraftFiles();
     renderControls();
   }
-});
+}
 
-$("stop").addEventListener("click", async () => {
-  const id = activeId;
+$("stop").addEventListener("click", () => stopChat(activeId));
+
+async function stopChat(id) {
   stopping.add(id);
   renderControls();
   try {
@@ -2926,14 +3096,14 @@ $("stop").addEventListener("click", async () => {
       workflowRunsByRoom.set(id, run);
     } else await request(roomPath(id, "/stop"), "POST");
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
   } finally {
     stopping.delete(id);
     renderControls();
   }
-});
+}
 
-async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeId)?.workspace || "", reuseEmpty = null, { fromComposer = false } = {}) {
+async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeId)?.workspace || "", reuseEmpty = null, { fromComposer = false, beside = false } = {}) {
   if (!connected || creatingRoom) return;
   const origin = activeId;
   const target = homeTarget;
@@ -2959,6 +3129,10 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
       newChatWorkspace = null;
     }
     applyEvent({ type: "room_updated", room });
+    if (beside) {
+      if (origin === activeId && !splitChat.id) splitChat.open(room.id);
+      return room.id;
+    }
     if ((activeId === origin || activeId === room.id) && (fromComposer || settingsPreferences.navigateOnCreate)) {
       selectRoom(room.id);
       if (!fromComposer) setDrawer($("sidebar"), false);
@@ -3046,15 +3220,21 @@ $("new-room").addEventListener("click", openNewChatDraft);
 $("change-workspace").addEventListener("click", () => void chooseWorkspace());
 $("rename-room").addEventListener("click", () => openRoomDialog("rename"));
 $("delete-room").addEventListener("click", () => openRoomDialog("delete"));
-async function clearRoomContext() {
-  const id = activeId;
+async function clearRoomContext(id = activeId) {
   if (!id || !rooms.get(id) || !window.confirm("Агенты забудут разговор до этого места. История останется в чате. Очистить контекст?")) return;
   try {
     const room = await request(roomPath(id, "/clear-context"), "POST");
     applyEvent({ type: "room_updated", room });
-    await loadHistory(id, true);
+    if (!!paneFor(id)) {
+      if (drafts.get(id)?.trim() === "/clear") {
+        drafts.delete(id);
+        paneFor(id).input.value = "";
+        paneFor(id).updateSend();
+      }
+      await paneFor(id).load();
+    } else await loadHistory(id, true);
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
   }
 }
 $("clear-context").addEventListener("click", () => void clearRoomContext());
@@ -3604,12 +3784,14 @@ request("/api/settings").then((config) => {
 async function loadModels() {
   if (modelCatalog && Date.now() - modelCatalogLoadedAt < 600000) return modelCatalog;
   if (!catalogRequest) {
-    catalogRequest = request("/api/models").then((result) => {
+    const loading = request("/api/models").then((result) => {
+      if (catalogRequest !== loading) return loadModels();
       modelCatalog = result;
       modelCatalogLoadedAt = Date.now();
       renderControls();
       return result;
-    }).finally(() => { catalogRequest = null; });
+    }).finally(() => { if (catalogRequest === loading) catalogRequest = null; });
+    catalogRequest = loading;
   }
   return catalogRequest;
 }
@@ -3620,11 +3802,17 @@ function addOption(select, value, label) {
   select.append(element);
 }
 
+function panelIsDrawer(id) {
+  const shell = document.querySelector(".shell");
+  return panelLayouts[id].narrow.matches || shell.classList.contains(`effective-${id}-drawer`) ||
+    (id === "sidebar" && shell.classList.contains("split-navigation"));
+}
 function syncPanelLayout(drawer) {
-  const { narrow, toggle } = panelLayouts[drawer.id];
+  const { toggle } = panelLayouts[drawer.id];
+  const overlay = panelIsDrawer(drawer.id);
   const saved = localStorage.getItem(layoutKey(drawer.id));
-  const collapsed = !narrow.matches && (saved ?? panelDefault(drawer.id)) === "closed";
-  const open = narrow.matches ? drawer.classList.contains("is-open") : !collapsed;
+  const collapsed = !overlay && (saved ?? panelDefault(drawer.id)) === "closed";
+  const open = overlay ? drawer.classList.contains("is-open") : !collapsed;
   const containsFocus = drawer.contains(document.activeElement);
   document.querySelector(".shell").classList.toggle(`hide-${drawer.id}`, collapsed);
   if (!open && containsFocus) {
@@ -3645,7 +3833,8 @@ function syncPanelLayout(drawer) {
 }
 
 function setDrawer(drawer, open, trigger = null) {
-  if (!panelLayouts[drawer.id].narrow.matches) return;
+  if (!panelIsDrawer(drawer.id)) return;
+  const wasOpen = drawer.classList.contains("is-open");
   drawer.classList.toggle("is-open", open);
   if (open) {
     drawerTriggers.set(drawer, trigger);
@@ -3654,6 +3843,9 @@ function setDrawer(drawer, open, trigger = null) {
   } else {
     syncPanelLayout(drawer);
     drawerTriggers.delete(drawer);
+    if (wasOpen && drawer.id === "sidebar" && document.querySelector(".shell").classList.contains("split-navigation")) {
+      focusSplitDraft();
+    }
   }
 }
 
@@ -3662,7 +3854,7 @@ function setPanelVisibility(drawer, open, trigger) {
     if (open) renderContext();
     else window.dispatchEvent(new Event('mecode-preview-panel-closed'));
   }
-  if (panelLayouts[drawer.id].narrow.matches) {
+  if (panelIsDrawer(drawer.id)) {
     if (open) setDrawer($(drawer.id === "sidebar" ? "inspector" : "sidebar"), false);
     setDrawer(drawer, open, trigger);
     return;
@@ -3705,8 +3897,15 @@ $("room-list").addEventListener("click", async (event) => {
     scheduleMessageSearch();
     return;
   }
-  selectRoom(room, { load: !seq });
+  if (paneFor(room) && !seq) {
+    setDrawer($("sidebar"), false);
+    paneFor(room).input.focus();
+    return;
+  }
+  const sameMain = room === activeId && !projectsOpen && !showStartStats && $("chat-panes").classList.contains("is-split");
+  if (!sameMain || seq) selectRoom(room, { load: !seq });
   setDrawer($("sidebar"), false);
+  if (!seq && $("chat-panes").classList.contains("is-split")) draft.focus({preventScroll:true});
   if (seq) {
     try {
       await navigateHistory(Number(seq), "jump");
@@ -3727,6 +3926,23 @@ for (const [id, { narrow, toggle }] of Object.entries(panelLayouts)) {
   });
   syncPanelLayout(drawer);
 }
+// CSS zoom changes usable layout width without changing the window media query.
+// Switch to temporary drawers rather than overriding saved pinned widths.
+function syncEffectiveDrawerLayouts() {
+  const shell = document.querySelector(".shell");
+  for (const [id, threshold] of [["sidebar", 650], ["inspector", 940]]) {
+    const cls = `effective-${id}-drawer`;
+    const next = !panelLayouts[id].narrow.matches && shell.clientWidth <= threshold;
+    if (shell.classList.contains(cls) === next) continue;
+    shell.classList.toggle(cls, next);
+    const drawer = $(id);
+    drawer.classList.remove("is-open");
+    drawerTriggers.delete(drawer);
+    syncPanelLayout(drawer);
+  }
+}
+new ResizeObserver(syncEffectiveDrawerLayouts).observe(document.querySelector(".shell"));
+syncEffectiveDrawerLayouts();
 requestAnimationFrame(() => document.querySelector(".shell").classList.add("panels-ready"));
 document.querySelector(".panel-close").addEventListener("click", () => setPanelVisibility($("inspector"), false));
 function selectPanel(next) {
@@ -3792,6 +4008,9 @@ document.addEventListener("click", (event) => {
   if (!$("room-actions").contains(event.target)) setRoomMenu(false);
 });
 
+const chatPanes = createChatPanes();
+const splitChat = chatPanes[0];
+initChatGrid();
 initializeComposer();
 initializeSettings();
 initWorkDesigns();
@@ -3815,11 +4034,12 @@ if (apiBase) {
 }
 
 function revealChatFile(event) {
-  const link = event.target.closest?.("#feed [data-workspace-path]");
+  const link = event.target.closest?.(".feed [data-workspace-path]");
   if (!link || event.defaultPrevented || !activeId || !window.__TAURI__) return;
   event.preventDefault();
-  settingInvoke("workspace_reveal_file", { roomId: activeId, path: link.dataset.workspacePath })
-    .catch((error) => showError("inline-error", error));
+  const roomId = paneAt(link)?.id || activeId;
+  settingInvoke("workspace_reveal_file", { roomId, path: link.dataset.workspacePath })
+    .catch((error) => showChatError(roomId, error));
 }
 
 document.addEventListener("keydown", (event) => {
@@ -3827,7 +4047,7 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("click", (event) => {
   revealChatFile(event);
-  const link = event.target.closest?.("#feed [data-href]");
+  const link = event.target.closest?.(".feed [data-href]");
   if (!link || event.defaultPrevented) return;
   let url;
   try { url = new URL(link.dataset.href); } catch { return; }

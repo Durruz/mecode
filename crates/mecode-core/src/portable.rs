@@ -190,10 +190,6 @@ impl PortableSettings {
             self.provider_start_retries <= 3,
             "можно включить до трёх повторов запуска"
         );
-        ensure!(
-            !self.agent_defaults.claude.fast,
-            "Fast mode доступен только Codex"
-        );
         self.agent_defaults.claude.validate()?;
         self.agent_defaults.codex.validate()?;
         self.agent_defaults.acp.validate()?;
@@ -847,6 +843,7 @@ mod tests {
 
     fn preferences() -> Preferences {
         Preferences {
+            persistent_mode_enabled: false,
             custom_instructions: "Отвечай кратко".into(),
             max_agent_hops: 4,
             max_concurrent_agents: Some(2),

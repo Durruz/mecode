@@ -217,7 +217,7 @@ dialog.settings-dialog {
   background: var(--selected);
   color: var(--text);
   border-color: var(--selected-border);
-  box-shadow: inset 2px 0 var(--accent);
+  font-weight: 600;
 }
 .settings-nav-label { margin: 0 10px 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .settings-empty { margin: 4px 10px; font-size: 13px; }

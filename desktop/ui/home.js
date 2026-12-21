@@ -68,6 +68,8 @@ const rippleGlyphs = "0123456789abcdefghjkmnpqrstuvwxyz";
 const rippleColumnWidth = 7;
 const rippleRowHeight = 15;
 let ripplePaint = 0;
+let rippleClock = 0;
+let rippleCovered = false;
 let ripplePalette;
 let lastRippleTime = 0;
 let lastRipplePoint;
@@ -170,7 +172,7 @@ function paintHomeRipple(now) {
 }
 
 function scheduleRipplePaint() {
-  if (!ripplePaint) ripplePaint = requestAnimationFrame(paintHomeRipple);
+  if (!rippleCovered && !ripplePaint) ripplePaint = requestAnimationFrame(paintHomeRipple);
 }
 
 // Stretch the cached surface during a resize, redraw once at the final size.
@@ -178,19 +180,47 @@ let rippleResize = 0;
 new ResizeObserver(() => {
   clearTimeout(rippleResize);
   rippleResize = 0;
+  syncRippleClock();
   if (!ripplePalette || !rippleCanvas.clientWidth) { scheduleRipplePaint(); return; }
   rippleResize = setTimeout(() => { rippleResize = 0; scheduleRipplePaint(); }, 190);
 }).observe(rippleCanvas);
-new MutationObserver(scheduleRipplePaint).observe(document.documentElement, {
-  attributes: true, attributeFilter: ["data-mode", "data-animations"],
-});
-reducedComposerMotion.addEventListener("change", scheduleRipplePaint);
-setInterval(() => {
-  if (rippleResize || document.hidden || !uiMotion.enabled() || !rippleCanvas.clientWidth || !ripplePalette) return;
-  const scale = Math.min(1.5, devicePixelRatio || 1);
-  paintRippleBase(rippleCanvas.clientWidth, rippleCanvas.clientHeight, scale, ripplePalette, Math.floor(performance.now() / 650));
+// Keep the landscape still behind modal dialogs and stop the periodic painter
+// entirely when it cannot be seen (chat open, window hidden, or motion off).
+function syncRippleClock() {
+  rippleCovered = document.hidden || Boolean(document.querySelector('dialog:modal'));
+  const visible = !rippleCovered && uiMotion.enabled() && rippleCanvas.clientWidth > 0;
+  if (!visible) {
+    clearInterval(rippleClock);
+    rippleClock = 0;
+    cancelAnimationFrame(ripplePaint);
+    cancelAnimationFrame(rippleFrame);
+    ripplePaint = rippleFrame = 0;
+    rippleWaves.length = 0;
+    rippleLight = lastRipplePoint = null;
+    rippleDistance = 0;
+    companionComposer.classList.remove('reflection-active');
+    if (!rippleCovered && ripplePalette) scheduleRipplePaint(); // release hidden canvas buffers
+    return;
+  }
+  if (!rippleClock) {
+    rippleClock = setInterval(() => {
+      if (rippleResize || !ripplePalette) return;
+      const scale = Math.min(1.5, devicePixelRatio || 1);
+      paintRippleBase(rippleCanvas.clientWidth, rippleCanvas.clientHeight, scale, ripplePalette, Math.floor(performance.now() / 650));
+      scheduleRipplePaint();
+    }, 650);
+  }
   scheduleRipplePaint();
-}, 650);
+}
+new MutationObserver(syncRippleClock).observe(document.documentElement, {
+  attributes: true, attributeFilter: ["data-design", "data-mode", "data-animations"],
+});
+new MutationObserver(records => {
+  if (records.some(record => record.target.tagName === 'DIALOG')) syncRippleClock();
+}).observe(document.body, {subtree:true, attributes:true, attributeFilter:["open"]});
+document.addEventListener("visibilitychange", syncRippleClock);
+document.addEventListener("focusin", () => { if (rippleCovered && !document.hidden && !document.querySelector('dialog:modal')) syncRippleClock(); });
+reducedComposerMotion.addEventListener("change", syncRippleClock);
 
 function addHomeRipple(x, y, press = false) {
   if (rippleResize || !rippleContext || !uiMotion.enabled() || !rippleCanvas.clientWidth) return;

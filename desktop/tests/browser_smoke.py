@@ -153,7 +153,7 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
-def run(*, codex_fixture=None):
+def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, executable="desktop/target/release/mecode.exe"):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
@@ -163,15 +163,30 @@ def run(*, codex_fixture=None):
         data=Path(tmp)/"profile"
         data.mkdir()
         config={a:{"bin":"disabled-test"} for a in ["codex","claude"]}
+        if codex_cli:
+            source = Path(tmp) / "codex_fixture.rs"
+            binary = Path(tmp) / "codex_fixture.exe"
+            source.write_text(codex_cli, encoding="utf8")
+            subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
+            config["codex"]={"bin":str(binary),"extra_args":["--fixture"]}
         if codex_fixture is not None:
             import sys
             (folder/"exec").write_text(codex_fixture,encoding="utf8")
             config["codex"]={"bin":sys.executable,"extra_args":["--fixture"]}
+        if claude_fixture is not None:
+            source = Path(tmp) / "claude.rs"
+            binary = Path(tmp) / "claude.exe"
+            source.write_text(claude_fixture, encoding="utf8")
+            subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
+            config["claude"] = {"bin": str(binary)}
         (data/"config.json").write_text(json.dumps(config))
         env={**os.environ,"MECODE_WEBVIEW2_ARGS":f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"}
         for k in ["MECODE_FREEHAND_API_KEY","OPENAI_API_KEY","ANTHROPIC_API_KEY"]:
             env.pop(k,None)
-        proc=subprocess.Popen(["desktop/target/release/mecode.exe","--data-dir",str(data)],env=env)
+        if codex_cli:
+            (data/"main").mkdir()
+            env["CODEX_HOME"] = str(data/"main")
+        proc=subprocess.Popen([executable,"--data-dir",str(data)],env=env)
         try:
             with sync_playwright() as pw:
                 for _ in range(60):

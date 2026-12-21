@@ -108,6 +108,7 @@ pub struct Models {
 
 #[derive(Debug, Serialize)]
 pub struct ProviderInfo {
+    pub local: bool,
     pub id: AgentId,
     pub name: String,
     pub alias: String,
@@ -129,6 +130,8 @@ pub struct ProviderInfo {
 /// Последние известные лимиты подписок и учтённый расход API-профилей.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AllLimits {
+    #[serde(default)]
+    owners: BTreeMap<AgentId, String>,
     pub claude: Option<Limits>,
     pub codex: Option<Limits>,
     /// Профили Claude API (например, Entrim): ключ — `acp-<uuid>`.
@@ -200,6 +203,8 @@ impl TurnQueue {
 const MODELS_TTL: Duration = Duration::from_secs(600);
 const LIMITS_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
+type ModelCache = tokio::sync::Mutex<Option<(Instant, u64, Vec<ModelInfo>)>>;
+
 pub struct Hub {
     cfg: Config,
     preferences: Mutex<Preferences>,
@@ -211,10 +216,11 @@ pub struct Hub {
     // Когда нужны оба замка, сперва берём rooms, затем turns.
     turns: Mutex<TurnQueue>,
     limits: Mutex<AllLimits>,
+    accounts: Mutex<accounts::Accounts>,
     claude_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_servers: agents::codex_server::Pool,
-    models: tokio::sync::Mutex<Option<(Instant, Models)>>,
+    models: [ModelCache; 2],
     tx: broadcast::Sender<Event>,
     prompts_lock: Mutex<()>,
     /// Действующие запуски Code Mode: ID → отмена дерева процессов.
@@ -250,6 +256,16 @@ impl Hub {
         let mut rooms = HashMap::new();
         for (mut room, messages) in store.load_mapped(cache::History::from)? {
             room.default_target = preferences.resolve_chat_target(room.default_target);
+            if let Some(run) = room.persistent.as_mut().filter(|run| run.active() || run.inflight) {
+                let agent = run.agent;
+                if run.active() {
+                    run.settle(crate::persistent::PersistentStatus::Paused, "Mecode перезапущен. Запустите режим заново вручную.");
+                    room.queued.retain(|id| *id != agent);
+                }
+                run.inflight = false;
+                room.in_flight.retain(|id| *id != agent);
+                store.save_room(&room)?;
+            }
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
             for a in AgentId::ALL {
                 room.agents.entry(a).or_insert_with(|| preferences.room_agent_defaults(a));
@@ -263,6 +279,7 @@ impl Hub {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let accounts = accounts::Accounts::load(data_dir, &mut limits)?;
         // API-профили получают карточку лимитов сразу: квоту провайдер не отдаёт,
         // поэтому показываем локально учтённый расход и честное пояснение.
         for (agent, profile) in preferences.acp_profiles.iter() {
@@ -307,10 +324,11 @@ impl Hub {
             console: Mutex::default(),
             turns: Mutex::new(TurnQueue::default()),
             limits: Mutex::new(limits),
+            accounts: Mutex::new(accounts),
             claude_refresh: tokio::sync::Mutex::new(None),
             codex_refresh: tokio::sync::Mutex::new(None),
             codex_servers: agents::codex_server::Pool::default(),
-            models: tokio::sync::Mutex::new(None),
+            models: Default::default(),
             prompts_lock: Mutex::new(()),
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
@@ -651,25 +669,31 @@ impl Hub {
         Ok(())
     }
 
-    /// Модели Claude (псевдонимы) и Codex (из `codex app-server`, кэш 10 минут).
+    /// Cache each provider independently. Never reuse capabilities across CLI profiles.
     pub async fn models(&self) -> Models {
-        let mut cache = self.models.lock().await;
-        if let Some((at, m)) = cache.as_ref()
-            && at.elapsed() < MODELS_TTL {
+        let (claude,codex) = tokio::join!(self.cli_catalog(AgentId::Claude),self.cli_catalog(AgentId::Codex));
+        Models { claude, codex }
+    }
+
+    async fn cli_catalog(&self, agent:AgentId) -> Vec<ModelInfo> {
+        let mut cache = self.models[usize::from(agent == AgentId::Codex)].lock().await;
+        let (cfg, revision) = self.cli_snapshot(agent);
+        if let Some((at, owner, m)) = cache.as_ref()
+            && *owner == revision && at.elapsed() < MODELS_TTL {
                 return m.clone();
             }
-        let codex = match Adapter::Codex.models(&self.cfg).await {
-            Ok(list) => list,
-            Err(e) => {
-                tracing::warn!("список моделей Codex: {e:#}");
-                Vec::new()
+        match Adapter::from(agent).models(&cfg).await {
+            Ok(list) => {
+                if self.accounts.lock().unwrap().revision(agent)==revision {
+                    *cache=Some((Instant::now(),revision,list.clone()));
+                }
+                list
             }
-        };
-        let m = Models { claude: Adapter::Claude.models(&self.cfg).await.unwrap_or_default(), codex };
-        if !m.codex.is_empty() {
-            *cache = Some((Instant::now(), m.clone()));
+            Err(e) => {
+                tracing::warn!("список моделей {}: {e:#}", agent.name());
+                if agent == AgentId::Claude {agents::info::claude_models()} else {Vec::new()}
+            }
         }
-        m
     }
 
     fn provider_capabilities(id: AgentId, preferences: &Preferences) -> Capabilities {
@@ -701,6 +725,10 @@ impl Hub {
             });
             let capabilities = Self::provider_capabilities(id, &preferences);
             ProviderInfo {
+                local: chat.map(|api| &api.base_url)
+                    .or_else(|| profile.and_then(|p| p.claude_api.as_ref()).map(|api| &api.base_url))
+                    .and_then(|base| url::Url::parse(base).ok())
+                    .is_some_and(|url| agents::claude_api::ClaudeApi::loopback(&url)),
                 id,
                 name: profile.map_or_else(|| id.display().into(), |entry| {
                     entry.claude_api.as_ref().map_or_else(|| entry.name.clone(), |api| api.display_name(&entry.name))
@@ -746,6 +774,7 @@ impl Hub {
     }
 
     pub(crate) fn effective_config_for(&self, preferences: &Preferences, agent: AgentId) -> Config {
+        if matches!(agent, AgentId::Codex | AgentId::Claude) { return self.cli_snapshot(agent).0; }
         let mut cfg = self.cfg.clone();
         let launch = match agent {
             AgentId::Acp if !preferences.acp_agent.bin.trim().is_empty() => Some(&preferences.acp_agent),
@@ -1019,7 +1048,10 @@ impl Hub {
         if agent == AgentId::Claude {
             let _ = std::fs::create_dir_all(&probe_dir);
         }
-        let result = Adapter::from(agent).limits(&self.cfg, &probe_dir).await;
+        let (cfg, revision) = self.cli_snapshot(agent);
+        let result = Adapter::from(agent).limits(&cfg, &probe_dir).await;
+        let accounts = self.accounts.lock().unwrap();
+        if accounts.revision(agent) != revision { return None; }
         let error = match result {
             Ok(limits) => {
                 self.set_limits(agent, limits);
@@ -1044,7 +1076,10 @@ impl Hub {
     }
 }
 
+mod accounts;
+mod codex_prompt;
 mod compaction;
+mod persistent;
 pub mod console;
 mod prompts;
 mod reports;

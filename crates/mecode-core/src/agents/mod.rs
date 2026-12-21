@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod claude;
+mod claude_catalog;
 pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
@@ -10,6 +11,23 @@ pub(crate) mod codex_server;
 pub mod freehand;
 pub mod info;
 pub mod tool_loop;
+
+/// Scope only the child process, never the environment of Mecode or another agent.
+pub(crate) fn apply_account(cmd: &mut tokio::process::Command, agent: crate::AgentId, home: Option<&std::path::Path>) {
+    let Some(home) = home else { return };
+    match agent {
+        crate::AgentId::Codex => {
+            cmd.env("CODEX_HOME", home).env_remove("OPENAI_API_KEY").env_remove("CODEX_API_KEY")
+                .env_remove("CODEX_ACCESS_TOKEN").env_remove("OPENAI_BASE_URL");
+        }
+        crate::AgentId::Claude => {
+            cmd.env("CLAUDE_CONFIG_DIR", home).env_remove("ANTHROPIC_API_KEY")
+                .env_remove("ANTHROPIC_AUTH_TOKEN").env_remove("CLAUDE_CODE_OAUTH_TOKEN")
+                .env_remove("ANTHROPIC_BASE_URL");
+        }
+        _ => {}
+    }
+}
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,6 +52,7 @@ use crate::model::{AgentId, AgentSettings, Limits, Permission};
 pub enum AgentEvent {
     /// ID сессии CLI, чтобы следующий ход продолжил тот же разговор.
     Session(String),
+    ContextCompacted,
     /// Кусок текста, который агент печатает сейчас (до готовой реплики `Text`).
     Delta(String),
     /// Реплика в чат.
@@ -135,8 +154,8 @@ impl Adapter {
     /// ACP списка моделей не предоставляет.
     pub async fn models(self, cfg: &Config) -> anyhow::Result<Vec<info::ModelInfo>> {
         match self {
-            Adapter::Claude => Ok(info::claude_models()),
-            Adapter::Codex => info::codex_models(&cfg.codex.bin).await,
+            Adapter::Claude => claude_catalog::models(&cfg.claude).await,
+            Adapter::Codex => info::codex_models(&cfg.codex).await,
             Adapter::Acp => bail!("ACP-агент не сообщает список моделей"),
         }
     }
@@ -148,16 +167,16 @@ impl Adapter {
         match self {
             Adapter::Claude => {
                 let (limits, auth) = tokio::join!(
-                    info::claude_limits_probe(&cfg.claude.bin, probe_dir),
-                    info::claude_auth(&cfg.claude.bin)
+                    info::claude_limits_probe(&cfg.claude, probe_dir),
+                    info::claude_auth(&cfg.claude)
                 );
                 let (plan, account) = auth.unwrap_or_default();
                 limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
             }
             Adapter::Codex => {
                 let (limits, account) = tokio::join!(
-                    info::codex_limits(&cfg.codex.bin),
-                    info::codex_account(&cfg.codex.bin)
+                    info::codex_limits(&cfg.codex),
+                    info::codex_account(&cfg.codex)
                 );
                 limits.map(|limits| Limits { account, ..limits })
             }
@@ -213,8 +232,9 @@ impl Adapter {
                 )
                 .await;
                 // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
+                let home = cfg.codex.account_home.clone();
                 if let Some(id) = session.into_inner().unwrap()
-                    && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id)).await {
+                    && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id, home)).await {
                         for ev in evs {
                             let _ = tx.send(ev).await;
                         }
@@ -349,6 +369,24 @@ pub(crate) async fn run_claude_api_turn(
     }
 }
 
+/// Завершение без диагностики в stderr. При наличии ошибки API показываем её.
+#[derive(Debug)]
+pub(crate) struct CliExit {
+    program: String,
+    code: Option<i32>,
+}
+
+impl std::fmt::Display for CliExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.code {
+            Some(code) => write!(f, "`{}` завершился с кодом {code}", self.program),
+            None => write!(f, "`{}` завершился без кода выхода", self.program),
+        }
+    }
+}
+
+impl std::error::Error for CliExit {}
+
 /// Запускает процесс, пишет промпт в stdin (без лимита длины командной строки Windows),
 /// читает JSONL из stdout и переводит строки в события.
 async fn run_jsonl(
@@ -423,26 +461,28 @@ async fn run_jsonl_with_idle(
     let idle = tokio::time::sleep(idle_limit);
     tokio::pin!(idle);
     let mut stdout_open = true;
+    let mut resting_until = tokio::time::Instant::now();
     let deliver = |line: String| {
         let parse = &parse;
         let cancel = &cancel;
         async move {
             let value: Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
-                Err(_) => return false,
+                Err(_) => return None,
             };
+            let rest = codex::rest_duration(value["type"].as_str(), &value["item"]);
             for event in parse(value) {
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => return true,
+                    _ = cancel.cancelled() => return Some(rest),
                     res = tx.send(event) => {
                         if res.is_err() {
-                            return true;
+                            return Some(rest);
                         }
                     }
                 }
             }
-            true
+            Some(rest)
         }
     };
     let status = loop {
@@ -462,8 +502,10 @@ async fn run_jsonl_with_idle(
             line = lines.next_line(), if stdout_open => {
                 match line? {
                     Some(l) => {
-                        if deliver(l).await {
-                            idle.as_mut().reset(tokio::time::Instant::now() + idle_limit);
+                        if let Some(rest) = deliver(l).await {
+                            let now = tokio::time::Instant::now();
+                            if let Some(duration) = rest {resting_until = now + duration;}
+                            idle.as_mut().reset(now.max(resting_until) + idle_limit);
                         }
                     }
                     None => {
@@ -504,7 +546,11 @@ async fn run_jsonl_with_idle(
         String::new()
     }).await.unwrap_or_default();
     let tail: String = stderr.lines().rev().take(15).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
-    bail!("`{program}` завершился с кодом {:?}\n{tail}", status.code());
+    let exit = CliExit { program, code: status.code() };
+    if tail.trim().is_empty() {
+        bail!(exit);
+    }
+    bail!("{exit}\n{tail}");
 }
 
 fn transient_spawn_error(error: &io::Error) -> bool {

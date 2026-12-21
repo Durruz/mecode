@@ -13,6 +13,7 @@ pub mod model;
 pub mod portable;
 pub mod portable_scan;
 pub mod preferences;
+pub mod persistent;
 pub mod research;
 pub mod router;
 pub mod runs;

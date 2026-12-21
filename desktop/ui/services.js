@@ -4,6 +4,18 @@ const byId=id=>document.getElementById(id);
 const settingInvoke=(cmd,args)=>window.__TAURI__.core.invoke(cmd,args);
 const channel=new BroadcastChannel("mecode-local-services-v1");
 try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("mecode.desktop.preferences")||"{}").theme||"";}catch{}
+channel.addEventListener("message",({data})=>{
+  if(data?.type!=="appearance"||!data.appearance)return;
+  const {colors,scheme,scale,font}=data.appearance,root=document.documentElement;
+  for(const key of ["page","panel","raised","hover","line","line-strong","text","body","muted","accent","accent-hover","accent-ink","selected","selected-border","warning"]){
+    const value=colors?.[key];
+    if(typeof value==="string"&&CSS.supports("color",value))root.style.setProperty("--"+key,value);
+  }
+  if(scheme==="dark"||scheme==="light"){root.style.colorScheme=scheme;root.dataset.mode=scheme;}
+  if(Number.isFinite(scale)&&scale>=.9&&scale<=1.5)root.style.zoom=scale===1?"":String(scale);
+  if(typeof font==="string"&&CSS.supports("font-family",font))root.style.fontFamily=font;
+});
+channel.postMessage({type:"request-appearance"});
 function node(tag,cls="",text=""){
   const el=document.createElement(tag);
   el.className=cls;

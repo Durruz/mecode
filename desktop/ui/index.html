@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="workspace.css">
   <script src="vendor/markdown-it.min.js" defer></script>
+  <script src="code-blocks.js" defer></script>
+  <script src="editor.js" defer></script>
   <link rel="stylesheet" href="vendor/xterm.css">
   <script src="vendor/xterm.js" defer></script>
   <script src="vendor/xterm-addon-fit.js" defer></script>
@@ -33,6 +35,7 @@
   <script src="agent-terminal.js" defer></script>
   <link rel="stylesheet" href="agent-terminal.css">
   <script src="settings-bb.js" defer></script>
+  <script src="persistent.js" defer></script>
   <script src="automations.js" defer></script>
   <link rel="stylesheet" href="preferences.css">
   <script src="preferences.js" defer></script>
@@ -55,6 +58,7 @@
   <script src="panels.js" defer></script>
   <script src="room-read.js" defer></script>
   <script src="usage.js" defer></script>
+  <script src="orbit-widgets.js" defer></script>
   <script src="recovery.js" defer></script>
   <link rel="stylesheet" href="activity.css">
   <script src="activity.js" defer></script>
@@ -62,6 +66,14 @@
   <script src="inbox.js" defer></script>
   <link rel="stylesheet" href="monitor.css">
   <script src="monitor.js" defer></script>
+  <link rel="stylesheet" href="split-chat.css">
+  <link rel="stylesheet" href="orbit.css">
+  <link rel="stylesheet" href="design-variants.css">
+  <link rel="stylesheet" href="accounts.css">
+  <script src="accounts.js" defer></script>
+  <link rel="stylesheet" href="codex-prompt.css">
+  <script src="codex-prompt.js" defer></script>
+  <script src="split-chat.js" defer></script>
   <script src="app.js" defer></script>
   <script src="services-media.js" defer></script>
   <script src="services-main.js" defer></script>
@@ -92,6 +104,8 @@
       <button class="icon-button layout-toggle" id="open-run-review" type="button" aria-controls="inspector" aria-expanded="false" aria-label="План, изменения и проверка" title="План · Изменения · Проверка"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H5q-1 0-1 1v14q0 1 1 1h14q1 0 1-1V6q0-1-1-1h-4M9 3h6v4H9zM8 13l3 3 5-5"/></svg></button>
       <button class="icon-button layout-toggle" id="open-changes" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Изменения Git" title="Изменения Git" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12M6 15a3 3 0 100 6 3 3 0 000-6ZM18 3a3 3 0 100 6 3 3 0 000-6ZM18 9q0 7-9 9"/></svg></button>
       <button class="icon-button layout-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Контекст" title="Панель контекста"><span class="layout-icon layout-icon-end" aria-hidden="true"></span></button>
+      <button type="button" class="orbit-more" popovertarget="orbit-more-menu">Ещё</button>
+      <div id="orbit-more-menu" popover aria-label="Ещё"></div>
     </div>
   </header>
 
@@ -109,6 +123,10 @@
           <div class="sidebar-section-head">
             <span class="sidebar-section-title" id="rooms-title">Чаты</span>
             <button type="button" class="room-sort" id="room-sort" title="Порядок: по последней активности">По активности</button>
+          </div>
+          <div class="history-layout">
+            <button type="button" id="history-projects" aria-pressed="false">По проектам</button>
+            <button type="button" id="history-compact" aria-pressed="false">Компактно</button>
           </div>
           <div class="sidebar-search">
             <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21"/></svg>
@@ -141,6 +159,7 @@
     <div class="panel-resizer panel-resizer-sidebar" data-panel="sidebar" role="separator" aria-orientation="vertical" aria-label="Ширина списка чатов" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
     <div class="panel-resizer panel-resizer-inspector" data-panel="inspector" role="separator" aria-orientation="vertical" aria-label="Ширина панели контекста" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
 
+    <div class="chat-panes" id="chat-panes">
     <main class="conversation" aria-labelledby="room-title">
 
       <div class="file-drop-hint" aria-hidden="true"><strong>Отпустите файлы или папки, чтобы прикрепить</strong><span>До 100 МиБ — копия · Большие файлы и папки — по пути к оригиналу</span></div>
@@ -154,6 +173,9 @@
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="icon-button layout-toggle" id="split-toggle" aria-label="Открыть второй чат" title="Открыть второй чат" aria-expanded="false" aria-controls="split-chat" hidden>
+            <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
+          </button>
           <div class="room-actions" id="room-actions" hidden>
             <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом">···</button>
             <div class="room-action-list" id="room-action-list" hidden>
@@ -202,6 +224,9 @@
       </div>
 
       <div class="composer-area">
+        <div class="orbit-welcome">
+          <h2>Над чем работаем?</h2>
+        </div>
         <div id="turn-activity" class="turn-activity" aria-label="Сейчас работают" hidden></div>
         <div class="custom-actions" id="custom-actions" aria-label="Пользовательские действия" hidden></div>
         <form class="composer" id="composer">
@@ -216,13 +241,13 @@
               <button type="button" id="chat-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span id="chat-mode-label">Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
               <div id="chat-mode-menu" class="composer-popover" role="menu" aria-label="Режим чата" hidden>
                 <button type="button" role="menuitemradio" data-mode="single" tabindex="-1">Обычный</button>
-                <button type="button" role="menuitemradio" data-mode="all" tabindex="-1">Все</button>
+                <button type="button" role="menuitemradio" data-mode="all" tabindex="-1" data-short="Все">Все агенты</button>
                 <button type="button" role="menuitemradio" data-mode="team" tabindex="-1">Команда</button>
                 <button type="button" role="menuitemradio" data-mode="autopilot" tabindex="-1">Автопилот</button>
               </div>
             </div>
             <fieldset class="targets">
-              <legend class="sr-only">Адресат сообщения</legend>
+              <legend class="sr-only">Адресат сообщения</legend><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span>
               <label><input type="radio" name="target" value="all" checked><span>Всем</span></label>
               <label><input type="radio" name="target" value="claude"><span><i class="agent-dot claude"></i>Claude</span></label>
               <label><input type="radio" name="target" value="codex"><span><i class="agent-dot codex"></i>Codex</span></label>
@@ -245,7 +270,7 @@
           <div class="composer-footer">
             <div class="composer-tools">
               <button class="icon-button composer-icon" type="button" id="tools-toggle" aria-controls="composer-tools-panel" aria-expanded="false" aria-label="Инструменты сообщения" title="Инструменты сообщения"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
-              <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель и уровень рассуждения"><span class="agent-dot claude" id="model-dot"></span><strong id="model-current"></strong><span id="effort-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
+              <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель и уровень рассуждения"><span class="agent-dot claude" id="model-dot"></span><span class="orbit-only routing-caption">Модель</span><strong id="model-current"></strong><span id="effort-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
             </div>
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
@@ -266,6 +291,7 @@
             <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
             <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
             <button type="button" id="open-prompts"><i aria-hidden="true">›_</i> Промпты…</button>
+            <button type="button" id="preview-codex" hidden><i aria-hidden="true">≡</i> Что получит Codex</button>
             <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины…</button>
             <div class="plugin-commands" id="plugin-commands" hidden></div>
           </section>
@@ -291,14 +317,28 @@
               <div class="reasoning-heading">
                 <label for="reasoning-slider" class="section-label">Уровень рассуждения</label>
                 <output id="reasoning-current" for="reasoning-slider">Авто</output>
+                <button type="button" class="reasoning-reset" id="reset-effort" hidden>Вернуть «Авто»</button>
               </div>
-              <div id="reasoning-options" class="reasoning-options">
-                <span class="reasoning-fill" aria-hidden="true"></span>
-                <span class="reasoning-knob" aria-hidden="true"></span>
-                <input id="reasoning-slider" type="range" min="0" max="0" step="1">
+              <div class="reasoning-controls">
+                <span class="reasoning-action" id="fast-option" hidden>
+                  <button type="button" class="reasoning-button" id="fast-mode" aria-label="Быстрый режим" aria-pressed="false" aria-describedby="fast-hint">
+                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 2 4 14h6.5L9 22l11-13h-8z"/></svg>
+                  </button>
+                  <span class="reasoning-hint" id="fast-hint" role="tooltip"><strong></strong><span>Повышенный расход</span></span>
+                </span>
+                <div id="reasoning-options" class="reasoning-options">
+                  <span class="reasoning-fill" aria-hidden="true"></span>
+                  <span class="reasoning-knob" aria-hidden="true"></span>
+                  <input id="reasoning-slider" type="range" min="0" max="0" step="1">
+                </div>
+                <span class="reasoning-action" id="persistent-option" hidden>
+                  <button type="button" class="reasoning-button" id="persistent-mode" aria-label="Persistent" aria-pressed="false" aria-describedby="persistent-hint">
+                    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 12C9.6 8.8 8.2 7.6 6.1 7.6a4.4 4.4 0 0 0 0 8.8C10.7 16.4 13.3 7.6 17.9 7.6a4.4 4.4 0 1 1 0 8.8c-2.1 0-3.5-1.2-5.9-4.4Z"/></svg>
+                  </button>
+                  <span class="reasoning-hint" id="persistent-hint" role="tooltip"><strong>Persistent</strong><span>Длительная работа над задачей. Уровень фиксирован, расход может вырасти.</span></span>
+                </span>
               </div>
             </div>
-            <label class="fast-option" id="fast-option" hidden><span>Быстрый режим</span><input id="fast-mode" type="checkbox" role="switch"></label>
             <p id="model-error" class="inline-error" role="alert" hidden></p>
             <button type="button" id="handoff" class="picker-handoff"><span aria-hidden="true">↗</span> Продолжить в новом чате</button>
             <button type="button" id="confirm-handoff" class="picker-handoff" hidden>Создать чат <span aria-hidden="true">↗</span></button>
@@ -325,12 +365,72 @@
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
         <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
-        <div class="home-links">
+          <section class="orbit-only" id="orbit-dashboard" aria-label="Обзор">
+            <button id="orbit-idle-toggle" type="button" aria-expanded="false" aria-controls="orbit-widgets">Агенты и серверы простаивают</button>
+            <div id="orbit-widgets">
+              <div id="widget-agents"><span id="orbit-agents"></span><select id="orbit-profile" aria-label="Агент нового чата"></select></div>
+              <div id="widget-servers"><span>Локальные серверы</span><button type="button" id="orbit-servers"></button></div>
+              <div id="widget-usage"><span>За сегодня</span><button type="button" id="orbit-usage"></button></div>
+            </div>
+            <details><summary>Настроить виджеты</summary><div id="orbit-options"></div></details>
+          </section>
+          <div class="home-links">
+          <div class="orbit-only" id="orbit-views" role="group" aria-label="На главном экране">
+            <button type="button" data-view="recent" aria-pressed="true" aria-controls="orbit-recent">Недавние</button>
+            <button type="button" data-view="projects" aria-pressed="false" aria-controls="orbit-projects">Проекты</button>
+            <button type="button" data-view="work" aria-pressed="false" aria-controls="orbit-work">В работе</button>
+          </div>
           <button type="button" id="resume-chat" hidden><span>Продолжить</span><strong></strong></button>
           <button type="button" data-quick="stats"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Статистика</button>
+          <button type="button" id="orbit-fold" class="orbit-only" aria-expanded="true" aria-controls="orbit-recent orbit-projects orbit-work orbit-actions" aria-label="Скрыть списки"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+        </div>
+        <nav class="orbit-only" id="orbit-recent" aria-label="Недавние чаты"></nav>
+        <section class="orbit-only" id="orbit-projects" aria-label="Проекты" hidden></section>
+        <section class="orbit-only" id="orbit-work" aria-label="Незавершённые задачи" hidden></section>
+        <div class="orbit-only" id="orbit-actions">
+          <button type="button" data-action="change-workspace"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v11ZM3 11h18"/></svg>Выбрать папку</button>
+          <button type="button" data-action="attach-files"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 13 8-8a3.5 3.5 0 0 1 5 5L11 20a5.5 5.5 0 0 1-8-8l10-10M7 14a1.5 1.5 0 0 0 2 2l9-9"/></svg>Прикрепить файлы</button>
         </div>
       </div>
     </main>
+    <section class="conversation" id="split-chat" aria-label="Второй чат" hidden>
+      <header class="conversation-header">
+        <select id="split-room" aria-label="Второй чат"></select>
+        <button type="button" class="icon-button layout-toggle" id="split-close" aria-label="Закрыть вторую панель" title="Закрыть вторую панель">
+          <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="conversation-body">
+        <div class="feed-scroll" id="split-scroll">
+          <div class="feed" id="split-feed" role="log" aria-label="История второго чата" aria-live="polite"></div>
+          <div class="live-drafts feed" id="split-live"></div>
+        </div>
+      </div>
+      <div class="composer-area">
+        <form class="composer" id="split-form">
+          <div class="composer-routing">
+            <label class="split-recipient"><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span><select id="split-target" aria-label="Получатель сообщения"></select></label>
+            <span id="split-workspace"></span>
+          </div>
+          <div class="attachment-list" id="split-files" hidden></div>
+          <textarea id="split-draft" rows="2" aria-label="Сообщение во втором чате" placeholder="Напишите сообщение или перетащите файлы"></textarea>
+          <div class="composer-footer">
+            <input id="split-picker" type="file" multiple hidden>
+            <button type="button" id="split-attach" class="icon-button composer-icon" aria-label="Прикрепить файлы" title="Прикрепить файлы">
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <label class="split-model-field"><span class="orbit-only routing-caption" aria-hidden="true">Модель</span><select id="split-model" aria-label="Модель"></select></label>
+            <select id="split-permission" aria-label="Разрешения"></select>
+            <button type="button" class="stop composer-icon" id="split-stop" title="Остановить ответ" aria-label="Остановить ответ" hidden>■</button>
+            <button type="submit" class="send composer-icon" id="split-send" aria-label="Отправить во второй чат" title="Отправить" disabled>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
+            </button>
+          </div>
+        </form>
+        <p class="inline-error" id="split-error" role="alert" hidden></p>
+      </div>
+    </section>
+    </div>
 
     <aside class="inspector" id="inspector" aria-label="Контекст задачи">
       <div class="inspector-dock">
