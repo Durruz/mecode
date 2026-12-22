@@ -1,0 +1,52 @@
+#sidebar .sidebar-bottom:has(#update-chip:not([hidden])) {
+  align-items:center;gap:6px;container-type:inline-size;
+}
+#sidebar #update-chip {
+  flex:0 1 124px;min-width:0;display:grid;gap:1px;text-align:left;padding:6px 11px;
+  background:var(--side-soft,var(--raised));color:var(--text);border:1px solid transparent;
+  border-radius:10px;font:600 13px/1.35 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
+}
+#sidebar #update-chip[hidden],#update-pop[hidden] {display:none}
+#sidebar #update-chip:is(:hover,[aria-expanded=true]) {background:var(--hover);border-color:var(--line-strong)}
+#sidebar #update-chip strong,#sidebar #update-chip span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#update-status {color:var(--side-muted,var(--muted));font-size:12px;font-weight:500}
+#update-chip[data-ready=yes] #update-status {color:color-mix(in srgb,var(--accent) 74%,var(--text))}
+#sidebar #update-chip:not([hidden]) + #sidebar-settings-toggle {flex:1 0 auto;width:auto}
+#sidebar #update-chip:not([hidden]) + #sidebar-settings-toggle svg:last-child {display:none}
+@container (max-width:207px) {
+  #sidebar #update-chip:not([hidden]) + #sidebar-settings-toggle {font-size:0;gap:0;justify-content:center;height:39px;min-width:35px;flex:0 0 38px;margin-left:auto}
+}
+#update-pop {
+  position:fixed;z-index:11000;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  background:var(--raised);border:1px solid var(--line-strong);border-radius:14px;
+  padding:6px;box-shadow:0 12px 32px rgb(0 0 0 / .24);transform-origin:left bottom;
+}
+.update-box {min-width:0;color:var(--text);font:500 13px/1.45 "Segoe UI",sans-serif;text-align:left}
+.update-box :is(p,h4) {margin:0;padding:7px 10px;overflow-wrap:anywhere;line-height:1.45}
+.update-box p {color:var(--body);font-size:13px;font-weight:400}
+.update-box h4 {font-size:13px;color:var(--muted);font-weight:600}
+.update-box .update-row {
+  display:flex;background:transparent;align-items:center;width:100%;height:auto;min-height:39px;
+  border:0;border-radius:8px;gap:10px;padding:8px 10px;margin:0;
+  white-space:normal;text-align:left;color:var(--text);font:550 14px/1.34 "Segoe UI",sans-serif;
+}
+.update-box .update-row span {overflow-wrap:anywhere;min-width:0}
+.update-row svg {color:var(--muted);flex:none;width:17px;height:17px}
+.update-box button.update-row:hover:enabled {background:var(--hover)}
+.update-box .update-row.selected {background:var(--selected,var(--hover));color:color-mix(in srgb,var(--accent) 68%,var(--text))}
+.update-box .selected svg {color:inherit}
+.update-box .update-row small {margin-left:auto;color:var(--muted);font-size:12px;text-align:right;font-weight:500}
+.update-box .update-row:disabled {opacity:1;color:var(--muted)}
+.update-box .update-row:focus-visible,#sidebar #update-chip:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.update-box hr {border:none;border-top:1px solid var(--line);margin:5px 8px}
+.update-box progress {display:block;width:calc(100% - 20px);height:7px;margin:4px 10px 10px;accent-color:var(--accent)}
+.update-box .update-notes {white-space:pre-line;user-select:text;max-height:210px;overflow:auto;overscroll-behavior:contain}
+.update-box .update-footnote {font-size:12px;color:var(--muted)}
+.update-settings {width:100%;padding:5px;max-width:660px}
+.update-settings .update-notes {max-height:330px}
+@media (prefers-reduced-motion:no-preference) {
+  #update-pop {transition:opacity 120ms,transform 120ms ease-out}
+  @starting-style {#update-pop:not([hidden]) {opacity:0;transform:translateY(3px) scale(.99)}}
+  .update-box .update-spin {animation: update-rotate 1s linear infinite}
+}
+@keyframes update-rotate {to{transform:rotate(360deg)}}

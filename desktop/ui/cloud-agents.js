@@ -1,0 +1,118 @@
+"use strict";
+// Dot and Claude Duet have no API for other programs, so Mecode shows their own sites in place of the chat.
+const cloudAgents={duet:"Claude Duet",dot:"Dot"};
+
+// The site is a native window above this page, so it would also cover our menus and dialogs.
+// Points every 32 px find anything drawn over the panel; the margin leaves out panel resizers.
+function cloudCovered(rect,hit){
+  const margin=12,step=32;
+  for(let y=rect.top+margin;y<rect.bottom-margin;y+=step)
+    for(let x=rect.left+margin;x<rect.right-margin;x+=step)if(!hit(x,y))return true;
+  return false;
+}
+// The native side takes physical pixels. devicePixelRatio includes both Windows scaling and zoom.
+function cloudArea(rect,ratio){
+  const x=Math.round(rect.left*ratio),y=Math.round(rect.top*ratio);
+  const width=Math.round(rect.right*ratio)-x,height=Math.round(rect.bottom*ratio)-y;
+  return width>0&&height>0?{x,y,width,height}:null;
+}
+
+function installCloudPanel(){
+  const view=$("cloud-panel"),host=$("cloud-panel-host"),site=$("cloud-panel-site");
+  if(!window.__TAURI__?.core?.invoke)return;
+  const ids=Object.keys(cloudAgents),nav=id=>$("nav-"+id);
+  const sites={};
+  // `open` is the agent on screen. The other one keeps running behind it.
+  let open=null,sent="",busy=false,timer=0,focus=false,reload=false;
+  const wanted=()=>{
+    if(!open)return null;
+    const rect=host.getBoundingClientRect();
+    return cloudCovered(rect,(x,y)=>host.contains(document.elementFromPoint(x,y)))?null:cloudArea(rect,devicePixelRatio);
+  };
+  function named(id,name){
+    sites[id]=name;
+    if(id===open)site.textContent=name;
+  }
+  async function sync(){
+    if(busy)return;
+    busy=true;
+    let id=open;
+    try{
+      // The panel may move, close or switch to the other agent while the native side is still answering.
+      for(let area=wanted(),key;(key=JSON.stringify([id=open,area]))!==sent||reload;area=wanted()){
+        const args={id,area,focus:focus&&!!area,reload};
+        sent=key;reload=false;if(area)focus=false;
+        const name=await settingInvoke("cloud_agent_embed",args);
+        if(name&&id)named(id,name);
+      }
+    }catch(e){if(open===id&&id)showError("cloud-panel-error",e);}
+    finally{
+      busy=false;
+      // A failure must not leave the previous agent over the chat.
+      if(open!==id)void sync();
+    }
+  }
+  function show(next){
+    if(next===open)return;
+    if(next&&projectsOpen)setProjectsView(false);
+    open=next;focus=!!next;
+    view.hidden=!next;
+    document.body.classList.toggle("cloud-open",!!next);
+    for(const id of ids)nav(id).setAttribute("aria-pressed",String(id===next));
+    for(const chat of document.querySelectorAll("#chat-panes > .conversation"))chat.inert=!!next;
+    clearInterval(timer);
+    if(next){
+      $("cloud-panel-title").textContent=host.firstElementChild.textContent=cloudAgents[next];
+      site.textContent=sites[next]||"";
+      showError("cloud-panel-error",null);
+      timer=setInterval(sync,150);
+    }
+    void sync();
+  }
+  const soon=()=>{if(open)requestAnimationFrame(()=>void sync());};
+  new ResizeObserver(soon).observe(host);
+  for(const type of ["click","keydown","contextmenu","toggle"])document.addEventListener(type,soon,true);
+  for(const id of ids){
+    nav(id).hidden=false;
+    nav(id).onclick=()=>show(open===id?null:id);
+  }
+  $("cloud-panel-close").onclick=()=>{const id=open;show(null);nav(id)?.focus();};
+  $("cloud-panel-reload").onclick=()=>{showError("cloud-panel-error",null);reload=focus=true;void sync();};
+  $("cloud-panel-browser").onclick=async()=>{
+    try{await settingInvoke("cloud_agent_browser",{id:open});}
+    catch(e){showError("cloud-panel-error",e);}
+  };
+  window.mecodeCloud={open:show,close:()=>show(null),site:named};
+  // After this page reloads, an agent may still be on screen from before.
+  void sync();
+}
+
+function installCloudAgents(){
+  const dialog=$("cloud-dialog"),status=$("cloud-status"),copy=$("cloud-copy");
+  const say=(text,failed=false)=>{status.textContent=text;status.hidden=!text;status.classList.toggle("failed",failed);};
+  $("open-cloud").onclick=()=>{
+    say("");
+    copy.hidden=!draft.value.trim();
+    dialog.showModal();
+  };
+  $("cloud-close").onclick=()=>dialog.close();
+  copy.onclick=async()=>{
+    try{
+      await navigator.clipboard.writeText(draft.value.trim());
+      say("Черновик скопирован. Откройте агента и вставьте текст: Ctrl+V.");
+    }catch{say("Не удалось скопировать. Выделите текст в поле ввода и нажмите Ctrl+C.",true);}
+  };
+  for(const button of dialog.querySelectorAll("[data-cloud]")){
+    button.onclick=async()=>{
+      const id=button.dataset.cloud;
+      if(button.dataset.place!=="browser"){dialog.close();window.mecodeCloud?.open(id);return;}
+      button.disabled=true;
+      try{
+        await settingInvoke("cloud_agent_browser",{id});
+        dialog.close();
+      }catch(e){say(e.message||String(e),true);}
+      finally{button.disabled=false;}
+    };
+  }
+}
+if(typeof document!=="undefined"){installCloudAgents();installCloudPanel();}

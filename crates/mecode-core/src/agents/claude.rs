@@ -1,0 +1,467 @@
+//! Claude Code: `claude -p --output-format stream-json --verbose`.
+
+use serde_json::Value;
+use tokio::process::Command;
+
+use chrono::Utc;
+
+use super::{AgentEvent, TurnSpec, clip};
+use crate::hub::console::ShellEvent;
+use crate::config::AgentConfig;
+use crate::model::{LimitWindow, Limits, Permission};
+
+pub fn permission_mode(p: Permission) -> &'static str {
+    match p {
+        // Не `plan`: в нём Claude Code подменяет выбранную модель на Sonnet.
+        // `dontAsk` разрешает чтение и молча отклоняет всё, что требует разрешения.
+        Permission::Read => "dontAsk",
+        Permission::Edits => "acceptEdits",
+        Permission::Auto => "auto",
+        Permission::Full => "bypassPermissions",
+    }
+}
+
+pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
+    let mut cmd = launch(cfg, spec, serde_json::json!({}));
+    let mut servers = serde_json::Map::new();
+    for (name, server) in super::cli_servers(spec) {
+        let mut env = serde_json::Map::new();
+        for (i, (key, value)) in server.env.iter().enumerate() {
+            let var = format!("MECODE_MCP_{name}_{i}");
+            cmd.env(&var, value);
+            env.insert(key.clone(), Value::String(format!("${{{var}}}")));
+        }
+        let mut args = server.args.clone();
+        // Context Mode uses the host name to select its session journal.
+        if server.name.starts_with("Context Mode ") && args.len() == 3
+            && args[0].ends_with("server.mjs") && args[1] == "--agent" && args[2] == "codex"
+        {
+            args[2] = "claude-code".into();
+        }
+        servers.insert(name, serde_json::json!({
+            "command":server.command, "args":args, "env":env
+        }));
+    }
+    if !servers.is_empty() {
+        cmd.arg("--mcp-config").arg(serde_json::json!({"mcpServers":servers}).to_string());
+    }
+    let prompt = match spec.task {
+        super::Task::Compact => format!("/compact {}", spec.prompt).trim_end().to_owned(),
+        _ => spec.prompt.clone(),
+    };
+    (cmd, prompt)
+}
+
+/// Запуск CLI с параметрами хода; `settings` дополняет его `--settings`.
+pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) -> Command {
+    let s = &spec.settings;
+    let mut cmd = Command::new(&cfg.bin);
+    cmd.current_dir(&spec.workspace)
+        .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+        .args(["--append-system-prompt", &spec.system])
+        .args(["--permission-mode", permission_mode(s.permission)]);
+    if !s.model.is_empty() {
+        cmd.args(["--model", &s.model]);
+    }
+    if !s.effort.is_empty() {
+        cmd.args(["--effort", &s.effort]);
+    }
+    for d in &spec.extra_dirs {
+        cmd.arg("--add-dir").arg(d);
+    }
+    if let Some(s) = &spec.session {
+        cmd.args(["--resume", s]);
+        if spec.task == super::Task::Aside {
+            cmd.arg("--fork-session");
+        }
+    }
+    if spec.task == super::Task::Aside {
+        cmd.arg("--no-session-persistence");
+    }
+    cmd.envs(spec.env.iter().cloned());
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
+    let o = &spec.options;
+    let mut denied = Vec::new();
+    if o.claude_disable_subagents {
+        denied.extend(["Task", "Agent"]);
+    }
+    if o.claude_disable_workflow {
+        denied.push("Workflow");
+    }
+    if !denied.is_empty() {
+        cmd.args(["--disallowedTools", &denied.join(",")]);
+    }
+    cmd.arg(if o.claude_chrome { "--chrome" } else { "--no-chrome" });
+    if spec.agent == crate::AgentId::Claude && s.fast {
+        settings["fastMode"] = serde_json::json!(true);
+    }
+    if o.claude_sandbox && matches!(s.permission, Permission::Edits | Permission::Auto) {
+        settings["sandbox"] = serde_json::json!({"enabled":true,"autoAllowBashIfSandboxed":true});
+    }
+    // Больше окна модели Claude Code не возьмёт, поэтому моделям на 200 тыс. порог не мешает.
+    if spec.agent == crate::AgentId::Claude && let Some(window) = o.claude_compact_window() {
+        settings["autoCompactWindow"] = serde_json::json!(window);
+    }
+    if settings.as_object().is_some_and(|s|!s.is_empty()) {
+        cmd.arg("--settings").arg(settings.to_string());
+    }
+    if o.claude_disable_1m {
+        cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
+    }
+    if o.claude_disable_memory {
+        cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+    }
+    cmd.args(&cfg.extra_args);
+    cmd
+}
+
+pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
+    let mut out = Vec::new();
+    match v["type"].as_str() {
+        Some("system") if v["subtype"] == "init" => {
+            if let Some(id) = v["session_id"].as_str() {
+                out.push(AgentEvent::Session(id.to_string()));
+            }
+        }
+        Some("system") if v["subtype"] == "compact_boundary" => {
+            let size = |key: &str| v["compact_metadata"][key].as_u64();
+            out.push(AgentEvent::ContextCompacted { before: size("pre_tokens"), after: size("post_tokens") });
+        }
+        Some("stream_event") => {
+            let ev = &v["event"];
+            if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta"
+                && let Some(t) = ev["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
+                    out.push(AgentEvent::Delta(t.to_string()));
+                }
+        }
+        Some("rate_limit_event") => {
+            if let Some(l) = parse_limits(&v["rate_limit_info"]) {
+                out.push(AgentEvent::Limits(Box::new(l)));
+            }
+        }
+        Some("assistant") => {
+            // Размер контекста = всё, что ушло на вход последнего запроса к модели.
+            let u = &v["message"]["usage"];
+            if u.is_object() {
+                let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                    .iter()
+                    .filter_map(|k| u[*k].as_u64())
+                    .sum::<u64>();
+                if used > 0 {
+                    out.push(AgentEvent::Context { used: Some(used), window: None });
+                }
+            }
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                match block["type"].as_str() {
+                    Some("text") => {
+                        let t = block["text"].as_str().unwrap_or("").trim();
+                        if !t.is_empty() {
+                            out.push(AgentEvent::Text(t.to_string()));
+                        }
+                    }
+                    Some("tool_use") => {
+                        out.push(AgentEvent::Activity(tool_summary(block)));
+                        if matches!(block["name"].as_str(), Some("Bash" | "PowerShell"))
+                            && let (Some(id), Some(cmd)) = (block["id"].as_str(), block["input"]["command"].as_str()) {
+                            out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+                        }
+                    }
+                    // Содержимое размышления не показываем: только факт и время (по меткам сообщений).
+                    Some("thinking") => out.push(AgentEvent::Activity(THINKING.into())),
+                    _ => {}
+                }
+            }
+        }
+        Some("user") => {
+            for block in v["message"]["content"].as_array().into_iter().flatten() {
+                if block["type"] != "tool_result" { continue; }
+                let Some(id) = block["tool_use_id"].as_str() else { continue };
+                let content = &block["content"];
+                let output = content.as_str().map(str::to_owned).or_else(|| content.as_array().map(|parts| {
+                    parts.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")
+                }));
+                out.push(AgentEvent::Terminal(ShellEvent::End {
+                    id: id.into(), output, code: v["tool_use_result"]["exitCode"].as_i64(),
+                    failed: block["is_error"] == true || v["tool_use_result"]["interrupted"] == true,
+                }));
+            }
+        }
+        Some("result") => {
+            let window = v["modelUsage"]
+                .as_object()
+                .and_then(|m| m.values().filter_map(|x| x["contextWindow"].as_u64()).max());
+            if window.is_some() {
+                out.push(AgentEvent::Context { used: None, window });
+            }
+            // Финальный usage хода. Промежуточные usage из `assistant` не суммируем:
+            // CLI повторяет их на каждое сообщение и в `message_start`, итог — только здесь.
+            if let Some(usage) = v["usage"].as_object()
+                && let Some(input_tokens) = usage["input_tokens"].as_u64()
+            {
+                let read = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+                // modelUsage в result накапливается по всей сессии (--resume),
+                // поэтому для хода берём прирост model_usage_since_last_result.
+                let models: Vec<crate::tokens::ModelUsage> = v["model_usage_since_last_result"]
+                    .as_object()
+                    .filter(|models| !models.is_empty())
+                    .or_else(|| v["modelUsage"].as_object())
+                    .into_iter()
+                    .flatten()
+                    .filter(|(id, _)| !id.is_empty())
+                    .map(|(id, m)| crate::tokens::ModelUsage {
+                        model: id.clone(),
+                        input_tokens: m["inputTokens"].as_u64().unwrap_or(0),
+                        output_tokens: m["outputTokens"].as_u64().unwrap_or(0),
+                        cache_read_tokens: m["cacheReadInputTokens"].as_u64().unwrap_or(0),
+                        cache_write_tokens: m["cacheCreationInputTokens"].as_u64().unwrap_or(0),
+                    })
+                    .filter(|m| m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens > 0)
+                    .collect();
+                // Фактическая модель — та, на которую пришлось больше всего токенов хода.
+                let model = models
+                    .iter()
+                    .max_by_key(|m| m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens)
+                    .map(|m| m.model.clone());
+                out.push(AgentEvent::Usage(crate::tokens::TurnUsage {
+                    input_tokens,
+                    output_tokens: read("output_tokens"),
+                    cache_read_tokens: read("cache_read_input_tokens"),
+                    cache_write_tokens: read("cache_creation_input_tokens"),
+                    model,
+                    models,
+                }));
+            }
+            if v["is_error"].as_bool() == Some(true) {
+                let msg = v["result"].as_str().unwrap_or("ошибка Claude");
+                out.push(AgentEvent::Error(msg.to_string()));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `rate_limit_info.unifiedWindows` → окна 5h/7d (utilization — доля от 0 до 1).
+pub fn parse_limits(info: &Value) -> Option<Limits> {
+    let w = info["unifiedWindows"].as_object()?;
+    let windows: Vec<LimitWindow> = [("five_hour", "5h"), ("seven_day", "7d")]
+        .iter()
+        .filter_map(|(key, id)| {
+            let x = w.get(*key)?;
+            Some(LimitWindow {
+                id: (*id).into(),
+                used_percent: (x["utilization"].as_f64()? * 1000.0).round() / 10.0,
+                resets_at: x["resetsAt"].as_i64(),
+            })
+        })
+        .collect();
+    (!windows.is_empty()).then(|| Limits { plan: None, account: None, error: None, note: None, accounted: None, provider: None, windows, updated_at: Utc::now() })
+}
+
+/// Текст действия-размышления; интерфейс узнаёт его по этому значению.
+pub const THINKING: &str = "Размышление";
+
+fn tool_summary(block: &Value) -> String {
+    let name = block["name"].as_str().unwrap_or("tool");
+    let input = &block["input"];
+    let key = ["command", "file_path", "path", "pattern", "url", "query", "description"]
+        .iter()
+        .find_map(|k| input[*k].as_str());
+    match key {
+        // У Bash вторая строка хранит описание команды, которое Claude написал человеческим языком.
+        Some(arg) if name == "Bash" && input["command"].is_string() && input["description"].as_str().is_some_and(|d| !d.trim().is_empty()) => {
+            format!("{name}: {}\n{}", clip(arg, 160), clip(input["description"].as_str().unwrap_or_default().trim(), 160))
+        }
+        Some(arg) => format!("{name}: {}", clip(arg, 160)),
+        None => format!("{name} {}", clip(&input.to_string(), 160)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn launch_merges_settings_into_one_argument() {
+        let spec = TurnSpec {
+            agent: crate::AgentId::Claude, task: Default::default(), workspace: ".".into(), session: Some("s".into()), prompt: "привет".into(), system: "правила".into(),
+            settings: crate::AgentSettings { fast: true, ..Default::default() }, images: vec![], extra_dirs: vec![], launch_retries: 0,
+            options: Default::default(), env: vec![], mcp_servers: vec![],
+        };
+        let settings = |cmd: Command| {
+            let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            assert_eq!(args.iter().filter(|a| *a == "--settings").count(), 1);
+            let at = args.iter().position(|a| a == "--settings").unwrap();
+            serde_json::from_str::<Value>(&args[at + 1]).unwrap()
+        };
+        let cfg = AgentConfig::default();
+        let mut spec = spec;
+        let mut server = crate::mcp::McpServer {
+            name: "test tool".into(), command: "node".into(),
+            env: [("TOKEN".into(), "private-value".into())].into(),
+            ..Default::default()
+        };
+        spec.mcp_servers.push((&server).into());
+        let (plain, _) = command(&cfg, &spec);
+        assert!(!plain.as_std().get_args().any(|a| a == "--mcp-config"));
+        server.cli_agents = true;
+        spec.mcp_servers.push((&server).into());
+        let (turn, prompt) = command(&cfg, &spec);
+        let args: Vec<_> = turn.as_std().get_args().collect();
+        let pos = args.iter().position(|a| *a == "--mcp-config").unwrap();
+        let mcp: Value = serde_json::from_str(args[pos + 1].to_str().unwrap()).unwrap();
+        assert_eq!(mcp["mcpServers"]["mecode_test_tool"]["command"], "node");
+        assert!(!mcp.to_string().contains("private-value"));
+        assert_eq!(prompt, "привет");
+        assert_eq!(settings(turn), json!({"fastMode":true,"autoCompactWindow":633000}), "в обычном ходе хуки пользователя работают");
+        assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))),
+            json!({"disableAllHooks":true,"fastMode":true,"autoCompactWindow":633000}));
+        spec.options.claude_compact_at = 0;
+        assert_eq!(settings(launch(&cfg, &spec, json!({}))), json!({"fastMode":true}), "порог выбирает сам Claude Code");
+        spec.options.claude_compact_at = 1000;
+        assert_eq!(settings(launch(&cfg, &spec, json!({})))["autoCompactWindow"], 100_000, "меньше Claude Code не принимает");
+    }
+
+    #[test]
+    fn shell_result_keeps_tool_id_and_text_only() {
+        let start = parse_line(&json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"cmd1","name":"Bash","input":{"command":"echo hello"}}]}}));
+        assert!(matches!(start.last(), Some(AgentEvent::Terminal(ShellEvent::Start { id, .. })) if id=="cmd1"));
+        let end = parse_line(&json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"cmd1","is_error":true,"content":[
+                {"type":"text","text":"error output"},{"type":"image","data":"ignored"}]}]}}));
+        assert!(matches!(&end[..], [AgentEvent::Terminal(ShellEvent::End { id, output:Some(text),failed:true, .. })]
+            if id=="cmd1" && text=="error output"));
+    }
+
+    #[test]
+    fn bash_activity_keeps_description_on_second_line() {
+        let msg = json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","name":"Bash","input":{"command":"cargo test","description":"Запускает тесты"}}
+        ]}});
+        assert_eq!(parse_line(&msg), vec![AgentEvent::Activity("Bash: cargo test
+Запускает тесты".into())]);
+    }
+
+    #[test]
+    fn parses_init_text_and_tools() {
+        let init = json!({"type":"system","subtype":"init","session_id":"abc"});
+        assert_eq!(parse_line(&init), vec![AgentEvent::Session("abc".into())]);
+
+        let msg = json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"pong"},
+            {"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}
+        ]}});
+        assert_eq!(
+            parse_line(&msg),
+            vec![AgentEvent::Text("pong".into()), AgentEvent::Activity("Bash: cargo test".into())]
+        );
+
+        let hook = json!({"type":"system","subtype":"hook_started","session_id":"abc"});
+        assert!(parse_line(&hook).is_empty());
+    }
+
+    #[test]
+    fn thinking_block_becomes_activity_without_its_text() {
+        let msg = json!({"type":"assistant","message":{"content":[
+            {"type":"thinking","thinking":"секретные мысли","signature":"x"},
+            {"type":"text","text":"ответ"}
+        ]}});
+        assert_eq!(parse_line(&msg), vec![AgentEvent::Activity("Размышление".into()), AgentEvent::Text("ответ".into())]);
+    }
+
+    #[test]
+    fn parses_text_delta_only() {
+        let d = json!({"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"од"}}});
+        assert_eq!(parse_line(&d), vec![AgentEvent::Delta("од".into())]);
+        let th = json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}});
+        assert!(parse_line(&th).is_empty());
+    }
+
+    #[test]
+    fn parses_context_and_limits() {
+        let a = json!({"type":"assistant","message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":900},"content":[]}});
+        assert_eq!(parse_line(&a), vec![AgentEvent::Context { used: Some(1002), window: None }]);
+        let r = json!({"type":"result","modelUsage":{"claude-haiku-5-5":{"contextWindow":1000000}}});
+        assert_eq!(parse_line(&r), vec![AgentEvent::Context { used: None, window: Some(1_000_000) }]);
+        let l = json!({"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{
+            "five_hour":{"utilization":0.33,"resetsAt":1795193400},"seven_day":{"utilization":0.375,"resetsAt":1795582800}}}});
+        let evs = parse_line(&l);
+        let [AgentEvent::Limits(lim)] = evs.as_slice() else { panic!("{evs:?}") };
+        assert_eq!(lim.windows[0].id, "5h");
+        assert_eq!(lim.windows[0].used_percent, 33.0);
+        assert_eq!(lim.windows[1].used_percent, 37.5);
+        assert_eq!(lim.windows[1].resets_at, Some(1795582800));
+    }
+
+    #[test]
+    fn reports_error_result() {
+        let r = json!({"type":"result","is_error":true,"result":"limit"});
+        assert_eq!(parse_line(&r), vec![AgentEvent::Error("limit".into())]);
+    }
+
+    #[test]
+    fn final_usage_wins_over_intermediate_message_usage() {
+        // CLI повторяет usage в assistant/message_start: пишем только финальный result.
+        let a = json!({"type":"assistant","message":{"model":"m-a","usage":{"input_tokens":1200,"cache_creation_input_tokens":300,"cache_read_input_tokens":500,"output_tokens":1},"content":[]}});
+        assert_eq!(parse_line(&a), vec![AgentEvent::Context { used: Some(2000), window: None }]);
+        let r = json!({
+            "type":"result","usage":{"input_tokens":1200,"cache_creation_input_tokens":300,"cache_read_input_tokens":500,"output_tokens":42},
+            "modelUsage":{"m-a":{"inputTokens":1200,"outputTokens":42,"cacheReadInputTokens":500,"cacheCreationInputTokens":300,"contextWindow":1000000}}
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.input_tokens, 1200);
+        assert_eq!(usage.output_tokens, 42, "не сумма промежуточного и финального");
+        assert_eq!(usage.cache_read_tokens, 500);
+        assert_eq!(usage.cache_write_tokens, 300);
+        assert_eq!(usage.total_input(), 2000);
+        assert_eq!(usage.model.as_deref(), Some("m-a"));
+        assert_eq!(usage.models.len(), 1);
+    }
+
+    #[test]
+    fn usage_picks_dominant_model_from_model_usage() {
+        let r = json!({
+            "type":"result","usage":{"input_tokens":100,"output_tokens":60,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+            "modelUsage":{
+                "main-model":{"inputTokens":80,"outputTokens":50,"cacheReadInputTokens":0,"cacheCreationInputTokens":0},
+                "helper-model":{"inputTokens":20,"outputTokens":10,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}
+            }
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.model.as_deref(), Some("main-model"));
+        assert_eq!(usage.models.len(), 2);
+        assert_eq!(usage.models.iter().map(|m| m.output_tokens).sum::<u64>(), 60);
+    }
+
+    #[test]
+    fn per_turn_delta_wins_over_cumulative_model_usage() {
+        // --resume: modelUsage накапливает прошлые ходы, прирост — только текущий.
+        let r = json!({
+            "type":"result",
+            "usage":{"input_tokens":700,"output_tokens":17,"cache_creation_input_tokens":0,"cache_read_input_tokens":900},
+            "modelUsage":{
+                "old-model":{"inputTokens":1200,"outputTokens":42,"cacheReadInputTokens":500,"cacheCreationInputTokens":300},
+                "new-model":{"inputTokens":700,"outputTokens":17,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}
+            },
+            "model_usage_since_last_result":{
+                "new-model":{"inputTokens":700,"outputTokens":17,"cacheReadInputTokens":900,"cacheCreationInputTokens":0}
+            }
+        });
+        let events = parse_line(&r);
+        let usage = events.iter().find_map(|e| match e { AgentEvent::Usage(u) => Some(u), _ => None }).expect("usage");
+        assert_eq!(usage.models.len(), 1, "только модель этого хода");
+        assert_eq!(usage.models[0].model, "new-model");
+        assert_eq!(usage.model.as_deref(), Some("new-model"));
+        assert_eq!(usage.output_tokens, 17);
+    }
+
+    #[test]
+    fn result_without_usage_keeps_no_exact_numbers() {
+        let r = json!({"type":"result","is_error":false,"result":"ok"});
+        assert!(parse_line(&r).iter().all(|e| !matches!(e, AgentEvent::Usage(_))));
+    }
+}

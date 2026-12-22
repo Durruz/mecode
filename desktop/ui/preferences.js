@@ -1,0 +1,141 @@
+"use strict";
+// Keep section identities in settingsSections; links and shortcuts refer to those same IDs.
+const preferenceIntro = {
+  accounts:"Для каждого провайдера можно выбрать свой аккаунт. Смена действует на следующие запросы во всех чатах.",
+  general:"Параметры новых чатов, поведение агентов и терминала.",
+  "first-setup":"Выберите инструменты для Windows. Установка начнётся только после подтверждения.",
+  appearance:"Выберите рабочее пространство и настройте цвета. Свои палитры доступны в дизайне Mecode.",
+  "appearance-editor":"Шрифты, анимации, размеры панелей и кнопки. Проверьте изменения перед сохранением.",
+  projects:"Сохранённые проекты, папки чатов и правила работы агентов.",
+  files:"Выберите рабочую папку для просмотра файлов. Чат не переключится.",
+  git:"Ветка, изменения и префикс новых веток чатов.",
+  "pull-requests":"Проверка статуса запроса на слияние в GitHub для выбранного репозитория.",
+  "ai-services":"Настройте, как Mecode автоматически называет переписки.",
+  "codex-provider":"Возможности Codex CLI. Изменения сохраняются сразу.",
+  "claude-code":"Память, вложенные агенты и отображение команд Claude Code.",
+  usage:"Доступные лимиты и расход токенов за выбранный период.",
+  concurrency:"Общее число агентов, которые могут одновременно работать во всех чатах. Оставьте поле пустым, чтобы снять ограничение.",
+  "provider-retry":"Повтор запуска при временной недоступности провайдера.",
+  instructions:"Правила для всех проектов. Для отдельной папки задайте инструкции в разделе «Проекты».",
+  questions:"Как показывать вопросы агента в чате. Ответы не отправляются автоматически.",
+  providers:"Модели и разрешения по умолчанию для новых чатов. В открытом чате их можно менять отдельно.",
+  agents:"Настройте подключения и добавьте собственный API для Claude Code.",
+  "acp-agent":"Профили внешних программ с поддержкой Agent Client Protocol.",
+  experiments:"FreeHand работает без песочницы. «Непрерывная работа» запускает ограниченный цикл раундов по ручному запросу.",
+  guide:"Найдите ответ или перейдите сразу к нужному параметру.",
+  memory:"Общий контекст рабочей папки и библиотека сохранённых заметок.",
+  updates:"Версия приложения и обновления инструментов Windows.",
+  configs:"Резервные копии, диагностика и перенос чатов, проектов и настроек.",
+  keyboard:"Найдите действие по названию или измените сочетание клавиш.",
+  storage:"Архив и удаление старых чатов. Перед очисткой сохраните важные переписки.",
+  environment:"Значения сохраняются в локальной конфигурации. Не публикуйте файлы с секретами."
+};
+const preferenceGlyphs = {
+  general:'M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11M9 4h4v4H9zM15 10h4v4h-4zM6 16h4v4H6z',
+  'first-setup':'m4 20 12-12-3-3L1 17zM19 3v4m-2-2h4M7 3v4M5 5h4M18 14v6m-3-3h6',
+  configs:'M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h4',
+  appearance:'M21 11a9 9 0 1 0-9 10c6 0-2-7 5-7q4 0 4-3M7 11h.5M10 7h.5M15 7h.5',
+  'appearance-editor':'M3 4h18v16H3zM3 9h18M10 9v11',
+  keyboard:'M2 5h20v14H2zM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8',
+  notifications:'M6 10a6 6 0 0 1 12 0c0 3 1 6 3 7H3c2-1 3-4 3-7M10 20q2 2 4 0',
+  updates:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  guide:'M3 4q6-2 9 1 4-3 9-1v15q-6-2-9 1-4-3-9-1zM12 5v15',
+  providers:'M3 4h18v6H3zM3 14h18v6H3zM7 7h.1M7 17h.1',
+  agents:'M4 7h16v13H4zM12 3v4M9 12v2M15 12v2M2 12h2M20 12h2',
+  'ai-services':'M11 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9M19 2v5m-2-3h4',
+  'acp-agent':'M2 5h20v14H2zM6 9l3 3-3 3m6 0h5',
+  usage:'M4 20V9M10 20V4M16 20v-7M22 20V7',
+  concurrency:'M4 5h16M4 12h16M4 19h16m-4-4 4 4-4 4',
+  projects:'M3 5h7l2 3h9v12H3zM3 11h18',
+  files:'M9 3h11v14H9zM5 7H3v14h12v-1',
+  git:'M6 3v13m0 0a3 3 0 1 0 .1 0M18 3a3 3 0 1 0 .1 0M18 9q0 7-12 7',
+  memory:'M3 7q9 5 18 0v11q-9 5-18 0zM3 7q0-6 9-5t9 5M3 12q9 5 18 0',
+  storage:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  environment:'M9 3H7v6q0 3-4 3 4 0 4 3v6h2M15 3h2v6q0 3 4 3-4 0-4 3v6h-2',
+  automations:'M12 3a9 9 0 1 0 .1 0M12 7v5l4 2',
+  extensions:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 17h7m-3.5-3v7',
+  experiments:'M8 3h8m-6 0v7L4 20q0 1 1 1h14q1 0 1-1l-6-10V3M8 14h8',
+  machines:'M3 4h18v13H3zM7 21h10m-5 0v-4',remote:'M6 2h12v20H6zM10 18h4',
+  browser:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0h18M12 3q-8 9 0 18 8-9 0-18',
+  community:'M3 4h18v13H9l-5 4V4M8 9h8M8 13h5',
+  instructions:'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3',
+  questions:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.1',
+  'provider-retry':'M4 10a8 8 0 1 1 0 5M4 4v6h6',
+  workflows:'M4 3h6v6H4zM14 15h6v6h-6zM7 9v9h7',
+  "ai-skills":"M12 5Q7 2 2 5v15q5-3 10 0 5-3 10 0V5q-5-3-10 0v15",
+  "ai-plugins":'M3 10h18l-3-6H6zM5 10v10h14V10M10 20v-6h4v6'
+};
+function preferenceIcon(id) {
+  const alias = {'claude-code':'ai-services', 'codex-provider':'acp-agent', 'pull-requests':'git'};
+  const svg = sidebarGlyph('more');
+  svg.setAttribute('stroke-width', '1.7');
+  svg.firstChild.setAttribute('d', preferenceGlyphs[alias[id] || id] || preferenceGlyphs.general);
+  return svg;
+}
+function initPreferenceNavigation() {
+  $('prefs-jump').onchange = e => { if (e.target.value) void openSettingsSection(e.target.value); };
+  $('prefs-version').onclick = () => void openSettingsSection('updates');
+  $('prefs-help').onclick = () => void openSettingsSection('guide');
+  $('settings-dialog').addEventListener('keydown', e => {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyF') {
+      e.preventDefault(); $('settings-search').focus(); $('settings-search').select();
+    }
+  });
+  if (window.__TAURI__?.core?.invoke) settingInvoke('settings_version').then(v => {
+    $('prefs-version').textContent = `v${v}`;
+  }).catch(() => {});
+}
+function preferenceShortcuts() {
+  const row = node('div', 'prefs-links');
+  for (const [id,label,description] of [['first-setup','Мастер настройки','Программы и GitHub'], ['appearance','Внешний вид','Дизайн и палитра'], ['experiments','FreeHand','Подключение и MCP']]) {
+    const link = settingsButton('', () => void openSettingsSection(id), 'prefs-link');
+    link.append(preferenceIcon(id), node('strong','',label),node('small','',description));row.append(link);
+  }
+  return row;
+}
+
+const mecodeHelpTopics = [
+  ['first-setup','С чего начать работу с Mecode?', 'Запустите мастер: выберите дизайн и нужные инструменты Windows. Мастер покажет найденные программы и обновления WinGet. Можно пропустить любой шаг. Откройте проект, укажите папку и создайте первый чат.'],
+  ['accounts','Как подключить Codex или Claude Code?', 'Установите нужный CLI. В разделе «Аккаунты» выберите провайдера, добавьте профиль и войдите в браузере. Основной профиль использует стандартный вход CLI.'],
+  ['experiments','Как настроить FreeHand и выбрать модель?', 'Для Windows нужны Python 3.10+ и Git Bash. В «Экспериментальных функциях» войдите через ChatGPT или настройте OPENAI_API_KEY. Выберите модель и добавьте профиль. Для @freehand требуется «Полный доступ»: команды выполняются без песочницы. Выбирайте только доверенные проекты.'],
+  ['experiments','Что такое «Непрерывная работа»?', 'Экспериментальный режим: вы включаете функцию, выбираете обычный чат, агента и цель, затем жмёте «Запустить». После каждого хода агент автоматически получает следующий раунд с той же целью, пока не объявит её выполненной, пока не задаст вопрос или пока не выйдет лимит раундов или минут. Лимиты не ограничивают расход токенов. После перезапуска Mecode цикл необходимо запустить заново; новое сообщение пользователя останавливает цикл.'],
+  ['ai-plugins','Как подключить MCP и браузерные инструменты?', 'Добавьте локальный сервер в разделе «Плагины для ИИ». Browser Use и Agent Browser можно выбрать в мастере. Для FreeHand отдельно разрешите каждый сервер в «Экспериментальных функциях». Поддерживается локальный транспорт stdio. Не включайте незнакомые команды.'],
+  ['general','Как прикреплять папки и большие файлы?', 'Перетащите их из Проводника или нажмите «+». Файлы до 100 МиБ включительно копируются при отправке. Папки и файлы большего размера передаются по пути. Агент обращается к оригиналу с учётом разрешений. После перемещения файла ссылка перестанет работать.'],
+  ['memory','Как сохранить решение для других агентов?', 'Нажмите «Запомнить» у сообщения или откройте «+ → Память и карта проекта». Проверьте текст, закрепите важную заметку и сохраните её. Во вкладке «Контекст» видно, какие заметки подходят к текущему черновику. Карта включается в память после сохранения.'],
+  ['general','Как изменить запрос или передать задачу?', 'Редактирование сообщения создаёт ветку, не меняя исходный чат. При передаче задачи другому агенту отправьте недавнюю историю или проверьте и отредактируйте сводку. Текст черновика сохраняется локально, вложения после перезапуска нужно прикрепить заново.'],
+  ['keyboard','Где выбрать модель и добавить в избранное?', 'Нажмите название модели у поля ввода. Введите часть названия или ID, затем нажмите Enter. Звезда закрепит модель вверху списка без переключения. Для FreeHand кнопка «Обновить» повторно запрашивает каталог.'],
+  ['git','Как скачать проект с GitHub?', 'Откройте терминал в правой панели и нажмите «↓ GitHub». Вставьте ссылку или владелец/репозиторий. Выберите клонирование, ZIP либо файлы релиза. Проверьте подготовленную команду и запустите её сами.'],
+  ['appearance-editor','Как изменить дизайн и отключить анимации?', 'В «Внешнем виде» доступны Mecode, Orbit, Studio и Paper. В «Оформлении и панелях» измените ширину, размер шрифта и параметры движения. Приложение учитывает системный режим уменьшенного движения.'],
+  ['configs','Как перенести данные на другой компьютер?', 'Экспорт настроек переносит конфигурацию, но не заменяет резервные копии чатов и проектов. Сохраните их отдельно. Архив .mchat включает копии вложений, но не оригиналы по пути. Резервные копии и каталог %APPDATA%\\mecode могут содержать конфиденциальные данные.'],
+  ['updates','Как обновить Mecode?', 'Сравните установленную версию с последним релизом GitHub. Скачайте x64-setup.exe, проверьте его SHA-256 по файлу .sha256, закройте Mecode и запустите установщик. Архив исходников Source code не является установщиком.']
+];
+function renderGuideSettings(page) {
+  const search = node('input', 'help-search');
+  search.type = 'search'; search.placeholder = 'Например, FreeHand, вложения или GitHub';
+  search.setAttribute('aria-label','Поиск по справке');
+  const list = node('div','help-topics');
+  const count = node('span','help-total');count.setAttribute('role','status');
+  const labels = new Map(settingsSections.map(([id,label]) => [id,label]));
+  const head = node('div','help-heading');head.append(node('h4','','Частые вопросы'),count);
+  function display() {
+    const words = search.value.toLowerCase().replaceAll('ё','е').trim().split(/\s+/);
+    list.replaceChildren();
+    for (const [id,title,body] of mecodeHelpTopics) {
+      const text = `${title} ${body} ${labels.get(id)}`.toLowerCase().replaceAll('ё','е');
+      if (!words.every(word => text.includes(word))) continue;
+      const card = node('details','help-topic');
+      const summary = node('summary');summary.append(preferenceIcon(id),node('span','',title),sidebarGlyph('down'));
+      const main = node('div');main.append(node('p','',body),settingsButton(`${labels.get(id)} →`,()=>void openSettingsSection(id),'help-link'));
+      card.append(summary,main);list.append(card);
+    }
+    count.textContent = `${list.childElementCount} из ${mecodeHelpTopics.length}`;
+    if (!list.childElementCount) list.append(node('p','settings-empty','Ничего не найдено. Попробуйте другое слово.'));
+    else if (list.childElementCount === 1) list.firstChild.open = true;
+  }
+  search.addEventListener('input',display);display();
+  const footer = node('div','settings-row');
+  for (const [label,path] of [['Руководство ↗','blob/main/docs/USER-GUIDE.md'],['Сообщить об ошибке ↗','issues/new']]) {
+    footer.append(settingsButton(label,()=>void openMecodeUrl(`https://github.com/Durruz/mecode/${path}`),'bb-button'));
+  }
+  page.append(search,head,list,footer);
+}

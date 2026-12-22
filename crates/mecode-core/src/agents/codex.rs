@@ -1,0 +1,511 @@
+//! Codex CLI: `codex exec --json` и `codex exec resume --json <id>`.
+
+use serde_json::Value;
+use tokio::process::Command;
+
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+
+use super::{AgentEvent, TurnSpec, clip};
+use crate::hub::console::ShellEvent;
+use crate::config::AgentConfig;
+use crate::model::{LimitWindow, Limits, Permission};
+
+/// Аргументы разрешений. У `exec resume` нет флагов --sandbox и --approve-for-me,
+/// поэтому режим задаётся ключами конфига: они работают и в новой, и в продолженной сессии.
+pub fn permission_args(p: Permission) -> Vec<String> {
+    let c = |kv: &str| ["-c".to_string(), kv.to_string()];
+    match p {
+        Permission::Read => c("sandbox_mode=\"read-only\"").to_vec(),
+        Permission::Edits => c("sandbox_mode=\"workspace-write\"").to_vec(),
+        Permission::Auto => [
+            c("sandbox_mode=\"workspace-write\""),
+            c("approval_policy=\"on-request\""),
+            c("approvals_reviewer=\"auto_review\""),
+        ]
+        .concat(),
+        Permission::Full => vec!["--dangerously-bypass-approvals-and-sandbox".into()],
+    }
+}
+
+pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
+    let s = &spec.settings;
+    let mut cmd = Command::new(&cfg.bin);
+    cmd.current_dir(&spec.workspace).arg("exec");
+    if spec.session.is_some() {
+        cmd.arg("resume");
+    }
+    cmd.args(["--json", "--skip-git-repo-check"]);
+    cmd.args(permission_args(s.permission));
+    for (name, server) in super::cli_servers(spec) {
+        // exec only accepts overrides via argv. Keep credentials off the command line.
+        if !server.env.is_empty() {
+            tracing::warn!("Codex exec skipped MCP server {name} with private environment");
+            continue;
+        }
+        let command = serde_json::json!(server.command);
+        let args = serde_json::json!(server.args);
+        cmd.arg("-c").arg(format!("mcp_servers.{name}={{command={command},args={args}}}"));
+    }
+    if !s.model.is_empty() {
+        cmd.args(["-m", &s.model]);
+    }
+    if !s.effort.is_empty() {
+        cmd.args(["-c", &format!("model_reasoning_effort=\"{}\"", s.effort)]);
+    }
+    if s.fast && !spec.options.codex_disable_fast {
+        cmd.args(["-c", "service_tier=\"priority\""]);
+    } else {
+        cmd.args(["-c", "service_tier=\"default\""]);
+    }
+    cmd.envs(spec.env.iter().cloned());
+    super::apply_account(&mut cmd, crate::AgentId::Codex, cfg.account_home.as_deref());
+    cmd.args(["-c", if spec.options.codex_memories { "features.memories=true" } else { "features.memories=false" }]);
+    if spec.options.codex_disable_subagents {
+        cmd.args(["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"]);
+    }
+    cmd.args(&cfg.extra_args);
+    // `-i` принимает несколько файлов подряд, поэтому `--` отделяет их от id сессии и `-`.
+    for img in &spec.images {
+        cmd.arg("-i").arg(img);
+    }
+    if !spec.images.is_empty() {
+        cmd.arg("--");
+    }
+    if let Some(s) = &spec.session {
+        cmd.arg(s);
+    }
+    // `-` = промпт читается из stdin.
+    cmd.arg("-");
+
+    // У `codex exec` нет флага для системного промпта: в новой сессии ставим правила перед сообщениями,
+    // дальше они остаются в истории сессии.
+    (cmd, prompt(spec))
+}
+
+pub(super) fn prompt(spec: &TurnSpec) -> String {
+    if spec.session.is_none() && !spec.system.is_empty() {
+        format!("{}\n\n---\n\n{}", spec.system, spec.prompt)
+    } else {
+        spec.prompt.clone()
+    }
+}
+
+/// A clock.sleep interval is intentional inactivity. Retain the normal idle
+/// watchdog after the scheduled wakeup and keep cancellation interruptible.
+pub(super) fn rest_duration(event: Option<&str>, item:&Value) -> Option<std::time::Duration> {
+    if item["type"] != "sleep" {return None;}
+    match event? {
+        "item/started" | "item.started" => {
+            let ms=item["durationMs"].as_u64().or_else(||item["duration_ms"].as_u64())?;
+            Some(std::time::Duration::from_millis(ms.min(43_200_000)))
+        }
+        "item/completed" | "item.completed" => Some(std::time::Duration::ZERO),
+        _ => None,
+    }
+}
+
+pub(crate) const CONFIG_NOTICE: &str = "Codex · пропущено настроек";
+
+// Codex CLI can emit the same config diagnostic as both an error event and
+// an error item. Only downgrade this exact notice, never a failed turn.
+pub(crate) fn config_notice(message: &str) -> Option<String> {
+    let header = message.trim().lines().next()?.trim();
+    let (count, rest) = header.strip_prefix("Codex is ignoring ")?.split_once(' ')?;
+    let count = count.parse::<u32>().ok()?;
+    if count == 0 || !matches!(rest,
+        "unrecognized configuration setting. Check for typos or deprecated settings." |
+        "unrecognized configuration settings. Check for typos or deprecated settings."
+    ) {
+        return None;
+    }
+    let details = message.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    Some(format!("{CONFIG_NOTICE} — {count}\n{}", details.trim()))
+}
+
+fn diagnostic(kind: &str, message: &str) -> AgentEvent {
+    if let Some(notice) = config_notice(message) {
+        AgentEvent::Warning(notice)
+    } else if kind == "warning" {
+        AgentEvent::Warning(format!("Предупреждение Codex\n{}", message.trim()))
+    } else {
+        AgentEvent::Error(message.to_owned())
+    }
+}
+
+fn turn_usage(usage: &Value, model: &Value) -> Option<AgentEvent> {
+    let input = usage["input_tokens"].as_u64()?;
+    let output = usage["output_tokens"].as_u64()?;
+    let read = usage["cached_input_tokens"].as_u64().unwrap_or(0).min(input);
+    Some(AgentEvent::Usage(crate::tokens::TurnUsage {
+        input_tokens: input - read,
+        output_tokens: output,
+        cache_read_tokens: read,
+        model: model.as_str().map(str::to_owned),
+        ..Default::default()
+    }))
+}
+
+/// Итог инструмента рисования. App-server пишет поля как `savedPath`, `codex exec` — как `saved_path`.
+fn picture(item: &Value) -> AgentEvent {
+    let text = |camel: &str, snake: &str| {
+        item[camel].as_str().or_else(|| item[snake].as_str()).filter(|s| !s.is_empty())
+    };
+    if !item["failure"].is_null() {
+        let limit = item["failure"]["type"] == "usageLimitExceeded" || item["failure"]["type"] == "usage_limit_exceeded";
+        return AgentEvent::Warning(if limit {
+            "Codex не нарисовал картинку: закончился лимит изображений в подписке.".into()
+        } else {
+            "Codex не смог нарисовать картинку.".into()
+        });
+    }
+    match (text("savedPath", "saved_path"), text("result", "result")) {
+        (Some(path), _) => AgentEvent::Image(super::Picture::File(path.into())),
+        (None, Some(data)) => AgentEvent::Image(super::Picture::Base64(data.into())),
+        (None, None) => AgentEvent::Warning("Codex не передал готовую картинку.".into()),
+    }
+}
+
+pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
+    let mut out = Vec::new();
+    match v["type"].as_str() {
+        Some("turn.completed") => {
+            // Fallback for older CLIs without a per-turn record in the rollout.
+            out.extend(turn_usage(&v["usage"], &v["model"]));
+        }
+        Some("thread.compacted" | "context_compacted") => out.push(AgentEvent::ContextCompacted { before: None, after: None }),
+        Some("thread.started") => {
+            if let Some(id) = v["thread_id"].as_str() {
+                out.push(AgentEvent::Session(id.to_string()));
+            }
+        }
+        Some("item.started") => {
+            let item=&v["item"];
+            if item["type"] == "command_execution"
+                && let (Some(id), Some(cmd)) = (item["id"].as_str(), item["command"].as_str()) {
+                out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+            }
+            if item["type"] == "image_generation" {
+                out.push(AgentEvent::Progress("картинка: рисует…".into()));
+            }
+            // Share the completed-item formatting but never stream assistant text or reasoning here.
+            if matches!(item["type"].as_str(), Some("command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "reasoning")) {
+                for event in parse_line(&serde_json::json!({"type":"item.completed","item":item})) {
+                    if let AgentEvent::Activity(label)=event {
+                        out.push(AgentEvent::Progress(label));
+                    }
+                }
+            }
+        }
+        Some("item.completed") => {
+            let item = &v["item"];
+            match item["type"].as_str() {
+                Some("context_compaction" | "context_compacted") => out.push(AgentEvent::ContextCompacted { before: None, after: None }),
+                Some("agent_message") => {
+                    let t = item["text"].as_str().unwrap_or("").trim();
+                    if !t.is_empty() {
+                        out.push(AgentEvent::Text(t.to_string()));
+                    }
+                }
+                Some("command_execution") => {
+                    let cmd = item["command"].as_str().unwrap_or("");
+                    let code = item["exit_code"].as_i64().map(|c| format!(" → {c}")).unwrap_or_default();
+                    out.push(AgentEvent::Activity(format!("$ {}{code}", clip(cmd, 160))));
+                    if let Some(id) = item["id"].as_str() {
+                        // Some CLI versions only send the completed item. Start is idempotent.
+                        out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+                        out.push(AgentEvent::Terminal(ShellEvent::End {
+                            id: id.into(),
+                            output: item["aggregated_output"].as_str().or_else(|| item["aggregatedOutput"].as_str()).map(str::to_owned),
+                            code: item["exit_code"].as_i64(),
+                            failed: matches!(item["status"].as_str(), Some("failed" | "declined" | "cancelled")),
+                        }));
+                    }
+                }
+                Some("file_change") => {
+                    let files: Vec<String> = item["changes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|c| format!("{} {}", c["kind"].as_str().or_else(|| c["kind"]["type"].as_str()).unwrap_or("edit"), c["path"].as_str().unwrap_or("?")))
+                        .collect();
+                    out.push(AgentEvent::Activity(format!("файлы: {}", files.join(", "))));
+                }
+                Some("mcp_tool_call") => {
+                    let server = item["server"].as_str().unwrap_or("mcp");
+                    let tool = item["tool"].as_str().unwrap_or("tool");
+                    out.push(AgentEvent::Activity(format!("{server}.{tool}")));
+                }
+                Some("web_search") => {
+                    out.push(AgentEvent::Activity(format!("поиск: {}", item["query"].as_str().unwrap_or(""))));
+                }
+                Some("reasoning") => out.push(AgentEvent::Activity(super::claude::THINKING.into())),
+                Some("image_generation") => out.push(picture(item)),
+                Some(kind @ ("error" | "warning")) => {
+                    out.push(diagnostic(kind, item["message"].as_str().unwrap_or("ошибка Codex")));
+                }
+                _ => {}
+            }
+        }
+        Some("turn.failed") => {
+            let msg = v["error"]["message"].as_str().unwrap_or("ход Codex не удался");
+            out.push(AgentEvent::Error(msg.to_string()));
+        }
+        Some(kind @ ("error" | "warning")) => {
+            out.push(diagnostic(kind, v["message"].as_str().unwrap_or("ошибка Codex")));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Папка Codex: `$CODEX_HOME` или `~/.codex`.
+pub fn codex_home() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("CODEX_HOME") {
+        return Some(h.into());
+    }
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".codex"))
+}
+
+/// Ищет файл сессии `sessions/ГГГГ/ММ/ДД/rollout-…-<id>.jsonl`, начиная с новых дат.
+fn find_rollout(sessions: &Path, id: &str) -> Option<PathBuf> {
+    let suffix = format!("{id}.jsonl");
+    let sorted_desc = |p: &Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        v.sort();
+        v.reverse();
+        v
+    };
+    for year in sorted_desc(sessions) {
+        for month in sorted_desc(&year) {
+            for day in sorted_desc(&month) {
+                for f in sorted_desc(&day) {
+                    if f.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&suffix)) {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Контекст, лимиты и расход последнего хода из файла сессии Codex.
+pub fn read_rollout_stats(id: &str, home: Option<PathBuf>) -> Vec<AgentEvent> {
+    let Some(path) = home.or_else(codex_home).and_then(|h| find_rollout(&h.join("sessions"), id)) else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
+    rollout_stats(&raw)
+}
+
+fn rollout_stats(raw: &str) -> Vec<AgentEvent> {
+    // On resume, turn.completed can include previous turns. The newest
+    // turn_token_usage sums all calls in this turn, while last_token_usage
+    // describes only the final call. Never cross a turn boundary.
+    let (mut context, mut limits, mut usage) = (None, None, None);
+    for line in raw.lines().rev() {
+        if !line.contains("\"token_count\"") && !line.contains("\"token_usage_record\"")
+            && !line.contains("\"task_started\"") {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+        let p = &record["payload"];
+        match (record["type"].as_str(), p["type"].as_str()) {
+            (Some("event_msg"), Some("task_started")) => break,
+            (Some("token_usage_record"), _) if usage.is_none() => {
+                usage = turn_usage(&p["turn_token_usage"], &p["model"]);
+            }
+            (Some("event_msg"), Some("token_count")) => {
+                for event in parse_token_count(p) {
+                    match event {
+                        AgentEvent::CodexContext(_) if context.is_none() => context = Some(event),
+                        AgentEvent::Limits(_) if limits.is_none() => limits = Some(event),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    context.into_iter().chain(limits).chain(usage).collect()
+}
+
+/// Rollouts use snake_case, app-server uses camelCase. Only "last" describes
+/// the current window. Cached input and reasoning are subsets, never extras.
+pub(super) fn context_event(last: &Value, window: Option<u64>) -> Option<AgentEvent> {
+    let count = |snake: &str, camel: &str| last[snake].as_u64().or_else(|| last[camel].as_u64());
+    let used = count("total_tokens", "totalTokens")?;
+    let breakdown = match (count("input_tokens", "inputTokens"), count("output_tokens", "outputTokens")) {
+        (Some(input), Some(output)) if input.checked_add(output) == Some(used) => {
+            Some(crate::model::ContextBreakdown {
+                input,
+                cached: count("cached_input_tokens", "cachedInputTokens").filter(|&n| n <= input),
+                output,
+                reasoning: count("reasoning_output_tokens", "reasoningOutputTokens").filter(|&n| n <= output),
+            })
+        }
+        _ => None,
+    };
+    Some(AgentEvent::CodexContext(crate::model::ContextUsage {
+        used, window, breakdown, prompt_chars: None,
+    }))
+}
+
+pub fn parse_token_count(p: &Value) -> Vec<AgentEvent> {
+    let mut out = Vec::new();
+    let info = &p["info"];
+    out.extend(context_event(&info["last_token_usage"], info["model_context_window"].as_u64()));
+    if let Some(l) = parse_rate_limits(&p["rate_limits"], "used_percent", "resets_at", "plan_type") {
+        out.push(AgentEvent::Limits(Box::new(l)));
+    }
+    out
+}
+
+/// Лимиты Codex. Ключи отличаются в файле сессии (snake_case) и в app-server (camelCase).
+pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Option<Limits> {
+    let windows: Vec<LimitWindow> = [("primary", "5h"), ("secondary", "7d")]
+        .iter()
+        .filter_map(|(key, id)| {
+            let x = &r[*key];
+            Some(LimitWindow { id: (*id).into(), used_percent: x[used].as_f64()?, resets_at: x[resets].as_i64() })
+        })
+        .collect();
+    (!windows.is_empty()).then(|| Limits {
+        plan: r[plan].as_str().map(|s| s.to_string()),
+        account: None,
+        error: None,
+        note: None,
+        accounted: None,
+        provider: None,
+        windows,
+        updated_at: Utc::now(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn config_diagnostics_are_nonfatal_but_turn_failures_are_not() {
+        let msg = "Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.\n  user (config.toml): `computer_use.windows.always_allowed_app_ids` is ignored.";
+        let warning = parse_line(&json!({"type":"error","message":msg}));
+        assert!(matches!(warning.as_slice(), [AgentEvent::Warning(text)] if text.contains("always_allowed_app_ids")));
+        assert_eq!(warning, parse_line(&json!({"type":"item.completed","item":{"type":"error","message":msg.replace("\n  ", "\r\n")}})));
+        assert_eq!(warning, parse_line(&json!({"type":"warning","message":msg})));
+        assert_eq!(parse_line(&json!({"type":"turn.failed","error":{"message":msg}})), [AgentEvent::Error(msg.into())]);
+        for error in ["401 Unauthorized", "Failed to parse config.toml", "Codex is ignoring 1 invalid argument", "invalid setting is ignored."] {
+            assert_eq!(parse_line(&json!({"type":"error","message":error})), [AgentEvent::Error(error.into())]);
+        }
+    }
+
+    #[test]
+    fn completed_turn_counts_cached_input_once() {
+        let events = parse_line(&json!({"type":"turn.completed","usage":{
+            "input_tokens":120,"cached_input_tokens":80,"output_tokens":5
+        }}));
+        let AgentEvent::Usage(u) = &events[0] else { panic!("missing usage") };
+        assert_eq!((u.total_input(),u.cache_read_tokens,u.output_tokens),(120,80,5));
+    }
+
+    #[test]
+    fn codex_clock_sleep_keeps_the_watchdog_after_wakeup() {
+        let sleep = json!({"type":"sleep","durationMs":420000});
+        assert_eq!(rest_duration(Some("item/started"),&sleep),Some(std::time::Duration::from_secs(420)));
+        assert_eq!(rest_duration(Some("item/completed"),&sleep),Some(std::time::Duration::ZERO));
+        assert_eq!(rest_duration(Some("item.started"),&json!({"type":"sleep","duration_ms":900})), Some(std::time::Duration::from_millis(900)));
+        assert_eq!(rest_duration(Some("item.started"),&json!({"type":"file_change"})),None);
+    }
+
+    #[test]
+    fn parses_real_sample() {
+        let lines = [
+            json!({"type":"thread.started","thread_id":"t1"}),
+            json!({"type":"turn.started"}),
+            json!({"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"pong"}}),
+            json!({"type":"turn.completed","usage":{}}),
+        ];
+        let evs: Vec<_> = lines.iter().flat_map(parse_line).collect();
+        assert_eq!(evs, vec![AgentEvent::Session("t1".into()), AgentEvent::Text("pong".into())]);
+    }
+
+    #[test]
+    fn parses_rollout_token_count() {
+        let p = json!({"type":"token_count","info":{
+            "last_token_usage":{"input_tokens":21893,"total_tokens":21956},
+            "model_context_window":475000},
+            "rate_limits":{"primary":{"used_percent":6.0,"window_minutes":300,"resets_at":1795193970},
+                           "secondary":{"used_percent":22.0,"resets_at":1795712282},"plan_type":"plus"}});
+        let evs = parse_token_count(&p);
+        assert_eq!(evs[0], AgentEvent::CodexContext(crate::model::ContextUsage {
+            used: 21956, window: Some(475000), ..Default::default()
+        }));
+        let AgentEvent::Limits(l) = &evs[1] else { panic!() };
+        assert_eq!(l.plan.as_deref(), Some("plus"));
+        assert_eq!(l.windows[1].used_percent, 22.0);
+    }
+
+    #[test]
+    fn resumed_rollout_distinguishes_thread_turn_and_last_call() {
+        let start = json!({"type":"event_msg","payload":{"type":"task_started"}});
+        let call = |input, output, cached| json!({"type":"token_usage_record","payload":{
+            "model":"local-test",
+            "turn_token_usage":{"input_tokens":input,"output_tokens":output,"cached_input_tokens":cached},
+            "thread_token_usage":{"input_tokens":5000,"output_tokens":400}
+        }});
+        let context = json!({"type":"event_msg","payload":{"type":"token_count","info":{
+            "model_context_window":1000,
+            "last_token_usage":{"total_tokens":103,"input_tokens":90,"output_tokens":13}
+        }}});
+        let limits = json!({"type":"event_msg","payload":{"type":"token_count","info":null,
+            "rate_limits":{"primary":{"used_percent":10.0}}}});
+        let log = [start.clone(), call(1000, 100, 0), start.clone(),
+            call(80, 10, 30), call(170, 23, 100), context, limits]
+            .map(|v| v.to_string()).join("\n");
+        let events = rollout_stats(&log);
+        let [AgentEvent::CodexContext(c), AgentEvent::Limits(_), AgentEvent::Usage(u)] =
+            events.as_slice() else { panic!("{events:?}") };
+        assert_eq!((c.used, c.window), (103, Some(1000)));
+        assert_eq!((u.total_input(), u.cache_read_tokens, u.output_tokens), (170, 100, 23));
+        assert_eq!(u.model.as_deref(), Some("local-test"));
+        assert!(rollout_stats(&format!("{log}\n{start}\n{{")).is_empty());
+    }
+
+    #[test]
+    fn context_breakdown_is_one_call_and_never_double_counts() {
+        let last = json!({"total_tokens":103, "input_tokens":90, "cached_input_tokens":70,
+            "output_tokens":13, "reasoning_output_tokens":8});
+        let server = json!({"totalTokens":103, "inputTokens":90, "cachedInputTokens":70,
+            "outputTokens":13, "reasoningOutputTokens":8});
+        let event = context_event(&last, Some(1000));
+        assert_eq!(event, context_event(&server, Some(1000)));
+        let Some(AgentEvent::CodexContext(c)) = event else { panic!() };
+        assert_eq!(c.used, 103);
+        assert_eq!(c.breakdown.unwrap(), crate::model::ContextBreakdown {
+            input: 90, cached: Some(70), output: 13, reasoning: Some(8),
+        });
+        assert_eq!(context_event(&json!({}), None), None);
+        for invalid in [json!({"inputTokens":90,"outputTokens":12,"totalTokens":103}),
+                        json!({"totalTokens":103})] {
+            let Some(AgentEvent::CodexContext(c)) = context_event(&invalid,None) else { panic!() };
+            assert_eq!(c.breakdown, None);
+        }
+        let old: crate::model::ContextUsage = serde_json::from_value(json!({"used":10,"window":100})).unwrap();
+        assert!(old.breakdown.is_none() && old.prompt_chars.is_none());
+    }
+
+    #[test]
+    fn permission_flags() {
+        assert_eq!(permission_args(Permission::Full), vec!["--dangerously-bypass-approvals-and-sandbox"]);
+        assert!(permission_args(Permission::Auto).contains(&"approvals_reviewer=\"auto_review\"".to_string()));
+    }
+
+    #[test]
+    fn parses_activity() {
+        let c = json!({"type":"item.completed","item":{"type":"command_execution","command":"ls","exit_code":0}});
+        assert_eq!(parse_line(&c), vec![AgentEvent::Activity("$ ls → 0".into())]);
+        let f = json!({"type":"item.completed","item":{"type":"file_change","changes":[{"path":"a.rs","kind":"update"}]}});
+        assert_eq!(parse_line(&f), vec![AgentEvent::Activity("файлы: update a.rs".into())]);
+    }
+}

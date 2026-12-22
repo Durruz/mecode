@@ -1,0 +1,178 @@
+/* The inspector can be 260–900 px wide regardless of the window size. */
+#inspector {
+  container: inspector / inline-size;
+  --ins-card: color-mix(in srgb,var(--raised) 58%,var(--panel));
+  --ins-fill: color-mix(in srgb,var(--page) 69%,var(--panel));
+  --ins-hair: color-mix(in srgb,var(--line-strong) 38%,var(--line));
+  --ins-sub: color-mix(in srgb,var(--muted) 83%,var(--text));
+  --ins-good: #72d6b0; --ins-bad: #ff9a9f;
+  --ins-focus: color-mix(in srgb,var(--accent) 23%,transparent);
+  font-size:13px; line-height:1.45; color:var(--body); overscroll-behavior:contain;
+  scrollbar-width:thin; scroll-padding-block-start:118px;
+}
+[data-mode=light] #inspector {--ins-good:#18775b;--ins-bad:#b3323d;--ins-card:color-mix(in srgb,var(--panel) 22%,white);--ins-fill:color-mix(in srgb,var(--line) 26%,white)}
+[data-fade-inactive=true] #inspector:not(:hover):not(:focus-within):not([aria-hidden=true]) {opacity:1;filter:saturate(.88)}
+#inspector [hidden] {display:none!important}
+#inspector .inspector-dock {position:sticky;top:0;z-index:4;padding:12px 14px 10px;background:var(--panel);box-shadow:0 6px 12px -10px #0005}
+#inspector .inspector-header {padding:0 0 11px;gap:4px;justify-content:flex-start}
+.inspector-switch {position:relative;display:flex;align-items:center;gap:8px;min-width:0;margin-right:auto;border-radius:8px;padding-right:4px}
+#inspector #tool-title {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:1.35;letter-spacing:-.22px;font-weight:640}
+#inspector-section {position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;color:var(--text);background:var(--raised);font-size:14px}
+.inspector-switch:has(select:focus-visible) {outline:2px solid var(--accent);outline-offset:2px}
+.inspector-switch>svg {flex:none;color:var(--muted)}
+.inspector-switch:hover>svg {color:var(--accent)}
+#inspector-symbol {display:grid;place-items:center;flex:none;width:29px;height:29px;color:var(--accent);border-radius:9px;background:color-mix(in srgb,var(--accent) 13%,var(--panel))}
+#inspector-symbol svg {width:17px;height:17px}
+#inspector .inspector-header .icon-button {display:grid;place-items:center;width:27px;height:27px;border:none;border-radius:7px;color:var(--muted);padding:0;margin:0;flex:none}
+#inspector .inspector-header .icon-button:hover {color:var(--text);background:var(--hover)}
+#inspector .workspace-toolbar {display:flex;align-items:center;gap:3px;margin:0;padding:3px;border-radius:11px;background:var(--ins-fill);border:1px solid var(--line)}
+#inspector .workspace-toolbar .icon-button {flex:1 1 0;min-width:0;max-width:100%;height:29px;border-radius:7px;color:var(--ins-sub);transition:background .12s,color .12s}
+#inspector .workspace-toolbar .icon-button svg {width:16px;height:16px}
+#inspector .workspace-toolbar .icon-button:hover {background:var(--hover);color:var(--text)}
+#inspector .workspace-toolbar .icon-button[aria-pressed=true] {background:var(--selected);color:var(--accent);box-shadow:0 0 0 1px var(--ins-focus) inset}
+#inspector .inspector-body {padding:4px 14px 22px;min-width:0;overflow-wrap:break-word}
+#inspector .panel-content {padding:0;min-width:0;color:var(--body)}
+#inspector :is(.panel-content,.tasks-panel,.project-files-panel,.bb-row-text,.workspace-panel,.workspace-section,.review-section,.ins-card,.plan-board,.plugin-panel-card) > * {min-width:0;max-width:100%}
+#inspector :is(.panel-content,.agent-list) :is(h3,h4,p,ol,ul,summary,strong,small,code) {overflow-wrap:anywhere;word-break:normal}
+#inspector .panel-content :is(h3,h4) {font-size:13px;line-height:1.45;font-weight:620;color:var(--text);margin:0}
+#inspector :is(.run-review,.preview-panel,.tasks-panel,.project-files-panel,.workspace-panel,.change-review) {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#inspector :is(.ins-card,.agent-card,.workspace-section,.workspace-details,.review-card,.plan-board,.runs,.task-fold,.project-files-panel>.bb-card,.plugin-panel-card) {padding:13px;border:1px solid var(--ins-hair);border-radius:13px;background:var(--ins-card);margin:0;box-shadow:0 2px 6px -5px #0007}
+#inspector :is(.ins-help,.ins-hint,.empty-panel,.settings-note,.metric-sub) {margin:0;color:var(--ins-sub);font-size:12px;line-height:1.55}
+#inspector .ins-heading,.ins-heading h3 {display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+#inspector .ins-heading>svg,.review-section summary>svg {color:var(--accent);flex:none}
+.ins-count {margin-left:auto;border-radius:6px;min-width:21px;padding:1px 5px;text-align:center;background:var(--hover);font:600 11px/1.6 'Segoe UI',sans-serif;color:var(--ins-sub)}
+#inspector .panel-content :is(.settings-status,.review-feedback,.run-review-status,.task-error) {margin:0;line-height:1.5;font-size:12px;overflow-wrap:anywhere}
+#inspector .panel-content :is(.settings-status,.run-review-status):not(:empty) {padding:9px;border-radius:9px;color:var(--body);background:var(--selected)}
+#inspector :is(.bb-card-body,.ins-count,.run-review-status,.settings-status,.run-review-notes,.task-error,.workspace-section):empty {display:none}
+#inspector #panel-content :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea,select) {border:1px solid var(--ins-hair);background:var(--ins-fill);color:var(--text);border-radius:8px;padding:8px 10px;font:400 13px/1.45 'Segoe UI',sans-serif;min-height:36px;max-width:100%;min-width:0}
+#inspector #panel-content :is(input:not([type=checkbox]),textarea,select):focus {outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--ins-focus)}
+#inspector #panel-content :is(input,textarea)::placeholder {color:var(--muted);opacity:.86}
+#inspector #panel-content :is(.bb-button,.send,.plugin-action) {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;max-width:100%;min-height:34px;padding:7px 10px;border-radius:8px;background:var(--raised);border:1px solid var(--line-strong);color:var(--body);font:550 12px/1.35 'Segoe UI',sans-serif;white-space:normal;text-align:center;transition:background-color .15s,border-color .15s}
+#inspector #panel-content :is(.bb-button,.send,.plugin-action):enabled:hover {color:var(--text);background:var(--hover);border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
+#inspector #panel-content :is(.bb-button.ins-primary,.send,.plan-form button:first-of-type,.project-files-actions button:first-child) {color:var(--accent-ink);background:var(--accent);border-color:transparent;font-weight:650}
+#inspector #panel-content :is(.bb-button.ins-primary,.send,.plan-form button:first-of-type,.project-files-actions button:first-child):enabled:hover {background:var(--accent-hover);color:var(--accent-ink)}
+#inspector #panel-content .bb-button:disabled {opacity:.62;cursor:not-allowed}
+#inspector #panel-content .bb-button svg {flex:none;width:15px;height:15px}
+#inspector .panel-content>.empty-panel,#inspector .workspace-panel>.empty-panel,.workspace-panel>div:only-child>.empty-panel {border:1px dashed var(--line-strong);padding:20px 14px;text-align:center;background:var(--ins-card);border-radius:12px}
+#inspector .panel-content .bb-row {display:grid;grid-template-columns:minmax(0,1fr);padding:0;gap:7px}
+#inspector .panel-content .bb-row>:is(select,input,.bb-button) {width:100%;max-width:100%}
+#inspector .bb-row-text strong {font-size:13px;font-weight:600;line-height:1.4}
+#inspector .bb-row-text small {display:block;margin-top:3px;line-height:1.55;overflow-wrap:anywhere}
+/* Check a run: compact overview, always reachable editor and scoped decisions. */
+#inspector .ins-card.review-overview {padding:0;overflow:hidden}
+#inspector .run-review-header {display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;padding:13px}
+.run-review-header strong {font-size:13px;font-weight:640;color:var(--text)}
+.review-branch {display:block;margin:-6px 13px 11px;color:var(--ins-sub);font-size:12px}
+.review-decision {font-size:11px;font-weight:550;padding:2px 8px;border-radius:12px;color:var(--ins-sub);background:var(--hover)}
+.review-decision[data-value=accepted],.review-section[data-status=ok] .review-section-meta {color:var(--ins-good)}
+.review-decision[data-value=changes_requested],.review-section[data-status=running] .review-section-meta {color:var(--accent)}
+.review-section[data-status=failed] .review-section-meta,#inspector .panel-content .run-review-error {color:var(--ins-bad)}
+.review-section {border-top:1px solid var(--line);padding:0 13px}
+.review-section[open] {padding-bottom:12px}
+.review-section>summary {display:flex;align-items:center;cursor:pointer;gap:8px;list-style:none;padding:11px 13px;margin:0 -13px;outline-offset:-3px}
+.review-section>summary:hover {background:var(--hover)}
+.review-section>summary strong {font-weight:550;font-size:12.5px;color:var(--body)}
+.review-section>summary::after {content:'';flex:none;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 2px}
+.review-section[open]>summary::after {transform:rotate(45deg) translateY(-2px)}
+.review-section-meta {margin-left:auto;color:var(--ins-sub);font-size:11.5px;text-align:right;overflow-wrap:normal}
+#inspector .review-section :is(.run-review-plan,.settings-list) {font-size:12px;line-height:1.55;margin:5px 0}
+#inspector .review-section .run-review-step-status {font-size:11px}
+#inspector .run-review-step {flex-wrap:wrap}
+#inspector .run-review-step-text {flex:1 1 110px}
+#inspector .run-review-file {flex-wrap:wrap}
+#inspector .run-review-file-button {flex:1 1 100px;min-width:0;overflow-wrap:anywhere;font-size:12px}
+#inspector .run-review-file .bb-button {min-height:28px;padding:4px 7px;font-size:11px}
+#inspector .run-review-diff-header {flex-wrap:wrap;background:var(--raised)}
+#inspector .review-compose {display:grid;gap:9px;grid-template-columns:minmax(0,1fr)}
+#inspector .review-compose .ins-heading {margin-bottom:3px}
+#inspector .review-compose :is(select,textarea,.bb-button) {width:100%}
+#inspector .review-compose .run-review-note-text {min-height:82px;resize:vertical}
+#inspector .run-review-note {border:1px solid var(--selected-border);padding:7px 9px;background:var(--ins-fill);border-radius:8px;overflow-wrap:anywhere}
+#inspector .run-review-notes {gap:9px;margin:0;grid-template-columns:minmax(0,1fr)}
+#inspector .run-review-note .bb-button {width:auto;min-height:26px;padding:3px 6px;color:var(--ins-bad);font-size:11px}
+#inspector .run-review-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:8px}
+#inspector #panel-content .run-review-actions .bb-button {padding-inline:6px}
+#inspector #panel-content .run-review-actions .review-reset {grid-column:1/-1;background:transparent;border:0;color:var(--muted);font-size:11.5px;min-height:25px;padding:2px}
+#inspector #panel-content .run-review-actions .review-reset:hover {color:var(--ins-bad)}
+/* Local preview */
+#inspector .preview-launch,.preview-output {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#inspector .preview-launch .ins-heading {justify-content:space-between}
+.preview-status {min-width:0}
+#inspector .preview-state {flex-wrap:wrap;align-items:center;gap:4px}
+.preview-state strong {display:inline-flex;align-items:center;gap:6px;border-radius:18px;padding:3px 8px;font-size:11px;font-weight:550;line-height:1.5;background:var(--hover);color:var(--ins-sub)}
+.preview-state strong:before {content:'';width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}
+.preview-state[data-state=running] strong {color:var(--ins-good);background:color-mix(in srgb,var(--ins-good) 10%,var(--panel))}
+.preview-state[data-state=failed] strong {color:var(--ins-bad)}
+#inspector .preview-state small {font:11.5px var(--mono);flex-basis:100%}
+#inspector .preview-launch .ins-help {margin-top:-6px}
+#inspector .preview-form {grid-template-columns:minmax(0,1fr);gap:12px}
+.preview-field {display:grid;grid-template-columns:minmax(0,1fr);gap:5px;min-width:0;font:550 12px/1.45 'Segoe UI',sans-serif;color:var(--body)}
+.preview-endpoint {display:grid;grid-template-columns:minmax(0,1fr) 78px;gap:8px;align-items:end}
+#inspector #panel-content .preview-field input {width:100%;font-size:12px;padding-inline:9px}
+#inspector #panel-content .preview-field .preview-command {font:13px/1.6 var(--mono)}
+#inspector .preview-form .ins-hint {margin-top:-3px;font-size:11.5px}
+#inspector .preview-actions {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:7px}
+#inspector #panel-content .preview-actions .bb-button {padding-inline:4px;min-height:36px}
+#inspector .preview-viewport:not(:has(iframe:not([hidden]))) {display:none}
+#inspector .preview-panel .panel-tools {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+#inspector .preview-panel .panel-tools select {width:100%}
+#inspector .preview-logs {background:var(--ins-fill);border:1px solid var(--line);padding:10px 11px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 var(--mono);color:var(--body)}
+#inspector .preview-logs[data-empty=true] {padding:23px 10px;text-align:center;font:12px/1.5 'Segoe UI',sans-serif;color:var(--muted);border-style:dashed;border-color:var(--line-strong)}
+/* Keep the same rhythm for files, chat info, Git, terminal, activity and task board. */
+#inspector .agent-list {gap:9px;margin:8px 0 15px}
+#inspector .agent-state {font:550 11px/1.6 'Segoe UI',sans-serif;background:var(--hover);padding:2px 8px;border-radius:18px}
+#inspector :is(.events small,.agent-memory,.workspace-details dt) {color:var(--ins-sub);font-size:12px;line-height:1.5}
+#inspector .events {padding:3px 0 0 9px}
+#inspector .events li {padding:0 0 16px 13px}
+#inspector .events small {margin-top:4px}
+#inspector .workspace-details {grid-template-columns:minmax(0,1fr);gap:3px}
+#inspector .workspace-details dd:not(:last-child) {padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:5px}
+#inspector .workspace-details dd {color:var(--text);font-size:13px}
+#inspector .workspace-section-heading {margin-bottom:9px}
+#inspector .workspace-file,#inspector .workspace-commit-row {padding:7px 6px;border-radius:7px}
+#inspector .change-review {margin:0}
+#inspector .review-card {padding:0}
+#inspector .review-added {color:var(--ins-good);background:color-mix(in srgb,var(--ins-good) 12%,transparent)}
+#inspector .review-removed {color:var(--ins-bad);background:color-mix(in srgb,var(--ins-bad) 12%,transparent)}
+#inspector .tasks-panel .task-fold {padding-block:10px}
+#inspector .task-card {border-radius:9px;background:var(--ins-fill);padding:10px}
+#inspector .task-card-top {flex-wrap:wrap}
+#inspector .task-card .task-actions {gap:5px}
+#inspector .project-files-panel .bb-card-title {display:none}
+#inspector .project-files-panel .bb-card-body {display:grid;gap:12px;background:none;border:0}
+#inspector .project-file {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:9px 0}
+#inspector .project-file .bb-row-text {grid-column:1/-1}
+#inspector .project-files-actions {gap:7px}
+#inspector .project-files-actions .bb-button {flex:1 1 125px}
+#inspector .viewer-browse {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px;border:1px solid var(--ins-hair);background:var(--ins-card);border-radius:12px}
+#inspector .terminal-setup {gap:7px;margin-bottom:10px}
+#inspector .terminal-setup button {flex:1 1 95px}
+#inspector .terminal-host {height:calc(100dvh - 244px);border-radius:10px}
+#inspector .viewer-tabs {margin-bottom:12px}
+#inspector .inspector-body :is(.settings-list,.viewer-tabs,.storage-preview) {min-width:0;max-width:100%}
+@container inspector (max-width:305px) {
+  #inspector :is(.inspector-body,.inspector-dock) {padding-inline:10px}
+  #inspector .inspector-header {gap:1px}
+  #inspector #tool-title {font-size:14px}
+  #inspector-symbol {width:24px;height:24px}
+  #inspector .preview-endpoint {grid-template-columns:minmax(0,1fr)}
+  #inspector .preview-actions {grid-auto-flow:row}
+  #inspector .review-section {padding-inline:10px}
+  #inspector .review-section summary {margin-inline:-10px;padding-inline:10px}
+  #inspector .preview-launch .ins-heading {gap:5px}
+  #inspector .review-section-meta {font-size:11px}
+  #inspector .review-section>summary {gap:6px}
+}
+@container inspector (min-width:480px) {
+  #inspector :is(.inspector-dock,.inspector-body) {padding-inline:19px}
+  #inspector .preview-endpoint {grid-template-columns:minmax(0,1fr) minmax(98px,24%)}
+  #inspector .viewer-browse {grid-template-columns:minmax(0,1fr) auto}
+  #inspector .project-file {grid-template-columns:minmax(0,1fr) auto auto}
+  #inspector .project-file .bb-row-text {grid-column:auto}
+  #inspector .workspace-details {grid-template-columns:minmax(95px,.75fr) minmax(0,2fr);gap:12px}
+  #inspector .workspace-details dd:not(:last-child) {padding:0;border:0;margin:0}
+  #inspector .review-compose {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
+  #inspector .review-compose :is(.run-review-note-text,.run-review-notes,.bb-button) {grid-column:1/-1}
+  #inspector .review-compose>.bb-button {width:auto;justify-self:end}
+  #inspector .review-section>summary {padding-block:13px}
+}

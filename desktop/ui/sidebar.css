@@ -1,0 +1,179 @@
+/* Chat history: keep navigation and quota controls still while scrolling rooms. */
+#sidebar {
+  container-name:history;
+  --side-line:color-mix(in srgb,var(--line-strong) 32%,var(--line));
+  --side-soft:color-mix(in srgb,var(--raised) 56%,var(--panel));
+  --side-muted:color-mix(in srgb,var(--muted) 86%,var(--text));
+  --side-edge:12px;
+  --side-accent-text:color-mix(in srgb,var(--accent) 72%,var(--text));
+  background:var(--panel);color:var(--body);
+}
+#sidebar [hidden] {display:none!important}
+#sidebar svg {flex:none;pointer-events:none}
+[data-fade-inactive=true] #sidebar:not(:hover):not(:focus-within):not([aria-hidden=true]) {opacity:1;filter:saturate(.88)}
+#sidebar .sidebar-inner {padding:14px var(--side-edge) 0}
+#sidebar .sidebar-top {padding:0 0 9px}
+#sidebar .new-room {height:40px;padding:0 12px;gap:8px;align-items:center;color:var(--accent-ink);background:var(--accent);border:0;border-radius:11px;font:620 14px/1.3 'Segoe UI',sans-serif;box-shadow:0 2px 6px -4px color-mix(in srgb,var(--accent) 45%,transparent)}
+#sidebar .new-room:enabled:hover {background:var(--accent-hover);color:var(--accent-ink)}
+#sidebar .new-room svg {color:inherit;stroke-width:2}
+#sidebar .new-room kbd {margin-left:auto;max-width:44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:transparent;color:inherit;padding:1px 5px;font:550 11px/1.5 'Segoe UI',sans-serif}
+#sidebar .new-room kbd:empty {display:none}
+#sidebar .sidebar-nav {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min-content,1fr);grid-template-columns:none;gap:3px;padding:3px;margin:0 0 12px;border:1px solid var(--line);border-radius:11px;background:var(--side-soft)}
+#sidebar .sidebar-nav-item,#sidebar .sidebar-bottom-item {display:flex;align-items:center;justify-content:center;height:32px;min-height:0;padding:0 4px;gap:7px;white-space:nowrap;min-width:0;font:550 12.5px/1.4 'Segoe UI',sans-serif;border:0;border-radius:8px;background:transparent;color:var(--body)}
+#sidebar .sidebar-nav-item svg,#sidebar .sidebar-bottom-item svg {color:var(--side-muted)}
+#sidebar :is(.sidebar-nav-item,.sidebar-bottom-item,.room-sort,button.room-group-title):hover {background:var(--hover);color:var(--text)}
+#sidebar .sidebar-nav-item[aria-pressed=true] {background:var(--selected);color:var(--text);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 24%,transparent) inset}
+#sidebar .sidebar-nav-item[aria-pressed=true] svg {color:var(--accent)}
+#sidebar .sidebar-nav-item {position:relative;flex-direction:column;height:50px;gap:4px;padding:0 2px;font-size:12px;line-height:1.25}
+#sidebar .sidebar-nav-item svg {width:18px;height:18px}
+#sidebar .nav-badge {position:absolute;top:4px;left:calc(50% + 7px);min-width:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--accent-ink);font:700 10.5px/16px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;text-align:center}
+#sidebar .history-tools {display:flex;align-items:center;gap:1px;margin-left:auto;min-width:0}
+#sidebar .history-tools>button:not(.room-sort) {display:grid;place-items:center;flex:none;width:27px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--side-muted)}
+#sidebar .history-tools>button:not(.room-sort):hover {background:var(--hover);color:var(--text)}
+#sidebar .history-tools>button[aria-pressed=true] {background:var(--selected);color:var(--accent)}
+#sidebar .sidebar-section-head {padding:0 1px 0 5px;min-height:26px;gap:3px;flex:none}
+#sidebar .sidebar-section-title {font:640 14px/1.3 'Segoe UI',sans-serif;color:var(--text);text-transform:none;letter-spacing:-.14px;padding:0;margin:0;white-space:nowrap}
+#sidebar .room-sort {display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 5px;border:0;border-radius:7px;font:500 11.5px 'Segoe UI',sans-serif;color:var(--side-muted)}
+#sidebar .sidebar-search {flex:none;padding:0 4px 0 9px;margin:6px 0 7px;gap:5px;border:1px solid var(--side-line);background:var(--side-soft);border-radius:10px;color:var(--muted)}
+#sidebar .sidebar-search::before,#sidebar .sidebar-search::after {display:none}
+#sidebar .sidebar-search:focus-within {border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+#sidebar .room-search {flex:1;font-size:13px;height:35px;outline:none;padding:0 2px;box-shadow:none}
+#sidebar .room-search::placeholder {color:var(--muted);opacity:1}
+#sidebar .search-mode {display:grid;place-items:center;width:27px;height:27px;border-radius:7px;padding:0;color:var(--side-muted)}
+#sidebar .search-mode:is(:hover,[aria-pressed=true]) {color:var(--accent);background:var(--selected)}
+#sidebar .room-list {padding:0 2px 6px 0;margin-right:-7px;gap:0;overscroll-behavior:contain;scroll-behavior:auto;scrollbar-gutter:stable;scroll-padding-block:6px}
+#sidebar .history-stack {display:grid;grid-template-columns:minmax(0,1fr);gap:2px;flex:none}
+#sidebar .room-group-title {display:flex;align-items:center;height:27px;flex:none;min-width:0;gap:6px;padding:2px 6px;color:var(--side-muted);font:580 11.5px/1.35 'Segoe UI',sans-serif;letter-spacing:.01em;text-align:left;border:0;border-radius:7px;margin:8px 0 3px;position:sticky;top:0;z-index:1;background:var(--panel)}
+#sidebar .room-group-title:first-child {margin-top:0}
+#sidebar .room-group-title:after {content:none}
+#sidebar .room-group-title>svg {margin-left:auto;width:14px;height:14px;color:var(--muted);transition:transform .15s ease}
+#sidebar .room-group-title[aria-expanded=false]>svg {transform:rotate(-90deg)}
+.history-group-label {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.history-total {padding:1px 5px;min-width:18px;border-radius:6px;font:600 10.5px/1.35 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;color:var(--side-muted);background:var(--hover);text-align:center}
+.history-pinned {display:grid;color:var(--accent);transform:rotate(25deg)}
+#sidebar .room-row {position:relative;display:flex;align-items:center;padding:0;margin:0;gap:0;min-width:0;border-radius:10px;background:transparent;box-shadow:none}
+#sidebar .room-row:hover,#sidebar .room-row:focus-within {background:var(--hover)}
+#sidebar .room-row:has([aria-current=true]) {background:var(--selected);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 19%,transparent) inset}
+#sidebar .room-row:has([aria-current=true])::before {content:'';position:absolute;left:1px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--accent);pointer-events:none}
+#sidebar .room-row>.room-button {border:0;min-height:53px;padding:8px 10px 8px 12px;gap:6px;border-radius:inherit}
+#sidebar :is(.room-button,.room-group-title,.history-tools button,.sidebar-nav-item):focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+#sidebar .history-copy {gap:3px;grid-template-columns:minmax(0,1fr)}
+#sidebar .room-name {font:400 13.5px/19px 'Segoe UI',sans-serif;color:var(--body);letter-spacing:-.08px}
+#sidebar .room-row.unread .room-name,#sidebar .room-button[aria-current=true] .room-name {color:var(--text);font-weight:620}
+#sidebar .history-details {min-width:0;gap:6px;align-items:center;color:var(--muted);font:400 11.5px/16px 'Segoe UI',sans-serif}
+#sidebar .room-button[aria-current=true] .history-details {color:var(--side-muted)}
+#sidebar .history-folder {flex:1;min-width:0}
+#sidebar .history-dot {flex:none;width:7px;height:7px;border-radius:50%;background:oklch(.74 .11 var(--project-hue))}
+[data-mode=light] #sidebar .history-dot {background:oklch(.58 .13 var(--project-hue))}
+[data-design=terminal] #sidebar .history-dot {background:var(--side-muted)}
+#sidebar .history-details time {margin-left:auto;white-space:nowrap;font-size:11px;letter-spacing:.02em}
+#sidebar .history-details time:before {display:none}
+#sidebar .room-origin,#sidebar .room-working {display:grid;place-items:center;color:var(--accent);flex:none}
+#sidebar .room-origin svg {width:13px;height:13px}
+#sidebar .room-draft {font-weight:600;font-size:10.5px;border-radius:4px;color:var(--side-accent-text)}
+#sidebar .room-unread-dot {margin:0;width:6px;height:6px;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
+#sidebar .room-row :is(.room-pin,.room-more) {display:grid;place-items:center;position:absolute;margin:0;top:5px;right:4px;border-radius:6px;width:25px;height:24px;color:var(--side-muted);background:none;opacity:0;pointer-events:none}
+#sidebar .room-row .room-pin {right:29px}
+#sidebar .room-row .room-pin svg {width:14px;height:14px;transform:rotate(25deg)}
+#sidebar .room-row .room-pin[aria-pressed=true] {color:var(--accent)}
+#sidebar .room-row:is(:hover,:focus-within,:has([aria-expanded=true])) :is(.room-pin,.room-more) {opacity:1;pointer-events:auto}
+#sidebar .room-row:is(:hover,:focus-within,:has([aria-expanded=true])) .room-name {margin-right:45px}
+#sidebar .room-row:is(:hover,:focus-within,:has([aria-expanded=true])) .room-button>:is(.room-working,.room-unread-dot) {display:none}
+#sidebar .room-row :is(.room-pin,.room-more):hover {background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--text)}
+#sidebar .room-button.message-match {flex:none;grid-template-columns:minmax(0,1fr);background:var(--side-soft);padding:10px;border-radius:10px;margin:2px 0}
+#sidebar .room-button.message-match:hover {background:var(--hover)}
+#sidebar .rooms-empty {padding:20px 10px;border:1px dashed var(--line-strong);border-radius:10px;text-align:center;line-height:1.55;margin:7px 0;flex:none}
+.room-menu {border-radius:12px;padding:5px;border-color:var(--line-strong);box-shadow:0 14px 32px #0003}
+.room-menu .room-menu-item {border-radius:7px;font-size:13px;padding:7px 10px}
+[data-mode=light] .room-menu-item.danger {color:#b6303e}
+/* Limits stay reachable, even for long lists of profiles. */
+#sidebar-limits {display:flex;flex-direction:column;flex:0 0 auto;margin:9px 0 0;padding:0;border:1px solid var(--line);background:var(--side-soft);border-radius:11px;overflow:hidden;max-height:min(34dvh,310px)}
+#sidebar-limits .limits-bar {flex:none;gap:3px;padding:5px;min-width:0}
+#sidebar-limits .limits-scope {margin:0 auto 0 2px;font:550 11px/1.4 'Segoe UI',sans-serif;letter-spacing:0;color:var(--side-muted)}
+#sidebar-limits .limits-icon {color:var(--side-muted);width:24px;height:26px}
+#sidebar-limits .limits-tabs button {min-width:25px;height:26px;padding:0 5px;font-size:11px;font-weight:600}
+#sidebar-limits .limits-tabs button[aria-selected=true] {background:var(--selected);box-shadow:none;color:var(--side-accent-text)}
+#sidebar-limits .limits-tabs button[data-profile] {min-width:20px;padding:0 2px}
+#sidebar-limits .limits-icon:hover:not(:disabled),#sidebar-limits .limits-tabs button:hover {background:var(--hover);color:var(--text)}
+#sidebar-limits .limits-icon[aria-expanded=false] svg {transform:rotate(180deg)}
+#sidebar-limits .limits-icon[aria-expanded=true] svg {transform:none}
+#sidebar #limits-body {min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 7px}
+#sidebar #limits-error {margin:7px 0 0;font-size:11.5px;line-height:1.45;overflow-wrap:anywhere}
+#sidebar .quota-card {min-width:0;padding:10px 0 11px}
+#sidebar .quota-heading {margin-bottom:7px;gap:5px}
+#sidebar .quota-account {font-size:12px}
+#sidebar .quota-plan {font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--hover);max-width:45%;overflow:hidden;text-overflow:ellipsis}
+#sidebar .quota-window {font-size:11px;gap:5px;grid-template-columns:2.5ch minmax(0,1fr) 4.5ch 6ch}
+#sidebar .quota-window+.quota-window {margin-top:4px}
+#sidebar .meter::-webkit-progress-value {background:var(--accent);border-radius:inherit}
+#sidebar .sidebar-bottom {flex:none;display:flex;padding:5px 0 8px;margin:0;border:none}
+#sidebar .sidebar-bottom-item {justify-content:flex-start;gap:9px;padding:0 8px}
+#sidebar .sidebar-bottom-item svg:last-child {margin-left:auto}
+[data-design=orbit] #sidebar .sidebar-inner:after {margin:0 calc(-1 * var(--side-edge));height:clamp(50px,8.5vh,98px);background-size:cover;background-position:center 83%}
+[data-design=orbit] #sidebar .sidebar-inner:has(#sidebar-limits:not(.collapsed)):after {display:none}
+/* WebView2: custom thumb, no Windows arrow buttons or grey track. */
+@media (forced-colors:none) {
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll) {scrollbar-width:auto;scrollbar-color:auto}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar {width:7px;height:7px;background:transparent}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-button {display:none;width:0;height:0}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-track,
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-corner {background:transparent}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-thumb {border-inline:2px solid transparent;border-radius:30px;background:color-mix(in srgb,var(--muted) 33%,transparent);background-clip:padding-box;min-height:32px}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll):hover::-webkit-scrollbar-thumb {background-color:color-mix(in srgb,var(--muted) 62%,transparent)}
+  :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-thumb:hover {border-inline-width:1px;background-color:var(--accent)}
+}
+@media (hover:none) {
+  #sidebar .room-row :is(.room-pin,.room-more) {opacity:1;pointer-events:auto}
+  #sidebar .room-name {margin-right:45px}
+}
+@container history (max-width:290px) {
+  #sidebar .room-sort span {display:none}
+  #sidebar .sidebar-nav-item {font-size:11.5px}
+}
+@container history (max-width:260px) {
+  #sidebar-limits .limits-scope {display:none}
+  #sidebar #refresh-limits {margin-left:auto}
+}
+@container history (max-width:228px) {
+  #sidebar .sidebar-inner {--side-edge:9px;padding-top:10px}
+  #sidebar .new-room kbd,#sidebar .history-details:has(.room-draft:not([hidden])) .history-folder {display:none}
+  #sidebar .sidebar-nav {gap:2px;padding:2px}
+  #sidebar .sidebar-nav-item {height:36px}
+  #sidebar .sidebar-nav-item span {display:none}
+  #sidebar .nav-badge {top:2px;left:calc(50% + 2px);min-width:14px;padding:0 3px;font-size:9.5px;line-height:14px}
+  #sidebar .history-tools>button:not(.room-sort) {width:24px}
+  #sidebar .room-list {margin-right:-5px;padding-right:1px}
+  #sidebar .room-group-title {padding-inline:3px;gap:4px}
+  #sidebar .room-row>.room-button {padding-inline:9px 6px}
+  #sidebar .history-details {font-size:11px;gap:4px}
+  #sidebar .room-name {font-size:13px}
+  #sidebar-limits .limits-bar {gap:2px;padding:4px 3px}
+  #sidebar-limits .limits-tabs button {min-width:21px;padding-inline:3px}
+  #sidebar-limits .limits-icon {width:21px}
+  #sidebar .room-search {font-size:12px}
+}
+@media (max-height:620px) {
+  #sidebar .sidebar-inner {padding-top:8px}
+  #sidebar .sidebar-nav {margin-bottom:4px}
+  #sidebar .sidebar-nav-item {height:42px;gap:2px}
+  #sidebar .sidebar-top {padding-bottom:5px}
+  #sidebar .new-room {height:34px}
+  #sidebar .sidebar-bottom {padding-block:3px}
+  #sidebar-limits {max-height:26dvh;margin-top:3px}
+  #sidebar .room-row>.room-button {padding-block:5px;min-height:46px}
+}
+
+/* One line per chat: in the compact list and under a heading that already names the project. */
+#sidebar :is(.compact-history,.one-project) .history-copy { display:flex; align-items:center; gap:8px; }
+#sidebar :is(.compact-history,.one-project) .room-name { flex:1; min-width:0; }
+#sidebar :is(.compact-history,.one-project) .history-details { flex:none; }
+#sidebar :is(.compact-history,.one-project) .history-folder,#sidebar .one-project .history-dot { display:none; }
+#sidebar#sidebar :is(.compact-history,.one-project) .room-row>.room-button { min-height:34px; padding-block:4px; }
+#sidebar#sidebar .compact-history .room-row>.room-button { min-height:30px; padding-block:2px; }
+#sidebar :is(.compact-history,.one-project) .room-row:is(:hover,:focus-within,:has([aria-expanded=true])) .history-details { visibility:hidden; }
+#sidebar :is(.compact-history,.one-project) .room-row:is(:hover,:focus-within,:has([aria-expanded=true])) .room-name { margin-right:0; }
+#sidebar :is(.compact-history,.one-project) .room-row :is(.room-pin,.room-more) { top:calc(50% - 12px); }
+#sidebar .compact-history .room-row .room-name { font-size:13px; }
+#sidebar .compact-history .history-stack { gap:1px; }
+#sidebar :is(.history-stack,.room-group-title).drop-over { outline:2px solid var(--accent); outline-offset:-2px; background:var(--selected); }
+#sidebar .history-group-label { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }

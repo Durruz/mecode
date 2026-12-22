@@ -1,0 +1,1720 @@
+"use strict";
+
+const pendingFiles = new Map();
+const plannedRooms = new Set();
+const fileLimit = 100 * 1024 * 1024;
+const resolvingFiles = new Map();
+const effortLabels = {
+  low: "Низкое", medium: "Среднее", high: "Высокое",
+  xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод", persistent:"Persistent"
+};
+const composerPanels = {
+  "chat-mode": "chat-mode-menu",
+  "tools-toggle": "composer-tools-panel",
+  "model-toggle": "composer-model-panel",
+  "permission-toggle": "composer-permission-panel",
+  "context-toggle": "composer-context-panel"
+};
+let composerAgent = "claude";
+let composerPanel = null;
+let modelEdit = null;
+let agentWritePending = false;
+let permissionAgent = null;
+let handoffPending = false;
+let pickedForRoom = null;
+let promptRoom = null;
+let promptsBusy = false;
+
+function modelEntries(agent, roomId = activeId) {
+  const provider = providerInfo.get(agent);
+  const visible = provider?.visible_models;
+  if (provider?.chat_api || provider?.claude_api) {
+    const room = rooms.get(roomId);
+    const efforts = room?.chat_tools?.includes(agent) && room.agents?.[agent]?.permission === "full" && !provider?.claude_api ? ["low", "medium", "high"] : [];
+    return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
+  }
+  if (provider?.freehand) {
+    const edit = modelEdit?.agent === agent ? modelEdit : null;
+    return freehandEntries(visible, edit?.catalog, edit?.model);
+  }
+  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : window.cliAccounts?.catalog?.(agent,roomId,modelCatalog?.[agent]||[]) ?? modelCatalog?.[agent] ?? [];
+}
+
+// Профиль подключения модели: OpenAI Chat Completions или Anthropic Messages.
+// У обоих в чате одинаковые режимы: текст, файлы проекта, полный доступ.
+function isModelApi(agent) {
+  const provider = providerInfo.get(agent);
+  return Boolean(provider?.chat_api || provider?.claude_api);
+}
+
+function modelEntry(agent, id) {
+  const entries = modelEntries(agent);
+  return entries.find((entry) => entry.id === id) || (!id ? entries.find((entry) => entry.is_default) : null);
+}
+
+function canUseFast(agent, entry) {
+  return entry?.fast === true && (agent === "claude" || (agent === "codex" && settingsPreferences.allowFast));
+}
+
+// Что даёт ускорение и чем за него платят: одинаково для кнопки у поля ввода и в списке моделей.
+function fastText(agent, entry) {
+  return ["Ускорение" + (entry?.fast_speed ? ` ${entry.fast_speed}` : ""),
+    agent === "claude" ? "Возможна отдельная оплата кредитами" : "Повышенный расход лимита"];
+}
+
+function regularEfforts(entry) {
+  return [...new Set(["", ...(entry?.efforts || []).filter(v => v !== "persistent")])];
+}
+
+function rememberedEffort(edit, save = false) {
+  const key = "mecode.prePersistent." + edit.id + "." + edit.model;
+  try {
+    if (save && edit.effort !== "persistent") localStorage.setItem(key, edit.effort || "");
+    const level = localStorage.getItem(key) || "";
+    if (regularEfforts(modelEntry(edit.agent,edit.model)).includes(level)) return level;
+  } catch { /* Storage is optional. Auto is a valid fallback. */ }
+  return "";
+}
+
+function modelLabel(agent, id) {
+  return modelEntry(agent, id)?.name || id || "По умолчанию";
+}
+
+let acpDefaults = { permission: "edits" };
+const permissionLevels = ["read", "edits", "auto", "full"];
+
+function providerPermissions(agent) {
+  return providerInfo.get(agent)?.capabilities.permissions || (agents.includes(agent) ? permissionLevels : ["read", "edits"]);
+}
+
+function permissionLabel(agent, mode) {
+  if (isModelApi(agent)) {
+    if (mode === "text" || (mode === "read" && !providerPermissions(agent).includes("edits"))) return "Только текст";
+    return {read:"Только чтение", edits:"Разрешать правки", auto:"Автопроверка", full:"Полный доступ"}[mode] || "Доступ";
+  }
+  if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
+  return !providerPermissions(agent).includes("full") && mode === "edits"
+    ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
+}
+
+function availablePermissions(agent, room) {
+  const maximum = room?.project_permissions?.[agent] || "full";
+  return providerPermissions(agent).filter((mode) => permissionLevels.indexOf(mode) <= permissionLevels.indexOf(maximum));
+}
+
+function effectivePermission(settings, room, agent = composerAgent) {
+  if (!settings) return null;
+  if (settings.enable_files === false && isModelApi(agent)) return "text";
+  const level = permissionLevels.indexOf(settings.permission);
+  return availablePermissions(agent, room).filter((mode) => permissionLevels.indexOf(mode) <= level).at(-1);
+}
+
+function composerAgentSettings(room, agent = composerAgent) {
+  if (!room) return null;
+  const provider = providerInfo.get(agent);
+  const settings = room.agents?.[agent] || (!agents.includes(agent) ? acpDefaults : null);
+  const visible = provider?.visible_models;
+  if (!visible || !settings) return settings;
+  // Выбор в текущем чате может быть из живого каталога, не из сохранённых ID профиля.
+  const selected = settings.model && (provider.freehand || visible.includes(settings.model));
+  if (provider.chat_api || provider.claude_api) {
+    const enabled = !!room.chat_tools?.includes(agent);
+    const full = enabled && settings.permission === "full";
+    const access = providerPermissions(agent).includes("edits") ? {enable_files:enabled} : {};
+    return {...settings, ...access, model:selected?settings.model:visible[0], effort:full?settings.effort||"":"", permission:enabled?settings.permission:"read", fast:false};
+  }
+  return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
+}
+
+function renderComposerControls(room) {
+  const settings = composerAgentSettings(room);
+  const provider = providerInfo.get(composerAgent);
+  const hasModels = provider?.capabilities.models ?? agents.includes(composerAgent);
+  const custom = Boolean(provider?.visible_models);
+  const effective = effectivePermission(settings, room);
+  const effort = settings?.effort || "";
+  $("model-dot").className = `agent-dot ${custom ? "profile-dot" : composerAgent}`;
+  const currentModel = modelLabel(composerAgent, settings?.model || "");
+  const agentName = names[composerAgent];
+  $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
+  const effortLabel = effortLabels[effort] || effort || "Авто";
+  const entry = modelEntry(composerAgent, settings?.model || "");
+  const showFast = Boolean(room && settings) && canUseFast(composerAgent, entry);
+  const fast = showFast && settings.fast;
+  $("effort-current").textContent = effortLabel;
+  $("effort-current").hidden = false;
+  const modelSummary = [$("model-current").textContent,effortLabel,fast ? "Ускорение" : ""].filter(Boolean).join(" · ");
+  $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
+  $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
+  $("model-toggle").hidden = !hasModels;
+  const canEdit = connected && !creatingRoom && !room?.workflow;
+  $("model-toggle").disabled = !hasModels || !canEdit || Boolean(room && !settings);
+  if (!hasModels && composerPanel === "model-toggle") closeComposerPopover();
+  const [speed, cost] = fastText(composerAgent, entry);
+  $("fast-toggle").hidden = !showFast;
+  $("fast-toggle").disabled = !canEdit;
+  $("fast-toggle").setAttribute("aria-pressed", String(fast));
+  $("fast-toggle").title = `${speed}${fast ? " включено" : ""}. ${cost}`;
+  $("permission-toggle").disabled = !canEdit || Boolean(room && !settings);
+  $("permission-toggle").classList.toggle("full-access", effective === "full");
+  $("permission-current").textContent = permissionLabel(composerAgent, effective);
+  $("permission-toggle").title = `Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
+  if (composerPanel === "permission-toggle") {
+    if (permissionAgent === composerAgent) renderPermissionPicker(settings);
+    else closeComposerPopover();
+  }
+  $("context-toggle").disabled = !room;
+  renderContextPopover(room);
+  $("tools-toggle").disabled = !canEdit;
+  $("attach-files").disabled = $("attach-folder").disabled = sending.has(activeId);
+  $("toggle-plan").disabled = sending.has(activeId);
+  const planned = plannedRooms.has(activeId);
+  $("plan-chip").hidden = !planned;
+  $("plan-chip").disabled = sending.has(activeId);
+  $("toggle-plan").setAttribute("aria-pressed", String(planned));
+}
+
+function contextPercent(usage) {
+  return usage?.window > 0 && usage.used != null
+    ? Math.min(100, Math.max(0, Math.round(usage.used / usage.window * 100))) : null;
+}
+
+function contextLine(agent, usage, label = names[agent]) {
+  const percentage = contextPercent(usage);
+  const block = node("div", `context-line ${agent}`);
+  const heading = node("div", "context-line-heading");
+  heading.append(node("span", "context-line-label", label));
+  block.append(heading);
+  if (percentage !== null) {
+    heading.append(node("strong", "", `${percentage}% занято`));
+    block.append(meter(usage.used, usage.window, `Контекст ${names[agent]}`));
+  }
+  const stats = node("div", "context-line-stats");
+  const fmt = n => contextCount.format(n);
+  if (usage?.used == null) stats.append(node("span", "", "Нет данных о токенах"));
+  else if (percentage === null) stats.append(node("span", "", `${fmt(usage.used)} ток.`), node("span", "", "Размер окна неизвестен"));
+  else stats.append(node("span", "", `${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
+    node("span", "", `Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
+  block.append(stats);
+  return block;
+}
+
+const CONTEXT_NEARLY_FULL = 85;
+const contextCount = new Intl.NumberFormat("ru-RU");
+
+// Each row is disjoint. A missing subset means "unknown", not zero.
+function contextRows(usage) {
+  const b = usage?.breakdown;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (!b || !count(b.input) || !count(b.output) || b.input + b.output !== usage.used) return [];
+  const rows = [];
+  if (count(b.cached) && b.cached <= b.input) {
+    rows.push(["Ввод из кэша", b.cached, "cache"], ["Ввод без кэша", b.input - b.cached, "input"]);
+  } else rows.push(["Входные данные", b.input, "input"]);
+  if (count(b.reasoning) && b.reasoning <= b.output) {
+    rows.push(["Рассуждения", b.reasoning, "reason"], ["Ответ и команды", b.output - b.reasoning, "output"]);
+  } else rows.push(["Вывод модели", b.output, "output"]);
+  return rows;
+}
+
+// «Чем занято окно»: цветная полоса и список. `side` стоит справа от заголовка.
+function contextDistribution(rows, note, side = node("span", "", "Токены")) {
+  const section = node("div", "context-section");
+  const title = node("div", "context-caption");
+  title.append(node("strong", "", "Чем занято окно"), side);
+  const bar = node("div", "context-distribution");
+  bar.setAttribute("aria-hidden", "true");
+  const list = node("dl", "context-items");
+  for (const [label, value, kind] of rows) {
+    const segment = node("span", "context-" + kind);
+    segment.style.flexGrow = String(value);
+    bar.append(segment);
+    list.append(node("dt", "context-" + kind, label), node("dd", "", contextCount.format(value)));
+  }
+  section.append(title, bar, list, node("p", "context-note", note));
+  return section;
+}
+
+// Разделы окна Claude из ответа Claude Code: понятное название и цвет.
+const claudeContextParts = {
+  messages: ["Переписка, файлы и команды", "talk"],
+  system_tools: ["Встроенные инструменты", "cache"],
+  mcp_tools: ["Инструменты MCP", "output"],
+  skills: ["Навыки", "reason"],
+  memory_files: ["CLAUDE.md и память", "input"],
+  custom_agents: ["Сабагенты", "helpers"],
+  system_prompt: ["Правила Claude и Mecode", "rules"]
+};
+
+function claudeContextRows(report) {
+  return report.parts.map(({ id, name, tokens }) => {
+    const [label, kind] = Object.hasOwn(claudeContextParts, id) ? claudeContextParts[id] : [name, "rules"];
+    return [label, tokens, kind];
+  }).sort((a, b) => b[1] - a[1]);
+}
+
+// Последний подсчёт для открытого чата: { room, used, loading, data, error }.
+let contextReport = null;
+
+// Каждый подсчёт запускает Claude Code, поэтому он идёт при открытии панели или по кнопке,
+// но не на каждом шаге работающего агента.
+async function loadContextReport() {
+  const id = activeId;
+  const used = rooms.get(id)?.context?.claude?.used;
+  if (!used || !connected) return;
+  const known = contextReport?.room === id ? contextReport : null;
+  if (known?.used === used && !known.error) return;
+  const report = contextReport = { room: id, used, loading: true, data: known?.data || null, error: null };
+  const show = () => { if (contextReport === report && activeId === id) renderContextPopover(rooms.get(id)); };
+  show();
+  try {
+    report.data = await request(roomPath(id, "/context"));
+  } catch (error) {
+    report.data = null;
+    report.error = error.message || String(error);
+  }
+  report.loading = false;
+  show();
+}
+
+function claudeContextSection(usage) {
+  const report = contextReport?.room === activeId ? contextReport : null;
+  if (!report) return [];
+  const again = label => {
+    const button = node("button", "context-refresh", label);
+    button.type = "button";
+    button.addEventListener("click", () => { void loadContextReport(); });
+    return button;
+  };
+  if (!report.data) {
+    const section = node("div", "context-section");
+    section.append(node("p", "context-note", report.loading ? "Считаем, чем занято окно…" : report.error));
+    if (!report.loading) section.append(again("Повторить"));
+    return [section];
+  }
+  const side = report.loading ? node("span", "", "Обновляем…") : report.used === usage.used ? undefined : again("Обновить");
+  const limit = report.data.compact_at
+    ? `Claude сам сожмёт старую переписку, когда будет занято около ${contextCount.format(report.data.compact_at)} ток. ` : "";
+  return [contextDistribution(claudeContextRows(report.data), limit + "Инструменты MCP входят в переписку.", side)];
+}
+
+function contextAgentPanel(agent, usage) {
+  const block = contextLine(agent, usage);
+  if (usage?.used == null) return block;
+  if (contextPercent(usage) >= CONTEXT_NEARLY_FULL) {
+    block.append(node("p", "context-note context-warning", "Место заканчивается. Сожмите контекст или продолжите в новом чате."));
+  }
+  if (agent === "claude") block.append(...claudeContextSection(usage));
+  if (agent !== "codex") return block;
+  const fmt = n => contextCount.format(n);
+  const rows = contextRows(usage);
+  if (rows.length) {
+    block.append(contextDistribution(rows,
+      "Данные последнего вызова Codex. Ввод включает историю, инструкции и результаты инструментов."));
+  } else {
+    block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
+  }
+  const parts = usage.prompt_chars;
+  if (Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
+    const detail = node("details", "context-section context-prompt");
+    const summary = node("summary");
+    const estimate = n => "≈ " + fmt(Math.ceil(n / 3));
+    summary.append(node("span", "", "Что отправил Mecode"),
+      node("span", "", estimate(parts.reduce((a,b) => a+b, 0)) + " ток."));
+    const list = node("dl", "context-items");
+    const labels = ["Сообщения", "Ваши инструкции", "Проект и память", "Пути вложений", "Правила и разметка", "Сводка и цитаты"];
+    parts.forEach((value,i) => {
+      if (value) list.append(node("dt", "", labels[i]), node("dd", "", estimate(value)));
+    });
+    detail.append(summary, list, node("p", "context-note",
+      "Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается. Оценки по разделам округлены отдельно."));
+    block.append(detail);
+  }
+  return block;
+}
+
+let contextPanelKey;
+function renderContextPopover(room, used = usedContextAgents(room)) {
+  const measured = used.map((agent) => ({ agent, percent: contextPercent(room.context?.[agent]) }))
+    .filter(({ percent }) => percent !== null);
+  const largest = measured.reduce((max, entry) => !max || entry.percent > max.percent ? entry : max, null);
+  const ring = $("context-ring");
+  const selected = used.includes(composerAgent) ? composerAgent : largest?.agent || used[0];
+  const usage = room?.context?.[selected];
+  const percent = contextPercent(usage);
+  const indicator = $("context-value");
+  indicator.hidden = usage?.used == null;
+  indicator.textContent = percent != null ? `${percent}%` : usage?.used != null ? tokenNumber.format(usage.used) : "";
+  ring.className = percent != null ? `known ${selected}` : "";
+  ring.style.setProperty("--used", `${percent ?? 0}%`);
+  ring.classList.toggle("nearly-full", percent >= CONTEXT_NEARLY_FULL);
+  const summary = used.map((agent) => `${names[agent]}: ${contextSummary(room.context?.[agent])}`).join(" · ");
+  const toggle = $("context-toggle");
+  toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
+  toggle.setAttribute("aria-label", toggle.title);
+  if (composerPanel !== "context-toggle") return;
+  // Keep the disclosure, focus and scroll position across unrelated room events.
+  const busy = Boolean(room?.busy.length || room?.queued?.length);
+  const report = contextReport?.room === room?.id ? contextReport : null;
+  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy,
+    report && [report.used, report.loading, report.error]]);
+  if (key === contextPanelKey) return;
+  contextPanelKey = key;
+  $("context-actions").hidden = !used.length || Boolean(room?.workflow);
+  $("context-compact").disabled = busy;
+  $("context-compact").title = busy ? "Сначала дождитесь ответа агентов" : "";
+  const focused = $("composer-context").contains(document.activeElement);
+  const contents = used.length
+    ? used.map((agent) => contextAgentPanel(agent, room.context?.[agent]))
+    : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
+  $("composer-context").replaceChildren(...contents);
+  if (focused) $("composer-context-panel").focus({ preventScroll: true });
+}
+
+// Position footer menus against the actual pane, not the entire desktop. DOMRects
+// include the interface zoom; positioning properties use unscaled CSS pixels.
+let stopComposerFit = null;
+function fitComposerPopover(key) {
+  const button = $(key), menu = $(composerPanels[key]);
+  const form = button.closest("form"), pane = button.closest(".conversation");
+  // Панель контекста длиннее меню, а главное действие у неё внизу.
+  const limit = key === "context-toggle" ? 620 : 480;
+  const place = () => {
+    if (menu.hidden || !menu.isConnected) return;
+    const rect = pane.getBoundingClientRect(), trigger = button.getBoundingClientRect();
+    const box = form.getBoundingClientRect();
+    const scale = form.currentCSSZoom || box.width / form.offsetWidth || 1;
+    const top = Math.max(0, rect.top) + 6 * scale;
+    const bottom = Math.min(innerHeight, rect.bottom) - 6 * scale;
+    const gap = 5 * scale;
+    const above = Math.min(bottom, trigger.top - gap);
+    const below = Math.max(top, trigger.bottom + gap);
+    const upward = above - top >= Math.min(196 * scale,bottom - below);
+    const anchor = upward ? above : below;
+    menu.style.top = upward ? "auto" : (anchor - box.top) / scale - form.clientTop + "px";
+    menu.style.bottom = upward ? (box.bottom - anchor) / scale - form.clientTop + "px" : "auto";
+    menu.style.maxHeight = Math.max(0,Math.min(limit,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
+  };
+  place();
+  const observer = new ResizeObserver(place);
+  for (const item of [button,form,pane]) observer.observe(item);
+  const onScroll = e => { if (!menu.contains(e.target)) place(); };
+  window.addEventListener("scroll",onScroll,true);
+  window.addEventListener("resize",place);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("scroll",onScroll,true);
+    window.removeEventListener("resize",place);
+    for (const name of ["top","bottom","max-height"]) menu.style.removeProperty(name);
+  };
+}
+
+function closeComposerPopover(restoreFocus = false) {
+  if (!composerPanel) return;
+  const opener = $(composerPanel);
+  $(composerPanels[composerPanel]).hidden = true;
+  opener.setAttribute("aria-expanded", "false");
+  stopComposerFit?.();
+  stopComposerFit = null;
+  composerPanel = null;
+  modelEdit = null;
+  permissionAgent = null;
+  if (restoreFocus) opener.focus();
+}
+
+function renderChatMode(mode, disabled) {
+  const trigger = $("chat-mode");
+  trigger.disabled = disabled;
+  if (disabled && composerPanel === "chat-mode") closeComposerPopover();
+  for (const option of $("chat-mode-menu").children) {
+    const selected = option.dataset.mode === mode;
+    option.setAttribute("aria-checked", String(selected));
+    if (selected) {
+      $("chat-mode-label").textContent = option.dataset.short || option.textContent;
+      trigger.setAttribute("aria-label", "Режим чата · " + option.textContent);
+    }
+  }
+}
+
+function initializeChatMode() {
+  const trigger = $("chat-mode");
+  const menu = $("chat-mode-menu");
+  const options = Array.from(menu.children);
+  trigger.addEventListener("keydown", event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    if (composerPanel !== "chat-mode") showComposerPopover("chat-mode");
+    options[event.key === "ArrowDown" ? 0 : options.length - 1].focus();
+  });
+  menu.addEventListener("click", event => {
+    const item = event.target.closest("[data-mode]");
+    if (!item || trigger.disabled) return;
+    closeComposerPopover(true);
+    void changeChatMode(item.dataset.mode);
+  });
+  menu.addEventListener("keydown", event => {
+    const index = options.indexOf(event.target);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    options[(next + options.length) % options.length].focus();
+  });
+  trigger.parentElement.addEventListener("focusout", event => {
+    if (composerPanel === "chat-mode" && !trigger.parentElement.contains(event.relatedTarget)) closeComposerPopover();
+  });
+}
+
+function showComposerPopover(key) {
+  const togglingOff = composerPanel === key;
+  if (agentWritePending && !togglingOff && (key === "model-toggle" || key === "permission-toggle")) return;
+  closeComposerPopover(togglingOff);
+  if (togglingOff) return;
+  closeMentions();
+  composerPanel = key;
+  $(key).setAttribute("aria-expanded", "true");
+  $(composerPanels[key]).hidden = false;
+  if (key !== "chat-mode") stopComposerFit = fitComposerPopover(key);
+  if (key === "chat-mode") {
+    const menu = $("chat-mode-menu");
+    menu.classList.toggle("below", $(key).getBoundingClientRect().top < menu.offsetHeight + 10);
+    (menu.querySelector('[aria-checked="true"]') || menu.firstElementChild).focus({preventScroll:true});
+  } else if (key === "model-toggle") {
+    $("model-search").value = "";
+    loadModelEditor();
+    $("model-search").focus({preventScroll:true});
+  } else if (key === "permission-toggle") {
+    permissionAgent = composerAgent;
+    $("permission-confirm").hidden = true;
+    showError("permission-error", null);
+    renderPermissionPicker(composerAgentSettings(rooms.get(activeId)));
+    ($("permission-options").querySelector('[aria-pressed="true"]') || $("permission-options").firstElementChild)?.focus();
+  } else if (key === "context-toggle") {
+    renderContextPopover(rooms.get(activeId));
+    void loadContextReport();
+    $("composer-context-panel").focus({ preventScroll: true });
+  } else {
+    $("attach-files").focus({preventScroll:true});
+  }
+}
+
+async function persistAgent(id, agent, settings) {
+  const result = await request(roomPath(id, `/agents/${agent}`), "PUT", settings);
+  const room = rooms.get(id);
+  if (room) {
+    room.agents = { ...room.agents, [agent]: result.agents[agent] };
+    room.chat_tools = result.chat_tools;
+    renderControls();
+  }
+}
+
+function renderPermissionPicker(settings) {
+  const agent = composerAgent;
+  const external = providerInfo.get(agent)?.adapter === "acp" || !agents.includes(agent);
+  const room = rooms.get(activeId);
+  const maximum = room?.project_permissions?.[agent];
+  const available = availablePermissions(agent, room);
+  const effective = effectivePermission(settings, room);
+  $("permission-title").textContent = `Разрешения · ${names[agent]}`;
+  $("permission-project-limit").hidden = !maximum;
+  $("permission-project-limit").textContent = maximum ? `Предел проекта · ${permissionLabel(agent, maximum)}` : "";
+  if (!available.includes("full")) $("permission-confirm").hidden = true;
+  const disabled = !settings || !connected || agentWritePending;
+  for (const button of $("permission-options").children) {
+    const mode = button.dataset.permission;
+    const textOnly = mode === "text" && isModelApi(agent) && providerPermissions(agent).includes("edits");
+    button.hidden = !textOnly && !providerPermissions(agent).includes(mode);
+    if (button.hidden) { button.disabled = true; continue; }
+    button.querySelector("strong").textContent = permissionLabel(agent, mode);
+    button.setAttribute("aria-pressed", String(effective === mode));
+    button.querySelector(".permission-description").textContent = isModelApi(agent)
+      ? ({
+          text:"Только переписка. Файлы проекта и команды недоступны.",
+          read:providerPermissions(agent).includes("edits") ? "Модель может просматривать папки и читать текстовые файлы проекта. Без записи." : "Только переписка.",
+          edits:"Чтение и запись текстовых файлов внутри проекта. Без команд и MCP.",
+          auto:"Правки и проверенные команды просмотра: pwd, ls, cat, wc -l. Остальные команды отклоняются.",
+          full:"FreeHand запускает команды и MCP с вашими правами, без песочницы."
+        })[mode]
+      : providerInfo.get(agent)?.freehand
+      ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
+      : external
+      ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
+      : permissions[mode][1];
+    button.disabled = disabled || (!textOnly && !available.includes(mode));
+  }
+  $("confirm-full-permission").disabled = disabled;
+  $("cancel-full-permission").disabled = agentWritePending;
+}
+
+function cancelFullPermission() {
+  $("permission-confirm").hidden = true;
+  $("permission-options").querySelector('[data-permission="full"]').focus();
+}
+
+async function persistPermission(id, agent, current, mode, isCurrent) {
+  if (mode === "full" && providerInfo.get(agent)?.chat_api && window.__TAURI__) {
+    await settingInvoke("freehand_setup", {login:false});
+    if (!isCurrent()) return;
+  }
+  const next = { ...current, permission: mode === "text" ? "read" : mode };
+  if (isModelApi(agent) && providerPermissions(agent).includes("edits")) {
+    next.enable_files = mode !== "text";
+    if (mode !== "full") next.effort = "";
+  }
+  await persistAgent(id, agent, next);
+}
+
+async function savePermission(mode) {
+  const id = activeId;
+  const agent = composerAgent;
+  const current = composerAgentSettings(rooms.get(id));
+  const apiFiles = isModelApi(agent) && providerPermissions(agent).includes("edits");
+  const textOnly = apiFiles && mode === "text";
+  if (!current || (!textOnly && !availablePermissions(agent, rooms.get(id)).includes(mode))
+      || !connected || agentWritePending || composerPanel !== "permission-toggle" || permissionAgent !== agent) return;
+  if ((current.enable_files === false ? "text" : current.permission) === mode) {
+    closeComposerPopover(true);
+    return;
+  }
+  const isCurrent = () => activeId === id && composerAgent === agent && composerPanel === "permission-toggle";
+  agentWritePending = true;
+  renderPermissionPicker(current);
+  showError("permission-error", null);
+  try {
+    await persistPermission(id, agent, current, mode, isCurrent);
+    if (isCurrent()) closeComposerPopover(true);
+  } catch (error) {
+    if (isCurrent()) showError("permission-error", error);
+  } finally {
+    agentWritePending = false;
+    if (isCurrent()) {
+      renderPermissionPicker(composerAgentSettings(rooms.get(id)));
+      if (document.activeElement === document.body) {
+        const button = $("permission-confirm").hidden
+          ? $("permission-options").querySelector(`[data-permission="${mode}"]`)
+          : $("confirm-full-permission");
+        button.focus();
+      }
+    }
+  }
+}
+
+// Избранное принадлежит профилю агента, а не сеансу или конкретной рабочей папке.
+// Недоступные ID из localStorage никогда не дополняют каталог провайдера.
+const pinnedModelCache = new Map();
+function pinnedModels(agent) {
+  if (!pinnedModelCache.has(agent)) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(`mecode.model-pins.${agent}`) || "[]"); } catch { /* только в памяти */ }
+    const valid = Array.isArray(saved) ? saved.filter((id) => typeof id === "string" && id.length > 0) : [];
+    pinnedModelCache.set(agent, new Set(valid));
+  }
+  return pinnedModelCache.get(agent);
+}
+
+function toggleModelPin(agent, id) {
+  const pins = pinnedModels(agent);
+  if (pins.has(id)) pins.delete(id);
+  else pins.add(id);
+  try { localStorage.setItem(`mecode.model-pins.${agent}`, JSON.stringify([...pins])); } catch { /* только в памяти */ }
+}
+
+function matchingModels(entries, query, pins) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  const matches = entries.filter(({ id, name }) => {
+    const text = `${name} ${id}`.toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+  // Точный ID из поиска всегда выигрывает у похожего избранного при выборе по Enter.
+  const rank = ({ id }) => id && id.toLowerCase() === query ? 0 : pins.has(id) ? 1 : 2;
+  return matches.sort((a, b) => rank(a) - rank(b));
+}
+
+async function refreshChatModels(edit, force = false) {
+  if (edit !== modelEdit || edit.fetching) return;
+  edit.fetching = true;
+  showError("model-error", null);
+  renderModelPicker();
+  try {
+    edit.catalog = await loadFreehandCatalog(edit.id, force);
+  } catch (error) {
+    if (modelEdit === edit) showError("model-error", error);
+  } finally {
+    edit.fetching = false;
+    if (modelEdit === edit) renderModelPicker();
+  }
+}
+
+function modelPinButton(edit, entry, pinned) {
+  const star = node("button", "model-pin", pinned ? "★" : "☆");
+  star.type = "button";
+  star.dataset.pin = entry.id;
+  star.title = pinned ? "Убрать из избранного" : "В избранное";
+  star.setAttribute("aria-label", `${star.title}: ${entry.name}`);
+  star.setAttribute("aria-pressed", String(pinned));
+  star.addEventListener("click", () => {
+    toggleModelPin(edit.agent, entry.id);
+    renderModelPicker();
+    const list = $("model-options");
+    const next = [...list.querySelectorAll(".model-pin")].find((button) => button.dataset.pin === entry.id);
+    if (next) {
+      next.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+    }
+  });
+  return star;
+}
+
+async function loadModelEditor(agent = composerAgent, handoff = false) {
+  const room = rooms.get(activeId);
+  const settings = composerAgentSettings(room, agent);
+  if (!settings) return;
+  const localCatalog = Boolean(providerInfo.get(agent)?.visible_models);
+  const provider = providerInfo.get(agent);
+  const freehand = provider?.freehand;
+  const edit = { id: activeId, agent, ...settings, loading: !localCatalog, handoff };
+  modelEdit = edit;
+  $("model-options").scrollTop = 0;
+  if (freehand) return refreshChatModels(edit);
+  showError("model-error", null);
+  renderModelPicker();
+  if (localCatalog) return;
+  try {
+    await loadModels();
+  } catch {
+    if (modelEdit === edit) showError("model-error", "Каталог моделей недоступен.");
+  } finally {
+    if (modelEdit === edit) {
+      edit.loading = false;
+      renderModelPicker();
+    }
+  }
+}
+
+function renderModelPicker() {
+  const edit = modelEdit;
+  if (!edit) return;
+  const list = $("model-options");
+  const scrollTop = list.scrollTop;
+  const levels = $("reasoning-options");
+  const activeModel = modelEntry(edit.agent, edit.model);
+  const custom = Boolean(providerInfo.get(edit.agent)?.visible_models);
+  const externalTabs = $("picker-custom-providers");
+  externalTabs.replaceChildren();
+  for (const profile of acpProfiles.filter((item) => item.visible_models && item.enabled)) {
+    const button = node("button", "", profile.name);
+    button.type = "button";
+    button.dataset.pickerAgent = profile.id;
+    externalTabs.append(button);
+  }
+  const entries = [...modelEntries(edit.agent)];
+  if (!custom) {
+    if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
+    if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
+  }
+  const search = $("model-search").value.trim().toLowerCase();
+  const busy = edit.loading || agentWritePending || handoffPending;
+  $("handoff-mode").hidden = !edit.handoff;
+  $("cancel-handoff").disabled = handoffPending;
+  $("handoff").hidden = edit.handoff;
+  $("confirm-handoff").hidden = !edit.handoff;
+  $("confirm-handoff").disabled = busy || !connected;
+  for (const tab of document.querySelectorAll("[data-picker-agent]")) {
+    tab.setAttribute("aria-pressed", String(tab.dataset.pickerAgent === edit.agent));
+    tab.disabled = agentWritePending || handoffPending || savingTarget.has(edit.id);
+  }
+  list.replaceChildren();
+  const pins = pinnedModels(edit.agent);
+  const matches = matchingModels(entries, search, pins);
+  const pinnedCount = matches.filter((entry) => pins.has(entry.id)).length;
+  $("model-list-title").textContent = edit.fetching || edit.loading ? "Загружаем модели…"
+    : `Модели · ${matches.length}` + (pinnedCount ? `   ★ ${pinnedCount}` : "");
+  const provider = providerInfo.get(edit.agent);
+  $("model-refresh").hidden = !provider?.freehand;
+  $("model-refresh").disabled = Boolean(edit.fetching || busy);
+  if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", "Модели не найдены"));
+  for (const entry of matches) {
+    const item = node("button", "model-option");
+    item.title = entry.description || entry.name;
+    item.type = "button";
+    item.disabled = busy;
+    item.dataset.model = entry.id;
+    item.setAttribute("aria-pressed", String(edit.model === entry.id));
+    const dot = node("span", "model-provider-dot");
+    const providerColors = { claude: "#cc7833", codex: "#6c8ae8", gemini: "#a8e06c" };
+    dot.style.background = providerColors[edit.agent] || "#6688ee";
+    const check = node("span", "model-check", "✓");
+    check.setAttribute("aria-hidden", "true");
+    if (providerInfo.get(edit.agent)?.freehand && entry.name !== entry.id) item.title = entry.id;
+    item.append(dot, node("span", "", entry.name));
+    if (canUseFast(edit.agent, entry)) {
+      const mark = node("span", "model-fast", "⚡");
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", "Есть ускорение");
+      mark.title = "Есть ускорение";
+      item.append(mark);
+    }
+    item.append(check);
+    item.addEventListener("click", () => {
+      if (edit.model !== entry.id) {
+        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && canUseFast(edit.agent,entry)) }, item);
+      }
+    });
+    const row = node("div", "model-row");
+    row.append(item);
+    if (entry.id) row.append(modelPinButton(edit, entry, pins.has(entry.id)));
+    list.append(row);
+  }
+  list.scrollTop = scrollTop;
+  const allEfforts = regularEfforts(activeModel);
+  const supportsPersistent = edit.agent === "codex" && activeModel?.persistent === true;
+  const persistent = supportsPersistent && edit.effort === "persistent";
+  const unavailable = !edit.loading && edit.effort === "persistent" && !supportsPersistent;
+  $("reset-effort").hidden = !unavailable;
+  $("reset-effort").disabled = busy;
+  const showFast = canUseFast(edit.agent,activeModel);
+  const fast = $("fast-mode");
+  $("fast-option").hidden = !showFast;
+  fast.disabled = busy || !showFast;
+  fast.setAttribute("aria-pressed",String(Boolean(showFast && edit.fast)));
+  const [speed, cost] = fastText(edit.agent, activeModel);
+  $("fast-hint").firstElementChild.textContent = speed;
+  $("fast-hint").lastElementChild.textContent = cost;
+  $("persistent-option").hidden = !supportsPersistent;
+  $("persistent-mode").disabled = busy || !supportsPersistent;
+  $("persistent-mode").setAttribute("aria-pressed",String(persistent));
+  levels.classList.toggle("is-persistent",persistent);
+  const slider = $("reasoning-slider");
+  slider.max = allEfforts.length - 1;
+  slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
+  slider.disabled = busy || persistent || allEfforts.length < 2;
+  const currentLbl = $("reasoning-current");
+  const updateLevel = () => {
+    const index = slider.valueAsNumber;
+    const v = persistent ? "persistent" : allEfforts[index];
+    currentLbl.textContent = unavailable && index === 0 ? "Persistent недоступен" : v ? (effortLabels[v] || v) : "Авто";
+    slider.setAttribute("aria-valuetext", currentLbl.textContent);
+    levels.style.setProperty("--effort-position", String(index / Math.max(1, allEfforts.length - 1)));
+  };
+  updateLevel();
+  slider.oninput = updateLevel;
+  slider.onchange = () => {
+    if (slider.disabled) return;
+    const v = allEfforts[slider.valueAsNumber];
+    if (edit.effort !== v) void changeModelSettings({ effort: v }, slider);
+  };
+  $("handoff").disabled = busy || !connected;
+}
+
+async function changeModelSettings(change, trigger) {
+  const edit = modelEdit;
+  if (!edit || edit.loading || agentWritePending || handoffPending || !connected) return;
+  const { id, agent } = edit;
+  const current = composerAgentSettings(rooms.get(id), agent);
+  if (!current) return;
+  const parent = $("model-options");
+  const dataKey = trigger.dataset.model !== undefined ? "model" : "effort";
+  const value = trigger.dataset[dataKey];
+  const restoreFocus = () => {
+    if (trigger.id === "reasoning-slider") $("reasoning-slider")?.focus({ preventScroll: true });
+    else if (value === undefined) trigger.focus({ preventScroll: true });
+    else [...parent.querySelectorAll(".model-option")].find((button) => button.dataset[dataKey] === value)?.focus({ preventScroll: true });
+  };
+  Object.assign(edit, change);
+  showError("model-error", null);
+  if (edit.handoff) {
+    renderModelPicker();
+    restoreFocus();
+    return;
+  }
+  agentWritePending = true;
+  renderModelPicker();
+  try {
+    await persistAgent(id, agent, {
+      ...current, model: edit.model, effort: edit.effort, fast: edit.fast
+    });
+  } catch (error) {
+    Object.assign(edit, composerAgentSettings(rooms.get(id), agent) || current);
+    if (modelEdit === edit) showError("model-error", error);
+  } finally {
+    agentWritePending = false;
+    if (modelEdit === edit) {
+      renderModelPicker();
+      if (document.activeElement === document.body) restoreFocus();
+    }
+  }
+}
+
+// Кнопка у поля ввода: включает ускорение, не открывая список моделей.
+async function toggleFast() {
+  const id = activeId;
+  const agent = composerAgent;
+  const settings = composerAgentSettings(rooms.get(id), agent);
+  if (!settings || !connected || agentWritePending || !canUseFast(agent, modelEntry(agent, settings.model))) return;
+  agentWritePending = true;
+  try {
+    await persistAgent(id, agent, { ...settings, fast: !settings.fast });
+  } catch (error) {
+    if (activeId === id) showError("inline-error", error);
+  } finally {
+    agentWritePending = false;
+  }
+}
+
+function switchModelEditor(agent, handoff) {
+  $("model-search").value = "";
+  $("model-options").scrollTop = 0;
+  void loadModelEditor(agent, handoff);
+}
+
+async function handoffComposer(edit = null) {
+  if (!activeId || !connected || handoffPending) return;
+  const id = activeId;
+  const body = edit ? { model: { agent: edit.agent, model: edit.model, effort: edit.effort, fast: edit.fast } } : {};
+  handoffPending = true;
+  renderModelPicker();
+  showError("model-error", null);
+  try {
+    if (edit) {
+      const brief = await handoffBrief(id, edit.agent);
+      if (brief === false || activeId !== id) return;
+      if (brief) body.brief = brief;
+    }
+    const room = await request(roomPath(id, "/handoff"), "POST", body);
+    applyEvent({ type: "room_updated", room });
+    if (activeId === id) {
+      selectRoom(room.id);
+      draft.focus();
+    }
+  } catch (error) {
+    if (activeId === id) showError(composerPanel === "model-toggle" ? "model-error" : "inline-error", error);
+  } finally {
+    handoffPending = false;
+    renderModelPicker();
+  }
+}
+
+function fileSize(bytes) {
+  if (bytes < 1024) return `${bytes} Б`;
+  const unit = bytes >= 1024 ** 3 ? [1024 ** 3, "ГиБ"] : bytes < 1024 ** 2 ? [1024, "КиБ"] : [1024 ** 2, "МиБ"];
+  return `${new Intl.NumberFormat("ru", { maximumFractionDigits: 1 }).format(bytes / unit[0])} ${unit[1]}`;
+}
+
+const draftPreviewUrls = new Map(); // File -> blob: URL; один URL на файл, пока он в черновике
+const imageFileName = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
+
+function isImageAttachment(file) {
+  if (!file) return false;
+  if (file.is_image) return true;
+  if (typeof file.type === "string" && file.type.startsWith("image/")) return true;
+  return imageFileName.test(file.name || "");
+}
+
+function draftPreviewUrl(file) {
+  let url = draftPreviewUrls.get(file);
+  if (!url) {
+    url = URL.createObjectURL(file);
+    draftPreviewUrls.set(file, url);
+  }
+  return url;
+}
+
+function draftFileIsLive(file) {
+  for (const entries of pendingFiles.values()) {
+    if (entries.some((entry) => entry.file === file)) return true;
+  }
+  return false;
+}
+
+// Черновики нельзя открыть в панели (у них ещё нет пути), поэтому URL живёт только пока файл в черновике.
+function pruneDraftPreviewUrls() {
+  for (const [file, url] of draftPreviewUrls) {
+    if (draftFileIsLive(file)) continue;
+    URL.revokeObjectURL(url);
+    draftPreviewUrls.delete(file);
+  }
+}
+
+function attachmentChip(file, remove, roomId = activeId) {
+  const image = !file.local && isImageAttachment(file);
+  const chip = node("span", "attachment-chip");
+  const icon = node("span", "", "↗");
+  const name = node("span", "file-name", file.name);
+  name.title = file.name;
+  let thumb = null;
+  if (image) {
+    const source = remove
+      ? draftPreviewUrl(file)
+      : file.path && roomId ? viewerSource(roomId, file.path, "image") : "";
+    if (source) {
+      thumb = node("img", "attachment-thumb");
+      thumb.alt = "";
+      thumb.decoding = "async";
+      thumb.loading = "lazy";
+      thumb.src = source;
+      thumb.addEventListener("error", () => {
+        thumb.remove();
+        chip.classList.remove("has-image");
+        chip.prepend(icon);
+      });
+      chip.classList.add("has-image");
+      chip.append(thumb);
+    }
+  }
+  if (!thumb) chip.append(icon);
+  if (file.local) {
+    chip.classList.add("local-reference");
+    chip.title = name.title = `Оригинал на компьютере, без копирования: ${file.path}`;
+    icon.textContent = file.local === "folder" ? "▤" : "↗";
+  }
+  const size = file.local === "folder" ? "Папка" : fileSize(file.size);
+  chip.append(name, node("span", "file-size", file.local ? `${size} · По пути` : size));
+  if (file.local) {
+    const copy = messageTool("⧉", `Копировать путь: ${file.name}`, async (button) => {
+      await navigator.clipboard.writeText(file.path);
+      button.textContent = "✓";
+      setTimeout(() => { button.textContent = "⧉"; }, 1400);
+    });
+    chip.append(copy);
+  }
+  if (!remove && file.path && !file.local) {
+    chip.classList.add("attachment-open");
+    chip.tabIndex = 0;
+    chip.setAttribute("role", "button");
+    chip.title = `Открыть ${file.name} в панели`;
+    const open = () => openInViewer(file.path, file.name, roomId);
+    chip.addEventListener("click", open);
+    chip.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
+  }
+  if (remove) {
+    const button = node("button", "", "×");
+    button.type = "button";
+    button.setAttribute("aria-label", `Убрать ${file.name}`);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      remove();
+    });
+    chip.append(button);
+  }
+  return chip;
+}
+
+function attachmentPreview(file, roomId, remove) {
+  if (file.local) return attachmentChip(file, remove, roomId);
+  const kind = file.is_image ? "image" : viewerKind(file.name);
+  if (!["image", "video", "audio"].includes(kind) || (!remove && (!roomId || !file.path))) {
+    return attachmentChip(file, remove, roomId);
+  }
+  const card = node("div", `attachment-preview attachment-preview-${kind}`);
+  const media = node({ image: "img", video: "video", audio: "audio" }[kind]);
+  if (kind === "image") {
+    media.alt = file.name;
+    media.loading = "lazy";
+  } else {
+    media.controls = true;
+    media.preload = "metadata";
+    media.setAttribute("aria-label", file.name);
+    if (kind === "video") media.playsInline = true;
+  }
+  media.addEventListener("error", () => card.replaceWith(attachmentChip(file, remove, roomId)), { once: true });
+  if (kind === "image") {
+    const open = node("button", "attachment-image-button");
+    open.type = "button";
+    open.setAttribute("aria-label", remove ? `Просмотреть ${file.name}` : `Открыть ${file.name} в панели`);
+    open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name, roomId));
+    open.append(media);
+    card.append(open);
+  } else {
+    card.append(media);
+  }
+  if (remove) {
+    const button = node("button", "attachment-remove", "×");
+    button.type = "button";
+    button.setAttribute("aria-label", `Убрать ${file.name}`);
+    button.addEventListener("click", remove);
+    card.append(button);
+    const url = URL.createObjectURL(file);
+    draftMediaUrls.push(url);
+    media.src = url;
+  } else {
+    media.src = viewerSource(roomId, file.path, kind);
+  }
+  return card;
+}
+
+const draftMediaUrls = [];
+
+function renderDraftFiles() {
+  const id = activeId;
+  const container = $("draft-files");
+  const files = pendingFiles.get(id) || [];
+  drafts.mark(id);
+  pruneDraftPreviewUrls();
+  container.replaceChildren();
+  for (const url of draftMediaUrls.splice(0)) URL.revokeObjectURL(url);
+  container.hidden = !files.length;
+  renderDraftBar();
+  for (const entry of files) {
+    container.append(attachmentPreview(entry.file, id, () => {
+      if (sending.has(id)) return;
+      pendingFiles.set(id, files.filter((item) => item !== entry));
+      renderDraftFiles();
+      renderControls();
+    }));
+  }
+  for (const button of container.querySelectorAll("button")) button.disabled = sending.has(id);
+}
+
+// Состояние отправки принадлежит чату: при переключении комнат чужой прогресс не виден.
+const draftTransfers = new Map();
+function attachmentSummary(files) {
+  const links = files.filter(({ file }) => file.local).length;
+  const bytes = files.reduce((total, { file }) => total + (file.local ? 0 : file.size), 0);
+  return [`Вложения: ${files.length}`, bytes && `Копии: ${fileSize(bytes)}`, links && `По пути: ${links}`]
+    .filter(Boolean).join(" · ");
+}
+
+function renderDraftBar() {
+  const transfer = draftTransfers.get(activeId);
+  const files = pendingFiles.get(activeId) || [];
+  const progress = $("draft-progress");
+  const action = $("draft-action");
+  const caption = $("draft-caption");
+  $("draft-bar").hidden = !files.length;
+  action.hidden = !transfer && (files.length < 2 || sending.has(activeId));
+  action.textContent = transfer ? "Отменить" : "Убрать все";
+  action.disabled = Boolean(transfer?.cancelled);
+  action.title = transfer ? "Отменить отправку и оставить черновик" : "Убрать все вложения из черновика";
+  progress.hidden = !transfer;
+  if (transfer) {
+    const { total, done, loaded, current, index } = transfer;
+    const fraction = total ? (done + loaded) / total : index / files.length;
+    progress.value = Math.min(1, fraction);
+    caption.textContent = transfer.cancelled ? "Отменяем отправку…" :
+      `${index + 1} из ${files.length} · ${Math.floor(progress.value * 100)}% · ${current.name}`;
+  } else {
+    caption.textContent = attachmentSummary(files);
+  }
+  caption.title = caption.textContent;
+}
+
+function draftAttachmentAction() {
+  const transfer = draftTransfers.get(activeId);
+  if (transfer) {
+    transfer.cancelled = true;
+    transfer.request?.abort();
+    renderDraftBar();
+  } else if (!sending.has(activeId)) {
+    pendingFiles.delete(activeId);
+    renderDraftFiles();
+    renderControls();
+    draft.focus();
+  }
+}
+
+// В отличие от fetch, XMLHttpRequest даёт прогресс передачи тела без чтения File в JS-память.
+function uploadCopy(id, file, transfer, key) {
+  return new Promise((resolve, reject) => {
+    const query = new URLSearchParams({ name: file.name, key });
+    const xhr = new XMLHttpRequest();
+    transfer.request = xhr;
+    xhr.open("POST", apiBase + roomPath(id, `/attachments?${query}`));
+    xhr.responseType = "json";
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Mecode-Token", apiKeys.api);
+    xhr.upload.onprogress = (event) => {
+      if (transfer.request !== xhr) return;
+      transfer.loaded = Math.min(file.size, event.loaded);
+      if (activeId === id) renderDraftBar();
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
+      else reject(new Error(xhr.response?.error || `Ошибка сервера (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Не удалось загрузить файл. Проверьте подключение."));
+    xhr.onabort = () => reject(new DOMException("Отправка отменена", "AbortError"));
+    xhr.send(file);
+  });
+}
+
+async function uploadFiles(id, files) {
+  const total = files.reduce((size, { file, id: sent }) => size + (sent || file.local ? 0 : file.size), 0);
+  const transfer = { total, done: 0, loaded: 0, cancelled: false };
+  draftTransfers.set(id, transfer);
+  try {
+    for (const [index, entry] of files.entries()) {
+      if (entry.id) continue;
+      const file = entry.file;
+      Object.assign(transfer, { current: file, index, loaded: 0, request: null });
+      if (activeId === id) renderDraftBar();
+      if (file.local) {
+        const response = await settingInvoke("attach_local_reference", { roomId: id, path: file.path });
+        entry.id = response.id;
+      } else {
+        // Отмена могла прийти между записью файла на диск и получением ответа.
+        if (entry.uploadKey) {
+          const query = new URLSearchParams({ key: entry.uploadKey });
+          entry.id = await request(roomPath(id, `/attachments?${query}`));
+          if (transfer.cancelled) return null;
+        } else entry.uploadKey = crypto.randomUUID();
+        if (!entry.id) entry.id = (await uploadCopy(id, file, transfer, entry.uploadKey)).id;
+      }
+      if (transfer.cancelled) return null;
+      if (!file.local) transfer.done += file.size;
+    }
+    return files.map((entry) => entry.id);
+  } catch (error) {
+    if (transfer.cancelled) return null;
+    throw new Error(`${transfer.current.name}: ${error.message || error}`);
+  } finally {
+    draftTransfers.delete(id);
+    if (activeId === id) renderDraftBar();
+  }
+}
+
+function addPickedFiles(event) {
+  const files = [...event.target.files];
+  event.target.value = "";
+  const id = pickedForRoom;
+  pickedForRoom = null;
+  addDraftFiles(id, files);
+}
+
+function canAttachFiles(id) {
+  return !sending.has(id) && (id === null || (rooms.has(id) && !rooms.get(id).workflow));
+}
+
+// HTML5 отдаёт File без абсолютного пути. WebView2 возвращает путь только для
+// объектов, переданных пользователем через Проводник или диалог выбора файлов.
+function selectedFilePaths(files) {
+  const bridge = window.chrome?.webview;
+  if (!bridge?.postMessageWithAdditionalObjects) {
+    return Promise.reject(new Error("Для локальных ссылок нужен актуальный WebView2 в Mecode для Windows."));
+  }
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID();
+    const fail = () => {
+      finish();
+      reject(new Error("Не удалось получить путь. Выберите локальный файл или папку через «+»."));
+    };
+    function receive({ data }) {
+      if (data?.mecodePaths !== id) return;
+      if (data.paths?.length !== files.length || !data.paths.every(Boolean)) return fail();
+      finish();
+      resolve(data.paths);
+    }
+    function finish() {
+      clearTimeout(timer);
+      bridge.removeEventListener("message", receive);
+    }
+    const timer = setTimeout(fail, 5000);
+    bridge.addEventListener("message", receive);
+    try { bridge.postMessageWithAdditionalObjects(`mecode:paths:${id}`, files); }
+    catch { fail(); }
+  });
+}
+
+function localDraftItem(path, local, size = 0) {
+  const name = path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+  return { name, path, local, size };
+}
+
+function appendDraftItems(id, files) {
+  if (!canAttachFiles(id)) return;
+  const entries = [...(pendingFiles.get(id) || [])];
+  for (const file of files) {
+    if (file.local) {
+      if (!entries.some((entry) => entry.file.local && entry.file.path === file.path)) entries.push({ file });
+      continue;
+    }
+    const name = uniqueAttachmentName(entries, file.name);
+    entries.push({ file: name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified }) });
+  }
+  if (entries.length) pendingFiles.set(id, entries);
+  if (activeId === id) renderDraftFiles();
+  renderControls();
+}
+
+async function addDraftFiles(id, files, folders = new Set()) {
+  if (!canAttachFiles(id)) return;
+  if (activeId === id) showError("inline-error", null);
+  const links = files.filter((file) => file.size > fileLimit || folders.has(file));
+  if (!links.length) return appendDraftItems(id, files);
+  resolvingFiles.set(id, (resolvingFiles.get(id) || 0) + 1);
+  renderControls();
+  try {
+    const paths = await selectedFilePaths(links);
+    const items = new Map(links.map((file, i) => [file,
+      localDraftItem(paths[i], folders.has(file) ? "folder" : "file", file.size)]));
+    appendDraftItems(id, files.map((file) => items.get(file) || file));
+  } catch (error) {
+    appendDraftItems(id, files.filter((file) => !links.includes(file)));
+    showChatError(id, error);
+  } finally {
+    const remaining = resolvingFiles.get(id) - 1;
+    if (remaining) resolvingFiles.set(id, remaining);
+    else resolvingFiles.delete(id);
+    renderControls();
+  }
+}
+
+async function pickDraftFolder() {
+  const id = activeId;
+  if (!canAttachFiles(id)) return;
+  closeComposerPopover(true);
+  try {
+    const paths = await window.__TAURI__.dialog.open({ directory: true, multiple: true, title: "Прикрепить папки по пути" });
+    if (paths) appendDraftItems(id, [paths].flat().map((path) => localDraftItem(path, "folder")));
+  } catch (error) { if (activeId === id) showError("inline-error", error); }
+}
+
+function initializeFileDrop() {
+  const chat = document.querySelector("main.conversation");
+  const clear = () => chat.classList.remove("file-drop-active");
+  const dropRoom = event => {
+    if (!$("projects-view").hidden || document.querySelector("dialog[open]")) return undefined;
+    if (chat.contains(event.target) && !draft.disabled && canAttachFiles(activeId)) return activeId;
+    const pane = event.target.closest?.('[data-part="split-chat"]') && paneAt(event.target);
+    if (pane?.id && canAttachFiles(pane.id)) return pane.id;
+    return undefined;
+  };
+  const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
+  // Не открываем файл вместо приложения, даже если его бросили за пределами чата.
+  const hover = (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    const allowed = dropRoom(event) !== undefined;
+    event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+    chat.classList.toggle("file-drop-active", allowed && chat.contains(event.target));
+  };
+  document.addEventListener("dragenter", hover);
+  document.addEventListener("dragover", hover);
+  document.addEventListener("dragleave", (event) => {
+    if (!chat.contains(event.relatedTarget)) clear();
+  });
+  document.addEventListener("dragend", clear);
+  window.addEventListener("blur", clear);
+  document.addEventListener("drop", (event) => {
+    clear();
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    const roomId = dropRoom(event);
+    if (roomId === undefined) return;
+    const data = event.dataTransfer;
+    const items = [...data.items].filter((item) => item.kind === "file");
+    const folders = new Set();
+    const files = items.map((item, index) => {
+      const file = item.getAsFile() || data.files[index];
+      if (file && item.webkitGetAsEntry?.()?.isDirectory) folders.add(file);
+      return file;
+    }).filter(Boolean);
+    void addDraftFiles(roomId, items.length ? files : [...data.files], folders);
+    (roomId === activeId ? draft : paneFor(roomId)?.input || draft).focus();
+  });
+}
+
+// Длинный вставленный текст не раздувает поле ввода, а прикрепляется файлом paste.txt (как в bb).
+const PASTE_MIN_CHARS = 1000;
+const PASTE_MIN_LINES = 15;
+
+function uniqueAttachmentName(files, wanted) {
+  const taken = new Set(files.map((entry) => entry.file.name));
+  if (!taken.has(wanted)) return wanted;
+  const dot = wanted.lastIndexOf(".");
+  const stem = dot > 0 ? wanted.slice(0, dot) : wanted;
+  const ext = dot > 0 ? wanted.slice(dot) : "";
+  for (let index = 2; ; index++) {
+    const candidate = `${stem}-${index}${ext}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+function handleDraftPaste(event, id = activeId) {
+  if (!canAttachFiles(id)) return;
+  const data = event.clipboardData;
+  if (!data) return;
+  const pastedFiles = [...(data.files || [])];
+  const text = data.getData("text/plain") || "";
+  const longText = text.length >= PASTE_MIN_CHARS || text.split("\n").length >= PASTE_MIN_LINES;
+  if (!pastedFiles.length && !longText) return;
+  event.preventDefault();
+  const added = [];
+  for (const file of pastedFiles) {
+    if (file.size > fileLimit) { added.push(file); continue; }
+    const wanted = file.name && file.name !== "image.png" ? file.name : file.type.startsWith("image/") ? `image.${file.type.slice(6) || "png"}` : "file";
+    added.push(file.name === wanted ? file : new File([file], wanted, { type: file.type }));
+  }
+  if (longText) added.push(new File([text], "paste.txt", { type: "text/plain" }));
+  void addDraftFiles(id, added);
+}
+
+
+// ---- Навыки, автоматизации и плагины из меню «＋» ----
+let skillsCache = null;
+
+function drawSkills() {
+  const list = $("skills-list");
+  const query = $("skills-search").value.trim().toLocaleLowerCase();
+  list.replaceChildren();
+  const labels = { claude: "Claude", codex: "Codex", project: "Проект", mecode:"Mecode" };
+  const matches = (skillsCache || []).filter((skill) => !query || `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(query));
+  for (const skill of matches) {
+    const button = node("button", "skill-item");
+    button.type = "button";
+    button.append(node("strong", "", skill.name), node("small", "", labels[skill.source] || skill.source));
+    if (skill.description) button.append(node("span", "skill-description", skill.description));
+    button.addEventListener("click", () => {
+      const text = skill.source==="mecode" ? skill.text+"\n" : `Используй навык «${skill.name}»: `;
+      draft.value = draft.value ? `${draft.value.trimEnd()}\n${text}` : text;
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      $("skills-dialog").close();
+      draft.focus();
+    });
+    list.append(button);
+  }
+  if (!matches.length) list.append(node("p", "settings-empty", skillsCache?.length ? "Ничего не найдено." : "Навыков не найдено. Они ищутся в ~/.claude/skills, ~/.codex/skills и .claude/skills проекта."));
+}
+
+async function openSkills() {
+  closeComposerPopover();
+  showError("skills-error", null);
+  $("skills-search").value = "";
+  $("skills-dialog").showModal();
+  $("skills-list").replaceChildren(node("p", "settings-empty", "Загружаем…"));
+  try {
+    skillsCache = await request(`/api/skills${activeId ? `?room=${encodeURIComponent(activeId)}` : ""}`);
+    const own=await settingInvoke("list_library",{kind:"skill"});
+    skillsCache.unshift(...own.map(entry=>({name:entry.title,description:entry.text.slice(0,120),text:entry.text,source:"mecode"})));
+    drawSkills();
+  } catch (error) {
+    $("skills-list").replaceChildren();
+    showError("skills-error", error);
+  }
+}
+
+function openSettingsPage(id, missing) {
+  closeComposerPopover();
+  if (typeof settingsSections === "undefined" || !settingsSections.some(([key]) => key === id)) {
+    showError("inline-error", missing);
+    return;
+  }
+  openSettings(id);
+}
+
+function togglePlan() {
+  if (sending.has(activeId)) return;
+  if (plannedRooms.has(activeId)) plannedRooms.delete(activeId);
+  else plannedRooms.add(activeId);
+  closeComposerPopover();
+  renderControls();
+  draft.focus();
+}
+
+function insertPromptText(text, dialog) {
+  if (promptRoom !== activeId) return;
+  const start = draft.selectionStart;
+  const end = draft.selectionEnd;
+  draft.setRangeText(text, start, end, "end");
+  drafts.set(activeId, draft.value);
+  dialog.close();
+  renderControls();
+  draft.focus();
+}
+
+function promptSection(title) {
+  const section = node("section", "prompt-section");
+  section.append(node("h3", "prompt-section-title", title));
+  return section;
+}
+
+async function installedPluginPrompts() {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) return [];
+  try {
+    const snapshot = await invoke("extensions_list");
+    return snapshot.installed
+      .filter((entry) => entry.enabled)
+      .flatMap((entry) => entry.plugin.prompts.map((prompt) => ({ ...prompt, plugin: entry.plugin.name })));
+  } catch {
+    return [];
+  }
+}
+
+async function renderPrompts() {
+  const dialog = $("prompts-dialog");
+  showError("prompt-error", null);
+  const list = $("prompt-list");
+  list.replaceChildren(node("p", "empty-panel", "Загружаем…"));
+  try {
+    const [entries, history, plugins] = await Promise.all([
+      request("/api/prompts"),
+      request("/api/prompts/history").catch(() => []),
+      installedPluginPrompts()
+    ]);
+    if (!dialog.open) return;
+    list.replaceChildren();
+
+    const saved = promptSection("Сохранённые");
+    if (!entries.length) saved.append(node("p", "empty-panel", "Пока нет. Напишите текст в поле чата и нажмите «Сохранить текущий текст» ниже."));
+    for (const entry of entries) {
+      const row = node("div", "prompt-row");
+      const insert = node("button", "prompt-insert", entry.title);
+      const remove = node("button", "icon-button prompt-remove", "×");
+      insert.title = entry.text;
+      remove.setAttribute("aria-label", `Удалить промпт ${entry.title}`);
+      insert.type = remove.type = "button";
+      insert.addEventListener("click", () => insertPromptText(entry.text, dialog));
+      remove.addEventListener("click", () => confirmPromptRemoval(row, entry, remove));
+      row.append(insert, remove);
+      saved.append(row);
+    }
+    list.append(saved);
+
+    if (plugins.length) {
+      const fromPlugins = promptSection("Из плагинов");
+      for (const prompt of plugins) {
+        const row = node("div", "prompt-row");
+        const insert = node("button", "prompt-insert", prompt.title);
+        insert.type = "button";
+        insert.title = prompt.text;
+        insert.append(node("small", "prompt-source", prompt.plugin));
+        insert.addEventListener("click", () => insertPromptText(prompt.text, dialog));
+        row.append(insert);
+        fromPlugins.append(row);
+      }
+      list.append(fromPlugins);
+    } else if (window.__TAURI__?.core?.invoke) {
+      const hint = promptSection("Из плагинов");
+      hint.append(node("p", "empty-panel", "Установите плагины в меню «＋» → Плагины, и их шаблоны появятся здесь."));
+      list.append(hint);
+    }
+
+    if (history.length) {
+      const recent = promptSection("Недавние");
+      for (const item of history.slice(0, 15)) {
+        const row = node("div", "prompt-row");
+        const insert = node("button", "prompt-insert", item.text.replace(/\s+/g, " ").slice(0, 90));
+        insert.type = "button";
+        insert.title = `${item.room_title}\n\n${item.text}`;
+        insert.addEventListener("click", () => insertPromptText(item.text, dialog));
+        const star = node("button", "icon-button prompt-remove", "☆");
+        star.type = "button";
+        star.title = "Сохранить в список";
+        star.setAttribute("aria-label", "Сохранить в список");
+        star.addEventListener("click", async () => {
+          star.disabled = true;
+          try {
+            await request("/api/prompts", "POST", { title: item.text.replace(/\s+/g, " ").slice(0, 60), text: item.text });
+            if (dialog.open) await renderPrompts();
+          } catch (error) {
+            star.disabled = false;
+            showError("prompt-error", error);
+          }
+        });
+        row.append(insert, star);
+        recent.append(row);
+      }
+      list.append(recent);
+    }
+  } catch (error) {
+    list.replaceChildren();
+    showError("prompt-error", error);
+  }
+}
+
+function confirmPromptRemoval(row, entry, remove) {
+  if (row.querySelector(".prompt-confirm")) return;
+  const confirm = node("button", "icon-button prompt-confirm", "Удалить");
+  const cancel = node("button", "icon-button", "Отмена");
+  confirm.type = cancel.type = "button";
+  remove.hidden = true;
+  row.append(confirm, cancel);
+  cancel.focus();
+  cancel.addEventListener("click", () => {
+    confirm.remove();
+    cancel.remove();
+    remove.hidden = false;
+    remove.focus();
+  });
+  confirm.addEventListener("click", async () => {
+    if (promptsBusy) return;
+    promptsBusy = confirm.disabled = cancel.disabled = true;
+    try {
+      await request(`/api/prompts/${encodeURIComponent(entry.id)}`, "DELETE");
+      await renderPrompts();
+    } catch (error) {
+      showError("prompt-error", error);
+    } finally {
+      promptsBusy = confirm.disabled = cancel.disabled = false;
+    }
+  });
+}
+
+function initializeComposer() {
+  initializeChatMode();
+  for (const key of Object.keys(composerPanels)) {
+    $(key).addEventListener("click", async () => {
+      if (key === "chat-mode") return showComposerPopover(key);
+      const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
+      if (id && activeId === id) showComposerPopover(key);
+    });
+  }
+  for (const [mode, [label]] of Object.entries({text:["Только текст"], ...permissions})) {
+    const button = node("button", `permission-option ${mode}`);
+    const check = node("span", "permission-check", "✓");
+    check.setAttribute("aria-hidden", "true");
+    button.type = "button";
+    button.dataset.permission = mode;
+    button.append(node("strong", "", label), check, node("span", "permission-description"));
+    button.addEventListener("click", () => {
+      const current = composerAgentSettings(rooms.get(activeId))?.permission;
+      if (mode === "full" && current !== mode) {
+        showError("permission-error", null);
+        $("permission-confirm").hidden = false;
+        $("cancel-full-permission").focus();
+      } else {
+        $("permission-confirm").hidden = true;
+        void savePermission(mode);
+      }
+    });
+    $("permission-options").append(button);
+  }
+  $("permission-options").addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const options = [...$("permission-options").querySelectorAll("button:enabled:not([hidden])")];
+    const index = options.indexOf(event.target);
+    if (index < 0) return;
+    const positions = { ArrowDown: (index + 1) % options.length, ArrowUp: (index + options.length - 1) % options.length, Home: 0, End: options.length - 1 };
+    event.preventDefault();
+    options[positions[event.key]].focus();
+  });
+  $("cancel-full-permission").addEventListener("click", cancelFullPermission);
+  $("confirm-full-permission").addEventListener("click", () => {
+    if (!$("permission-confirm").hidden) void savePermission("full");
+  });
+  $("model-search").addEventListener("input", () => {
+    $("model-options").scrollTop = 0;
+    renderModelPicker();
+  });
+  $("model-refresh").addEventListener("click", () => {
+    if (modelEdit) void refreshChatModels(modelEdit, true);
+  });
+  $("model-search").addEventListener("keydown", (event) => {
+    if (event.isComposing || !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    const options = $("model-options").querySelectorAll(".model-option:enabled");
+    if (event.key === "Enter") options[0]?.click();
+    else options[event.key === "ArrowUp" ? options.length - 1 : 0]?.focus();
+  });
+  $("model-options").addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const options = [...$("model-options").querySelectorAll(".model-option:enabled")];
+    const index = options.indexOf(event.target);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    (options[next] || $("model-search")).focus();
+  });
+  $("fast-toggle").addEventListener("click", () => { void toggleFast(); });
+  $("context-compact").addEventListener("click", () => {
+    closeComposerPopover();
+    void compactRoomContext();
+  });
+  $("fast-mode").addEventListener("click", (event) => {
+    if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model))) return;
+    void changeModelSettings({fast: !modelEdit.fast},event.currentTarget);
+  });
+  $("persistent-mode").addEventListener("click", (event) => {
+    const edit = modelEdit;
+    if (edit?.agent !== "codex" || !modelEntry(edit.agent,edit.model)?.persistent) return;
+    const enabled = edit.effort === "persistent";
+    const previous = rememberedEffort(edit,!enabled);
+    void changeModelSettings({effort:enabled ? previous : "persistent"},event.currentTarget);
+  });
+  $("reset-effort").addEventListener("click", () => {
+    void changeModelSettings({effort:"",fast:false},$("reasoning-slider"));
+  });
+  $("handoff").addEventListener("click", () => {
+    switchModelEditor(composerAgent, true);
+    $("model-search").focus({preventScroll:true});
+  });
+  $("cancel-handoff").addEventListener("click", () => {
+    switchModelEditor(composerAgent, false);
+    $("model-search").focus({preventScroll:true});
+  });
+  $("confirm-handoff").addEventListener("click", () => {
+    if (modelEdit?.handoff) void handoffComposer(modelEdit);
+  });
+  $("composer-model-panel").addEventListener("click", async (event) => {
+    const agent = event.target.closest("[data-picker-agent]")?.dataset.pickerAgent;
+    const edit = modelEdit;
+    if (!agent || !edit || edit.agent === agent) return;
+    if (!edit.handoff) {
+      const external = providerInfo.get(agent)?.visible_models || providerInfo.get(edit.agent)?.visible_models;
+      if (external && !await changeComposerTarget(agent)) return;
+      if (modelEdit !== edit) return;
+      composerAgent = agent;
+      renderControls();
+    }
+    switchModelEditor(agent, edit.handoff);
+  });
+  $("toggle-plan").addEventListener("click", togglePlan);
+  $("plan-chip").addEventListener("click", togglePlan);
+  $("draft-action").addEventListener("click", draftAttachmentAction);
+  $("open-team").hidden = !window.__TAURI__?.core?.invoke;
+  $("open-team").addEventListener("click", () => openTeam(rooms.get(activeId)));
+  $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
+  $("open-brain").addEventListener("click", () => openProjectMemory());
+  $("attach-files").addEventListener("click", () => {
+    pickedForRoom = activeId;
+    closeComposerPopover(true);
+    $("attachments-picker").click();
+  });
+  $("attach-folder").hidden = !window.__TAURI__?.dialog?.open;
+  $("attach-folder").addEventListener("click", pickDraftFolder);
+  initializeFileDrop();
+  $("attachments-picker").addEventListener("change", addPickedFiles);
+  draft.addEventListener("paste", handleDraftPaste);
+  $("open-skills").addEventListener("click", () => void openSkills());
+  $("close-skills").addEventListener("click", () => $("skills-dialog").close());
+  $("skills-search").addEventListener("input", drawSkills);
+  $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
+  $("open-plugins").addEventListener("click", () => openSettingsPage("ai-plugins", "Плагины для ИИ недоступны"));
+  $("open-prompts").addEventListener("click", () => {
+    closeComposerPopover();
+    promptRoom = activeId;
+    const form = $("prompt-form");
+    form.reset();
+    $("save-prompt").disabled = !draft.value.trim();
+    $("prompts-dialog").showModal();
+    void renderPrompts();
+  });
+  $("close-prompts").addEventListener("click", () => $("prompts-dialog").close());
+  $("prompt-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (promptsBusy || promptRoom !== activeId || !draft.value.trim()) return;
+    const submit = $("save-prompt");
+    promptsBusy = submit.disabled = true;
+    showError("prompt-error", null);
+    try {
+      await request("/api/prompts", "POST", { title: event.target.elements.title.value.trim(), text: draft.value.trim() });
+      event.target.reset();
+      await renderPrompts();
+    } catch (error) {
+      showError("prompt-error", error);
+    } finally {
+      promptsBusy = submit.disabled = false;
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (composerPanel && !($(composerPanel).contains(event.target) || $(composerPanels[composerPanel]).contains(event.target))) {
+      closeComposerPopover();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && composerPanel) {
+      if (composerPanel === "permission-toggle" && !$("permission-confirm").hidden && !agentWritePending) cancelFullPermission();
+      else closeComposerPopover(true);
+      event.preventDefault();
+    }
+  });
+}

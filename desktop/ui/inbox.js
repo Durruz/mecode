@@ -1,0 +1,114 @@
+"use strict";
+
+// Keep references and statuses only. Message bodies, paths and questions stay in chat.
+function turnKind(message) {
+  if(message.kind==="error")return "error";
+  return splitAgentQuestion(message.text).question || /\?\s*$/.test(message.text) ? "input" : "done";
+}
+function workflowNotice(run) {
+  const kind={completed:"done",failed:"error",paused:"input",canceled:"stop"}[run.status];
+  if(!kind)return null;
+  const source=run.team?.autopilot?"Автопилот":run.team?"Команда":"Сценарий";
+  const label=run.team?.awaiting?"Нужен ответ":run.team?.leader&&run.status==="paused"&&run.completed_steps===1?"Проверьте план":
+    {done:"Завершено",input:"На паузе",error:"Ошибка",stop:"Остановлено"}[kind];
+  return {id:[run.id,run.status,run.team?run.team.turns:run.updated_at,run.completed_steps].join("/"),
+    room:run.room_id,kind,board:!!run.team,source,label,at:run.updated_at*1000};
+}
+function addNotice(list,item) {
+  if(list.some(x=>x.id===item.id)) return list;
+  return [{...item,read:false},...list].sort((a,b)=>b.at-a.at).slice(0,100);
+}
+let notices=[],inboxTimer,inboxBusy=false;
+const inboxKey="mecode.inbox.v1";
+let inboxSince=Date.now();
+try {
+  const saved=JSON.parse(localStorage.getItem(inboxKey));
+  if(Array.isArray(saved?.items) && Number.isFinite(saved.since)) {
+    notices=saved.items.filter(x=>x && typeof x.room==="string" && typeof x.id==="string").slice(0,100);
+    inboxSince=saved.since;
+  }
+} catch { /* Start with an empty list if storage is unavailable. */ }
+function saveInbox(){
+  try {localStorage.setItem(inboxKey,JSON.stringify({since:inboxSince,items:notices}));} catch {}
+  const count=notices.filter(n=>!n.read).length;
+  const badge=$("inbox-count");
+  badge.hidden=count===0;
+  badge.textContent=String(count);
+  $("open-inbox").title=count?"Непрочитанных уведомлений · "+count:"Центр уведомлений";
+  document.getElementById("inbox-dialog")?.dispatchEvent(new Event("inbox-change"));
+}
+function pushNotice(item) {
+  const next=addNotice(notices,item);
+  if(next!==notices) {notices=next;saveInbox();}
+}
+function noteTurn(room,agent,message) {
+  const kind=turnKind(message);
+  pushNotice({id:room+"/"+agent+"/"+message.seq,room,kind,at:Date.now(),agent,
+    label:{input:"Нужен ответ",error:"Ошибка",done:"Ответ готов"}[kind]});
+}
+function trackWorkflow(run){
+  const item=workflowNotice(run);
+  if(!item) {scheduleInboxScan();return;}
+  if(item.at>=inboxSince-1000 && rooms.has(item.room) && (notices.length<100 || item.at>notices.at(-1).at)) pushNotice(item);
+}
+function scheduleInboxScan(){
+  if(inboxTimer || !window.__TAURI__?.core?.invoke)return;
+  inboxTimer=setTimeout(async()=>{
+    inboxTimer=null;
+    if(inboxBusy){scheduleInboxScan();return;}
+    inboxBusy=true;
+    try {
+      const runs=await settingInvoke("list_workflow_runs");
+      for(const run of runs)trackWorkflow(run);
+    } catch { /* A temporary backend disconnect must not interrupt chat. */ }
+    finally {inboxBusy=false;}
+  },2400);
+}
+function openInbox(){
+  const dialog=node("dialog","brain inbox-dialog");
+  dialog.id="inbox-dialog";
+  dialog.setAttribute("aria-label","Центр уведомлений");
+  const head=node("div","brain-head"),controls=node("div","inbox-toolbar"),list=node("div","brain-body");
+  const filter=settingsSelect([["","Все"],["unread","Непрочитанные"],["input","Нужен ответ"],["error","Ошибки"],["done","Завершённые"],["stop","Остановленные"]],"");
+  filter.setAttribute("aria-label","Отбор уведомлений");
+  const btn=(title,fn)=>settingsButton(title,fn,"bb-button");
+  const mark=btn("Прочитать все",()=>{for(const n of notices)n.read=true;saveInbox();});
+  controls.append(filter,mark);
+  head.append(node("h2","","Уведомления"),btn("Закрыть",()=>dialog.close()));
+  dialog.append(head,controls,list);
+  document.body.append(dialog);
+  function draw(){
+    list.replaceChildren();
+    mark.disabled=!notices.some(n=>!n.read);
+    for(const n of notices){
+      if(filter.value && !(filter.value==="unread"?!n.read:filter.value===n.kind))continue;
+      const room=rooms.get(n.room);
+      const title=room?.title||(n.source==="Аккаунты"?"Выбор профиля":"Чат недоступен");
+      const item=settingsButton("",async()=>{
+        n.read=true;
+        const dest=rooms.get(n.room);
+        saveInbox();
+        if(!dest){if(n.source==="Аккаунты"){dialog.close();cliAccounts.open();}return;}
+        dialog.close();
+        await selectRoom(n.room);
+        if(n.board)openTeam(dest);
+      },"inbox-row");
+      item.dataset.kind=n.kind;
+      item.classList.toggle("unread",!n.read);
+      const time=node("time","",new Date(n.at).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}));
+      item.append(node("strong","",(n.source||names[n.agent]||"Агент")+" · "+n.label),time,node("span","",title));
+      list.append(item);
+    }
+    if(!list.childElementCount)list.append(node("p","brain-scope","Уведомлений пока нет."));
+  }
+  dialog.onclose=()=>dialog.remove();
+  filter.onchange=draw;
+  dialog.addEventListener("inbox-change",draw);
+  draw();
+  dialog.showModal();
+  scheduleInboxScan();
+}
+document.addEventListener("DOMContentLoaded",()=>{
+  $("open-inbox").onclick=openInbox;
+  saveInbox();
+});

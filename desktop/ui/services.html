@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mecode · Локальные сервисы</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="connections.css">
+  <link rel="stylesheet" href="services.css">
+  <script src="connections.js" defer></script>
+  <script src="services-media.js" defer></script>
+  <script src="services.js" defer></script>
+  <script src="services-runtime.js" defer></script>
+</head>
+<body class="services">
+  <header>
+    <div class="brand"><img src="mecode-mark.png" width="36" height="36" alt=""><div><h1>Локальные сервисы</h1>
+      <p>Подключение к серверам на этом компьютере</p></div></div>
+    <nav aria-label="Сервисы">
+      <button data-target="servers" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg>Серверы</button>
+      <button data-target="models" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>Модели</button>
+      <button data-target="images" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-4 3 2 5-6 5 5"/></svg>Изображения</button>
+      <button data-target="speech" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg>Речь</button>
+    </nav>
+  </header>
+  <main>
+    <p id="settings-error" role="alert"></p>
+    <section id="servers" hidden>
+      <div class="runtime-head"><div class="top"><h2>Серверы на этом ПК</h2><p id="runtime-summary">Поиск установленных программ…</p></div><button id="runtime-refresh">Обновить</button></div>
+      <div id="runtime-gpu"></div>
+      <div class="runtime-layout">
+        <aside id="runtime-list" aria-label="Программы"></aside>
+        <div class="runtime-card">
+          <div class="runtime-head"><h2 id="runtime-name"></h2><span id="runtime-live"></span></div>
+          <div id="runtime-paths"></div>
+          <fieldset id="runtime-options"></fieldset>
+          <div id="runtime-footprint"></div>
+          <div class="runtime-controls">
+            <button type="button" class="primary" id="runtime-start">Запустить</button>
+            <button type="button" id="runtime-restart">Перезапустить</button>
+            <button type="button" id="runtime-stop">Остановить</button>
+            <button type="button" id="runtime-link">К подключению →</button>
+          </div>
+          <p role="status" id="runtime-status"></p>
+          <p id="runtime-hint"></p>
+          <details id="runtime-failure" hidden><summary>Ошибка процесса</summary><pre></pre></details>
+        </div>
+      </div>
+      <section id="runtime-library">
+        <div class="runtime-head"><h2>Модели на диске</h2><input id="runtime-filter" type="search" placeholder="Поиск по названию" aria-label="Поиск по названию"></div>
+        <div id="runtime-files"></div>
+      </section>
+    </section>
+    <div id="models" data-pane="connections"></div>
+    <section id="images" hidden>
+      <div class="top"><h2>ComfyUI</h2><p>Запустите сервер и загрузите список контрольных точек.</p></div>
+      <div class="endpoint">
+        <label>Адрес ComfyUI<input type="url" id="comfy-url" value="http://127.0.0.1:8188"></label>
+        <button id="comfy-check">Проверить и загрузить модели</button>
+      </div>
+      <div class="studio">
+        <fieldset id="image-params">
+          <label>Модель<select id="checkpoint"><option value="">Сначала проверьте подключение</option></select></label>
+          <label>Описание изображения<textarea id="positive" rows="4" maxlength="8000" placeholder="Например, горное озеро на рассвете"></textarea></label>
+          <label>Исключить<textarea id="negative" rows="2" maxlength="4000" placeholder="Необязательно"></textarea></label>
+          <div class="pair">
+            <label>Размер<select id="resolution"><option>512 × 512</option><option>768 × 512</option><option>512 × 768</option><option>768 × 768</option><option>1024 × 1024</option></select></label>
+            <label>Шаги<input type="number" id="steps" value="20" min="1" max="80"></label>
+          </div>
+          <button id="generate" class="primary">Создать изображение</button>
+        </fieldset>
+        <div class="output">
+          <div class="canvas">
+            <div id="placeholder"><svg viewBox="0 0 24 24"><path d="m12 2 2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z"/></svg><p>Здесь появится изображение</p></div>
+            <img id="preview" alt="Результат ComfyUI" hidden>
+          </div>
+          <div class="pair"><button id="image-save" disabled>Сохранить как…</button><button id="image-chat" disabled>В черновик чата</button></div>
+        </div>
+      </div>
+      <p id="image-status" role="status"></p>
+      <button id="stop-wait" hidden>Прекратить ожидание</button>
+      <p>Стандартная схема Stable Diffusion с CLIP и VAE. ComfyUI сохранит результат в своей папке output.</p>
+    </section>
+    <section id="speech" hidden>
+      <div class="top"><h2>whisper.cpp</h2><p>Запустите whisper-server с моделью для нужного языка. Порт 8085 можно изменить.</p></div>
+      <div class="endpoint">
+        <label>Адрес whisper.cpp<input type="url" id="whisper-url" value="http://127.0.0.1:8085"></label>
+        <button id="whisper-check">Проверить подключение</button>
+      </div>
+      <div class="recording">
+        <div class="row"><button id="mic">Записать с микрофона</button><button id="browse">Открыть аудиофайл</button>
+          <input type="file" id="audio-file" accept="audio/*,.wav,.webm,.mp3,.ogg,.m4a,.flac" hidden>
+          <label>Язык<select id="language"><option value="ru">Русский</option><option value="auto">Авто</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option><option value="uk">Українська</option></select></label>
+        </div>
+        <p id="track-name">До 10 минут и 40 МБ. Для отправки на локальный сервер нажмите «Распознать».</p>
+        <audio id="player" controls hidden></audio>
+        <button class="primary" id="transcribe" disabled>Распознать</button>
+      </div>
+      <p id="speech-status" role="status"></p>
+      <label>Текст записи<textarea id="transcript" rows="7" placeholder="Результат можно отредактировать перед вставкой"></textarea></label>
+      <div class="row"><button id="copy">Скопировать</button><button class="primary" id="speech-chat">В черновик чата</button></div>
+    </section>
+  </main>
+  <dialog id="question"><form method="dialog"><h2></h2><p></p><div class="row"><button value="cancel">Отмена</button><button value="yes" class="primary"></button></div></form></dialog>
+</body>
+</html>

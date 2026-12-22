@@ -1,0 +1,317 @@
+/* Два дополнительных рабочих пространства Mecode.
+   Focus — тёплый спокойный фон без иллюстрации, широкие поля и янтарный акцент.
+   Terminal — моноширинный интерфейс с фосфорно-зелёным акцентом на почти чёрном фоне.
+   Базовые переменные ниже имеют ту же специфичность, что и у Orbit: файл подключается последним. */
+
+:root[data-design=focus][data-mode][data-palette] {
+  --page: #1a1614;
+  --panel: #141110;
+  --raised: #241e1b;
+  --hover: #2f2621;
+  --line: #3a2f28;
+  --line-strong: #55453a;
+  --text: #f6efe8;
+  --body: #e2d5c9;
+  --muted: #b3a294;
+  --accent: #f2a65f;
+  --accent-hover: #ffc286;
+  --accent-ink: #2a1708;
+  --selected: #3a2a1f;
+  --selected-border: #7d5a3a;
+  --warning: #ffd08a;
+  --reading-width: 760px;
+  --focus-radius: 16px;
+  caret-color: var(--accent);
+}
+:root[data-design=focus][data-mode=light][data-palette] {
+  --page: #fbf6ef;
+  --panel: #f5eee4;
+  --raised: #fffdf9;
+  --hover: #efe5d8;
+  --line: #e3d7c8;
+  --line-strong: #c4b29f;
+  --text: #2a211b;
+  --body: #4a3c32;
+  --muted: #6f5f52;
+  --accent: #9a5215;
+  --accent-hover: #7d410f;
+  --accent-ink: #ffffff;
+  --selected: #f1e1cc;
+  --selected-border: #c79a62;
+  --warning: #8a4a0c;
+}
+
+/* Focus: тихий стартовый экран без звёзд и спутников. */
+:root[data-design=focus] main.conversation:has(.home-idle) {
+  background: radial-gradient(120% 85% at 50% 0%, color-mix(in srgb, var(--accent) 10%, var(--page)) 0%, var(--page) 64%);
+  overflow-y: auto;
+}
+:root[data-design=focus] main.conversation:has(.home-idle)::after,
+:root[data-design=focus] main.conversation:has(.home-idle) .home-ripple,
+:root[data-design=focus] main.conversation:has(.home-idle) .composer::before,
+:root[data-design=focus] main.conversation:has(.home-idle) .composer-companions { display: none; }
+:root[data-design=focus] main.conversation:has(.home-idle) .composer-area {
+  flex: none;
+  width: min(100%, 800px);
+  padding-block: 10px clamp(28px, 8vh, 96px);
+}
+:root[data-design=focus] main.conversation:has(.home-idle) .orbit-welcome {
+  display: flex;
+  align-items: flex-end;
+  margin: 0;
+  min-height: 0;
+  padding: 34px 2px 14px;
+}
+:root[data-design=focus] main.conversation:has(.home-idle) .orbit-welcome::before { display: none; }
+:root[data-design=focus] main.conversation:has(.home-idle) .orbit-welcome h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 clamp(25px, 3.4cqw, 33px)/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  letter-spacing: -.02em;
+}
+:root[data-design=focus] main.conversation:has(.home-idle) .composer {
+  border-radius: var(--focus-radius);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--page) 62%, transparent);
+}
+:root[data-design=focus] main.conversation:has(.home-idle) .composer:focus-within { border-color: var(--accent); }
+:root[data-design=focus] main.conversation:not(:has(.start-screen)) .composer {
+  border-radius: var(--focus-radius);
+  border-color: var(--line);
+  background: var(--raised);
+}
+:root[data-design=focus] main.conversation:not(:has(.start-screen)) .composer:focus-within { border-color: var(--accent); }
+:root[data-design=focus] .conversation .composer-area .composer { border-radius: var(--focus-radius); }
+:root[data-design=focus] .composer .composer-routing { border-bottom-color: var(--line); }
+:root[data-design=focus] .composer textarea { font-size: max(16px, 1.06rem); }
+
+/* Focus: боковая панель и выбранный чат — мягкие тёплые плашки. */
+:root[data-design=focus] .sidebar { background: var(--panel); border-right: 1px solid var(--line); }
+:root[data-design=focus] .sidebar .new-room {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 0;
+  border-radius: 12px;
+  font-weight: 650;
+}
+:root[data-design=focus] .sidebar .new-room:hover:enabled { background: var(--accent-hover); color: var(--accent-ink); }
+:root[data-design=focus] .sidebar .new-room svg { color: inherit; }
+:root[data-design=focus] .sidebar .sidebar-nav { border-radius: 12px; }
+:root[data-design=focus] .sidebar .room-row:has([aria-current=true]) {
+  background: var(--selected);
+  outline: 1px solid var(--selected-border); outline-offset: -1px;
+}
+:root[data-design=focus] .sidebar .room-row:has([aria-current=true]) .room-name { color: var(--text); }
+:root[data-design=focus] .sidebar .sidebar-search { border-radius: 11px; }
+
+/* Focus: сообщения — широкая колонка и крупные реплики пользователя. */
+:root[data-design=focus] .conversation .message.user.chat .message-body {
+  background: var(--selected);
+  border: 1px solid var(--selected-border);
+  border-radius: 18px 18px 5px 18px;
+  color: var(--text);
+}
+:root[data-design=focus] .conversation .message .avatar { border-radius: 50%; }
+:root[data-design=focus] .conversation .message .markdown { line-height: 1.72; }
+:root[data-design=focus] .conversation .message .markdown pre {
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: 12px;
+}
+:root[data-design=focus] .conversation .message .message-meta time { font-variant-numeric: tabular-nums; }
+:root[data-design=focus] .topbar { background: var(--page); border-bottom-color: var(--line); }
+:root[data-design=focus] .statusbar { background: var(--panel); }
+:root[data-design=focus] .conversation:not(:has(.start-screen)) .conversation-header { border-bottom-color: var(--line); }
+
+/* ---- Terminal ---- */
+:root[data-design=terminal][data-mode][data-palette] {
+  --page: #050a07;
+  --panel: #040806;
+  --raised: #0a140d;
+  --hover: #0f2216;
+  --line: #14301d;
+  --line-strong: #22553a;
+  --text: #d6ffe0;
+  --body: #b6e8c4;
+  --muted: #8cc19e;
+  --accent: #57e08a;
+  --accent-hover: #7bf0a4;
+  --accent-ink: #03150a;
+  --selected: #0e2d1b;
+  --selected-border: #2b8f55;
+  --warning: #f0c674;
+  --reading-width: 860px;
+  font-family: var(--mono);
+  caret-color: var(--accent);
+}
+/* Моноширинный шрифт во всём интерфейсе, включая заголовки и кнопки с собственным шрифтом. */
+:root[data-design=terminal] body,
+:root[data-design=terminal] body * { font-family: var(--mono) !important; }
+:root[data-design=terminal] body { letter-spacing: 0; }
+:root[data-design=terminal] :is(button, input, textarea, select, dialog, .composer, .message-body, .bb-card-body,
+  .room-row, .room-button, .attachment-chip, .composer-popover, .launch-menu, .room-menu, .room-action-list,
+  .conversation-header, .markdown pre, .markdown code, .bb-input, .bb-select, .bb-button, .settings-nav-item) {
+  border-radius: 2px;
+}
+/* Terminal: стартовый экран — чистый консольный фон с приглашением «>». */
+:root[data-design=terminal] main.conversation:has(.home-idle) {
+  background: radial-gradient(110% 80% at 50% 0%, #0c1a11 0%, var(--page) 58%);
+  overflow-y: auto;
+}
+:root[data-design=terminal] main.conversation:has(.home-idle)::after,
+:root[data-design=terminal] main.conversation:has(.home-idle) .home-ripple,
+:root[data-design=terminal] main.conversation:has(.home-idle) .composer::before,
+:root[data-design=terminal] main.conversation:has(.home-idle) .composer-companions { display: none; }
+:root[data-design=terminal] main.conversation:has(.home-idle) .composer-area {
+  flex: none;
+  width: min(100%, 900px);
+  padding-block: 10px clamp(28px, 8vh, 96px);
+}
+:root[data-design=terminal] main.conversation:has(.home-idle) .orbit-welcome {
+  display: flex;
+  align-items: flex-end;
+  margin: 0;
+  min-height: 0;
+  padding: 32px 2px 14px;
+}
+:root[data-design=terminal] main.conversation:has(.home-idle) .orbit-welcome::before { display: none; }
+:root[data-design=terminal] main.conversation:has(.home-idle) .orbit-welcome h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 clamp(22px, 3cqw, 28px)/1.25 var(--mono);
+  letter-spacing: -.01em;
+}
+:root[data-design=terminal] main.conversation:has(.home-idle) .orbit-welcome h2::before { content: "> "; color: var(--accent); }
+:root[data-design=terminal] .conversation .composer-area .composer {
+  border-radius: 2px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+:root[data-design=terminal] .conversation .composer-area .composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 24px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+:root[data-design=terminal] .composer .composer-routing { border-bottom: 1px dashed var(--line); }
+:root[data-design=terminal] .composer textarea { caret-color: var(--accent); }
+:root[data-design=terminal] .composer :is(.model-control, .permission-control) { color: var(--body); }
+:root[data-design=terminal] .composer :is(#send, [data-part="split-send"]) { border-radius: 2px; }
+:root[data-design=terminal] .composer :is(#send, [data-part="split-send"]):disabled {
+  background: var(--raised);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+:root[data-design=terminal] .topbar {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-strong);
+}
+:root[data-design=terminal] .topbar .brand { letter-spacing: 0; }
+:root[data-design=terminal] .topbar .icon-button { border: 0; color: var(--body); }
+:root[data-design=terminal] .topbar .icon-button:hover:enabled { color: var(--accent); background: var(--hover); }
+:root[data-design=terminal] .statusbar {
+  background: var(--panel);
+  border-top: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+:root[data-design=terminal] .connection-label.online { color: var(--accent); }
+/* Terminal: сайдбар как список сессий. */
+:root[data-design=terminal] .sidebar { background: var(--panel); border-right: 1px solid var(--line-strong); }
+:root[data-design=terminal] .sidebar .new-room {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  font-weight: 600;
+}
+:root[data-design=terminal] .sidebar .new-room:hover:enabled { background: var(--selected); color: var(--accent-hover); }
+:root[data-design=terminal] .sidebar .new-room svg { color: inherit; }
+:root[data-design=terminal] .sidebar .new-room kbd { border-radius: 2px; color: inherit; }
+:root[data-design=terminal] .sidebar .sidebar-nav { border: 1px solid var(--line); border-radius: 2px; background: transparent; }
+:root[data-design=terminal] .sidebar .sidebar-search { background: var(--raised); border-color: var(--line); }
+:root[data-design=terminal] .sidebar .room-search { color: var(--text); }
+:root[data-design=terminal] .sidebar .room-button { color: var(--body); }
+:root[data-design=terminal] .sidebar .room-row:has([aria-current=true]) {
+  background: var(--selected);
+  outline: 1px solid var(--selected-border); outline-offset: -1px;
+}
+:root[data-design=terminal] .sidebar .room-row:has([aria-current=true]) .room-name { color: var(--accent); font-weight: 600; }
+:root[data-design=terminal] .sidebar .room-row:has([aria-current=true]) .room-name::before { content: "> "; }
+:root[data-design=terminal] .sidebar .sidebar-section-title { color: var(--accent); letter-spacing: .12em; text-transform: uppercase; }
+/* Terminal: сообщения — как стенограмма. */
+:root[data-design=terminal] .conversation .message .message-body { font-size: max(14px, 1rem); line-height: 1.62; }
+:root[data-design=terminal] .conversation .message.user.chat .message-body {
+  background: var(--raised);
+  border: 1px solid var(--selected-border);
+  border-radius: 2px;
+  color: var(--text);
+}
+:root[data-design=terminal] .conversation .message .avatar {
+  border-radius: 2px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--accent);
+  font-size: 11px;
+}
+:root[data-design=terminal] .message.codex .avatar,
+:root[data-design=terminal] .message.claude .avatar { background: var(--raised); color: var(--accent); }
+:root[data-design=terminal] .conversation .message .markdown { color: var(--body); }
+:root[data-design=terminal] .conversation .message .markdown pre {
+  background: #020604;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+:root[data-design=terminal] .conversation .message .markdown :not(pre) > code { border-radius: 2px; background: var(--raised); color: var(--accent); }
+:root[data-design=terminal] .conversation:not(:has(.start-screen)) .conversation-header { border-bottom: 1px solid var(--line-strong); }
+:root[data-design=terminal] .conversation-header #room-title { letter-spacing: 0; }
+:root[data-design=terminal] .statusbar #open-limits { color: var(--accent); }
+:root[data-design=terminal] .markdown .code-heading { border-bottom: 1px solid var(--line); }
+:root[data-design=terminal] .home-links button { color: var(--body); }
+:root[data-design=terminal] .home-links button:hover { color: var(--accent); }
+
+/* Превью для выбора дизайна в настройках и мастере. */
+[data-design-choice=focus] .design-preview {
+  background: radial-gradient(120% 130% at 50% 0%, #3b2b20 0%, #1a1614 62%);
+  color: #f2a65f;
+}
+[data-design-choice=focus] .design-preview:before { display: none; }
+[data-design-choice=focus] .design-preview:after {
+  inset: 54% 16% 12%;
+  background: #241e1b;
+  border: 1px solid #7d5a3a;
+  border-radius: 6px;
+}
+[data-design-choice=terminal] .design-preview {
+  background: linear-gradient(#0b160e, #050a07);
+  color: #57e08a;
+}
+[data-design-choice=terminal] .design-preview:before {
+  inset: 18% 22% auto 12%;
+  width: 46%;
+  height: 4px;
+  box-shadow: 0 10px currentColor, 0 20px #2b8f55;
+  background: currentColor;
+  opacity: .9;
+}
+[data-design-choice=terminal] .design-preview:after {
+  inset: auto 12% 12% 12%;
+  height: 15px;
+  background: #0a140d;
+  border: 1px solid #22553a;
+  border-radius: 2px;
+}
+
+/* Shared theme polish: AA contrast for secondary text, semantic status and links
+   on the actual page, raised, hover and selected surfaces. Keep palette hues. */
+:root[data-design=paper][data-mode][data-palette] { --muted:#5f6a64; --warning:#97570e; }
+:root[data-design=classic][data-mode=light][data-palette] { --accent:#2a7053; --warning:#94550d; }
+:root[data-design=classic][data-mode=light][data-palette=nord] { --accent:#416984; }
+:root[data-design=classic][data-mode=light][data-palette=dracula] { --accent:#744bc7; }
+:root[data-design=classic][data-mode=light][data-palette=solarized] { --muted:#59635e; --accent:#196c65; --accent-hover:#155953; --warning:#8f520d; }
+:root[data-design=classic][data-mode=light][data-palette=gruvbox] { --muted:#515a55; --accent:#794f0d; --accent-hover:#65410b; --warning:#814b0c; }
+:root[data-design=classic][data-mode=light][data-palette=catppuccin] { --muted:#59635e; --accent:#7d34dc; --warning:#8f520d; }
+:root[data-design=classic][data-mode=dark][data-palette=nord] { --muted:#c8ced9; --accent:#add4df; --accent-hover:#c1e1e9; }
+:root[data-design=classic][data-mode=dark][data-palette=dracula] { --muted:#b2b8d5; --accent:#ccabfa; }
+:root[data-design=classic][data-mode=dark][data-palette=solarized] { --muted:#b2bcbc; --accent:#7fc7c1; --accent-hover:#a0dad4; }
+:root[data-design=classic][data-mode=dark][data-palette=gruvbox] { --muted:#b1a390; }
+:root[data-design=classic][data-mode=dark][data-palette=catppuccin] { --muted:#b3b9d0; --accent:#ceaaf7; }

@@ -1,0 +1,16 @@
+#open-inbox {position:relative;display:grid;place-items:center;overflow:visible}
+#inbox-count:not([hidden]) {position:absolute;top:-3px;right:-5px;padding:1px 4px;min-width:16px;background:var(--accent);color:var(--accent-ink);border-radius:10px;font:600 10px/14px 'Segoe UI',sans-serif}
+.inbox-dialog {width:min(540px,94vw);max-height:80vh}
+.inbox-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.inbox-toolbar select {max-width:100%;border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--page);color:var(--text)}
+.inbox-row {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px;width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);padding:13px;border-radius:12px;text-align:left;overflow-wrap:anywhere;cursor:pointer;margin:0 0 8px}
+.inbox-row:hover {background:var(--hover)}
+.inbox-row.unread {border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--panel))}
+.inbox-row time,.inbox-row span {font-size:12px;color:var(--muted)}
+.inbox-row span {grid-column:1/-1}
+.inbox-row[data-kind=error] strong {color:var(--danger)}
+.inbox-row[data-kind=input] strong {color:var(--accent)}
+#team-dialog .pilot-steps {min-height:145px;line-height:1.55}
+
+.chat-confirm[aria-label="Запустить автопилот?"] {width:min(580px,94vw)}
+.chat-confirm[aria-label="Запустить автопилот?"] p {white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
