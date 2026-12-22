@@ -2617,6 +2617,7 @@ function applyEvent(event) {
       const reply = turnEntry(id, event.agent)?.reply;
       turnInfo.get(id)?.delete(event.agent);
       void notifyTurnFinished(id, event.agent, reply);
+      window.mecodeDesk?.finished(id,event.agent);
     }
     room.busy = [...busy];
     if (!!paneFor(id)) {
@@ -3067,6 +3068,7 @@ async function sendChatMessage(id, raw, invert) {
     }
     if (plan) payload.plan = true;
     if (steer) payload.steer = true;
+    await window.mecodeDesk?.before(id,busy);
     await request(roomPath(id, "/messages"), "POST", payload);
     pendingFiles.delete(id);
     if (plan) plannedRooms.delete(id);

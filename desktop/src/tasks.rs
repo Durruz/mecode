@@ -207,6 +207,32 @@ pub fn tasks_prepare(hub: State<'_, Arc<Hub>>, room_id: String) -> Result<Prepar
     run_prepare(&workspace, context.setup.trim())
 }
 
+/// Run only a named, user-selected check for the current trusted workspace.
+/// Never accept an arbitrary command or a working directory from a chat.
+#[tauri::command]
+pub async fn project_check(
+    hub: State<'_, Arc<Hub>>,
+    room_id: String,
+    workspace: String,
+    kind: String,
+) -> Result<PrepareResult, String> {
+    let room = hub.room(&room_id).map_err(|error| error.to_string())?;
+    if room.room.workspace != std::path::Path::new(&workspace)
+        || !room.room.workspace.is_dir() || !room.busy.is_empty() || !room.queued.is_empty() {
+        return Err("Папка изменилась или агент ещё работает.".into());
+    }
+    let command = match kind.as_str() {
+        "diff" => "git diff --check",
+        "staged" => "git diff --cached --check",
+        "format" => "cargo fmt --all -- --check",
+        "rust" => "cargo test --locked",
+        "node" => "npm test",
+        _ => return Err("Неизвестная проверка".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move ||run_prepare(&room.room.workspace,command))
+        .await.map_err(|_| "Проверка прервана".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

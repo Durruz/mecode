@@ -141,6 +141,7 @@ fn main() {
             tasks::tasks_overview,
             tasks::tasks_set_setup,
             tasks::tasks_prepare,
+            tasks::project_check,
             project_files::project_files_list,
             project_files::project_file_add,
             project_files::project_file_remove,

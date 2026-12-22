@@ -70,6 +70,8 @@
   <link rel="stylesheet" href="orbit.css">
   <link rel="stylesheet" href="design-variants.css">
   <link rel="stylesheet" href="accounts.css">
+  <link rel="stylesheet" href="desk.css">
+  <script src="desk.js" defer></script>
   <script src="accounts.js" defer></script>
   <link rel="stylesheet" href="codex-prompt.css">
   <link rel="stylesheet" href="updates.css">
@@ -178,6 +180,9 @@
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="icon-button" id="desk-open" title="Рабочее пространство · Ctrl+Shift+K" aria-label="Рабочее пространство" aria-haspopup="dialog" hidden>
+            <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18M10 10v10"/></svg>
+          </button>
           <button type="button" class="icon-button layout-toggle" id="split-toggle" aria-label="Открыть второй чат" title="Открыть второй чат" aria-expanded="false" aria-controls="split-chat" hidden>
             <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
           </button>

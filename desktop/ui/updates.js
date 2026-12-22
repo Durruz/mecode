@@ -150,6 +150,7 @@ const mecodeUpdates = (() => {
     return checkTask;
   }
   function uiBlock() {
+    if(window.mecodeDesk?.busy())return "Дождитесь завершения проверок проекта.";
     if ([...editorRooms.values()].some(files=>[...files.values()].some(f=>f.dirty||f.saving))) return "Сохраните изменения в редакторе.";
     if (configsBusy || creatingRoom || sending.size || savingTarget.size) return "Дождитесь сохранения изменений.";
     if ([...pendingFiles.values()].some(files=>files.length)) return "Отправьте или уберите вложения из черновиков.";
