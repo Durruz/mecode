@@ -22,7 +22,26 @@ fn main(){
         println!("{}",r#"{"type":"result","is_error":false,"result":"","modelUsage":{}}"#);
         return;
     }
-    if aside {sleep(Duration::from_millis(700));}
+    if !aside && text.contains("долгая сборка") {
+        println!("{}",r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"cmd","name":"Bash","input":{"command":"python - <<'EOF'\ndef edit(path, pairs):\n    pass\nEOF","description":"Сборка проекта"}}]}}"#);
+        println!("{}",r#"{"type":"tool_progress","tool_use_id":"cmd","tool_name":"Bash","elapsed_time_seconds":30}"#);
+        for _ in 0..250 {
+            if home.join("finish-build").exists() {break;}
+            sleep(Duration::from_millis(100));
+        }
+        println!("{}",r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cmd","content":"ok"}]}}"#);
+        println!("{}",r#"{"type":"system","subtype":"status","status":"requesting"}"#);
+    }
+    if aside {
+        sleep(Duration::from_millis(300));
+        println!("{}",r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Сервер слушает"}}}"#);
+        if text.contains("какой план дальше") {
+            for _ in 0..120 {
+                if home.join("finish-aside").exists() {break;}
+                sleep(Duration::from_millis(100));
+            }
+        } else {sleep(Duration::from_millis(700));}
+    }
     let answer=if aside {"Сервер слушает порт **5173**.\\n\\n```sh\\nnpm run dev\\n```"} else {"Готово"};
     println!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{answer}"}}],"usage":{{"input_tokens":456000,"output_tokens":9}}}}}}"#);
     println!("{}",r#"{"type":"result","is_error":false,"modelUsage":{"m":{"contextWindow":1000000}}}"#);
@@ -179,6 +198,33 @@ def check(page, folder, _url):
     assert "--resume" not in log()[-1] and "5173" not in log()[-1], log()[-1]
     page.screenshot(path=str(out / "reset.png"), animations="disabled")
     print("PASS prompt command and one agent reset", flush=True)
+
+    # Уточнение приходит во время команды, пока обычное сообщение остаётся в очереди.
+    type_and_enter("@claude долгая сборка")
+    page.locator(".turn-phase", has_text="Сборка проекта").wait_for()
+    assert page.locator(".turn-recent li").count() == 1
+    page.set_viewport_size({"width": 390, "height": 640})
+    assert page.locator(".turn-card").evaluate("c=>c.scrollWidth<=c.clientWidth+1")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    draft.fill("какой план дальше")
+    page.get_by_role("button", name="Спросить без очереди").click()
+    assert draft.input_value() == "/btw @claude какой план дальше"
+    count = page.evaluate("messagesFor(activeId).size")
+    draft.press("Enter")
+    card.get_by_text("Сервер слушает", exact=True).wait_for()
+    (folder.parent / "finish-aside").touch()
+    card.locator("strong", has_text="5173").wait_for()
+    assert page.evaluate("messagesFor(activeId).size") == count
+    assert page.evaluate("rooms.get(activeId).busy.includes('claude') && !rooms.get(activeId).queued.length")
+    assert "--strict-mcp-config" in log()[-1] and "--tools" in log()[-1]
+    card.get_by_role("button", name="Закрыть").click()
+    type_and_enter("@claude сообщение после сборки")
+    page.locator(".turn-queued", has_text="в очереди").wait_for()
+    page.screenshot(path=str(out / "build-queue.png"), animations="disabled")
+    (folder.parent / "finish-build").touch()
+    wait("!rooms.get(activeId).queued.length && !rooms.get(activeId).busy.length")
+    assert "сообщение после сборки" in log()[-1]
+    print("PASS streamed question during a build and ordinary follow-up in queue", flush=True)
 
     # Второй чат рядом: своя карточка и своё поле.
     page.locator("#split-toggle").click()

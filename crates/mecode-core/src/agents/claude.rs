@@ -23,6 +23,11 @@ pub fn permission_mode(p: Permission) -> &'static str {
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     let mut cmd = launch(cfg, spec, serde_json::json!({}));
+    if spec.task == super::Task::Aside {
+        // Вопрос к копии разговора не требует запуска второго набора серверов и инструментов.
+        cmd.args(["--tools", "", "--strict-mcp-config"]);
+        return (cmd, spec.prompt.clone());
+    }
     let mut servers = serde_json::Map::new();
     for (name, server) in super::cli_servers(spec) {
         let mut env = serde_json::Map::new();
@@ -91,7 +96,7 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if !denied.is_empty() {
         cmd.args(["--disallowedTools", &denied.join(",")]);
     }
-    cmd.arg(if o.claude_chrome { "--chrome" } else { "--no-chrome" });
+    cmd.arg(if o.claude_chrome && spec.task != super::Task::Aside { "--chrome" } else { "--no-chrome" });
     if spec.agent == crate::AgentId::Claude && s.fast {
         settings["fastMode"] = serde_json::json!(true);
     }
@@ -127,12 +132,34 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             let size = |key: &str| v["compact_metadata"][key].as_u64();
             out.push(AgentEvent::ContextCompacted { before: size("pre_tokens"), after: size("post_tokens") });
         }
+        Some("system") if v["subtype"] == "status" && v["status"] == "requesting" => {
+            out.push(AgentEvent::Progress("Ждёт ответа модели".into()));
+        }
+        Some("system") if v["subtype"] == "task_started" && v["task_type"] == "local_bash"
+            && v["is_backgrounded"] == false => {
+            out.push(AgentEvent::Progress("Выполняет команду".into()));
+        }
         Some("stream_event") => {
             let ev = &v["event"];
+            if ev["type"] == "content_block_start" {
+                // Только фаза. В аргументах ещё не готового инструмента могут быть закрытые данные.
+                match ev["content_block"]["type"].as_str() {
+                    Some("thinking") => out.push(AgentEvent::Progress(THINKING.into())),
+                    Some("tool_use") => out.push(AgentEvent::Progress("Готовит вызов инструмента".into())),
+                    _ => {}
+                }
+            }
             if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta"
                 && let Some(t) = ev["delta"]["text"].as_str().filter(|t| !t.is_empty()) {
                     out.push(AgentEvent::Delta(t.to_string()));
                 }
+        }
+        Some("tool_progress") => {
+            let phase = match v["tool_name"].as_str() {
+                Some("Bash" | "PowerShell") => "Выполняет команду",
+                _ => "Выполняет инструмент",
+            };
+            out.push(AgentEvent::Progress(phase.into()));
         }
         Some("rate_limit_event") => {
             if let Some(l) = parse_limits(&v["rate_limit_info"]) {
@@ -268,9 +295,15 @@ fn tool_summary(block: &Value) -> String {
         .iter()
         .find_map(|k| input[*k].as_str());
     match key {
-        // У Bash вторая строка хранит описание команды, которое Claude написал человеческим языком.
-        Some(arg) if name == "Bash" && input["command"].is_string() && input["description"].as_str().is_some_and(|d| !d.trim().is_empty()) => {
-            format!("{name}: {}\n{}", clip(arg, 160), clip(input["description"].as_str().unwrap_or_default().trim(), 160))
+        // Вторая строка зарезервирована для описания. Полный скрипт остаётся в терминале.
+        Some(arg) if matches!(name, "Bash" | "PowerShell") && input["command"].is_string() => {
+            let line = |text: &str| clip(text, 160).replace(['\r', '\n'], " ");
+            let mut summary = format!("{name}: {}", line(arg));
+            if let Some(description) = input["description"].as_str().filter(|d| !d.trim().is_empty()) {
+                summary.push('\n');
+                summary.push_str(&line(description));
+            }
+            summary
         }
         Some(arg) => format!("{name}: {}", clip(arg, 160)),
         None => format!("{name} {}", clip(&input.to_string(), 160)),
@@ -317,6 +350,16 @@ mod tests {
         assert_eq!(settings(turn), json!({"fastMode":true,"autoCompactWindow":633000}), "в обычном ходе хуки пользователя работают");
         assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))),
             json!({"disableAllHooks":true,"fastMode":true,"autoCompactWindow":633000}));
+        spec.task = super::super::Task::Aside;
+        spec.options.claude_chrome = true;
+        let (aside, _) = command(&cfg, &spec);
+        let args: Vec<_> = aside.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.windows(2).any(|w| w == ["--tools", ""]));
+        for flag in ["--fork-session", "--no-session-persistence", "--no-chrome", "--strict-mcp-config"] {
+            assert!(args.contains(&flag), "{flag}");
+        }
+        assert!(!args.contains(&"--mcp-config"));
+        spec.task = super::super::Task::Reply;
         spec.options.claude_compact_at = 0;
         assert_eq!(settings(launch(&cfg, &spec, json!({}))), json!({"fastMode":true}), "порог выбирает сам Claude Code");
         spec.options.claude_compact_at = 1000;
@@ -342,6 +385,36 @@ mod tests {
         ]}});
         assert_eq!(parse_line(&msg), vec![AgentEvent::Activity("Bash: cargo test
 Запускает тесты".into())]);
+    }
+
+    #[test]
+    fn multiline_shell_script_is_not_a_description() {
+        let script = "python - <<'EOF'\r\ndef edit(path, pairs):\n    pass\nEOF";
+        for tool in ["Bash", "PowerShell"] {
+            let mut msg = json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"a","name":tool,"input":{"command":script,"description":"Сборка\nпроекта"}}
+            ]}});
+            let events = parse_line(&msg);
+            assert!(matches!(&events[..], [AgentEvent::Activity(summary), AgentEvent::Terminal(ShellEvent::Start { command, .. })]
+                if summary.lines().count() == 2 && summary.ends_with("\nСборка проекта") && command == script));
+            msg["message"]["content"][0]["input"]["description"] = Value::Null;
+            assert!(matches!(&parse_line(&msg)[0], AgentEvent::Activity(summary) if summary.lines().count() == 1));
+        }
+    }
+
+    #[test]
+    fn partial_blocks_only_show_the_phase() {
+        for (kind, phase) in [("thinking", THINKING), ("tool_use", "Готовит вызов инструмента")] {
+            let msg = json!({"type":"stream_event","event":{"type":"content_block_start",
+                "content_block":{"type":kind,"thinking":"private","input":{"command":"private"}}}});
+            assert_eq!(parse_line(&msg), [AgentEvent::Progress(phase.into())]);
+        }
+        let progress = json!({"type":"tool_progress","tool_name":"Bash","output":"private"});
+        assert_eq!(parse_line(&progress), [AgentEvent::Progress("Выполняет команду".into())]);
+        let start = json!({"type":"system","subtype":"task_started","task_type":"local_bash","is_backgrounded":false});
+        assert_eq!(parse_line(&start), parse_line(&progress));
+        let next = json!({"type":"system","subtype":"status","status":"requesting"});
+        assert_eq!(parse_line(&next), [AgentEvent::Progress("Ждёт ответа модели".into())]);
     }
 
     #[test]

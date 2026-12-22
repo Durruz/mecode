@@ -103,6 +103,21 @@ test('Заметка с кодом не считается ошибкой ком
   assert.equal(p(raw).failed,false);
   assert.equal(p(raw).text,'Проверить код 404');
 });
+test('Долгая команда показывает цель и ожидание результата без строк скрипта',()=>{
+  const ctx=fixture(),entry=ctx.turnEntry('r','claude',true),room={id:'r',busy:['claude']};
+  const old="Bash: python - <<'EOF'\ndef edit(path, pairs):\n    pass\nEOF\nСборка";
+  assert.equal(ctx.activityPreview(old).text,'Команда');
+  for(const tool of ['Bash','PowerShell']){
+    ctx.turnSignal('r','claude',tool+': python setup.py\nСборка проекта');
+    ctx.rememberAction(entry,'Выполняет команду',true);
+    const state=ctx.liveTurn(room,'claude',entry.last+150000);
+    assert.equal(state.label,'Сборка проекта');
+    assert.match(state.warning,/Ждём результат команды .*2 мин 30 с/);
+    ctx.rememberAction(entry,'Ждёт ответа модели',true);
+    assert.equal(ctx.liveTurn(room,'claude').label,'Ждёт ответа модели');
+  }
+  assert.equal(entry.recent.length,2);
+});
 test('Сводка хранит три последних различных действия и пропускает размышление',()=>{
   const {appendActivityPreview:add}=fixture(),list=[];
   add(list,'Размышление');

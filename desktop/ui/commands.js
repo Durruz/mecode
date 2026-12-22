@@ -206,6 +206,39 @@ function note(id, text) {
   setTimeout(() => { if (asideCards.get(id)?.card === card) closeAside(id); }, 4000);
 }
 
+// Кнопка меняет только черновик. Отправка по-прежнему требует Enter.
+function prepareAside(agent) {
+  const parsed = parseCommand(draft.value);
+  const text = parsed?.command?.name === "btw" ? parsed.rest : draft.value;
+  const addressed = leadingAgent(text);
+  draft.value = `/btw ${agentToken(agent)} ${addressed.agent === agent ? addressed.rest : text}`;
+  draft.dispatchEvent(new Event("input"));
+  draft.focus();
+  draft.setSelectionRange(draft.value.length, draft.value.length);
+}
+
+async function readAside(response, preview) {
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/x-ndjson")) {
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.answer) throw new Error(result.error || `Ошибка сервера (${response.status})`);
+    return result.answer;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) throw new Error("Поток ответа прервался.");
+    const lines = (pending + value).split("\n");
+    pending = lines.pop();
+    for (const line of lines) {
+      const event = JSON.parse(line);
+      if (event.error) throw new Error(event.error);
+      if (event.answer !== undefined) return event.answer;
+      if (event.preview !== undefined) preview(event.preview);
+    }
+  }
+}
+
 function asideCommand({ id, rest: raw }) {
   const { agent: named, rest: question } = leadingAgent(raw);
   if (!question) throw new Error("Допишите вопрос после имени агента.");
@@ -222,14 +255,14 @@ function asideCommand({ id, rest: raw }) {
   void (async () => {
     try {
       const response = await fetch(apiBase + roomPath(id, "/aside"), { method: "POST", signal: stop.signal,
-        headers: { "Content-Type": "application/json", "X-Mecode-Token": apiKeys.api }, body: JSON.stringify({ agent: target, question }) });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || `Ошибка сервера (${response.status})`);
+        headers: { "Content-Type": "application/json", "X-Mecode-Token": apiKeys.api },
+        body: JSON.stringify({ agent: target, question, stream: target === "claude" }) });
+      const text = await readAside(response, (value) => keepBottom(id, () => { answer.textContent = value; }));
       keepBottom(id, () => {
         answer.classList.add("markdown");
-        answer.innerHTML = markdown.render(result.answer);
+        answer.innerHTML = markdown.render(text);
       });
-      tools.prepend(settingsButton("Копировать", (event) => void copyChatText(result.answer, event.currentTarget)));
+      tools.prepend(settingsButton("Копировать", (event) => void copyChatText(text, event.currentTarget)));
     } catch (error) {
       if (stop.signal.aborted) return;
       answer.className = "aside-answer inline-error";

@@ -19,10 +19,14 @@ function commandPurpose(cmd, neutral=false) {
 
 function describeActivity(raw, starting=false) {
   const value=String(raw || "").trim();
-  const [first, note] = value.split(/\r?\n/);
+  const lines = value.split(/\r?\n/);
+  const first = lines[0];
   const hidden = /(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|private key|--auth|(?:sk-|ghp_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@)/i.test(raw);
   if (hidden) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты", kind:"hidden"};
   if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:"", kind:"think"};
+  if (starting && ["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели"].includes(value)) {
+    return {label:value,detail:"",kind:"progress"};
+  }
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
@@ -33,17 +37,17 @@ function describeActivity(raw, starting=false) {
     return {label:/^Web|^поиск/i.test(first)?"Поиск в интернете":"Поиск по проекту",detail:first.slice(first.indexOf(":")+1).trim(),kind:"search"};
   }
   if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
-    // Only Bash tool summaries use a second line for a human description.
-    const bash=/^Bash:/i.test(first);
-    const cmd=(bash?first:value).replace(/^(?:Bash:|PowerShell:|\$ )\s*/i,"");
+    // В старых записях многострочного скрипта вторая строка может содержать код.
+    const shell=/^(Bash|PowerShell):/i.test(first);
+    const cmd=(shell?first:value).replace(/^(?:Bash:|PowerShell:|\$ )\s*/i,"");
     const result=cmd.match(/ → (-?\d+)$/);
     const detail=cmd.replace(/ → -?\d+$/,"");
     if (result) {
       const exitCode=Number(result[1]);
       return {label:exitCode===0?"Команда завершена · код 0":"Команда завершилась с кодом "+exitCode,detail,exitCode,failed:exitCode!==0,kind:"command"};
     }
-    const noteText=(bash&&note?.trim().slice(0,120))||"";
-    return {label:noteText||commandPurpose(detail)||"Выполняет команду",detail,note:noteText,kind:"command"};
+    const noteText=shell && lines.length===2 ? lines[1].trim().slice(0,120) : "";
+    return {label:noteText||commandPurpose(detail)||"Выполняет команду",detail,note:noteText,kind:"command",shell};
   }
   return {label:"Действие агента",detail:first.slice(0,240),kind:"other"};
 }
@@ -116,12 +120,14 @@ function liveTurn(room, agent, now=Date.now()) {
   const action=entry?.action;
   const phase=entry?.writing ? {label:"Пишет ответ",detail:""} : action || {label:entry?.reply?"Завершает работу":"Начинает работу",detail:""};
   const idle=entry?Math.max(0,Math.floor((now-entry.last)/1000)):0;
+  const waiting=phase.shell && idle>=STALL_SECONDS;
   return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
-    warning:idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
+    warning:waiting?"Ждём результат команды · без обновлений "+formatElapsed(now-entry.last):idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
 }
 
 function rememberAction(entry,text,starting) {
   entry.writing=false;
+  if(starting && text==="Выполняет команду" && entry.action?.shell)return;
   entry.lastAction=(entry.lastAction||0)+1;
   entry.action=describeActivity(text,starting);
   const event=entry.action;
@@ -164,6 +170,13 @@ function refreshLiveTurns(){
       const head=node("div","turn-head");
       const spinner=node("span","agent-spinner");spinner.setAttribute("aria-hidden","true");
       head.append(spinner,node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("time","turn-time"));
+      if(!team && !room.workflow && agent==="claude"){
+        const ask=node("button","turn-board turn-ask","Спросить без очереди");
+        ask.type="button";
+        ask.title="Задать вопрос отдельно, пока идёт работа. Ответ не попадёт в историю.";
+        ask.onclick=()=>prepareAside(agent);
+        head.append(ask);
+      }
       if (!team && terminalSupported()) {
         const terminal = node("button", "turn-board turn-terminal", ">_");
         terminal.type = "button";
@@ -178,7 +191,7 @@ function refreshLiveTurns(){
       }
       const recent=node("details","turn-recent");
       recent.append(node("summary"),node("ol"));
-      card.append(head,node("code","turn-detail"),node("small","turn-warning"),recent);
+      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),recent);
       mount.append(card);
     }
     const state=liveTurn(room,agent),entry=turnEntry(room.id,agent);
@@ -192,6 +205,10 @@ function refreshLiveTurns(){
     set(".turn-detail",state.context);
     set(".turn-time",state.elapsed);
     set(".turn-warning",state.warning||"");
+    const busy=room.busy?.includes(agent);
+    const ask=card.querySelector(".turn-ask");
+    if(ask)ask.hidden=!busy;
+    set(".turn-queued",busy && room.queued?.includes(agent)?"Следующее сообщение в очереди до конца текущей задачи":"");
     card.classList.toggle("turn-failed",!!state.failed);
     const details=card.querySelector("details");
     const recent=entry?.recent||[];

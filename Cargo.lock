@@ -1034,6 +1034,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "dirs",
+ "futures-util",
  "hyper",
  "hyper-util",
  "mecode-core",

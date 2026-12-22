@@ -144,6 +144,14 @@ impl Hub {
 
     /// Ответ на вопрос в сторону. Его даёт временная копия сессии: ни чат, ни контекст агента не меняются.
     pub async fn aside(self: &Arc<Self>, room_id: &str, agent: AgentId, question: &str) -> anyhow::Result<String> {
+        self.aside_with_preview(room_id, agent, question, None).await
+    }
+
+    /// Предпросмотр получает только автор запроса, даже если на чат подписаны другие окна.
+    pub async fn aside_with_preview(
+        self: &Arc<Self>, room_id: &str, agent: AgentId, question: &str,
+        preview: Option<tokio::sync::watch::Sender<String>>,
+    ) -> anyhow::Result<String> {
         let question = question.trim();
         anyhow::ensure!(!question.is_empty() && question.chars().count() <= 8000, "Напишите вопрос до 8000 символов");
         anyhow::ensure!(NATIVE.contains(&agent), "На вопрос в сторону отвечают только Claude и Codex");
@@ -175,11 +183,27 @@ impl Hub {
             }
             agents::run_turn(&cfg, spec, tx, token).await
         });
-        let (mut said, mut error, mut usage) = (Vec::new(), None, None);
+        // Не показываем незаконченный секрет на границе фрагментов потока.
+        let preview = preview.filter(|_| secrets.is_empty());
+        let (mut said, mut error, mut usage) = (String::new(), None, None);
+        let mut typing = String::new();
         let events = async {
             while let Some(event) = rx.recv().await {
                 match event {
-                    AgentEvent::Text(text) => said.push(text),
+                    AgentEvent::Delta(chunk) if preview.is_some() && typing.len() < 64 * 1024 => {
+                        typing.push_str(&chunk);
+                        if let Some(tx) = &preview {
+                            tx.send_replace(typing.clone());
+                        }
+                    }
+                    AgentEvent::Text(text) => {
+                        if !said.is_empty() { said.push_str("\n\n"); }
+                        said.push_str(&text);
+                        if let Some(tx) = &preview {
+                            tx.send_replace(said.clone());
+                            typing = format!("{said}\n\n");
+                        }
+                    }
                     AgentEvent::Error(text) => error = Some(text),
                     AgentEvent::Usage(value) => usage = Some(value),
                     AgentEvent::Limits(limits) => self.room_limits(room_id, agent, *limits),
@@ -189,7 +213,7 @@ impl Hub {
         };
         tokio::time::timeout(ASIDE_LIMIT, events).await.map_err(|_| anyhow::anyhow!("{} не ответил за 5 минут", agent.display()))?;
         let result = work.await?;
-        let answer = secrets.iter().fold(said.join("\n\n"), |text, secret| text.replace(secret.as_str(), "•••"));
+        let answer = secrets.iter().fold(said, |text, secret| text.replace(secret.as_str(), "•••"));
         self.record_tokens(room_id, agent, PromptMetrics { prompt_tokens, codex_prompt_chars: None }, &answer,
             usage.as_ref(), agent.display().to_string());
         if answer.trim().is_empty() {

@@ -413,11 +413,35 @@ async fn reset_agent(State(hub): State<Arc<Hub>>, Path((id, agent)): Path<(Strin
 struct Aside {
     agent: AgentId,
     question: String,
+    #[serde(default)]
+    stream: bool,
 }
 
 /// Вопрос в сторону: ответ не попадает в чат. Разрыв соединения останавливает агента.
-async fn aside(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<Aside>) -> ApiResult<serde_json::Value> {
-    Ok(Json(json!({ "answer": hub.aside(&id, body.agent, &body.question).await? })))
+async fn aside(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<Aside>) -> Result<Response, ApiError> {
+    if !body.stream {
+        return Ok(Json(json!({ "answer": hub.aside(&id, body.agent, &body.question).await? })).into_response());
+    }
+    // Жизненный цикл запроса ограничен телом ответа. Медленному читателю достаточно последнего снимка.
+    let (tx, rx) = tokio::sync::watch::channel(String::new());
+    let work = Box::pin(async move { hub.aside_with_preview(&id, body.agent, &body.question, Some(tx)).await });
+    let lines = futures_util::stream::unfold(Some((work, rx)), |state| async move {
+        let (mut work, mut rx) = state?;
+        let (line, next) = tokio::select! {
+            biased;
+            result = &mut work => (match result {
+                Ok(answer) => json!({ "answer": answer }),
+                Err(error) => json!({ "error": format!("{error:#}") }),
+            }, None),
+            Ok(()) = rx.changed() => {
+                let line = json!({ "preview": &*rx.borrow_and_update() });
+                (line, Some((work, rx)))
+            }
+        };
+        Some((Ok::<_, std::convert::Infallible>(format!("{line}\n")), next))
+    });
+    Ok(([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")],
+        axum::body::Body::from_stream(lines)).into_response())
 }
 
 async fn compact(

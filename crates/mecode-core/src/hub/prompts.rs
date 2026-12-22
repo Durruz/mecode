@@ -192,6 +192,11 @@ pub(crate) fn system_prompt(agent: AgentId) -> String {
     let me = agent.display();
     let other = agent.other().display();
     let other_tag = agent.other().name();
+    let timing = if agent == AgentId::Claude {
+        "For status and plan questions, answer from the conversation first when possible. \
+Before long builds or checks, briefly tell the user what you are starting. \
+Use background execution when safe to continue independent work. Avoid long blocking polling loops. Verify results before reporting success.\n- "
+    } else { "" };
     format!(
         "You are {me}, a coding agent inside Mecode — a shared group chat with a human user and another AI coding agent, {other}. \
 Both of you work in the same project folder.\n\
@@ -202,7 +207,7 @@ Do not mention @{other_tag} when you need nothing from {other}, otherwise you tw
 - Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
 - The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\
 - Reply in the language the user writes in.\n\
-- {PICTURE_RULE}\n\
+- {timing}{PICTURE_RULE}\n\
 - {QUESTION_PROTOCOL}"
     )
 }

@@ -47,6 +47,33 @@ test('Опечатка подсказывает команду и не уход�
   assert.match(errors.pop(), /Допишите вопрос/);
 });
 
+test('Быстрый вопрос сохраняет черновик и не дублирует адресата', () => {
+  const draft = {focus(){}, dispatchEvent(){}, setSelectionRange(){}};
+  const {ctx, calls} = setup({draft, Event});
+  for(const text of ['какой план дальше', '@claude какой план дальше', '/кстати какой план дальше']){
+    draft.value=text;
+    ctx.prepareAside('claude');
+    ctx.prepareAside('claude');
+    assert.equal(draft.value,'/btw @claude какой план дальше');
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('Ответ в сторону разбирается по строкам даже при разрыве символа UTF-8',async()=>{
+  const {ctx} = setup({TextDecoderStream});
+  const data = Buffer.from('{"preview":"По"}\n{"preview":"Порт"}\n{"answer":"Порт 5173"}\n');
+  const stream = (chunks)=>new Response(new ReadableStream({start(controller){
+    for (const chunk of chunks) controller.enqueue(chunk);
+    controller.close();
+  }}), {headers:{'content-type':'application/x-ndjson'}});
+  const seen=[];
+  assert.equal(await ctx.readAside(stream([data.subarray(0,13), data.subarray(13)]),t=>seen.push(t)),'Порт 5173');
+  assert.deepEqual(seen,['По','Порт']);
+  await assert.rejects(ctx.readAside(stream([data.subarray(0,13)]),()=>{}),/прервался/);
+  await assert.rejects(ctx.readAside(stream([Buffer.from('{"error":"Отказ"}\n')]),()=>{}),/Отказ/);
+  assert.equal(await ctx.readAside(Response.json({answer:'Готово'})),'Готово');
+});
+
 test('Список открывается, пока набрано начало имени', () => {
   const {ctx, plain} = setup();
   assert.equal(ctx.commandOptions('/', 1).length, ctx.list.length);
