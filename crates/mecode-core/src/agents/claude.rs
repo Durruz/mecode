@@ -23,8 +23,9 @@ pub fn permission_mode(p: Permission) -> &'static str {
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     let mut cmd = launch(cfg, spec, serde_json::json!({}));
-    if spec.task == super::Task::Aside {
-        // Вопрос к копии разговора не требует запуска второго набора серверов и инструментов.
+    // В копии сессии список инструментов входит в начало кэшируемого запроса.
+    // Убирать его можно только когда у вопроса нет истории для повторного использования.
+    if spec.task == super::Task::Aside && spec.session.is_none() {
         cmd.args(["--tools", "", "--strict-mcp-config"]);
         return (cmd, spec.prompt.clone());
     }
@@ -96,7 +97,8 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if !denied.is_empty() {
         cmd.args(["--disallowedTools", &denied.join(",")]);
     }
-    cmd.arg(if o.claude_chrome && spec.task != super::Task::Aside { "--chrome" } else { "--no-chrome" });
+    let empty_aside = spec.task == super::Task::Aside && spec.session.is_none();
+    cmd.arg(if o.claude_chrome && !empty_aside { "--chrome" } else { "--no-chrome" });
     if spec.agent == crate::AgentId::Claude && s.fast {
         settings["fastMode"] = serde_json::json!(true);
     }
@@ -351,14 +353,25 @@ mod tests {
         assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))),
             json!({"disableAllHooks":true,"fastMode":true,"autoCompactWindow":633000}));
         spec.task = super::super::Task::Aside;
+        spec.settings.permission = Permission::Read;
         spec.options.claude_chrome = true;
         let (aside, _) = command(&cfg, &spec);
         let args: Vec<_> = aside.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
-        assert!(args.windows(2).any(|w| w == ["--tools", ""]));
-        for flag in ["--fork-session", "--no-session-persistence", "--no-chrome", "--strict-mcp-config"] {
+        assert!(args.windows(2).any(|w| w == ["--permission-mode", "dontAsk"]));
+        assert!(!args.contains(&"--tools") && !args.contains(&"--strict-mcp-config"));
+        for flag in ["--resume", "--fork-session", "--no-session-persistence", "--chrome"] {
             assert!(args.contains(&flag), "{flag}");
         }
-        assert!(!args.contains(&"--mcp-config"));
+        let pos = args.iter().position(|a| *a == "--mcp-config").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(args[pos + 1]).unwrap(), mcp);
+        spec.session = None;
+        let (aside, _) = command(&cfg, &spec);
+        let args: Vec<_> = aside.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.windows(2).any(|w| w == ["--tools", ""]));
+        for flag in ["--no-session-persistence", "--no-chrome", "--strict-mcp-config"] {
+            assert!(args.contains(&flag), "{flag}");
+        }
+        assert!(!args.contains(&"--mcp-config") && !args.contains(&"--fork-session"));
         spec.task = super::super::Task::Reply;
         spec.options.claude_compact_at = 0;
         assert_eq!(settings(launch(&cfg, &spec, json!({}))), json!({"fastMode":true}), "порог выбирает сам Claude Code");

@@ -216,7 +216,9 @@ def check(page, folder, _url):
     card.locator("strong", has_text="5173").wait_for()
     assert page.evaluate("messagesFor(activeId).size") == count
     assert page.evaluate("rooms.get(activeId).busy.includes('claude') && !rooms.get(activeId).queued.length")
-    assert "--strict-mcp-config" in log()[-1] and "--tools" in log()[-1]
+    aside_flags = log()[-1].split(" ||| ")[0].split()
+    assert "--strict-mcp-config" not in aside_flags and "--tools" not in aside_flags
+    assert "--fork-session" in aside_flags and "dontAsk" in aside_flags
     card.get_by_role("button", name="Закрыть").click()
     type_and_enter("@claude сообщение после сборки")
     page.locator(".turn-queued", has_text="в очереди").wait_for()
