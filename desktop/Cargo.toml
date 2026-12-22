@@ -2,6 +2,7 @@
 name = "mecode"
 version = "0.12.1"
 edition = "2021"
+license = "MIT"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
