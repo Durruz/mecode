@@ -18,6 +18,7 @@ impl Hub {
         options.claude_chrome = false;
         let spec = TurnSpec {
             agent: AGENT,
+            task: Task::Reply,
             session: Some(session),
             prompt: String::new(),
             system: self.full_system(AGENT, &preferences, &project, room.workflow),

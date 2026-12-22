@@ -137,6 +137,7 @@ pub enum MessageKind {
     /// Граница очистки контекста: агенты не видят всё, что было раньше.
     Clear,
     /// Граница сжатия: сводка сохранена, следующие ходы агенты начинают с неё.
+    /// От имени агента — отметка о его собственной сессии.
     Compact,
 }
 
@@ -797,6 +798,9 @@ pub struct Room {
     pub session_accounts: HashMap<AgentId, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub context_pins: Vec<u64>,
+    /// Агенты, забывшие разговор по просьбе пользователя, и сообщение, до которого они его не помнят.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub forgot: HashMap<AgentId, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_prompt: Option<CodexPromptState>,
     /// Последнее сообщение, которое агент уже видел.
@@ -817,6 +821,20 @@ pub struct Room {
     /// Чат — ветка другого чата от выбранного сообщения.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchOrigin>,
+}
+
+impl Room {
+    /// Сводка для новой сессии агента. Забывший разговор агент получает только более позднюю сводку.
+    pub fn summary_for(&self, agent: AgentId) -> Option<&Compaction> {
+        self.compact.as_ref().filter(|c| self.forgot.get(&agent).is_none_or(|seq| *seq <= c.seq_end))
+    }
+}
+
+impl Message {
+    /// Отметки агентов о собственном сжатии относятся только к их сессиям и разговор не обрывают.
+    pub fn is_context_boundary(&self) -> bool {
+        self.author == Author::System && matches!(self.kind, MessageKind::Clear | MessageKind::Compact)
+    }
 }
 
 /// События для интерфейса (уходят по WebSocket).

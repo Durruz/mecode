@@ -330,11 +330,14 @@ class SplitChat {
   async send(invert) {
     if (!this.id || this.el("split-send").disabled) return;
     const id = this.id;
-    if (this.input.value.trim() === "/clear") {
-      await clearRoomContext(id);
-      return;
-    }
-    await sendChatMessage(id, this.input.value, invert);
+    const raw = this.input.value;
+    const text = await commandText(id, raw, (value) => {
+      drafts.set(id, value);
+      if (this.id !== id) return;
+      this.input.value = value;
+      this.updateSend();
+    });
+    if (text !== null) await sendChatMessage(id, raw, invert, text);
   }
 }
 

@@ -81,7 +81,8 @@ pub enum Picture {
 pub enum AgentEvent {
     /// ID сессии CLI, чтобы следующий ход продолжил тот же разговор.
     Session(String),
-    ContextCompacted,
+    /// CLI сжал свой контекст. Размеры до и после он сообщает не всегда.
+    ContextCompacted { before: Option<u64>, after: Option<u64> },
     /// Кусок текста, который агент печатает сейчас (до готовой реплики `Text`).
     Delta(String),
     /// Реплика в чат.
@@ -302,10 +303,22 @@ impl From<Adapter> for AgentId {
     }
 }
 
+/// Чем ход отличается от обычного ответа на сообщения чата.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Task {
+    #[default]
+    Reply,
+    /// CLI сжимает собственный контекст; `prompt` — пожелание, что сохранить.
+    Compact,
+    /// Вопрос в сторону: ответ даёт временная копия сессии, сама сессия не меняется.
+    Aside,
+}
+
 /// Один ход агента.
 #[derive(Clone, Debug)]
 pub struct TurnSpec {
     pub agent: AgentId,
+    pub task: Task,
     pub workspace: PathBuf,
     /// Сессия для продолжения; `None` = новая.
     pub session: Option<String>,

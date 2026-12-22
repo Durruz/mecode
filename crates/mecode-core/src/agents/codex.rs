@@ -174,7 +174,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             // Fallback for older CLIs without a per-turn record in the rollout.
             out.extend(turn_usage(&v["usage"], &v["model"]));
         }
-        Some("thread.compacted" | "context_compacted") => out.push(AgentEvent::ContextCompacted),
+        Some("thread.compacted" | "context_compacted") => out.push(AgentEvent::ContextCompacted { before: None, after: None }),
         Some("thread.started") => {
             if let Some(id) = v["thread_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
@@ -201,7 +201,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
         Some("item.completed") => {
             let item = &v["item"];
             match item["type"].as_str() {
-                Some("context_compaction" | "context_compacted") => out.push(AgentEvent::ContextCompacted),
+                Some("context_compaction" | "context_compacted") => out.push(AgentEvent::ContextCompacted { before: None, after: None }),
                 Some("agent_message") => {
                     let t = item["text"].as_str().unwrap_or("").trim();
                     if !t.is_empty() {

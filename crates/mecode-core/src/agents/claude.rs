@@ -45,7 +45,11 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if !servers.is_empty() {
         cmd.arg("--mcp-config").arg(serde_json::json!({"mcpServers":servers}).to_string());
     }
-    (cmd, spec.prompt.clone())
+    let prompt = match spec.task {
+        super::Task::Compact => format!("/compact {}", spec.prompt).trim_end().to_owned(),
+        _ => spec.prompt.clone(),
+    };
+    (cmd, prompt)
 }
 
 /// Запуск CLI с параметрами хода; `settings` дополняет его `--settings`.
@@ -67,6 +71,12 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     }
     if let Some(s) = &spec.session {
         cmd.args(["--resume", s]);
+        if spec.task == super::Task::Aside {
+            cmd.arg("--fork-session");
+        }
+    }
+    if spec.task == super::Task::Aside {
+        cmd.arg("--no-session-persistence");
     }
     cmd.envs(spec.env.iter().cloned());
     super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
@@ -112,6 +122,10 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             if let Some(id) = v["session_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
             }
+        }
+        Some("system") if v["subtype"] == "compact_boundary" => {
+            let size = |key: &str| v["compact_metadata"][key].as_u64();
+            out.push(AgentEvent::ContextCompacted { before: size("pre_tokens"), after: size("post_tokens") });
         }
         Some("stream_event") => {
             let ev = &v["event"];
@@ -271,7 +285,7 @@ mod tests {
     #[test]
     fn launch_merges_settings_into_one_argument() {
         let spec = TurnSpec {
-            agent: crate::AgentId::Claude, workspace: ".".into(), session: Some("s".into()), prompt: "привет".into(), system: "правила".into(),
+            agent: crate::AgentId::Claude, task: Default::default(), workspace: ".".into(), session: Some("s".into()), prompt: "привет".into(), system: "правила".into(),
             settings: crate::AgentSettings { fast: true, ..Default::default() }, images: vec![], extra_dirs: vec![], launch_retries: 0,
             options: Default::default(), env: vec![], mcp_servers: vec![],
         };

@@ -11,7 +11,7 @@ const worktreesInProgress = new Set();
 
 async function createWorktreeChat(room) {
   if (!room || worktreesInProgress.has(room.id)) return;
-  if (!window.confirm("Создать ветку и чат от текущего коммита? Незакоммиченные изменения останутся в исходной папке.")) return;
+  if (!await confirmChatAction("Создать ветку и чат?", "Ветка начнётся от текущего коммита. Незакоммиченные изменения останутся в исходной папке.", "Создать")) return;
   worktreesInProgress.add(room.id);
   renderControls();
   try {

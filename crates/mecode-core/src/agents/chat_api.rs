@@ -1,7 +1,7 @@
 //! OpenAI-compatible profiles. Workspace tools require explicit per-room opt-in.
 pub(crate) mod project;
 use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_identified}};
-use crate::{AgentId, AgentSettings, Message, MessageKind, tokens::TurnUsage};
+use crate::{AgentId, AgentSettings, Message, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -213,11 +213,12 @@ impl ChatApi {
     }
 }
 
-pub(crate) fn history(messages: &[Message], before: u64) -> String {
+/// `forgot` — сообщение, до которого агент разговор не помнит.
+pub(crate) fn history(messages: &[Message], before: u64, forgot: u64) -> String {
     let end = messages.partition_point(|m| m.seq < before);
     let start = messages[..end]
         .iter()
-        .rposition(|m| matches!(m.kind, MessageKind::Clear | MessageKind::Compact))
+        .rposition(|m| m.is_context_boundary() || m.seq == forgot)
         .map_or(0, |i| i + 1);
     crate::hub::handoff_transcript(&messages[start..end])
 }

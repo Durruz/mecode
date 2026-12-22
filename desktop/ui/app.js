@@ -1646,7 +1646,7 @@ function setProjectsView(open) {
   if (view) view.hidden = !open;
   $("nav-projects").setAttribute("aria-pressed", String(open));
   if (open) {
-    window.mecodeDuet?.close();
+    window.mecodeCloud?.close();
     if (typeof closeComposerPopover === "function") closeComposerPopover(true);
     if (window.__TAURI__?.core?.invoke) void refreshProjects();
     else paintProjects();
@@ -2526,7 +2526,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   for (const pane of chatPanes) if (pane.id && (!id || id === pane.id)) pane.close();
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
-  if (!syncing) window.mecodeDuet?.close();
+  if (!syncing) window.mecodeCloud?.close();
   closeComposerPopover();
   setLaunchMenu(false);
   const switchingChat = activeId !== id;
@@ -2545,6 +2545,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   if (id) localStorage.setItem("mecode.room", id);
   else localStorage.removeItem("mecode.room");
   draft.value = drafts.get(id) || "";
+  placeAsideCards();
   window.codexPrompt?.paintEstimate?.();
   renderDraftFiles();
   setRoomMenu(false);
@@ -2911,6 +2912,18 @@ function closeMentions() {
   draft.removeAttribute("aria-activedescendant");
 }
 
+// Команду без обязательного текста Enter и щелчок выполняют сразу, Tab только дописывает.
+function acceptOption({ command, token }, run) {
+  if (!command) return acceptMention(token);
+  const ready = run && !command.needs;
+  draft.value = token + (ready ? "" : " ");
+  drafts.set(activeId, draft.value);
+  closeMentions();
+  renderControls();
+  draft.focus();
+  if (ready) composer.requestSubmit();
+}
+
 function acceptMention(token) {
   const match = mentionAtCursor();
   if (!match) return;
@@ -2954,19 +2967,25 @@ function renderMentions(reset = false) {
   const available = mentions.filter(({ token }) => !(token.slice(1) in disabledAgentMap));
   available.push(...acpProfiles.filter((profile) => profile.enabled)
     .map(({ alias, name }) => ({ token: `@${alias}`, label: name })));
-  options = mention ? available.filter(({ token }) => token.startsWith(mention.token)) : [];
+  const commands = commandOptions(draft.value, draft.selectionStart);
+  options = commands || (mention ? available.filter(({ token }) => token.startsWith(mention.token)) : []);
   if (!options.length) return closeMentions();
   if (reset || mentionIndex >= options.length) mentionIndex = 0;
   const list = $("mention-list");
   list.replaceChildren();
-  options.forEach(({ token, label }, index) => {
+  list.classList.toggle("is-commands", Boolean(commands));
+  list.setAttribute("aria-label", commands ? "Команды" : "Упоминания");
+  options.forEach((entry, index) => {
+    const { token, label, hint } = entry;
     const option = node("div", "mention-option");
     option.id = `mention-option-${index}`;
     option.setAttribute("role", "option");
     option.setAttribute("aria-selected", String(index === mentionIndex));
-    option.append(node("code", "", token), node("span", "", label));
+    const code = node("code", "", token);
+    if (hint) code.append(node("i", "", ` ${hint}`));
+    option.append(code, node("span", "", label));
     option.addEventListener("pointerdown", (event) => event.preventDefault());
-    option.addEventListener("click", () => acceptMention(token));
+    option.addEventListener("click", () => acceptOption(entry, true));
     list.append(option);
   });
   list.hidden = false;
@@ -2989,7 +3008,7 @@ draft.addEventListener("keydown", (event) => {
     renderMentions();
   } else if (options.length && !event.shiftKey && !event.ctrlKey && ["Tab", "Enter"].includes(event.key)) {
     event.preventDefault();
-    acceptMention(options[mentionIndex].token);
+    acceptOption(options[mentionIndex], event.key === "Enter");
   } else if (options.length && event.key === "Escape") {
     event.preventDefault();
     closeMentions();
@@ -3075,19 +3094,21 @@ async function changeComposerTarget(target, id = activeId) {
 composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   if ($("send").disabled) return;
-  if (draft.value.trim() === "/clear") {
-    draft.value = "";
-    drafts.delete(activeId);
-    void clearRoomContext();
-    return;
-  }
   const raw = draft.value;
-  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
-  if (!id) return;
+  const opened = activeId;
   const invert = composer.dataset.invert === "1";
   composer.dataset.invert = "";
   closeMentions();
-  await sendChatMessage(id, raw, invert);
+  const text = await commandText(opened, raw, (value) => {
+    drafts.set(opened, value);
+    if (activeId !== opened) return;
+    draft.value = value;
+    renderControls();
+  });
+  if (text === null) return;
+  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
+  if (!id) return;
+  await sendChatMessage(id, raw, invert, text);
 });
 
 function showChatError(id, error) {
@@ -3095,7 +3116,8 @@ function showChatError(id, error) {
   else if (id && !!paneFor(id)) showError(paneFor(id).el("split-error").id, error);
 }
 
-async function sendChatMessage(id, raw, invert) {
+// `text` уходит агенту; `raw` — то, что набрано в поле и очищается после отправки.
+async function sendChatMessage(id, raw, invert, text = raw) {
   const files = pendingFiles.get(id) || [];
   const plan = plannedRooms.has(id);
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
@@ -3105,7 +3127,7 @@ async function sendChatMessage(id, raw, invert) {
   showChatError(id, null);
   renderControls();
   try {
-    const payload = { text: raw.trim() };
+    const payload = { text: text.trim() };
     if (files.length) {
       payload.attachments = await uploadFiles(id, files);
       if (!payload.attachments) return; // отмена передачи сохраняет текст и список файлов
@@ -3267,18 +3289,13 @@ $("change-workspace").addEventListener("click", () => void chooseWorkspace());
 $("rename-room").addEventListener("click", () => openRoomDialog("rename"));
 $("delete-room").addEventListener("click", () => openRoomDialog("delete"));
 async function clearRoomContext(id = activeId) {
-  if (!id || !rooms.get(id) || !window.confirm("Агенты забудут разговор до этого места. История останется в чате. Очистить контекст?")) return;
+  if (!id || !rooms.get(id)) return;
+  if (!await confirmChatAction("Очистить контекст?", "Агенты забудут разговор до этого места. История останется в чате.", "Очистить")) return;
   try {
     const room = await request(roomPath(id, "/clear-context"), "POST");
     applyEvent({ type: "room_updated", room });
-    if (!!paneFor(id)) {
-      if (drafts.get(id)?.trim() === "/clear") {
-        drafts.delete(id);
-        paneFor(id).input.value = "";
-        paneFor(id).updateSend();
-      }
-      await paneFor(id).load();
-    } else await loadHistory(id, true);
+    if (!!paneFor(id)) await paneFor(id).load();
+    else await loadHistory(id, true);
   } catch (error) {
     showChatError(id, error);
   }
@@ -3289,15 +3306,14 @@ const compactDialog = $("compact-dialog");
 const compactForm = $("compact-form");
 const compactSummary = $("compact-summary");
 
-async function compactRoomContext() {
-  const id = activeId;
+async function compactRoomContext(id = activeId, keep = "") {
   if (!id || !rooms.get(id)) return;
   try {
     const { summary, up_to } = await request(roomPath(id, "/compact-preview"), "GET");
-    compactSummary.value = summary;
+    compactSummary.value = keep ? `Обязательно сохранить: ${keep}\n\n${summary}` : summary;
     compactSummary.dataset.upTo = String(up_to || 0);
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
     return;
   }
   showError("compact-error", null);
@@ -3778,7 +3794,7 @@ async function setRoomArchived(id, archiving) {
   if (!room) return;
   const children = [...rooms.values()].filter((item) => item.parent_id === id && !item.archived);
   if (archiving && settingsPreferences.archiveConfirm && children.length
-    && !window.confirm(`В чате есть неархивные дочерние чаты (${children.length}). Архивировать «${room.title}»?`)) return;
+    && !await confirmChatAction(`Архивировать «${room.title}»?`, `В чате есть неархивные дочерние чаты: ${children.length}. Они останутся в списке.`, "Архивировать")) return;
   try {
     const updated = await request(roomPath(id, "/archive"), "PUT", { archived: archiving });
     applyEvent({ type: "room_updated", room: updated });

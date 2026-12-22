@@ -125,14 +125,16 @@ async function showCheckpointPreview(checkpoint, path, holder) {
 async function restoreCheckpoint() {
   const checkpoint = checkpointState.selected;
   if (!checkpoint) return;
+  const room = activeId;
   const paths = [...checkpointState.checked];
   if (!paths.length) return;
-  if (!confirm(`Вернуть ${paths.length} файл(ов) к снимку от ${checkpointTime(checkpoint.created)}? Текущие версии сохранятся в резервной копии.`)) return;
+  if (!await confirmChatAction("Вернуть файлы к снимку?",
+    `Снимок от ${checkpointTime(checkpoint.created)}, файлов: ${paths.length}. Текущие версии сохранятся в резервной копии.`, "Вернуть")) return;
   showError("checkpoints-error", null);
   const notice = $("checkpoint-notice");
   notice.textContent = "Возвращаю…";
   try {
-    const result = await request(roomPath(activeId, `/checkpoints/${encodeURIComponent(checkpoint.id)}/restore`), "POST", { paths });
+    const result = await request(roomPath(room, `/checkpoints/${encodeURIComponent(checkpoint.id)}/restore`), "POST", { paths });
     const lines = [`Возвращено файлов: ${result.restored.length}.`];
     if (result.unchanged?.length) lines.push(`Уже совпадали со снимком: ${result.unchanged.length}.`);
     if (result.backup) lines.push(`Резервная копия: ${result.backup}.`);

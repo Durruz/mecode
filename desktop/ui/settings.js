@@ -1238,8 +1238,8 @@ async function renderExtensionsSettings(page, catalogPage, openCatalog) {
         void run(toggle, "extensions_set_enabled", { pluginId: plugin.id, enabled: !enabled });
       });
       item.append(toggle);
-      const remove = settingsButton("Удалить", () => {
-        if (!window.confirm(`Удалить расширение «${plugin.name}»?`)) return;
+      const remove = settingsButton("Удалить", async () => {
+        if (!await confirmChatAction("Удалить расширение?", plugin.name, "Удалить")) return;
         void run(remove, "extensions_uninstall", { pluginId: plugin.id });
       });
       item.append(remove);
@@ -1277,7 +1277,7 @@ async function renderExtensionsSettings(page, catalogPage, openCatalog) {
         if (codeSource) {
           const codeRow = node("div", "settings-row");
           const codeToggle = settingsButton(entry.code_enabled ? "Отключить код" : "Включить код…", async () => {
-            if (!entry.code_enabled && !window.confirm(`Включить код плагина «${plugin.name}»?\n\nКод выполняется в изолированном iframe без доступа к IPC Mecode.`)) return;
+            if (!entry.code_enabled && !await confirmChatAction("Включить код плагина?", `«${plugin.name}». Код выполняется в изолированном iframe без доступа к IPC Mecode.`, "Включить")) return;
             await run(codeToggle, "extensions_set_code_enabled", { pluginId: plugin.id, enabled: !entry.code_enabled });
           }, "bb-button");
           codeRow.append(node("span", "", entry.code_enabled ? "Код включён" : "Код выключен"), codeToggle);
@@ -1508,7 +1508,7 @@ async function renderLibrarySettings(page, kind) {
         target.setAttribute("aria-label", "Агент для процесса");
         const run = settingsButton("Запустить", async () => {
           const roomId = activeId;
-          if (!roomId || !window.confirm(`Запустить «${entry.title}» в отдельном чате с ${names[target.value]}?`)) return;
+          if (!roomId || !await confirmChatAction("Запустить процесс?", `«${entry.title}» начнётся в отдельном чате. Агент: ${names[target.value]}.`, "Запустить")) return;
           run.disabled = true;
           try {
             const process = await settingInvoke("start_workflow", { workflowId: entry.id, roomId, target: target.value });

@@ -51,6 +51,7 @@ impl Hub {
         // со сводки сжатия прежнего разговора.
         st.room.compact = None;
         st.room.context_pins.clear();
+        st.room.forgot.clear();
         st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
         st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
         self.store.save_room(&st.room)?;

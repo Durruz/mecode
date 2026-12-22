@@ -132,7 +132,7 @@ async function runCustomButton(button) {
     return;
   }
   const command = [action.program, ...(action.args || [])].join(" ");
-  if (!window.confirm(`Запустить команду?\n\n${button.label}\n${command}\n\nПапка: ${workspace}`)) return;
+  if (!await confirmChatAction("Запустить команду?", `${button.label}\n${command}\n\nПапка: ${workspace}`, "Запустить")) return;
   try {
     await settingInvoke("ui_config_run", { buttonId: button.id, workspace });
     customActionStatus(`Запущено: ${button.label}`);

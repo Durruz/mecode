@@ -18,7 +18,7 @@
 #sidebar .new-room svg {color:inherit;stroke-width:2}
 #sidebar .new-room kbd {margin-left:auto;max-width:44%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);background:transparent;color:inherit;padding:1px 5px;font:550 11px/1.5 'Segoe UI',sans-serif}
 #sidebar .new-room kbd:empty {display:none}
-#sidebar .sidebar-nav {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);grid-template-columns:none;gap:3px;padding:3px;margin:0 0 12px;border:1px solid var(--line);border-radius:11px;background:var(--side-soft)}
+#sidebar .sidebar-nav {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min-content,1fr);grid-template-columns:none;gap:3px;padding:3px;margin:0 0 12px;border:1px solid var(--line);border-radius:11px;background:var(--side-soft)}
 #sidebar .sidebar-nav-item,#sidebar .sidebar-bottom-item {display:flex;align-items:center;justify-content:center;height:32px;min-height:0;padding:0 4px;gap:7px;white-space:nowrap;min-width:0;font:550 12.5px/1.4 'Segoe UI',sans-serif;border:0;border-radius:8px;background:transparent;color:var(--body)}
 #sidebar .sidebar-nav-item svg,#sidebar .sidebar-bottom-item svg {color:var(--side-muted)}
 #sidebar :is(.sidebar-nav-item,.sidebar-bottom-item,.room-sort,button.room-group-title):hover {background:var(--hover);color:var(--text)}
@@ -140,6 +140,7 @@
   #sidebar .sidebar-nav {gap:2px;padding:2px}
   #sidebar .sidebar-nav-item {height:36px}
   #sidebar .sidebar-nav-item span {display:none}
+  #sidebar .nav-badge {top:2px;left:calc(50% + 2px);min-width:14px;padding:0 3px;font-size:9.5px;line-height:14px}
   #sidebar .history-tools>button:not(.room-sort) {width:24px}
   #sidebar .room-list {margin-right:-5px;padding-right:1px}
   #sidebar .room-group-title {padding-inline:3px;gap:4px}

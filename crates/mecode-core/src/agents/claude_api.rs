@@ -1796,6 +1796,7 @@ mod tests {
         std::fs::write(workspace.join("note.txt"), "секрет").unwrap();
         let spec = TurnSpec {
             agent: AgentId::Claude,
+            task: Default::default(),
             workspace: workspace.clone(),
             session: None,
             prompt: "Прочитай note.txt".into(),
@@ -1841,6 +1842,7 @@ mod tests {
     fn turn_spec(workspace: std::path::PathBuf, permission: Permission, model: &str) -> TurnSpec {
         TurnSpec {
             agent: AgentId::Claude,
+            task: Default::default(),
             workspace,
             session: None,
             prompt: "Привет".into(),

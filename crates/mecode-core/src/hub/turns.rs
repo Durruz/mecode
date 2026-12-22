@@ -1,7 +1,8 @@
 use super::*;
 
 // Snapshot the provider at dispatch, not at completion after a possible rename.
-struct TurnProvider {
+#[derive(Default)]
+pub(super) struct TurnProvider {
     codex_receipt: Option<codex_prompt::Receipt>,
     api: Option<agents::claude_api::ClaudeApi>,
     chat: Option<agents::chat_api::ChatApi>,
@@ -12,9 +13,17 @@ struct TurnProvider {
     name: String,
 }
 
+impl TurnProvider {
+    /// Обычный CLI без профиля API.
+    pub(super) fn cli(agent: AgentId) -> Self {
+        Self { name: agent.display().to_string(), ..Default::default() }
+    }
+}
+
 /// Что доступно Anthropic-профилю в этом ходе.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ClaudeMode {
+    #[default]
     /// «Только текст»: один запрос без инструментов.
     Text,
     /// «Только чтение» / «Разрешать правки» / «Автопроверка»: файловые
@@ -24,9 +33,9 @@ enum ClaudeMode {
     Full,
 }
 
-struct PromptMetrics {
-    prompt_tokens: u64,
-    codex_prompt_chars: Option<[u64; 2]>,
+pub(super) struct PromptMetrics {
+    pub(super) prompt_tokens: u64,
+    pub(super) codex_prompt_chars: Option<[u64; 2]>,
 }
 
 impl Hub {
@@ -429,7 +438,7 @@ impl Hub {
 
     /// Завершённый ход попадает в журнал токенов: оценка запроса и ответа плюс
     /// измерение провайдера. Журнал сравнивает одинаковые задачи до и после сжатия.
-    fn record_tokens(
+    pub(super) fn record_tokens(
         &self,
         room_id: &str,
         agent: AgentId,
@@ -527,7 +536,7 @@ impl Hub {
         let fresh: Vec<&Message> = fresh.iter().collect();
         let session = st.room.sessions.get(&agent).cloned();
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
-        let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten()
+        let summary = session.is_none().then_some(st.room.summary_for(agent)).flatten()
             .map(|c|compaction::pinned_summary(st,&c.summary,c.seq_end));
         let (project, notes, current) = codex_prompt::project_context(&st.room,preferences,&fresh);
         let (mut prompt, system, receipt) = if agent == AgentId::Codex {
@@ -543,7 +552,7 @@ impl Hub {
         if chat.is_some() || (chat_tools.is_some() && session.is_none())
             || (has_claude_api && claude_mode != ClaudeMode::Full)
         {
-            let history = agents::chat_api::history(&st.messages, fresh[0].seq);
+            let history = agents::chat_api::history(&st.messages, fresh[0].seq, st.room.forgot.get(&agent).copied().unwrap_or(0));
             if !history.is_empty() {
                 prompt = format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}");
             }
@@ -603,6 +612,7 @@ impl Hub {
         }
         let spec = TurnSpec {
             agent,
+            task: Task::Reply,
             workspace: st.room.workspace.clone(),
             session,
             prompt,
@@ -631,7 +641,7 @@ impl Hub {
         true
     }
 
-    async fn run(
+    pub(super) async fn run(
         self: Arc<Self>,
         room_id: String,
         mut spec: TurnSpec,
@@ -642,8 +652,8 @@ impl Hub {
     ) {
         let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt } = provider;
         let agent = spec.agent;
-        // Claude Code сообщает полное окно модели, а сжимает раньше: место считаем до сжатия.
-        let compact_at = spec.options.claude_compact_limit().filter(|_| agent == AgentId::Claude);
+        let compacting = spec.task == Task::Compact;
+        let wish_ignored = compacting && agent == AgentId::Codex && !spec.prompt.is_empty();
         let claude_cli = agent == AgentId::Claude || (claude_api.is_some() && claude_mode == ClaudeMode::Full);
         let local = chat.as_ref().map(|api| &api.base_url)
             .or_else(|| claude_api.as_ref().map(|api| &api.base_url))
@@ -712,11 +722,13 @@ impl Hub {
                 }
                 return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, etx, tok).await;
             }
+            let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
             if cfg!(windows) && spec.agent == AgentId::Codex
                 && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, &etx, &tok).await
             {
                 return result;
             }
+            anyhow::ensure!(!own_session, commands::CODEX_SERVER_NEEDED);
             agents::run_turn(&cfg, spec, etx, tok).await
         });
 
@@ -754,6 +766,7 @@ impl Hub {
         let mut accepted = false;
         let mut confirmed_session = None;
         let mut compacted = false;
+        let mut refusal: Option<String> = None;
         // Время до первого видимого текста: метрика P0 для App Server и CLI.
         let started = std::time::Instant::now();
         let mut first_text_ms: Option<u64> = None;
@@ -833,7 +846,25 @@ impl Hub {
                         let _ = self.store.save_room(&st.room);
                     }
                 }
-                AgentEvent::ContextCompacted => compacted = true,
+                AgentEvent::ContextCompacted { before, after } => {
+                    compacted = true;
+                    // Об одном сжатии Codex может сообщить двумя событиями подряд.
+                    let repeated = st.messages.last().is_some_and(|m| m.kind == MessageKind::Compact && m.author == agent.into());
+                    let usage = st.room.context.get(&agent).copied().unwrap_or_default();
+                    if !repeated {
+                        let before = before.unwrap_or(usage.used);
+                        let mut text = format!("{provider_name}: контекст сжат");
+                        if let Some(after) = after.filter(|_| before > 0) {
+                            text.push_str(&format!(", {} → {} токенов", commands::thousands(before), commands::thousands(after)));
+                        }
+                        if wish_ignored { text.push_str(". Пожелания к сжатию Codex не принимает"); }
+                        self.push(st, agent.into(), MessageKind::Compact, text);
+                    }
+                    if let Some(used) = after {
+                        st.room.context.insert(agent, ContextUsage { used, window: usage.window, ..Default::default() });
+                        context_changed = true;
+                    }
+                }
                 AgentEvent::CodexContext(mut usage) => {
                     if usage.window.is_none() {
                         usage.window = st.room.context.get(&agent).and_then(|c| c.window);
@@ -850,13 +881,12 @@ impl Hub {
                         c.used = u;
                     }
                     if window.is_some() || is_freehand {
-                        c.window = match compact_at {
-                            Some(limit) => window.map(|size| size.min(limit)),
-                            None => window,
-                        };
+                        c.window = window;
                     }
                     context_changed = true;
                 }
+                // Отказ от сжатия CLI пишет обычным текстом: это причина, а не реплика.
+                AgentEvent::Text(t) if compacting => refusal = Some(redact(t)),
                 AgentEvent::Text(t) => {
                     let t = redact(t);
                     // Ответ об отказе сети приходит также в result.is_error и при выходе CLI.
@@ -940,6 +970,12 @@ impl Hub {
             }
             Err(e) => Some(format!("сбой задачи: {e}")),
         };
+        if compacting {
+            typing.clear();
+            if !compacted && failure.is_none() && provider_error.is_none() && !token.is_cancelled() {
+                failure = Some(commands::compaction_refused(&provider_name, refusal.as_deref()));
+            }
+        }
         if !typing.trim().is_empty() {
             if let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
                 self.push_with(st, agent.into(), MessageKind::Chat, format!("Неполный ответ\n\n{}", redact(typing)),

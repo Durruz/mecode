@@ -230,6 +230,7 @@ async function editAsBranch(id, message) {
 
 function decorateCodeBlocks(body) {
   for (const code of body.querySelectorAll("pre > code")) {
+    if (code.closest(".code-block")) continue; // у блока с ``` заголовок уже есть
     const pre = code.parentElement;
     const bar = node("div", "snippet-head");
     const language = [...code.classList].find((item) => item.startsWith("language-"))?.slice(9);

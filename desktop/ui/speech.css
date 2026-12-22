@@ -27,13 +27,13 @@
 #voice-meter {flex:0 0 72px}
 #voice-meter[hidden],#voice-note[hidden] {display:none}
 
-/* Claude Duet in place of the chat. The site itself is a native window laid over #duet-host. */
-.duet-view[hidden] {display:none}
-.duet-open #chat-panes {isolation:isolate}
-.duet-view {position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;min-width:0;background:var(--page)}
-.duet-view .conversation-header {flex:none}
-.duet-view h2 {margin:0;font-size:17px;letter-spacing:-.25px;color:var(--text)}
-#duet-site {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
-.duet-view .duet-action {width:auto;height:32px;min-height:32px;padding:0 11px;font-size:13px;white-space:nowrap}
-#duet-error {margin:10px 24px}
-#duet-host {flex:1;min-height:0;display:grid;place-items:center;color:var(--muted);font-size:14px}
+/* Dot or Claude Duet in place of the chat. The site itself is a native window laid over #cloud-panel-host. */
+.cloud-panel[hidden] {display:none}
+.cloud-open #chat-panes {isolation:isolate}
+.cloud-panel {position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;min-width:0;background:var(--page)}
+.cloud-panel .conversation-header {flex:none}
+.cloud-panel h2 {margin:0;font-size:17px;letter-spacing:-.25px;color:var(--text)}
+#cloud-panel-site {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.cloud-panel .cloud-action {width:auto;height:32px;min-height:32px;padding:0 11px;font-size:13px;white-space:nowrap}
+#cloud-panel-error {margin:10px 24px}
+#cloud-panel-host {flex:1;min-height:0;display:grid;place-items:center;color:var(--muted);font-size:14px}

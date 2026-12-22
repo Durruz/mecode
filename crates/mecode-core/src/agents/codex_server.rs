@@ -15,14 +15,17 @@ use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 use super::running::Running;
-use super::{AgentEvent, TurnSpec, codex};
+use super::{AgentEvent, Task, TurnSpec, codex};
 use crate::config::AgentConfig;
 use crate::model::{AgentSettings, Permission};
 use crate::process::ProcessTree;
 
 const IDLE_CAPACITY: usize = 4;
+/// Сжатие длинного разговора идёт одним запросом и до конца ничего не сообщает.
+const COMPACT_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_IDLE_AGE: Duration = Duration::from_secs(300);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(4);
+const SESSION_TIMEOUT: Duration = Duration::from_secs(40);
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Молчание app-server после запуска хода: ход считается оборванным.
 const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -146,18 +149,24 @@ impl Pool {
                 .map(|index| idle.remove(index))
         };
         let launch = Launch::for_turn(cfg, spec)?;
+        let aside = spec.task == Task::Aside;
+        // У обычного хода есть запасной путь через exec, у сжатия и копии сессии его нет.
+        let setup = if spec.task == Task::Reply { SETUP_TIMEOUT } else { SESSION_TIMEOUT };
         let prepare = async {
+            if aside {
+                return Server::open(&launch, spec.session.as_deref(), true).await;
+            }
             if let Some(mut entry) = existing.filter(|entry| entry.launch == launch)
                 && matches!(entry.server.child.try_wait(), Ok(None))
             {
                 return Ok((entry.server, entry.session));
             }
-            Server::open(&launch, spec.session.as_deref()).await
+            Server::open(&launch, spec.session.as_deref(), false).await
         };
         let prepared = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Some(Ok(())),
-            result = tokio::time::timeout(SETUP_TIMEOUT, prepare) => result,
+            result = tokio::time::timeout(setup, prepare) => result,
         };
         let (mut server, session) = match prepared {
             Ok(Ok(ready)) => ready,
@@ -168,14 +177,18 @@ impl Pool {
         };
         server.tree.hold();
         let prompt = codex::prompt(spec);
-        let result = server.protocol.run(&session, &prompt, &spec.images, tx, cancel).await;
-        if cancel.is_cancelled() || !server.protocol.finished {
+        let result = if spec.task == Task::Compact {
+            server.protocol.compact(&session, tx, cancel).await
+        } else {
+            server.protocol.run(&session, &prompt, &spec.images, tx, cancel).await
+        };
+        if aside || cancel.is_cancelled() || !server.protocol.finished {
             server.tree.kill();
         } else {
             // Codex закончил ход сам: фоновые процессы, которые он оставил, продолжают работать.
             server.tree.release();
         }
-        if result.is_ok() && !cancel.is_cancelled() {
+        if result.is_ok() && !aside && !cancel.is_cancelled() {
             let mut idle = self.idle.lock().unwrap();
             idle.push(IdleServer {
                 server,
@@ -198,7 +211,8 @@ struct Server {
 }
 
 impl Server {
-    async fn open(launch: &Launch, session: Option<&str>) -> anyhow::Result<(Self, String)> {
+    /// `aside` открывает временную копию разговора: сохранённая сессия не меняется.
+    async fn open(launch: &Launch, session: Option<&str>, aside: bool) -> anyhow::Result<(Self, String)> {
         let mut cmd = Command::new(&launch.bin);
         super::apply_account(&mut cmd, crate::AgentId::Codex, launch.account_home.as_deref());
         cmd.current_dir(&launch.workspace)
@@ -214,7 +228,7 @@ impl Server {
         let reader = BufReader::new(child.stdout.take().context("нет stdout Codex")?);
         let writer = child.stdin.take().context("нет stdin Codex")?;
         let mut protocol = Protocol::new(reader, writer);
-        let session = protocol.prepare(launch, session).await?;
+        let session = protocol.prepare(launch, session, aside).await?;
         Ok((Self { child, tree, protocol }, session))
     }
 }
@@ -315,7 +329,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         }
     }
 
-    async fn prepare(&mut self, launch: &Launch, session: Option<&str>) -> anyhow::Result<String> {
+    async fn prepare(&mut self, launch: &Launch, session: Option<&str>, aside: bool) -> anyhow::Result<String> {
         self.call(
             "initialize",
             json!({
@@ -327,12 +341,16 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             .await?;
         // Request the reviewer explicitly and check the effective policy on
         // the thread itself. This avoids an extra config/read round trip.
-        let method = if session.is_some() {
-            "thread/resume"
-        } else {
-            "thread/start"
+        let method = match session {
+            Some(_) if aside => "thread/fork",
+            Some(_) => "thread/resume",
+            None => "thread/start",
         };
-        let result = self.call(method, launch.thread_params(session)?).await?;
+        let mut params = launch.thread_params(session)?;
+        if aside {
+            params["ephemeral"] = json!(true);
+        }
+        let result = self.call(method, params).await?;
         self.effort = launch.settings.effort.clone();
         self.priority = launch.priority;
         ensure!(launch.confirms_access(&result), "Codex не подтвердил режим доступа");
@@ -340,7 +358,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             .as_str()
             .context("Codex не вернул ID сессии")?;
         ensure!(
-            session.is_none_or(|session| session == id),
+            aside || session.is_none_or(|session| session == id),
             "Codex вернул другую сессию"
         );
         self.model = result["model"].as_str().map(str::to_owned);
@@ -370,6 +388,46 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 tokio::time::timeout(Duration::from_secs(1), self.interrupt(session, &turn)).await;
         }
         Ok(())
+    }
+
+    /// Сжатие силами самого Codex. Оно идёт отдельным ходом, но без запроса пользователя.
+    async fn compact(
+        &mut self,
+        session: &str,
+        tx: &Sender<AgentEvent>,
+        cancel: &CancellationToken,
+    ) -> anyhow::Result<()> {
+        self.finished = false;
+        let work = async {
+            self.call("thread/compact/start", json!({"threadId":session})).await?;
+            let mut after = None;
+            loop {
+                let v = self.read_within(COMPACT_TIMEOUT).await?;
+                let p = &v["params"];
+                if p["threadId"] != session {
+                    continue;
+                }
+                match v["method"].as_str() {
+                    Some("thread/tokenUsage/updated") => after = p["tokenUsage"]["last"]["totalTokens"].as_u64(),
+                    Some("item/completed") if p["item"]["type"] == "contextCompaction" => {
+                        let _ = tx.send(AgentEvent::ContextCompacted { before: None, after }).await;
+                    }
+                    Some("turn/completed") => {
+                        self.finished = true;
+                        let turn = &p["turn"];
+                        ensure!(turn["status"] == "completed", "{}",
+                            turn["error"]["message"].as_str().unwrap_or("Codex не сжал контекст"));
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Ok(()),
+            result = work => result,
+        }
     }
 
     async fn interrupt(&mut self, session: &str, turn: &str) -> anyhow::Result<()> {
@@ -459,7 +517,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             }
             if v["method"] == "thread/compacted"
                 || (v["method"] == "item/completed" && p["item"]["type"] == "contextCompaction") {
-                let _ = tx.send(AgentEvent::ContextCompacted).await;
+                let _ = tx.send(AgentEvent::ContextCompacted { before: None, after: None }).await;
             }
             if v["method"] == "turn/completed" && p["turn"]["id"] == id {
                 self.finished = true;
@@ -844,6 +902,7 @@ for raw in sys.stdin:
         let cfg = AgentConfig { bin: dir.join("codex.cmd").to_string_lossy().into_owned(), ..Default::default() };
         let spec = |prompt: &str| TurnSpec {
             agent: crate::AgentId::Codex,
+            task: Default::default(),
             workspace: dir.clone(),
             session: None,
             prompt: prompt.into(),

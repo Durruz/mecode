@@ -295,6 +295,7 @@ impl Hub {
             sessions: HashMap::new(),
             session_accounts: HashMap::new(),
             context_pins: Vec::new(),
+            forgot: HashMap::new(),
             codex_prompt: None,
             cursors: HashMap::new(),
             agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))

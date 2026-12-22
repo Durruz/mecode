@@ -43,7 +43,7 @@ pub(super) fn fresh_messages(st: &RoomState, agent: AgentId) -> (u64, Vec<Messag
         st.messages
             .iter()
             .rev()
-            .find(|m| matches!(m.kind, MessageKind::Clear | MessageKind::Compact))
+            .find(|m| m.is_context_boundary())
             .map_or(0, |m| m.seq)
     });
     let fresh = st
@@ -430,8 +430,7 @@ impl Hub {
             room.sessions.remove(&CODEX);
         }
         let summary = predicted.as_deref().or_else(|| {
-            room.compact
-                .as_ref()
+            room.summary_for(CODEX)
                 .filter(|_| !room.sessions.contains_key(&CODEX))
                 .map(|c| c.summary.as_str())
         });

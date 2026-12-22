@@ -80,6 +80,9 @@ fn router_with_origin(
         .route("/api/rooms/{id}/context", get(claude_context))
         .route("/api/rooms/{id}/compact-preview", get(compact_preview))
         .route("/api/rooms/{id}/compact", post(compact))
+        .route("/api/rooms/{id}/compact-sessions", post(compact_sessions))
+        .route("/api/rooms/{id}/aside", post(aside))
+        .route("/api/rooms/{id}/agents/{agent}/reset", post(reset_agent))
         .route("/api/rooms/{id}/code", post(run_code))
         .route("/api/rooms/{id}/code/cancel", post(cancel_code))
         .route("/api/rooms/{id}/code-runs", get(code_runs))
@@ -383,6 +386,38 @@ async fn claude_context(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> 
 async fn compact_preview(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
     let (summary, up_to) = hub.preview_summary_at(&id)?;
     Ok(Json(json!({ "summary": summary, "up_to": up_to })))
+}
+
+#[derive(Deserialize)]
+struct CompactSessions {
+    #[serde(default)]
+    agent: Option<AgentId>,
+    #[serde(default)]
+    wish: String,
+}
+
+/// Claude Code и Codex сжимают собственные сессии. Ответ приходит сразу, итог — сообщением в чате.
+async fn compact_sessions(
+    State(hub): State<Arc<Hub>>,
+    Path(id): Path<String>,
+    Json(body): Json<CompactSessions>,
+) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.compact_sessions(&id, body.agent, &body.wish)?))
+}
+
+async fn reset_agent(State(hub): State<Arc<Hub>>, Path((id, agent)): Path<(String, AgentId)>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.reset_agent(&id, agent)?))
+}
+
+#[derive(Deserialize)]
+struct Aside {
+    agent: AgentId,
+    question: String,
+}
+
+/// Вопрос в сторону: ответ не попадает в чат. Разрыв соединения останавливает агента.
+async fn aside(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<Aside>) -> ApiResult<serde_json::Value> {
+    Ok(Json(json!({ "answer": hub.aside(&id, body.agent, &body.question).await? })))
 }
 
 async fn compact(

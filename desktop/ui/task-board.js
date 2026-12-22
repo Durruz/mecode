@@ -97,8 +97,8 @@ function renderTaskBoard(room) {
         cancel.hidden=false;
         submit.textContent='Сохранить';
         title.focus();
-      },'bb-button'),settingsButton('Удалить',()=>{
-        if (window.confirm(`Удалить «${task.title}»?`) && save(items.filter(t=>t.id!==task.id)) && editing===task.id) reset();
+      },'bb-button'),settingsButton('Удалить',async()=>{
+        if (await confirmChatAction('Удалить задачу?',task.title,'Удалить') && save(items.filter(t=>t.id!==task.id)) && editing===task.id) reset();
       },'bb-button'));
       row.append(actions);
       list.append(row);

@@ -6,11 +6,12 @@
 
 ## Mecode 0.12.1 для Windows x64
 
-[Картинки Codex в чате, Claude Duet, диктовка и порог сжатия Claude](RELEASE-0.12.1.md) · [Сборка и подпись](WINDOWS-RELEASE.md)
+[Картинки Codex в чате, Claude Duet и Dot, команды, диктовка и порог сжатия Claude](RELEASE-0.12.1.md) · [Сборка и подпись](WINDOWS-RELEASE.md)
 
-- [Установщик Windows x64](https://github.com/Durruz/mecode/releases/tag/v0.12.1), SHA‑256 `eebaaa167e42da48345268263c1df55a29024ed2a0c3561436c9d7992fa159d2`. Пакет обновления подписан тем же ключом Tauri, что и 0.10.1, и прошёл `check_signed_release`. Подписи Authenticode нет. Версия 0.12.0 не публиковалась.
-- Прошли 305 тестов основного рабочего пространства, 82 теста десктопа и 137 тестов JavaScript. Clippy прошёл в обоих рабочих пространствах с запретом предупреждений.
-- 17 сценариев WebView2 прошли на собранном EXE через `python desktop/tests/separate_desktop.py <сценарий>`. Картинки проверяет `codex_picture_smoke.py`, разделы плагинов и навыков — `market_smoke.py`. Сценарий `codex_context_smoke.py` измеряет задержки, запускайте его отдельно от остальных.
+- [Установщик Windows x64](https://github.com/Durruz/mecode/releases/tag/v0.12.1), SHA‑256 `eeb92d3847e2cff906138e128e937c8e2d5c8ef9ec17bda2f6fabe6549dfbc9e`. Пакет обновления подписан тем же ключом Tauri, что и 0.10.1, и прошёл `check_signed_release`. Подписи Authenticode нет. Версия 0.12.0 не публиковалась.
+- Прошли 307 тестов основного рабочего пространства, 82 теста десктопа и 146 тестов JavaScript. Clippy прошёл в обоих рабочих пространствах с запретом предупреждений.
+- 26 сценариев WebView2 прошли на собранном EXE через `python desktop/tests/separate_desktop.py <сценарий>`. Команды чата проверяет `commands_smoke.py`, картинки — `codex_picture_smoke.py`, разделы плагинов и навыков — `market_smoke.py`. Сценарий `codex_context_smoke.py` измеряет задержки, запускайте его отдельно от остальных. `runtime_smoke.py` не запускался: ему нужен llama.cpp в `MECODE_TEST_LLAMA`. Два сценария устарели и падают так же на прежней сборке: `connections_smoke.py` не выбирает «Формат API» и ждёт старый список прав, `team_review_smoke.py` создаёт недопустимый профиль, где выключены Claude и Codex.
+- `window.confirm` и `alert` в окне Tauri не работают: плагин диалогов подменяет их, `confirm` возвращает `Promise`, то есть всегда «да». Вопросы задаёт `await confirmChatAction(...)`. Это сторожит `desktop/tests-js/confirmations.test.js`, все 12 мест нажимает `confirmations_smoke.py`.
 - Формат картинки сверен с записью настоящего чата Codex CLI 0.179.0. Порог сжатия 600 000 подтвердил Claude Code 2.1.355 для Opus, Sonnet и Haiku. Модель при этом не вызывалась.
 - Не проверялись вход в Claude Duet и Dot, их уведомления, запись с настоящего микрофона, Codex Voice, Claude Quick Write и рисование настоящим Codex в собранной версии.
 

@@ -20,7 +20,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::info::ModelInfo;
-use crate::agents::{self, Adapter, AgentEvent, Capabilities, TurnSpec};
+use crate::agents::{self, Adapter, AgentEvent, Capabilities, Task, TurnSpec};
 use crate::config::Config;
 use crate::model::{
     AgentId, AgentSettings, Attachment, Author, ContextUsage, Event, Limits, Message, MessageKind, Permission, ProviderLimit, Room,
@@ -1106,6 +1106,7 @@ impl Hub {
 mod accounts;
 mod login_link;
 mod codex_prompt;
+mod commands;
 mod compaction;
 mod context;
 mod persistent;

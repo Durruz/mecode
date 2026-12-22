@@ -20,6 +20,6 @@ test("A project keeps its dot colour",()=>{
 });
 test("Sidebar buttons keep a name when their captions are hidden",()=>{
   const html=ui("index.html");
-  for(const id of ["nav-projects","archive-toggle","nav-duet","history-projects","history-compact"])
+  for(const id of ["nav-projects","archive-toggle","nav-duet","nav-dot","history-projects","history-compact"])
     assert.match(html,new RegExp(`id="${id}"[^>]*aria-label="[^"]+"`),id);
 });

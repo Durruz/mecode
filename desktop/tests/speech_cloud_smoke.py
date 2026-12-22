@@ -42,8 +42,8 @@ user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 user32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 
 
-def duet_window():
-    """Native Duet window: position inside the main window, or None while hidden."""
+def agent_window(name="Claude Duet"):
+    """Native window of an agent: position inside the main window, or None while hidden."""
     found = []
 
     def top(main, _):
@@ -51,7 +51,7 @@ def duet_window():
             text = ctypes.create_unicode_buffer(200)
             user32.GetWindowTextW(handle, text, 200)
             # The browser inside has the same title but sits deeper.
-            if text.value.startswith("Claude Duet") and user32.GetParent(handle) == main:
+            if text.value.startswith(name) and user32.GetParent(handle) == main:
                 found.append(handle)
             return True
         user32.EnumChildWindows(main, EACH(collect), 0)
@@ -68,22 +68,22 @@ def duet_window():
     return [corner.x, corner.y, rect.right - rect.left, rect.bottom - rect.top]
 
 
-def duet_fits(page):
+def agent_fits(page, name="Claude Duet"):
     """The native window covers exactly the panel body."""
     for _ in range(25):
-        want = page.evaluate("(()=>{const a=duetArea($('duet-host').getBoundingClientRect(),devicePixelRatio);return [a.x,a.y,a.width,a.height]})()")
-        if duet_window() == want:
+        want = page.evaluate("(()=>{const a=cloudArea($('cloud-panel-host').getBoundingClientRect(),devicePixelRatio);return [a.x,a.y,a.width,a.height]})()")
+        if agent_window(name) == want:
             return want
         page.wait_for_timeout(200)
-    raise AssertionError((duet_window(), want))
+    raise AssertionError((name, agent_window(name), want))
 
 
-def duet_hidden(page):
+def agent_hidden(page, name="Claude Duet"):
     for _ in range(25):
-        if duet_window() is None:
+        if agent_window(name) is None:
             return
         page.wait_for_timeout(200)
-    raise AssertionError("Duet is still shown")
+    raise AssertionError(name + " is still shown")
 
 
 with socket.socket() as probe:
@@ -192,8 +192,22 @@ def check(page, folder, _url):
     page.locator("#cloud-dialog[open]").wait_for()
     page.screenshot(path=SHOTS / "cloud.png")
     page.get_by_label("Открыть Claude Duet", exact=True).click()
-    page.wait_for_timeout(300)
-    page.evaluate("settingInvoke('cloud_agent_open',{id:'dot',external:false})")
+    wait_for(page, "$('nav-duet').getAttribute('aria-pressed')==='true'")
+    for _ in range(100):
+        try:
+            agent_fits(page)
+            break
+        except AssertionError:  # the window is still being created
+            page.wait_for_timeout(100)
+    # Both agents have their own button. Dot takes the place of Duet, which keeps running behind it.
+    page.locator("#nav-dot").click()
+    for _ in range(100):
+        try:
+            agent_fits(page, "Dot")
+            break
+        except AssertionError:
+            page.wait_for_timeout(100)
+    agent_hidden(page)
     for _ in range(40):
         try:
             cloud = page.context.browser.browser_type.connect_over_cdp(f"http://127.0.0.1:{cloud_port}", timeout=2500)
@@ -212,6 +226,9 @@ def check(page, folder, _url):
             print("FAIL", name, "site did not open:", [p.url for c in cloud.contexts for p in c.pages])
             raise AssertionError(name)
         site = found[0]
+        # A hidden agent keeps running but cannot be photographed.
+        if page.locator("#nav-" + name).get_attribute("aria-pressed") != "true":
+            page.locator("#nav-" + name).click()
         site.wait_for_timeout(3000)
         for attempt in range(5):
             try:
@@ -233,36 +250,47 @@ def check(page, folder, _url):
         assert site.evaluate("Notification.permission") == "granted", name
         site.screenshot(path=SHOTS / f"site-{name}.png")
         print("PASS", name, site.url.split("?")[0], "| commands:", result)
+    assert page.locator("#cloud-panel-title").inner_text() == "Dot" and "chatgpt.com" in page.locator("#cloud-panel-site").inner_text()
+    agent_fits(page, "Dot")
+    page.screenshot(path=SHOTS / "dot-panel.png")
+    dot = windows(cloud, "chatgpt.com")[0]
+    dot.evaluate("window.stillHere=1")
+    page.locator("#nav-duet").click()
+    agent_fits(page)
+    agent_hidden(page, "Dot")
+    assert dot.evaluate("window.stillHere") == 1
+    assert page.evaluate("['duet','dot'].map(id=>$('nav-'+id).getAttribute('aria-pressed')).join()") == "true,false"
+    print("PASS Dot and Duet replace each other and both keep running")
     # Duet takes the place of the chat and gives way to Mecode's own menus and dialogs.
     duet = windows(cloud, "claude.ai")[0]
-    assert page.locator("#duet-view").is_visible() and page.locator("#duet-site").inner_text() == "claude.ai"
-    print("PASS Duet covers the chat area", duet_fits(page))
+    assert page.locator("#cloud-panel").is_visible() and page.locator("#cloud-panel-site").inner_text() == "claude.ai"
+    print("PASS Duet covers the chat area", agent_fits(page))
     page.screenshot(path=SHOTS / "duet-panel.png")
     page.evaluate("$('sidebar-settings-toggle').click()")
     page.locator("#settings-dialog[open]").wait_for()
-    duet_hidden(page)
+    agent_hidden(page)
     page.evaluate("$('settings-dialog').close()")
-    duet_fits(page)
+    agent_fits(page)
     page.locator("#inspector-toggle").click()
     page.wait_for_timeout(500)
-    duet_fits(page)
+    agent_fits(page)
     page.locator("#inspector-toggle").click()
     print("PASS Duet hides under dialogs and follows the panels")
     duet.evaluate("window.stillHere=1")
     page.locator(".room-button").first.click()
-    duet_hidden(page)
-    assert page.locator("#duet-view").is_hidden() and page.locator("#draft").is_editable()
+    agent_hidden(page)
+    assert page.locator("#cloud-panel").is_hidden() and page.locator("#draft").is_editable()
     assert duet.evaluate("window.stillHere") == 1
     page.locator("#nav-duet").click()
-    duet_fits(page)
+    agent_fits(page)
     assert duet.evaluate("window.stillHere") == 1
     page.locator("#nav-projects").click()
-    duet_hidden(page)
+    agent_hidden(page)
     assert page.locator("#projects-view").is_visible()
     page.locator("#nav-duet").click()
-    duet_fits(page)
+    agent_fits(page)
     assert page.locator("#projects-view").is_hidden()
-    page.locator("#duet-reload").click()
+    page.locator("#cloud-panel-reload").click()
     for _ in range(50):
         try:
             if duet.evaluate("window.stillHere") is None:
@@ -272,10 +300,12 @@ def check(page, folder, _url):
         page.wait_for_timeout(200)
     else:
         raise AssertionError("Duet was not reloaded")
-    page.locator("#duet-close").click()
-    duet_hidden(page)
+    page.locator("#cloud-panel-close").click()
+    agent_hidden(page)
     print("PASS Duet keeps running behind the chat, projects close it, reload works")
-    assert page.evaluate("""async()=>{try{await settingInvoke('cloud_agent_open',{id:'https://example.com',external:false});return false}catch{return true}}""")
+    agent_hidden(page, "Dot")
+    assert page.evaluate("""async()=>{for(const [name,args] of [['cloud_agent_browser',{}],['cloud_agent_embed',{area:{x:0,y:0,width:9,height:9},focus:false,reload:false}]])
+      try{await settingInvoke(name,{id:'https://example.com',...args});return false}catch{}return true}""")
     for width in (1280, 640):
         page.set_viewport_size({"width": width, "height": 800})
         page.evaluate("$('open-cloud').click()")

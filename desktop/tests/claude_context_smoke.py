@@ -128,8 +128,8 @@ def check(page, folder, _url):
     numbers=[int("".join(s.split())) for s in panel.locator(".context-items dd").all_text_contents()]
     assert numbers==[302500,17000,8300,3000,2100,400],numbers
     text=" ".join(panel.inner_text().split())
-    # Окно модели 1 млн, но место считаем до сжатия: по умолчанию это 600 тыс.
-    for part in ("56% занято","333 300 из 600 000 ток.","Свободно 266 700","Переписка, файлы и команды","около 600 000"):
+    # Сжатие начинается на 600 тыс., но показываем полное окно модели.
+    for part in ("33% занято","333 300 из 1 000 000 ток.","Свободно 666 700","Переписка, файлы и команды","около 600 000"):
         assert part in text,(part,text)
     flags=log("context.log")[0]
     for flag in ('"disableAllHooks":true',"--strict-mcp-config","--no-session-persistence","--no-chrome","--resume 11111111"):
@@ -163,9 +163,9 @@ def check(page, folder, _url):
     page.set_viewport_size({"width":1280,"height":800})
 
     # Пока агент работает и после его ответа подсчёт сам не запускается: его обновляет кнопка.
-    (home/"used").write_text("559998")
+    (home/"used").write_text("899998")
     turn("SLOW ещё ход")
-    wait("rooms.get(activeId).context.claude.used===560000")
+    wait("rooms.get(activeId).context.claude.used===900000")
     assert "Место заканчивается" in panel.inner_text()
     assert len(log("context.log"))==1
     (home/"fail").touch()

@@ -489,8 +489,9 @@
 #draft-files .attachment-preview-image .attachment-remove { position:static; margin:4px 3px; width:24px; height:24px; padding:0; border:1px solid var(--line); }
 .chat-confirm { width:min(420px,90vw); padding:22px; background:var(--panel); color:var(--text); border:1px solid var(--line-strong); border-radius:15px; }
 .chat-confirm strong { font-size:17px; }
-.chat-confirm p { color:var(--body); line-height:1.55; margin:10px 0 20px; font-size:14px; }
-.chat-confirm-actions { display:flex; gap:8px; justify-content:flex-end; }
+.chat-confirm p { color:var(--body); line-height:1.55; margin:10px 0 20px; font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:55vh; overflow:auto; }
+.chat-confirm-actions { display:flex; gap:8px; justify-content:flex-end; align-items:center; }
+.chat-confirm .chat-confirm-actions button { margin:0; min-height:36px; }
 .chat-confirm-actions button { padding:8px 14px; font-size:13px; }
 
 .file-editor { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; overflow-wrap:anywhere; }

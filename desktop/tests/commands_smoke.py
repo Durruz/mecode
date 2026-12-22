@@ -1,0 +1,213 @@
+"""Команды чата в настоящем окне: список по «/», сжатие, вопрос в сторону, сброс, копирование, второй чат. Без сети и модели."""
+import os
+from pathlib import Path
+
+import browser_smoke
+
+CLAUDE = r'''
+use std::{io::{self,Read,Write},fs::OpenOptions,env,thread::sleep,time::Duration};
+fn main(){
+    let home=env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    let args=env::args().skip(1).collect::<Vec<_>>();
+    let mut text=String::new();
+    io::stdin().read_to_string(&mut text).unwrap();
+    if text.contains("control_request") || args.iter().any(|a|a=="haiku") || !args.iter().any(|a|a=="-p") {return;}
+    let mut f=OpenOptions::new().create(true).append(true).open(home.join("claude.log")).unwrap();
+    writeln!(f,"{} ||| {}",args.join(" ").replace(['\r','\n']," "),text.replace(['\r','\n']," ")).unwrap();
+    let aside=args.iter().any(|a|a=="--fork-session");
+    println!("{}",r#"{"type":"system","subtype":"init","session_id":"11111111-1111-4111-8111-111111111111"}"#);
+    if text.starts_with("/compact") {
+        sleep(Duration::from_millis(500));
+        println!("{}",r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":456000,"post_tokens":8212}}"#);
+        println!("{}",r#"{"type":"result","is_error":false,"result":"","modelUsage":{}}"#);
+        return;
+    }
+    if aside {sleep(Duration::from_millis(700));}
+    let answer=if aside {"Сервер слушает порт **5173**.\\n\\n```sh\\nnpm run dev\\n```"} else {"Готово"};
+    println!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{answer}"}}],"usage":{{"input_tokens":456000,"output_tokens":9}}}}}}"#);
+    println!("{}",r#"{"type":"result","is_error":false,"modelUsage":{"m":{"contextWindow":1000000}}}"#);
+}
+'''
+
+
+def check(page, folder, _url):
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.set_default_timeout(10000)
+
+    def wait(expr):
+        for _ in range(150):
+            if page.evaluate(expr):
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError((expr, errors, page.locator("#inline-error").text_content()))
+
+    def log():
+        path = folder.parent / "claude.log"
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    def idle():
+        wait("!rooms.get(activeId).busy.length && !sending.size")
+
+    def type_and_enter(text):
+        draft.fill(text)
+        draft.press("Enter")
+
+    out = Path("target/qa-commands")
+    out.mkdir(exist_ok=True, parents=True)
+    page.locator("#chat-mode").wait_for(state="attached")
+    wait("typeof connected !== 'undefined' && connected")
+    page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
+    page.evaluate("chooseDesign('orbit')")
+    room = page.evaluate("folder=>createQuickChat(folder)", str(folder))
+    draft, menu, error = page.locator("#draft"), page.locator("#mention-list"), page.locator("#inline-error")
+    total = page.evaluate("chatCommands.length")
+
+    # На стартовом экране поле стоит выше, список всё равно помещается; команда без чата объясняет отказ.
+    page.evaluate("selectRoom(null)")
+    draft.click()
+    draft.press_sequentially("/")
+    menu.wait_for()
+    assert menu.evaluate("m=>m.getBoundingClientRect().top") >= 0
+    page.screenshot(path=str(out / "home.png"), animations="disabled")
+    type_and_enter("/clear")
+    wait("$('inline-error').textContent.includes('Сначала откройте чат')")
+    draft.fill("")
+    page.evaluate("id=>selectRoom(id)", room)
+
+    # Список: открывается по «/», сужается, Tab дописывает, Escape закрывает, путь его не открывает.
+    draft.click()
+    draft.press_sequentially("/")
+    menu.wait_for()
+    assert menu.locator(".mention-option").count() == total and menu.get_attribute("aria-label") == "Команды"
+    for theme in ("dark", "light"):
+        page.evaluate("mode=>{settingsPreferences.colorMode=mode;applyColorMode()}", theme)
+        for width, height in [(1280, 800), (640, 540), (390, 640)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_timeout(200)
+            box = menu.evaluate("m=>{const r=m.getBoundingClientRect();return [r.left,r.top,innerWidth-r.right,innerHeight-r.bottom,m.scrollWidth-m.offsetWidth]}")
+            assert min(box[:4]) >= 0 and box[4] <= 1, (theme, width, box)
+            page.screenshot(path=str(out / f"menu-{theme}-{width}.png"), animations="disabled")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    # Последняя команда видна, когда до неё дошли стрелкой.
+    draft.press("ArrowUp")
+    assert menu.evaluate("m=>{const a=m.querySelector('[aria-selected=true]').getBoundingClientRect(),b=m.getBoundingClientRect();return a.top>=b.top-1&&a.bottom<=b.bottom+1}")
+    assert "/help" in menu.locator("[aria-selected=true]").inner_text()
+    draft.press_sequentially("bt")
+    assert menu.locator(".mention-option").count() == 1
+    draft.press("Tab")
+    assert draft.input_value() == "/btw " and menu.is_hidden()
+    draft.press("Enter")
+    assert "Допишите вопрос" in error.inner_text() and draft.input_value() == "/btw "
+    draft.fill("/")
+    draft.press("Escape")
+    assert menu.is_hidden() and draft.input_value() == "/"
+    draft.fill("/api/rooms")
+    assert menu.is_hidden()
+    type_and_enter("/compat")
+    wait("$('inline-error').textContent.includes('/compact')")
+    assert draft.input_value() == "/compat" and not log()
+    type_and_enter("/compact")
+    wait("$('inline-error').textContent.includes('нечего')")
+    assert draft.input_value() == "/compact", "после отказа набранное возвращается"
+    print("PASS menu, keyboard, typo and refusal", flush=True)
+
+    # Обычный ход, затем сжатие: размер окна 1 млн, сжатие идёт внутри той же сессии.
+    type_and_enter("@claude порт 5173")
+    wait("rooms.get(activeId).context?.claude?.used")
+    idle()
+    context = page.evaluate("rooms.get(activeId).context.claude")
+    assert [context["used"], context["window"]] == [456000, 1000000], context
+    page.click("#context-toggle")
+    assert "46% занято" in page.locator("#composer-context-panel").inner_text()
+    page.keyboard.press("Escape")
+    type_and_enter("/сжать сохрани порт")
+    wait("rooms.get(activeId).busy.includes('claude')")
+    assert draft.input_value() == ""
+    page.locator("#feed").get_by_text("456 000 → 8 212 токенов").wait_for()
+    idle()
+    assert log()[-1].endswith("||| /compact сохрани порт") and "--resume 11111111" in log()[-1], log()[-1]
+    assert page.evaluate("rooms.get(activeId).context.claude.used") == 8212
+    page.screenshot(path=str(out / "compacted.png"), animations="disabled")
+    print("PASS compaction keeps the session and the 1M window", flush=True)
+
+    # Вопрос в сторону: карточка над полем ввода, история не меняется, поле сразу свободно.
+    count = page.evaluate("messagesFor(activeId).size")
+    type_and_enter("/btw какой порт у сервера?")
+    card = page.locator(".aside-card")
+    card.wait_for()
+    assert "Думает" in card.inner_text() and draft.input_value() == "" and draft.is_enabled()
+    card.locator("strong", has_text="5173").wait_for()
+    assert "--fork-session" in log()[-1] and "--no-session-persistence" in log()[-1]
+    for theme in ("dark", "light"):
+        page.evaluate("mode=>{settingsPreferences.colorMode=mode;applyColorMode()}", theme)
+        page.wait_for_timeout(200)
+        page.screenshot(path=str(out / f"aside-{theme}.png"), animations="disabled")
+    assert page.evaluate("messagesFor(activeId).size") == count
+    assert card.get_by_text("Копировать код", exact=True).count() == 1 and not card.locator(".snippet-head").count()
+    assert page.evaluate("nearBottom()"), "карточка не закрывает конец переписки"
+    card.get_by_role("button", name="Закрыть").click()
+    assert not card.count()
+
+    # Буфер обмена общий со столом пользователя, поэтому запись в него подменяется.
+    page.evaluate("navigator.clipboard.writeText=async text=>{window.copiedText=text}")
+    type_and_enter("/copy")
+    page.locator(".aside-note").wait_for()
+    copied = page.evaluate("window.copiedText")
+    assert "порт 5173" in copied and "**Claude**" in copied and "контекст сжат" not in copied, copied
+    print("PASS side question and copy", flush=True)
+
+    # Готовое задание уходит агенту один раз; Enter в списке выполняет команду.
+    draft.fill("")
+    draft.press_sequentially("/stat")
+    draft.press("Enter")
+    wait("messagesFor(activeId).size>=%d" % (count + 2))
+    idle()
+    assert "Коротко напиши, где мы сейчас" in log()[-1] and draft.input_value() == ""
+
+    calls = len(log())
+    type_and_enter("/reset claude")
+    page.get_by_role("button", name="Забыть", exact=True).click()
+    wait("!rooms.get(activeId).sessions?.claude")
+    page.locator("#feed").get_by_text("разговор до этого места забыт").last.wait_for()
+    type_and_enter("@claude новая задача")
+    for _ in range(100):
+        if len(log()) > calls:
+            break
+        page.wait_for_timeout(50)
+    idle()
+    assert "--resume" not in log()[-1] and "5173" not in log()[-1], log()[-1]
+    page.screenshot(path=str(out / "reset.png"), animations="disabled")
+    print("PASS prompt command and one agent reset", flush=True)
+
+    # Второй чат рядом: своя карточка и своё поле.
+    page.locator("#split-toggle").click()
+    wait("splitChat.id && !splitChat.pending")
+    split = page.locator("#split-draft")
+    page.evaluate("async()=>{await request(roomPath(splitChat.id,'/messages'),'POST',{text:'@claude второй чат'})}")
+    wait("rooms.get(splitChat.id).sessions?.claude && !rooms.get(splitChat.id).busy.length")
+    split.fill("/btw порт?")
+    page.locator("#split-send").click()
+    page.locator("#split-chat .aside-card strong", has_text="5173").wait_for()
+    assert split.input_value() == "" and not page.locator(".aside-card:not(.aside-note)").count() - 1
+    page.screenshot(path=str(out / "split.png"), animations="disabled")
+    area = page.locator("#split-chat .composer-area")
+    assert area.evaluate("a=>a.scrollHeight-a.clientHeight") <= 1, "карточка не сдвигает поле ввода под прокрутку"
+    split.fill("/clear")
+    page.locator("#split-send").click()
+    ask = page.get_by_role("dialog", name="Очистить контекст?")
+    ask.get_by_role("button", name="Отмена").click()
+    page.wait_for_timeout(300)
+    assert page.evaluate("Boolean(rooms.get(splitChat.id).sessions?.claude)"), "после отмены контекст цел"
+    split.fill("/clear")
+    page.locator("#split-send").click()
+    ask.get_by_role("button", name="Очистить", exact=True).click()
+    wait("!rooms.get(splitChat.id).sessions?.claude")
+    assert page.evaluate("activeId") == room and page.evaluate("Boolean(rooms.get(activeId).sessions?.claude)"), "соседний чат не тронут"
+    print("PASS second chat", flush=True)
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    browser_smoke.check = check
+    browser_smoke.run(claude_fixture=CLAUDE, executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))

@@ -22,6 +22,8 @@
 .chat-panes.is-split .composer-note:has(#queue-status:empty) { display: none; }
 .chat-panes.is-split .feed, .chat-panes.is-split .composer-area { padding-inline: 16px; }
 .chat-panes.is-split .composer-area { max-height: 55%; overflow-y: auto; }
+.chat-panes.is-split .composer-area:has(.aside-card) { max-height: 75%; }
+.chat-panes.is-split .aside-card { max-height: min(240px, 28dvh); }
 .chat-panes.is-split .composer-area:has(.composer-popover:not([hidden]), .mention-list:not([hidden]), details[open]) {
   overflow: visible;
 }

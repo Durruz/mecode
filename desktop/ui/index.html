@@ -79,6 +79,7 @@
   <script src="updates.js" defer></script>
   <script src="codex-prompt.js" defer></script>
   <script src="split-chat.js" defer></script>
+  <script src="commands.js" defer></script>
   <script src="app.js" defer></script>
   <script src="services-media.js" defer></script>
   <script src="services-main.js" defer></script>
@@ -130,6 +131,7 @@
           <button type="button" class="sidebar-nav-item" id="nav-projects" aria-label="Проекты" title="Проекты"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a1 1 0 0 1-1-1ZM3 10h18"/></svg><span>Проекты</span></button>
           <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false" aria-label="Архив" title="Показать архив"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 4h18v5H3zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg><span>Архив</span></button>
           <button type="button" class="sidebar-nav-item" id="nav-duet" aria-pressed="false" aria-label="Claude Duet" title="Claude Duet" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M15 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9l3-2h3M11 9h8a2 2 0 0 1 2 2v9l-3-2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"/></svg><span>Duet</span></button>
+          <button type="button" class="sidebar-nav-item" id="nav-dot" aria-pressed="false" aria-label="Dot" title="Dot · агент ChatGPT" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg><span>Dot</span></button>
         </nav>
         <div class="sidebar-section">
           <div class="sidebar-section-head">
@@ -455,17 +457,17 @@
         <p class="inline-error" id="split-error" role="alert" hidden></p>
       </div>
     </section>
-    <section id="duet-view" class="duet-view" hidden aria-labelledby="duet-title">
+    <section id="cloud-panel" class="cloud-panel" hidden aria-labelledby="cloud-panel-title">
       <header class="conversation-header">
-        <div class="heading-group"><h2 id="duet-title">Claude Duet</h2><span id="duet-site"></span></div>
+        <div class="heading-group"><h2 id="cloud-panel-title"></h2><span id="cloud-panel-site"></span></div>
         <div class="header-actions">
-          <button type="button" class="icon-button duet-action" id="duet-reload" title="Открыть Duet заново">Обновить</button>
-          <button type="button" class="icon-button duet-action" id="duet-browser" title="Открыть Duet в браузере">В браузере</button>
-          <button type="button" class="icon-button" id="duet-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
+          <button type="button" class="icon-button cloud-action" id="cloud-panel-reload" title="Открыть агента заново">Обновить</button>
+          <button type="button" class="icon-button cloud-action" id="cloud-panel-browser" title="Открыть агента в браузере">В браузере</button>
+          <button type="button" class="icon-button" id="cloud-panel-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
         </div>
       </header>
-      <p class="inline-error" id="duet-error" role="alert" hidden></p>
-      <div id="duet-host"><p>Claude Duet</p></div>
+      <p class="inline-error" id="cloud-panel-error" role="alert" hidden></p>
+      <div id="cloud-panel-host"><p></p></div>
     </section>
     </div>
 
@@ -678,7 +680,7 @@
   <dialog id="cloud-dialog" aria-labelledby="cloud-title">
     <div class="dialog-header"><h2 id="cloud-title">Облачные агенты</h2><button type="button" class="icon-button" id="cloud-close" aria-label="Закрыть">×</button></div>
     <p>Эти агенты работают на своих сайтах. Войдите в аккаунт при первом открытии, Mecode запомнит вход. Они не видят этот чат и файлы проекта.</p>
-    <p>Claude Duet открывается внутри Mecode, Dot — в отдельном окне. Чтобы получать уведомления, не закрывайте Mecode и окно Dot.</p>
+    <p>Dot и Claude Duet открываются на месте чата. Их кнопки есть и в левой панели. Агент остаётся в работе, когда вы возвращаетесь к чатам. Чтобы получать уведомления, не закрывайте Mecode.</p>
     <div class="cloud-list">
       <div class="cloud-agent">
         <div><strong>Dot</strong><p>Постоянный агент ChatGPT. Нужен платный план ChatGPT.</p></div>

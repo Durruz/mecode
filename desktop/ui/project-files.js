@@ -55,7 +55,7 @@ async function renderProjectFilesPanel(content) {
         }
       }, "bb-button");
       const remove = settingsButton("Удалить", async () => {
-        if (!window.confirm(`Удалить «${file.name}» из проекта?`)) return;
+        if (!await confirmChatAction("Удалить файл из проекта?", file.name, "Удалить")) return;
         try {
           await settingInvoke("project_file_remove", { workspace, fileId: file.id });
           await renderProjectFilesPanel(content);

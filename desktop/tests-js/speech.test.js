@@ -32,21 +32,45 @@ test("Cloud agents are opened by a fixed name, not by an address",()=>{
   assert.deepEqual([...html.matchAll(/data-cloud="(\w+)"/g)].map(m=>m[1]),["dot","dot","duet","duet"]);
   assert.doesNotMatch(ui("cloud-agents.js"),/https?:/);
 });
-test("Duet hides under anything drawn over its panel",()=>{
+test("Opening one cloud agent puts the other behind it",async()=>{
+  const calls=[],elements={},classes=new Set();
+  const element=()=>({hidden:true,textContent:"",attributes:{},setAttribute(k,v){this.attributes[k]=v;},focus(){},
+    getBoundingClientRect:()=>({left:0,top:0,right:400,bottom:300}),contains:()=>true,firstElementChild:{textContent:""},querySelectorAll:()=>[]});
+  const $=id=>elements[id]??=element();
+  const env=vm.createContext({$,window:{__TAURI__:{core:{invoke(){}}}},projectsOpen:false,devicePixelRatio:1,showError(){},
+    document:{elementFromPoint:()=>({}),addEventListener(){},querySelectorAll:()=>[],body:{classList:{toggle:(n,on)=>on?classes.add(n):classes.delete(n)}}},
+    ResizeObserver:class{observe(){}},setInterval:()=>1,clearInterval(){},requestAnimationFrame(){},
+    settingInvoke:async(name,args)=>{calls.push([name,args.id,!!args.area]);return args.id&&args.id+".example";}});
+  vm.runInContext(ui("cloud-agents.js").replace(/if\(typeof document[\s\S]*$/,"installCloudPanel();"),env);
+  const settle=()=>new Promise(done=>setTimeout(done,5));
+  const pressed=()=>["duet","dot"].filter(id=>$("nav-"+id).attributes["aria-pressed"]==="true");
+  await settle();
+  $("nav-duet").onclick();await settle();
+  assert.deepEqual([pressed(),$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],[["duet"],"Claude Duet","duet.example"]);
+  $("nav-dot").onclick();await settle();
+  assert.deepEqual([pressed(),$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],[["dot"],"Dot","dot.example"]);
+  // A late answer about the hidden agent does not rename the one on screen.
+  env.window.mecodeCloud.site("duet","claude.ai");
+  assert.equal($("cloud-panel-site").textContent,"dot.example");
+  $("nav-dot").onclick();await settle();
+  assert.ok(!pressed().length&&$("cloud-panel").hidden&&!classes.size);
+  assert.deepEqual(calls.map(call=>call.join()),["cloud_agent_embed,,false","cloud_agent_embed,duet,true","cloud_agent_embed,dot,true","cloud_agent_embed,,false"]);
+});
+test("A cloud agent hides under anything drawn over its panel",()=>{
   const env=vm.createContext({});
   vm.runInContext(ui("cloud-agents.js"),env);
   const rect={left:300,top:100,right:1100,bottom:800};
-  assert.equal(env.duetCovered(rect,()=>true),false);
-  assert.equal(env.duetCovered(rect,()=>false),true);
+  assert.equal(env.cloudCovered(rect,()=>true),false);
+  assert.equal(env.cloudCovered(rect,()=>false),true);
   // A 40 px menu anywhere inside is noticed, a panel resizer on the edge is not.
   const except=(l,t,r,b)=>(x,y)=>!(x>=l&&x<r&&y>=t&&y<b);
-  for(const [x,y] of [[312,112],[555,333],[1040,740]])assert.equal(env.duetCovered(rect,except(x,y,x+40,y+40)),true);
-  assert.equal(env.duetCovered(rect,except(296,100,304,800)),false);
+  for(const [x,y] of [[312,112],[555,333],[1040,740]])assert.equal(env.cloudCovered(rect,except(x,y,x+40,y+40)),true);
+  assert.equal(env.cloudCovered(rect,except(296,100,304,800)),false);
 });
-test("Duet area is in physical pixels without gaps",()=>{
+test("Its area is in physical pixels without gaps",()=>{
   const env=vm.createContext({});
   vm.runInContext(ui("cloud-agents.js"),env);
-  const area=(...a)=>{const r=env.duetArea(...a);return r&&{...r};};
+  const area=(...a)=>{const r=env.cloudArea(...a);return r&&{...r};};
   assert.deepEqual(area({left:244.5,top:100,right:1000,bottom:700},1.25),{x:306,y:125,width:944,height:750});
   assert.equal(area({left:10,top:10,right:10,bottom:400},1),null);
 });

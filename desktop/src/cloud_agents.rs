@@ -1,7 +1,7 @@
-//! Dot and Claude Duet run in the cloud and have no public API, so Mecode shows their own sites:
-//! Duet in place of the chat, Dot in a separate window. claude.ai refuses to load in a frame, so
-//! Duet gets a native child window laid over the chat area. These pages get no Mecode commands:
-//! Tauri rejects calls from remote origins, and the capability file covers the main window only.
+//! Dot and Claude Duet run in the cloud and have no public API, so Mecode shows their own sites in
+//! place of the chat. claude.ai refuses to load in a frame, so each agent gets a native child window
+//! laid over the chat area. These pages get no Mecode commands: Tauri rejects calls from remote
+//! origins, and the capability file covers the main window only.
 use mecode_core::Hub;
 use std::sync::Arc;
 use tauri::{
@@ -13,8 +13,6 @@ const AGENTS: [(&str, &str, &str); 2] = [
     ("dot", "Dot", "https://chatgpt.com/dots"),
     ("duet", "Claude Duet", "https://claude.ai/duet"),
 ];
-/// Shown inside the main window, never on its own.
-const EMBEDDED: &str = "duet";
 /// Sites that take part in signing in. Their pop-ups have to stay connected to the agent's window.
 const SIGN_IN: [&str; 9] = [
     "chatgpt.com",
@@ -50,51 +48,25 @@ fn title(name: &str, url: &Url) -> String {
     }
 }
 
+fn label(id: &str) -> String {
+    format!("cloud-{id}")
+}
+
 pub fn close_all(app: &tauri::AppHandle) {
     for (id, ..) in AGENTS {
-        if let Some(window) = app.get_webview_window(&format!("cloud-{id}")) {
+        if let Some(window) = app.get_webview_window(&label(id)) {
             let _ = window.destroy();
         }
     }
 }
 
+/// Opens the agent's site in the default browser.
 #[tauri::command]
-pub async fn cloud_agent_open(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-    hub: State<'_, Arc<Hub>>,
-    default_profile: State<'_, crate::notifications::DefaultProfile>,
-    id: String,
-    external: bool,
-) -> Result<(), String> {
+pub fn cloud_agent_browser(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
     if window.label() != "main" {
         return Err("Только для главного окна".into());
     }
-    let (name, url) = agent(&id)?;
-    if external {
-        return crate::settings::settings_open_url(url.as_str());
-    }
-    if id == EMBEDDED {
-        return Err("Claude Duet открывается внутри Mecode".into());
-    }
-    let label = format!("cloud-{id}");
-    if let Some(open) = app.get_webview_window(&label) {
-        let _ = open.unminimize();
-        open.show().map_err(|e| e.to_string())?;
-        return open.set_focus().map_err(|e| e.to_string());
-    }
-    let profile = crate::local_root(&app, &hub, default_profile.0)?;
-    let opened = site_window(&app, &label, name, &url, profile, default_profile.0)
-        .inner_size(1100.0, 820.0)
-        .min_inner_size(420.0, 480.0)
-        .on_page_load(move |window, page| {
-            if page.event() == PageLoadEvent::Started {
-                let _ = window.set_title(&title(name, page.url()));
-            }
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
-    allow_notifications(&opened, &url).await
+    crate::settings::settings_open_url(agent(&id)?.1.as_str())
 }
 
 fn site_window<'a>(
@@ -150,15 +122,18 @@ pub struct Area {
     height: i32,
 }
 
-/// Lays Claude Duet over the given part of the main window. Without an area it is hidden but keeps
-/// running, so new messages and notifications still arrive. Returns the site shown there, if known.
+/// Lays the agent over the given part of the main window and hides the other one. Without an area both
+/// are hidden. Hidden agents keep running, so new messages and notifications still arrive.
+/// Returns the site shown there, if known.
 #[cfg(windows)]
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn cloud_agent_embed(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     hub: State<'_, Arc<Hub>>,
     default_profile: State<'_, crate::notifications::DefaultProfile>,
+    id: Option<String>,
     area: Option<Area>,
     focus: bool,
     reload: bool,
@@ -169,18 +144,28 @@ pub async fn cloud_agent_embed(
     if area.is_some_and(|a| a.width < 1 || a.height < 1) {
         return Err("Недопустимый размер области".into());
     }
-    let (name, url) = agent(EMBEDDED)?;
-    let label = format!("cloud-{EMBEDDED}");
-    if let Some(view) = app.get_webview_window(&label) {
+    let shown = id.as_deref().map(|id| agent(id).map(|found| (id, found))).transpose()?;
+    for (other, ..) in AGENTS {
+        if area.is_none() || shown.as_ref().is_none_or(|(id, _)| *id != other) {
+            if let Some(view) = app.get_webview_window(&label(other)) {
+                place(&view, None, false)?;
+            }
+        }
+    }
+    let Some((id, (name, url))) = shown else { return Ok(None) };
+    if let Some(view) = app.get_webview_window(&label(id)) {
         if reload {
             view.navigate(url).map_err(|e| e.to_string())?;
         }
-        place(&view, area, focus)?;
+        if area.is_some() {
+            place(&view, area, focus)?;
+        }
         return Ok(view.url().ok().and_then(|u| u.host_str().map(str::to_owned)));
     }
     let Some(area) = area else { return Ok(None) };
     let root = crate::local_root(&app, &hub, default_profile.0)?;
-    let view = site_window(&app, &label, name, &url, root, default_profile.0)
+    let agent_id = id.to_owned();
+    let view = site_window(&app, &label(id), name, &url, root, default_profile.0)
         .parent_raw(window.hwnd().map_err(|e| e.to_string())?)
         .decorations(false)
         .shadow(false)
@@ -189,11 +174,12 @@ pub async fn cloud_agent_embed(
         .focused(false)
         .visible(false)
         // There is no title bar here, so the panel header names the site being shown.
-        .on_page_load(|view, page| {
+        .on_page_load(move |view, page| {
             if page.event() == PageLoadEvent::Started {
                 if let Some(main) = view.app_handle().get_webview_window("main") {
                     let host = serde_json::Value::from(page.url().host_str().unwrap_or_default());
-                    let _ = main.eval(format!("window.mecodeDuet?.site({host})"));
+                    let id = serde_json::Value::from(agent_id.as_str());
+                    let _ = main.eval(format!("window.mecodeCloud?.site({id},{host})"));
                 }
             }
         })
@@ -205,9 +191,14 @@ pub async fn cloud_agent_embed(
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub async fn cloud_agent_embed(area: Option<Area>, focus: bool, reload: bool) -> Result<Option<String>, String> {
-    let _ = (focus, reload);
-    area.map_or(Ok(None), |_| Err("Claude Duet внутри Mecode доступен в Windows".into()))
+pub async fn cloud_agent_embed(
+    id: Option<String>,
+    area: Option<Area>,
+    focus: bool,
+    reload: bool,
+) -> Result<Option<String>, String> {
+    let _ = (id, focus, reload);
+    area.map_or(Ok(None), |_| Err("Dot и Claude Duet внутри Mecode доступны в Windows".into()))
 }
 
 #[cfg(windows)]

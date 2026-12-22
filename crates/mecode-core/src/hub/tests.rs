@@ -2266,3 +2266,167 @@ for raw in sys.stdin:
         std::fs::remove_dir_all(dir)?;
         Ok(())
     }
+
+    /// Имитации Claude Code и `codex app-server` с собственным сжатием и временными копиями сессий.
+    #[cfg(windows)]
+    const SESSION_CLAUDE: &str = r#"
+import json, os, sys
+HERE = os.path.dirname(sys.argv[0]); args = sys.argv[1:]; text = sys.stdin.read()
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+with open(os.path.join(HERE, "claude.log"), "a", encoding="utf8") as f:
+    f.write(json.dumps({"args": args, "text": text}, ensure_ascii=False) + "\n")
+send({"type":"system","subtype":"init","session_id":"side" if "--fork-session" in args else "claude-1"})
+def say(t, used): send({"type":"assistant","message":{"content":[{"type":"text","text":t}],"usage":{"input_tokens":used}}})
+if text.startswith("/compact"):
+    if "НЕЧЕГО" in text: say("Not enough messages to compact.", 0)
+    else: send({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":456000,"post_tokens":8212}})
+    send({"type":"result","subtype":"success","result":"","modelUsage":{}})
+else:
+    say("В сторону" if "--fork-session" in args else "Ответ", 456000)
+    send({"type":"result","subtype":"success","modelUsage":{"m":{"contextWindow":1000000}}})
+"#;
+    #[cfg(windows)]
+    const SESSION_CODEX: &str = r#"
+import json, os, sys
+HERE = os.path.dirname(sys.argv[0])
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def note(m, p): send({"method":m,"params":{"threadId":thread,"turnId":"t",**p}})
+thread = "codex-1"
+for raw in sys.stdin:
+    m = json.loads(raw); i = m.get("id"); method = m.get("method"); p = m.get("params") or {}
+    with open(os.path.join(HERE, "codex.log"), "a", encoding="utf8") as f: f.write(raw)
+    if method == "initialize": send({"id":i,"result":{}})
+    elif method in ("thread/start", "thread/resume", "thread/fork"):
+        thread = "copy" if method == "thread/fork" else "codex-1"
+        kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
+        send({"id":i,"result":{"thread":{"id":thread},"sandbox":{"type":kind},"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"]}})
+    elif method == "thread/compact/start":
+        send({"id":i,"result":{}})
+        note("thread/tokenUsage/updated", {"tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":7000}}})
+        note("item/completed", {"item":{"type":"contextCompaction","id":"c"}})
+        note("turn/completed", {"turn":{"id":"t","status":"completed"}})
+    elif method == "turn/start":
+        send({"id":i,"result":{"turn":{"id":"t"}}})
+        note("item/completed", {"item":{"type":"agentMessage","id":"m","text":"Копия" if thread == "copy" else "Готово"}})
+        note("thread/tokenUsage/updated", {"tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":90000,"inputTokens":89000,"cachedInputTokens":0,"outputTokens":1000},"modelContextWindow":258400}})
+        note("turn/completed", {"turn":{"id":"t","status":"completed"}})
+"#;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn agents_compact_answer_aside_and_forget_on_command() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        for (name, code) in [("claude", SESSION_CLAUDE), ("codex", SESSION_CODEX)] {
+            std::fs::write(cli.join(format!("{name}.py")), code)?;
+            std::fs::write(cli.join(format!("{name}.cmd")), format!("@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0{name}.py\" %*\r\n"))?;
+        }
+        // Пакетный файл испортил бы кавычки в аргументах Claude Code, поэтому его имитация запускается напрямую.
+        config.codex.bin = cli.join("codex.cmd").to_string_lossy().into_owned();
+        config.claude.bin = cli.join("claude.exe").to_string_lossy().into_owned();
+        let launcher = cli.join("claude.rs");
+        std::fs::write(&launcher, format!(
+            "fn main(){{let s=std::process::Command::new(\"python\").args([\"-X\",\"utf8\",\"-I\",{:?}]).args(std::env::args_os().skip(1)).status().unwrap();std::process::exit(s.code().unwrap_or(1));}}",
+            cli.join("claude.py").to_string_lossy()))?;
+        anyhow::ensure!(std::process::Command::new("rustc").arg(&launcher).arg("-o").arg(cli.join("claude.exe")).status()?.success());
+        let log = |name: &str| -> Vec<serde_json::Value> {
+            std::fs::read_to_string(cli.join(format!("{name}.log"))).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        };
+        let has = |call: &serde_json::Value, flag: &str| call["args"].as_array().unwrap().iter().any(|a| a == flag);
+
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Команды", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        assert!(hub.compact_sessions(id, None, "").unwrap_err().to_string().contains("нечего"), "в пустом чате сжимать нечего");
+        hub.send(id, "@claude @codex порт 5173", SendOptions::default())?;
+        settle(&hub, id).await;
+        let state = hub.room(id)?.room;
+        assert_eq!((state.sessions[&AgentId::Claude].as_str(), state.sessions[&AgentId::Codex].as_str()), ("claude-1", "codex-1"));
+        // Сжатие начнётся на 600 тыс., но окно у модели миллион: его и показываем.
+        let usage = state.context[&AgentId::Claude];
+        assert_eq!((usage.used, usage.window), (456_000, Some(1_000_000)));
+
+        // Сжатие: сессии те же, в чате только две отметки, агенты не считают их новыми сообщениями.
+        let before = hub.messages(id)?.len();
+        hub.compact_sessions(id, None, " сохрани порт ")?;
+        assert!(hub.compact_sessions(id, None, "").unwrap_err().to_string().contains("занят"));
+        settle(&hub, id).await;
+        let mut marks: Vec<_> = hub.messages(id)?.into_iter().skip(before).map(|m| (m.author, m.kind, m.text)).collect();
+        marks.sort_by_key(|(author, ..)| author.name());
+        assert_eq!(marks, [
+            (Author::Claude, MessageKind::Compact, "Claude: контекст сжат, 456\u{a0}000 → 8\u{a0}212 токенов".to_string()),
+            (Author::Codex, MessageKind::Compact, "Codex: контекст сжат, 90\u{a0}000 → 7\u{a0}000 токенов. Пожелания к сжатию Codex не принимает".to_string()),
+        ]);
+        assert_eq!(log("claude").last().unwrap()["text"], "/compact сохрани порт");
+        let after = hub.room(id)?.room;
+        assert_eq!(after.sessions, state.sessions);
+        assert_eq!((after.context[&AgentId::Claude].used, after.context[&AgentId::Claude].window), (8212, Some(1_000_000)));
+        assert_eq!(after.context[&AgentId::Codex].used, 7000);
+
+        // Отказ CLI объясняется по-русски и не выглядит ответом агента.
+        hub.compact_sessions(id, Some(AgentId::Claude), "НЕЧЕГО")?;
+        settle(&hub, id).await;
+        let last = hub.messages(id)?.pop().unwrap();
+        assert_eq!(last.kind, MessageKind::Error);
+        assert!(last.text.contains("пока нечего"), "{}", last.text);
+
+        // Вопрос в сторону: копия сессии с правами на чтение, чат и сессии не меняются.
+        let (count, sessions) = (hub.messages(id)?.len(), hub.room(id)?.room.sessions);
+        assert_eq!(hub.aside(id, AgentId::Claude, "какой порт?").await?, "В сторону");
+        let call = log("claude").pop().unwrap();
+        for flag in ["--fork-session", "--no-session-persistence", "claude-1", "dontAsk"] { assert!(has(&call, flag), "{flag}: {call}"); }
+        assert!(call["text"].as_str().unwrap().ends_with("Вопрос: какой порт?"));
+        assert_eq!(hub.aside(id, AgentId::Codex, "какой порт?").await?, "Копия");
+        let fork = log("codex").into_iter().find(|m| m["method"] == "thread/fork").unwrap();
+        assert_eq!((&fork["params"]["threadId"], &fork["params"]["ephemeral"], &fork["params"]["sandbox"]),
+            (&"codex-1".into(), &true.into(), &"read-only".into()));
+        assert!(hub.aside(id, AgentId::Acp, "?").await.is_err() && hub.aside(id, AgentId::Claude, " ").await.is_err());
+        assert_eq!((hub.messages(id)?.len(), hub.room(id)?.room.sessions), (count, sessions));
+
+        // Забывает один: новая сессия без сводки и старых сообщений, второй продолжает прежнюю.
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let end = rooms[id].messages.last().unwrap().seq;
+            rooms.get_mut(id).unwrap().room.compact = Some(crate::model::Compaction {
+                seq_end: end, summary: "СВОДКА".into(), ts: Utc::now(), auto: false, tokens_before: None, tokens_after: None, conservative: false,
+            });
+        }
+        let forgot = hub.reset_agent(id, AgentId::Claude)?;
+        assert!(!forgot.sessions.contains_key(&AgentId::Claude) && forgot.sessions.contains_key(&AgentId::Codex));
+        assert!(forgot.summary_for(AgentId::Claude).is_none() && forgot.summary_for(AgentId::Codex).is_some());
+        hub.send(id, "@claude новая задача", SendOptions::default())?;
+        settle(&hub, id).await;
+        let call = log("claude").pop().unwrap();
+        let text = call["text"].as_str().unwrap();
+        assert!(!has(&call, "--resume") && text.contains("новая задача") && !text.contains("5173") && !text.contains("СВОДКА"), "{call}");
+        assert!(hub.clear_context(id)?.forgot.is_empty());
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn forgotten_talk_stays_out_of_api_history() {
+        let message = |seq, author, kind, text: &str| Message {
+            seq, author, kind, text: text.into(), ts: Utc::now(), attachments: vec![], plan: false,
+        };
+        let messages = [
+            message(1, Author::User, MessageKind::Chat, "старое"),
+            message(2, Author::Claude, MessageKind::Compact, "Claude: контекст сжат"),
+            message(3, Author::User, MessageKind::Chat, "новое"),
+            message(4, Author::User, MessageKind::Chat, "вопрос"),
+        ];
+        let kept = agents::chat_api::history(&messages, 4, 0);
+        assert!(kept.contains("старое") && kept.contains("новое"), "сжатие одного агента не обрывает разговор другим");
+        let forgot = agents::chat_api::history(&messages, 4, 2);
+        assert!(!forgot.contains("старое") && forgot.contains("новое"));
+        assert_eq!(commands::thousands(0), "0");
+        assert_eq!(commands::thousands(1_234_567), "1\u{a0}234\u{a0}567");
+    }

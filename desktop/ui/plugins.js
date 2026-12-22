@@ -122,7 +122,16 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
     return;
   }
   const program = [action.program, ...(action.args || [])].join(" ");
-  if (!window.confirm(`Запустить команду плагина?\n\n${entry.plugin.name}: ${declared.title}\n${program}\n\nПапка: ${workspace}`)) return;
+  // Код плагина не должен засыпать окно вопросами: один за раз и с паузой после ответа.
+  const id = entry.plugin.id;
+  if (frameId !== "ui" && (pluginConfirmLocks.has(id) || Date.now() - (pluginConfirmTimes.get(id) || 0) < PLUGIN_CONFIRM_COOLDOWN_MS)) return;
+  pluginConfirmLocks.add(id);
+  try {
+    if (!await confirmChatAction("Запустить команду плагина?", `${entry.plugin.name}: ${declared.title}\n${program}\n\nПапка: ${workspace}`, "Запустить")) return;
+  } finally {
+    pluginConfirmLocks.delete(id);
+    pluginConfirmTimes.set(id, Date.now());
+  }
   try {
     await settingInvoke("extensions_run_action", {
       pluginId: entry.plugin.id,
@@ -224,7 +233,7 @@ function mountPluginFrame(card, entry) {
     const note = node("div", "plugin-code-off");
     note.append(node("p", "", "Код плагина выключен. Декларативные панели и команды работают без него."));
     note.append(settingsButton("Включить код…", async () => {
-      if (!window.confirm(`Включить код плагина «${entry.plugin.name}»?\n\nКод выполняется в песочнице без доступа к IPC Mecode.`)) return;
+      if (!await confirmChatAction("Включить код плагина?", `«${entry.plugin.name}». Код выполняется в песочнице без доступа к IPC Mecode.`, "Включить")) return;
       try {
         pluginSnapshot = await settingInvoke("extensions_set_code_enabled", { pluginId: entry.plugin.id, enabled: true });
         pluginErrors.delete(entry.plugin.id);

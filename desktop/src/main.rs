@@ -269,7 +269,7 @@ fn main() {
             speech::speech_cancel,
             speech::speech_remove,
             speech::speech_transcribe,
-            cloud_agents::cloud_agent_open,
+            cloud_agents::cloud_agent_browser,
             cloud_agents::cloud_agent_embed,
             monitor::resource_snapshot,
             diagnostics::machine_local,

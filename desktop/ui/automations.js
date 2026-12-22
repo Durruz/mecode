@@ -127,7 +127,7 @@ async function renderAutomationsSettings(page) {
           await refresh();
         }),
         action("Удалить", async () => {
-          if (!window.confirm(`Удалить автоматизацию «${entry.title}»?`)) return;
+          if (!await confirmChatAction("Удалить автоматизацию?", `«${entry.title}» больше не будет запускаться.`, "Удалить")) return;
           await settingInvoke("automations_delete", { id: entry.id });
           if (editingId === entry.id) edit();
           await refresh();
