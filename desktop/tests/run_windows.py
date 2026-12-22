@@ -1,0 +1,81 @@
+"""Все сценарии окна на собранной программе, несколько сразу, на отдельном рабочем столе.
+
+python desktop/tests/run_windows.py                  все сценарии
+python desktop/tests/run_windows.py commands orbit   только выбранные
+
+Программу берёт из desktop/target/release/mecode.exe. Журналы и снимки остаются в target/window-tests.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parents[1]
+LOGS = ROOT / "target" / "window-tests"
+ALONE = ["codex_context"]  # измеряет задержки: соседние окна исказили бы результат
+NEEDS = {"runtime": "MECODE_TEST_LLAMA"}  # сценарий -> переменная с внешней программой
+LIMIT = 150
+PROGRAM = ROOT / "desktop/target/release/mecode.exe"
+
+
+def run(name):
+    started = time.monotonic()
+    log = LOGS / f"{name}.log"
+    with log.open("wb") as output:
+        try:
+            code = subprocess.run([sys.executable, str(TESTS / "separate_desktop.py"), str(TESTS / f"{name}_smoke.py")],
+                                  cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=LIMIT,
+                                  env={"MECODE_TEST_EXE": str(PROGRAM), **os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}).returncode
+        except subprocess.TimeoutExpired:
+            code = f"не уложился в {LIMIT} с"
+    return name, code, round(time.monotonic() - started), log
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("names", nargs="*")
+    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--retries", type=int, default=0, help="повторы упавших сценариев по одному")
+    parser.add_argument("--skip", nargs="*", default=[])
+    options = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    if not PROGRAM.exists():
+        sys.exit("Сначала соберите программу: desktop/target/release/mecode.exe не найден")
+    LOGS.mkdir(parents=True, exist_ok=True)
+    names = options.names or sorted(path.name.removesuffix("_smoke.py") for path in TESTS.glob("*_smoke.py"))
+    for name, variable in NEEDS.items():
+        if name in names and not os.environ.get(variable):
+            names.remove(name)
+            print(f"пропущен {name}: нужна переменная {variable}")
+    names = [name for name in names if name not in options.skip]
+    failed = []
+
+    def report(result):
+        name, code, seconds, _ = result
+        print(f"{'ok  ' if code == 0 else 'FAIL'} {name} · {seconds} с" + ("" if code == 0 else f" · {code}"), flush=True)
+        if code != 0:
+            failed.append(result)
+
+    with ThreadPoolExecutor(options.jobs) as pool:
+        for result in pool.map(run, [name for name in names if name not in ALONE]):
+            report(result)
+    for name in names:
+        if name in ALONE:
+            report(run(name))
+    for _ in range(options.retries):
+        again, failed = failed, []
+        for name, *_ in again:
+            print(f"повтор {name}")
+            report(run(name))
+    for name, _, _, log in failed:
+        print(f"\n==== {name}\n" + log.read_text("utf-8", "replace")[-3000:])
+    print(f"\nПрошло {len(names) - len(failed)} из {len(names)}")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

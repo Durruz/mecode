@@ -40,7 +40,11 @@ def check(page, folder, _url):
     page.on("pageerror",lambda e: errors.append(str(e)))
     page.set_default_timeout(12000)
     page.locator("#chat-mode").wait_for(state="attached")
-    page.wait_for_function("typeof connected !== 'undefined' && connected")
+    # Политика окна запрещает eval, на котором держится wait_for_function.
+    for _ in range(150):
+        if page.evaluate("typeof connected !== 'undefined' && connected"):
+            break
+        page.wait_for_timeout(100)
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
     page.evaluate("chooseDesign('orbit')")
     assert page.evaluate("folder=>createQuickChat(folder)",str(folder))

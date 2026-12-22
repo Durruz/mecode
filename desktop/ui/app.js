@@ -215,8 +215,6 @@ let connected = false;
 let connectedOnce = false;
 let historySync = null;
 let panel = savedDesign()==='studio'?'changes':'activity';
-let mentionIndex = 0;
-let options = [];
 let roomAction = null;
 let dialogTrigger = null;
 let modelCatalog = null;
@@ -2550,7 +2548,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   renderDraftFiles();
   setRoomMenu(false);
   showError("inline-error", null);
-  closeMentions();
+  suggestions.close();
   renderRooms();
   renderControls();
   renderFeed(true);
@@ -2900,119 +2898,17 @@ function connect() {
   });
 }
 
-function mentionAtCursor() {
-  const before = draft.value.slice(0, draft.selectionStart);
-  const match = /(?:^|\s)(@[a-z\d_]*)$/i.exec(before);
-  return match ? { start: before.length - match[1].length, token: match[1].toLowerCase() } : null;
-}
-
-function closeMentions() {
-  options = [];
-  $("mention-list").hidden = true;
-  draft.removeAttribute("aria-activedescendant");
-}
-
-// Команду без обязательного текста Enter и щелчок выполняют сразу, Tab только дописывает.
-function acceptOption({ command, token }, run) {
-  if (!command) return acceptMention(token);
-  const ready = run && !command.needs;
-  draft.value = token + (ready ? "" : " ");
-  drafts.set(activeId, draft.value);
-  closeMentions();
-  renderControls();
-  draft.focus();
-  if (ready) composer.requestSubmit();
-}
-
-function acceptMention(token) {
-  const match = mentionAtCursor();
-  if (!match) return;
-  const remainder = /^[a-z\d_]*/i.exec(draft.value.slice(draft.selectionStart))[0];
-  draft.setRangeText(token + " ", match.start, draft.selectionStart + remainder.length, "end");
-  drafts.set(activeId, draft.value);
-  closeMentions();
-  renderControls();
-  draft.focus();
-}
-
-function fitMentions() {
-  const list = $("mention-list");
-  if (list.hidden) return;
-  // DOMRect is measured after interface zoom; max-height is in local CSS pixels.
-  const pane = draft.closest(".conversation").getBoundingClientRect();
-  const scale = list.currentCSSZoom || parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
-  const anchor = $("composer").getBoundingClientRect().top;
-  const visibleTop = Math.max(0, pane.top);
-  const visibleBottom = Math.min(innerHeight, pane.bottom);
-  // On a very short window the routing bar can leave less than a single option
-  // above the whole form. Anchor above the textarea instead, never over the typed text.
-  const target = (anchor - visibleTop) / scale < 70 ? draft.getBoundingClientRect().top : anchor;
-  const lift = (anchor - Math.min(target, visibleBottom)) / scale;
-  list.style.marginBottom = lift + "px";
-  const available = (anchor - visibleTop) / scale - lift - 14;
-  list.style.maxHeight = Math.max(0, Math.min(480, available)) + "px";
-  const selected = list.children[mentionIndex];
-  if (!selected) return;
-  const top = selected.offsetTop;
-  const bottom = top + selected.offsetHeight;
-  if (top < list.scrollTop) list.scrollTop = top;
-  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-}
-const mentionBounds = new ResizeObserver(fitMentions);
-mentionBounds.observe(draft.closest(".conversation"));
-mentionBounds.observe($("composer"));
-
-function renderMentions(reset = false) {
-  const mention = mentionAtCursor();
-  const available = mentions.filter(({ token }) => !(token.slice(1) in disabledAgentMap));
-  available.push(...acpProfiles.filter((profile) => profile.enabled)
-    .map(({ alias, name }) => ({ token: `@${alias}`, label: name })));
-  const commands = commandOptions(draft.value, draft.selectionStart);
-  options = commands || (mention ? available.filter(({ token }) => token.startsWith(mention.token)) : []);
-  if (!options.length) return closeMentions();
-  if (reset || mentionIndex >= options.length) mentionIndex = 0;
-  const list = $("mention-list");
-  list.replaceChildren();
-  list.classList.toggle("is-commands", Boolean(commands));
-  list.setAttribute("aria-label", commands ? "Команды" : "Упоминания");
-  options.forEach((entry, index) => {
-    const { token, label, hint } = entry;
-    const option = node("div", "mention-option");
-    option.id = `mention-option-${index}`;
-    option.setAttribute("role", "option");
-    option.setAttribute("aria-selected", String(index === mentionIndex));
-    const code = node("code", "", token);
-    if (hint) code.append(node("i", "", ` ${hint}`));
-    option.append(code, node("span", "", label));
-    option.addEventListener("pointerdown", (event) => event.preventDefault());
-    option.addEventListener("click", () => acceptOption(entry, true));
-    list.append(option);
-  });
-  list.hidden = false;
-  fitMentions();
-  draft.setAttribute("aria-activedescendant", `mention-option-${mentionIndex}`);
-}
+const suggestions = new SuggestionList({ input: draft, list: $("mention-list"), form: composer,
+  changed: () => { drafts.set(activeId, draft.value); renderControls(); }, submit: () => composer.requestSubmit() });
 
 draft.addEventListener("input", () => {
   drafts.set(activeId, draft.value);
   renderControls();
-  renderMentions(true);
 });
-draft.addEventListener("blur", closeMentions);
-draft.addEventListener("click", () => renderMentions(true));
 draft.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
-  if (options.length && ["ArrowUp", "ArrowDown"].includes(event.key)) {
-    event.preventDefault();
-    mentionIndex = (mentionIndex + (event.key === "ArrowUp" ? -1 : 1) + options.length) % options.length;
-    renderMentions();
-  } else if (options.length && !event.shiftKey && !event.ctrlKey && ["Tab", "Enter"].includes(event.key)) {
-    event.preventDefault();
-    acceptOption(options[mentionIndex], event.key === "Enter");
-  } else if (options.length && event.key === "Escape") {
-    event.preventDefault();
-    closeMentions();
-  } else if (event.key === "Enter" && !event.shiftKey && (settingsPreferences.sendKey === "enter" || event.ctrlKey)) {
+  if (suggestions.key(event)) return;
+  if (event.key === "Enter" && !event.shiftKey && (settingsPreferences.sendKey === "enter" || event.ctrlKey)) {
     event.preventDefault();
     if (!$("send").disabled) {
       composer.dataset.invert = settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey) ? "1" : "";
@@ -3098,7 +2994,7 @@ composer.addEventListener("submit", async (event) => {
   const opened = activeId;
   const invert = composer.dataset.invert === "1";
   composer.dataset.invert = "";
-  closeMentions();
+  suggestions.close();
   const text = await commandText(opened, raw, (value) => {
     drafts.set(opened, value);
     if (activeId !== opened) return;

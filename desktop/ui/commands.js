@@ -147,13 +147,13 @@ async function copyCommand({ id, note }) {
   note(`Переписка скопирована: ${messages.length} ${{ one: "сообщение", few: "сообщения" }[form] || "сообщений"}.`);
 }
 
-function openCommandMenu() {
-  draft.value = "/";
-  drafts.set(activeId, draft.value);
-  draft.focus();
-  draft.setSelectionRange(1, 1);
-  renderControls();
-  renderMentions(true);
+function openCommandMenu({ id }) {
+  const { input, suggestions: list } = paneFor(id) || { input: draft, suggestions };
+  input.value = "/";
+  input.focus();
+  input.setSelectionRange(1, 1);
+  list.changed();
+  list.render(true);
 }
 
 // ---- Вопрос в сторону: карточка над полем ввода, в историю чата не попадает ----

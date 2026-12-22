@@ -82,6 +82,7 @@ def check(page, folder, _url):
     pane.get_by_text("llama.cpp",exact=True).click()
     assert pane.get_by_label("Базовый URL").input_value().endswith(":8080/v1")
     pane.get_by_label("Базовый URL").fill(root+"/v1")
+    pane.get_by_label("Формат API").select_option("openai")  # по незнакомому адресу формат не определяется
     pane.get_by_text("Загрузить модели",exact=True).click()
     pane.get_by_text("Qwen Local",exact=True).first.wait_for()
     assert pane.locator(".cx-catalog button").count()==2
@@ -98,11 +99,12 @@ def check(page, folder, _url):
     pane.get_by_text("Включить",exact=True).click()
     pane.get_by_text("Отключить",exact=True).wait_for()
     profile=page.evaluate("async()=>{await loadAcpProfiles();return [...providerInfo.values()].find(x=>x.chat_api)}")
-    assert profile["enabled"] and profile["capabilities"]["permissions"]==["read"]
+    assert profile["enabled"] and profile["capabilities"]["permissions"]==["read","edits","auto","full"]
     pid=profile["id"]
     assert page.evaluate("""async ([id,baseUrl])=>{try{await settingInvoke('chat_catalog',{id,baseUrl,key:null});return false}
         catch(e){return String(e).includes("другого адреса")}}""",[pid,root+"/wrong"])
-    assert len(calls)==4 and calls[-1][2]["model"]=="Qwen Local"
+    # Проверка модели шлёт два запроса: обычный ответ и вызов инструмента.
+    assert len(calls)==5 and all(c[2]["model"]=="Qwen Local" for c in calls[-2:]),calls
     print("PASS catalog, probe, profile toggle, address binding and text-only access",flush=True)
     saved=page.evaluate("async id=>(await request('/api/settings')).acp_profiles.entries[id].chat_api",pid)
     assert saved["generation"]=={"max_tokens":128,"temperature_percent":45,"top_p_percent":95}

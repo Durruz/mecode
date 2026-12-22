@@ -234,6 +234,28 @@ def check(page, folder, _url):
     split = page.locator("#split-draft")
     page.evaluate("async()=>{await request(roomPath(splitChat.id,'/messages'),'POST',{text:'@claude второй чат'})}")
     wait("rooms.get(splitChat.id).sessions?.claude && !rooms.get(splitChat.id).busy.length")
+    # Во втором чате тот же список: стрелки, Enter и /help относятся к своему полю.
+    side = page.locator("#split-mention-list")
+    split.click()
+    split.press_sequentially("/")
+    side.wait_for()
+    assert side.locator(".mention-option").count() == total and menu.is_hidden()
+    top = side.evaluate("m=>m.getBoundingClientRect().top-m.closest('.conversation').getBoundingClientRect().top")
+    assert top >= -1 and side.evaluate("m=>m.scrollWidth-m.offsetWidth") <= 1, top
+    page.screenshot(path=str(out / "split-menu.png"), animations="disabled")
+    split.press_sequentially("bt")
+    split.press("Tab")
+    assert split.input_value() == "/btw " and side.is_hidden() and draft.input_value() == ""
+    split.fill("")
+    split.press_sequentially("/hel")
+    split.press("Enter")
+    side.wait_for()
+    assert split.input_value() == "/" and menu.is_hidden() and split.get_attribute("aria-activedescendant") == "split-mention-option-0"
+    split.fill("")
+    split.press_sequentially("@cla")
+    side.wait_for()
+    split.press("Enter")
+    assert split.input_value() == "@claude " and side.is_hidden()
     split.fill("/btw порт?")
     page.locator("#split-send").click()
     page.locator("#split-chat .aside-card strong", has_text="5173").wait_for()

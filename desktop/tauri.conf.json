@@ -1,6 +1,6 @@
 {
   "productName": "Mecode",
-  "version": "0.12.2-beta.2",
+  "version": "0.12.2-beta.3",
   "identifier": "dev.mecode.desktop",
   "build": { "frontendDist": "./ui" },
   "app": {

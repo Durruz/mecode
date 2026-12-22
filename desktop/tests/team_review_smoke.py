@@ -74,7 +74,7 @@ def prepare(root):
     entries = {aid: dict(name=who, alias=who, launch=dict(bin=sys.executable,
                args=["-I", "-X", "utf8", str(root/"agent.py"), who])) for who, aid in ids.items()}
     prefs = dict(custom_instructions="", max_agent_hops=0, max_concurrent_agents=4,
-                 default_target=ids["lead"], disabled_agents=["claude", "codex"],
+                 default_target=ids["lead"], disabled_agents=["claude"],
                  agent_defaults=dict(claude={}, codex={}, acp=dict(permission="edits")),
                  acp_profiles=dict(version=1, entries=entries, removed_names={}))
     (profile/"preferences.json").write_text(json.dumps(prefs), encoding="utf8")
@@ -83,7 +83,15 @@ def prepare(root):
 
 def check(page, repo, ids):
     page.set_default_timeout(120000)
-    page.wait_for_function("typeof connected !== 'undefined' && connected")
+    # Политика окна запрещает eval, на котором держится wait_for_function.
+    def wait(expression, arg=None):
+        for _ in range(300):
+            result = page.evaluate(expression, arg)
+            if result:
+                return result
+            page.wait_for_timeout(400)
+        raise AssertionError(expression)
+    wait("typeof connected !== 'undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
     assert page.evaluate("folder=>createQuickChat(folder)", str(repo))
     page.evaluate("()=>openTeam(rooms.get(activeId))")
@@ -93,11 +101,10 @@ def check(page, repo, ids):
     def confirm():
         page.locator("dialog.chat-confirm button.send").click()
     def wait_status(status):
-        page.wait_for_function("""async status=>{
+        return wait("""async status=>{
             const r=(await settingInvoke('list_workflow_runs'))[0];
-            return r && r.status===status;
-        }""", arg=status, polling=400, timeout=120000)
-        return page.evaluate("async()=>(await settingInvoke('list_workflow_runs'))[0]")
+            return r && r.status===status && r;
+        }""", status)
 
     dialog.get_by_label("Общая цель", exact=True).fill("QA: write both files and verify")
     click("Собрать команду")
@@ -115,8 +122,8 @@ def check(page, repo, ids):
     click("Проверить и запустить")
     confirm()
     plan=wait_status("paused")
-    assert plan["completed_steps"] == 1 and plan["team"]["turns"] == 1
-    assert [t["settings"]["permission"] for t in plan["team"]["tasks"]] == ["read","edits","edits","read"]
+    assert plan["completed_steps"] == 1 and plan["team"]["turns"] == 1, (plan["completed_steps"], plan["team"]["turns"], plan.get("error"), plan["team"]["log"][-5:])
+    assert [t["settings"]["permission"] for t in plan["team"]["tasks"]] == ["read","edits","edits","read"], plan["team"]["tasks"]
     assert [t["files"] for t in plan["team"]["tasks"][1:3]] == [["one.txt"],["two.txt"]]
     click("Продолжить")
     confirm()
@@ -171,7 +178,7 @@ def run():
         env=dict(os.environ,MECODE_WEBVIEW2_ARGS=f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --disable-background-timer-throttling --disable-renderer-backgrounding")
         for key in ("OPENAI_API_KEY","ANTHROPIC_API_KEY","MECODE_FREEHAND_API_KEY"):
             env.pop(key,None)
-        app=subprocess.Popen(["desktop/target/release/mecode.exe","--data-dir",str(profile)],env=env)
+        app=subprocess.Popen([str(Path(os.environ.get("MECODE_TEST_EXE","desktop/target/release/mecode.exe")).resolve()),"--data-dir",str(profile)],env=env)
         try:
             with sync_playwright() as pw:
                 for _ in range(90):

@@ -469,7 +469,7 @@ function showComposerPopover(key) {
   if (agentWritePending && !togglingOff && (key === "model-toggle" || key === "permission-toggle")) return;
   closeComposerPopover(togglingOff);
   if (togglingOff) return;
-  closeMentions();
+  suggestions.close();
   composerPanel = key;
   $(key).setAttribute("aria-expanded", "true");
   $(composerPanels[key]).hidden = false;

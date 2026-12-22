@@ -78,6 +78,7 @@
   <link rel="stylesheet" href="updates.css">
   <script src="updates.js" defer></script>
   <script src="codex-prompt.js" defer></script>
+  <script src="suggestions.js" defer></script>
   <script src="split-chat.js" defer></script>
   <script src="commands.js" defer></script>
   <script src="app.js" defer></script>
@@ -435,6 +436,7 @@
       </div>
       <div class="composer-area">
         <form class="composer" id="split-form">
+          <div class="mention-list" id="split-mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
             <label class="split-recipient"><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span><select id="split-target" aria-label="Получатель сообщения"></select></label>
             <span id="split-workspace"></span>

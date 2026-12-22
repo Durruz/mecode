@@ -119,7 +119,7 @@ def check(page, folder, _url):
             more_trigger.press("Enter")
             entries = page.locator("#orbit-more-menu button:visible:enabled")
             assert entries.count() > 0
-            page.wait_for_function("document.activeElement?.parentElement?.id === 'orbit-more-menu'")
+            wait("document.activeElement?.parentElement?.id === 'orbit-more-menu'")
             page.keyboard.press("End")
             assert entries.last.evaluate("e => e === document.activeElement")
             page.keyboard.press("ArrowDown")

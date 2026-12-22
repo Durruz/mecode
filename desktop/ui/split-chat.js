@@ -25,8 +25,11 @@ class SplitChat {
       drafts.set(this.id, this.input.value);
       this.updateSend();
     };
+    this.suggestions = new SuggestionList({ input: this.input, list: this.el("split-mention-list"), form: this.el("split-form"),
+      changed: () => { drafts.set(this.id, this.input.value); this.updateSend(); }, submit: () => void this.send(false) });
     this.input.onpaste = event => handleDraftPaste(event, this.id);
     this.input.onkeydown = event => {
+      if (this.suggestions.key(event)) return;
       if (event.isComposing || event.key !== "Enter" || event.shiftKey) return;
       if (settingsPreferences.sendKey !== "enter" && !event.ctrlKey) return;
       event.preventDefault();
@@ -125,6 +128,7 @@ class SplitChat {
     this.el("split-files").replaceChildren();
     this.files = null;
     this.input.value = "";
+    this.suggestions.close();
     showError(this.el("split-error").id, null);
   }
 
@@ -331,6 +335,7 @@ class SplitChat {
     if (!this.id || this.el("split-send").disabled) return;
     const id = this.id;
     const raw = this.input.value;
+    this.suggestions.close();
     const text = await commandText(id, raw, (value) => {
       drafts.set(id, value);
       if (this.id !== id) return;
