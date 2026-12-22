@@ -3592,7 +3592,21 @@ function renderRuns(runs) {
           retry.disabled = false;
         }
       });
-      row.append(retry);
+      const resume=node("button","run-retry","Продолжить в черновике");
+      resume.type="button";
+      resume.onclick=()=>{
+        if(activeId!==run.room_id||!activeId)return;
+        const task=messagesFor(activeId).get(run.prompt_seq)?.text;
+        const note="Продолжи прерванную задачу. Сначала проверь уже сделанные изменения и состояние файлов. Не повторяй завершённые действия. Если результат внешнего действия неизвестен, спроси меня перед повтором."+
+          (task?"\nИсходная задача\n"+task.slice(0,6000):"")+
+          (run.activities?.length?"\nПоследние действия\n"+run.activities.slice(-5).join("\n").slice(0,1500):"");
+        if(!draft.value.includes(note)){
+          draft.value=(draft.value?draft.value+"\n\n":"")+note;
+          draft.dispatchEvent(new Event("input"));
+        }
+        runsDialog.close();draft.focus();
+      };
+      row.append(resume,retry);
     }
     list.append(row);
   }

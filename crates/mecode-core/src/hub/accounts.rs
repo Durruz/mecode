@@ -17,6 +17,8 @@ struct Profile {
     hours: u8,
     week: u8,
     cached: Option<Limits>,
+    #[serde(default)]
+    days: std::collections::BTreeMap<String, DailyUsage>,
 }
 
 impl Profile {
@@ -29,6 +31,7 @@ impl Profile {
             hours: 0,
             week: 0,
             cached: None,
+            days: Default::default(),
         }
     }
 
@@ -69,11 +72,22 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct DailyUsage {
+    turns: u64,
+    tokens: u64,
+    estimated: u64,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Book {
     active: String,
     auto: bool,
     profiles: Vec<Profile>,
+    #[serde(default)]
+    pins: HashMap<String, String>,
+    #[serde(default)]
+    ordered: bool,
     #[serde(skip)]
     revision: u64,
     #[serde(skip)]
@@ -85,6 +99,8 @@ impl Default for Book {
         Self {
             active: MAIN.into(),
             auto: false,
+            pins: HashMap::new(),
+            ordered: false,
             profiles: vec![Profile::new(MAIN.into(), "Основной".into())],
             revision: 0,
             login: None,
@@ -104,6 +120,9 @@ impl Book {
             .iter_mut()
             .find(|p| p.id == id)
             .context("Аккаунт не найден")
+    }
+    fn for_room(&self, room: &str) -> &str {
+        self.pins.get(room).unwrap_or(&self.active)
     }
     fn reached(&self, limits: Option<&Limits>) -> bool {
         self.auto
@@ -126,6 +145,9 @@ impl Book {
                     && p.week <= 100,
                 "Неверные настройки аккаунта"
             );
+        }
+        for id in self.pins.values() {
+            ensure!(self.get(id)?.ready, "Недоступный профиль чата");
         }
         Ok(())
     }
@@ -216,20 +238,89 @@ impl Hub {
         let book = data.book(agent);
         (self.cli_config(agent, &book.active), book.revision)
     }
-    pub(super) fn cli_blocked(&self, agent: AgentId) -> bool {
+    pub(super) fn room_config(&self, room: &str, prefs: &Preferences, agent: AgentId) -> Config {
+        if matches!(agent, AgentId::Codex | AgentId::Claude) {
+            let data = self.accounts.lock().unwrap();
+            self.cli_config(agent, data.book(agent).for_room(room))
+        } else {
+            self.effective_config_for(prefs, agent)
+        }
+    }
+
+    // The rooms lock prevents profile changes until the turn finishes.
+    pub(super) fn room_limits(&self, room: &str, agent: AgentId, value: Limits) {
+        if matches!(agent, AgentId::Codex | AgentId::Claude) {
+            let mut data = self.accounts.lock().unwrap();
+            let book = data.book_mut(agent);
+            let id = book.for_room(room).to_owned();
+            if id != book.active {
+                if let Ok(p) = book.get_mut(&id)
+                    && p.cached
+                        .as_ref()
+                        .is_none_or(|old| old.updated_at <= value.updated_at)
+                {
+                    p.cached = Some(value);
+                    if let Err(e) = data.save(&self.data_dir) {
+                        tracing::warn!("Лимиты профиля не сохранены: {e}");
+                    }
+                }
+                return;
+            }
+        }
+        self.set_limits(agent, value);
+    }
+
+    pub(super) fn account_usage(&self, entry: &crate::tokens::TokenUsage) {
+        if !matches!(entry.agent, AgentId::Codex | AgentId::Claude) {
+            return;
+        }
+        let mut data = self.accounts.lock().unwrap();
+        let book = data.book_mut(entry.agent);
+        let id = book.for_room(&entry.room_id).to_owned();
+        if let Ok(p) = book.get_mut(&id) {
+            let date = entry
+                .ts
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d")
+                .to_string();
+            let day = p.days.entry(date).or_default();
+            day.turns = day.turns.saturating_add(1);
+            let tokens = entry.total_input().saturating_add(entry.total_output());
+            if entry.exact {
+                day.tokens = day.tokens.saturating_add(tokens);
+            } else {
+                day.estimated = day.estimated.saturating_add(tokens);
+            }
+            while p.days.len() > 90 {
+                p.days.pop_first();
+            }
+            if let Err(e) = data.save(&self.data_dir) {
+                tracing::warn!("Расход профиля не сохранён: {e}");
+            }
+        }
+    }
+
+    pub(super) fn cli_blocked(&self, agent: AgentId, room: &str) -> bool {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) {
             return false;
         }
         let data = self.accounts.lock().unwrap();
         let book = data.book(agent);
-        book.auto && book.reached(slot(&mut self.limits.lock().unwrap(), agent).as_ref())
+        let id = book.for_room(room);
+        if id == book.active {
+            return book.reached(slot(&mut self.limits.lock().unwrap(), agent).as_ref());
+        }
+        book.auto
+            && book
+                .get(id)
+                .is_ok_and(|p| p.include && p.margin(p.cached.as_ref()).is_some_and(|v| v <= 0.0))
     }
     pub(super) fn prepare_cli_session(&self, room: &mut Room, agent: AgentId) {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) {
             return;
         }
         let data = self.accounts.lock().unwrap();
-        let id = &data.book(agent).active;
+        let id = data.book(agent).for_room(&room.id);
         if room
             .session_accounts
             .get(&agent)
@@ -242,7 +333,7 @@ impl Hub {
                 room.codex_prompt = None;
             }
             room.context.remove(&agent);
-            room.session_accounts.insert(agent, id.clone());
+            room.session_accounts.insert(agent, id.to_owned());
         }
     }
     fn account_view(&self, agent: AgentId) -> Value {
@@ -259,11 +350,11 @@ impl Hub {
                     p.cached.as_ref()
                 };
                 json!({"id": p.id, "name":p.name, "ready":p.ready, "include":p.include,
-                "hours":p.hours, "week":p.week, "margin":p.margin(quota),
+                "days":p.days, "updated":quota.map(|q|q.updated_at), "hours":p.hours, "week":p.week, "margin":p.margin(quota),
                 "windows":quota.map(|q|&q.windows), "plan":quota.and_then(|q|q.plan.as_deref())})
             })
             .collect();
-        json!({"active":book.active, "auto":book.auto, "profiles":profiles,
+        json!({"active":book.active, "auto":book.auto, "profiles":profiles, "pins":book.pins, "ordered":book.ordered,
             "reached":book.reached(active.as_ref()), "limits":active, "revision":book.revision})
     }
     fn change_book<T>(
@@ -422,7 +513,7 @@ impl Hub {
         Ok(())
     }
     async fn auto_account(&self, agent: AgentId) -> Result<bool> {
-        let (revision, mut candidates) = {
+        let (revision, ordered, mut candidates) = {
             let data = self.accounts.lock().unwrap();
             let book = data.book(agent);
             if !book.reached(slot(&mut self.limits.lock().unwrap(), agent).as_ref()) {
@@ -439,13 +530,15 @@ impl Hub {
                 })
                 .cloned()
                 .collect();
-            (book.revision, candidates)
+            (book.revision, book.ordered, candidates)
         };
-        candidates.sort_by(|a, b| {
-            b.margin(b.cached.as_ref())
-                .partial_cmp(&a.margin(a.cached.as_ref()))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        if !ordered {
+            candidates.sort_by(|a, b| {
+                b.margin(b.cached.as_ref())
+                    .partial_cmp(&a.margin(a.cached.as_ref()))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        }
         for p in candidates {
             if self.accounts.lock().unwrap().revision(agent) != revision {
                 return Ok(false);
@@ -472,6 +565,51 @@ impl Hub {
         let mut changed = false;
         match op["action"].as_str().unwrap_or_default() {
             "list" => {}
+            "pin" => {
+                let room = op["room"].as_str().context("Выберите чат")?;
+                let rooms = self.rooms.lock().unwrap();
+                let st = rooms.get(room).context("Чат не найден")?;
+                let turns = self.turns.lock().unwrap();
+                ensure!(
+                    !st.running.contains_key(&agent)
+                        && !st
+                            .room
+                            .persistent
+                            .as_ref()
+                            .is_some_and(|r| r.active() && r.agent == agent)
+                        && !turns.waiting.iter().any(|(r, a)| r == room && *a == agent),
+                    "Дождитесь завершения задачи в чате."
+                );
+                self.change_book(agent, |book| {
+                    if id.is_empty() {
+                        book.pins.remove(room);
+                    } else {
+                        ensure!(
+                            book.get(id)?.ready && book.login.as_deref() != Some(id),
+                            "Завершите вход."
+                        );
+                        book.pins.insert(room.to_owned(), id.to_owned());
+                    }
+                    Ok(())
+                })?;
+            }
+            "order" => self.change_book(agent, |book| {
+                let dest = op["position"].as_u64().context("Укажите позицию")? as usize;
+                ensure!(dest < book.profiles.len(), "Неверная позиция");
+                let old = book
+                    .profiles
+                    .iter()
+                    .position(|p| p.id == id)
+                    .context("Профиль не найден")?;
+                let p = book.profiles.remove(old);
+                book.profiles.insert(dest, p);
+                book.ordered = true;
+                Ok(())
+            })?,
+            "sort" => self.change_book(agent, |book| {
+                book.ordered = op["ordered"].as_bool().context("Укажите порядок")?;
+                Ok(())
+            })?,
             "auto" => self.change_book(agent, |book| {
                 book.auto = op["enabled"].as_bool().context("Укажите режим")?;
                 Ok(())
@@ -583,6 +721,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn codex_pin_order_and_separate_limits_survive_restart() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-pin-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let hub = Hub::new(Config::default(), dir.as_path())?;
+        let room = hub.create_room("Pinned", &dir.as_path().to_string_lossy())?;
+        let second = hub
+            .cli_accounts(CODEX, json!({"action":"add","name":"Beta"}))
+            .await?["created"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        hub.change_book(CODEX, |b| {
+            b.get_mut(&second)?.ready = true;
+            b.auto = true;
+            Ok(())
+        })?;
+        hub.cli_accounts(CODEX, json!({"action":"order","id":second,"position":0}))
+            .await?;
+        assert!(
+            hub.cli_accounts(CODEX, json!({"action":"pin","room":room.id,"id":"missing"}))
+                .await
+                .is_err()
+        );
+        hub.cli_accounts(CODEX, json!({"action":"pin","room":room.id,"id":second}))
+            .await?;
+        hub.set_limits(CODEX, limits(84.0, 98.0));
+        hub.room_limits(&room.id, CODEX, limits(0.0, 33.0));
+        assert!(hub.cli_blocked(CODEX, &room.id));
+        assert!(!hub.cli_blocked(CODEX, "other"));
+        drop(hub);
+        let hub = Hub::new(Config::default(), dir.as_path())?;
+        let view = hub.account_view(CODEX);
+        assert_eq!(view["profiles"][0]["id"], second);
+        assert_eq!(view["pins"][&room.id], second);
+        assert_eq!(view["active"], MAIN);
+        assert!(
+            hub.room_config(&room.id, &hub.preferences(), CODEX)
+                .codex
+                .account_home
+                .unwrap()
+                .ends_with(&second)
+        );
+        hub.cli_accounts(CODEX, json!({"action":"pin","room":room.id,"id":""}))
+            .await?;
+        assert!(!hub.cli_blocked(CODEX, &room.id));
+        drop(hub);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn codex_profiles_survive_restart_and_isolate_cli_sessions() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-codex-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir)?;
@@ -608,7 +797,7 @@ mod tests {
         hub.cli_accounts(CODEX, json!({"action":"auto","enabled":true}))
             .await?;
         hub.set_limits(CODEX, limits(22.0, 10.0));
-        assert!(hub.cli_blocked(CODEX));
+        assert!(hub.cli_blocked(CODEX, &room.id));
         let revision = hub.cli_snapshot(CODEX).1;
         assert!(
             hub.choose_account(CODEX, &id, Some((revision - 1, limits(50.0, 50.0))))
@@ -626,7 +815,7 @@ mod tests {
         assert!(hub.choose_account(CODEX, &id, None).is_err());
         hub.turns.lock().unwrap().waiting.clear();
         hub.choose_account(CODEX, &id, Some((revision, limits(86.0, 32.0))))?;
-        assert!(!hub.cli_blocked(CODEX));
+        assert!(!hub.cli_blocked(CODEX, &room.id));
         hub.prepare_cli_session(&mut room, CODEX);
         assert!(!room.sessions.contains_key(&CODEX));
         assert_eq!(room.session_accounts[&CODEX], id);
@@ -643,7 +832,7 @@ mod tests {
         );
         assert_eq!(view["limits"]["windows"][0]["used_percent"], 14.0);
         hub.choose_account(CODEX, MAIN, None)?;
-        assert!(hub.cli_blocked(CODEX));
+        assert!(hub.cli_blocked(CODEX, &room.id));
         assert!(hub.cli_snapshot(CODEX).0.codex.account_home.is_none());
         drop(hub);
         fs::remove_dir_all(dir)?;

@@ -433,7 +433,7 @@ impl Hub {
         );
         Ok(
             json!({"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,
-            "fallback":p.fallback,"parts":p.parts,"approximate":approximate,"blocked":self.cli_blocked(CODEX),
+            "fallback":p.fallback,"parts":p.parts,"approximate":approximate,"blocked":self.cli_blocked(CODEX,&room.id),
             "newSession":!room.sessions.contains_key(&CODEX)}),
         )
     }

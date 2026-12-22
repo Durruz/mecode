@@ -49,7 +49,12 @@ window.cliAccounts = (() => {
       }).catch(() => {});
       failedLimitProviders.delete(agent);
       if (quotas) delete quotas[agent];
-      notice(labels[agent] + " · " + active(book).name + (action === "check" ? " · переключено по лимиту" : " · выбран аккаунт"));
+      const before=active(previous);
+      const exhausted=(before.windows||[]).filter(w=>["5h","7d"].includes(w.id) && 100-w.used_percent<=(w.id==="5h"?before.hours:before.week));
+      const reason=action==="check" ? "порог "+(exhausted.map(w=>w.id==="5h"?"5 ч":"недели").join(" и ")||"лимита") : "вручную";
+      const message=labels[agent]+" · "+before.name+" → "+active(book).name+" · "+reason;
+      notice(message);
+      window.mecodeDesk?.notify("Аккаунты",message);
     }
     if (book.limits) mergeQuotas({[agent]:book.limits});
     else mergeQuotas({});
@@ -101,7 +106,8 @@ window.cliAccounts = (() => {
   function profileButton(group, agent) {
     if (!managed(agent)) return;
     const book = books.get(agent);
-    const text = active(book)?.name || "Основной";
+    const pinned = book?.profiles.find(p => p.id===book.pins?.[activeId]);
+    const text = pinned ? pinned.name+" · закреплён в чате" : active(book)?.name || "Основной";
     const change = button("", () => open(agent), "ca-current");
     change.append(node("span", "", labels[agent] + " · " + text));
     change.title = "Сменить аккаунт " + labels[agent] + " · " + text;
@@ -193,12 +199,47 @@ window.cliAccounts = (() => {
       percentage.format(Math.max(0,100-w.used_percent)) + "%");
     return remaining.length ? (p.margin === null ? "Ранее · " : "Осталось · ") + remaining.join("    /    ") : "Лимиты ещё не получены";
   }
+  function timers(profile) {
+    return (profile.windows||[]).filter(w=>w.resets_at>0).map(w=>{
+      const label=w.id==="5h"?"5 ч":w.id==="7d"?"Неделя":w.id;
+      const duration=resetText(w.resets_at);
+      return label+" — "+(duration==="Истёк"?"обновите данные":"сброс через "+duration);
+    }).join(" · ");
+  }
+  function historyFor(p) {
+    const history=node("details","ca-history");
+    const dates=Object.entries(p.days||{}).reverse();
+    history.append(node("summary","","Расход по дням"));
+    history.append(node("small","ca-help",dates.length?"Токены в Mecode за последние 90 дней с активностью. Оценка указана отдельно.":"Здесь появится расход после новых запросов из Mecode."));
+    for (const [date,d] of dates) {
+      const row=node("div","ca-day");
+      row.append(node("time","",date.split("-").reverse().join(".")),node("span","",d.turns+" ход."),node("span","",percentage.format(d.tokens)+" ток."+(d.estimated?" + ≈"+percentage.format(d.estimated):"")));
+      history.append(row);
+    }
+    return history;
+  }
+  function clock(root) {
+    if(!root.isConnected)return;
+    for(const time of root.querySelectorAll(".ca-reset")) {
+      const p=books.get(time.dataset.agent)?.profiles.find(p=>p.id===time.dataset.id);
+      if(p)time.textContent=timers(p);
+    }
+    setTimeout(()=>clock(root),30000);
+  }
+  function timerFor(agent,p){
+    const t=node("small","ca-reset",timers(p));
+    t.dataset.id=p.id;t.dataset.agent=agent;
+    return t;
+  }
   async function render(page) {
     const agent = selected;
     const root = node("section","ca-page");
     root.dataset.provider = agent;
     const tabs = node("div","ca-tabs"), status = node("p","ca-status");
     status.setAttribute("role","status");
+    const all=button("Сводка",()=>{selected="all";void render(page).catch(e=>showError("settings-error",e));});
+    all.setAttribute("aria-pressed",String(agent==="all"));
+    tabs.append(all);
     for (const key of providers) {
       const tab = button(labels[key], () => {selected=key; void render(page).catch(e=>showError("settings-error",e));});
       tab.setAttribute("aria-pressed", String(key === agent));
@@ -207,6 +248,24 @@ window.cliAccounts = (() => {
     }
     root.append(tabs);
     page.replaceChildren(root);
+    clock(root);
+    if(agent==="all") {
+      root.append(node("p","ca-help","Последние данные из Mecode. Откройте профиль, чтобы обновить его лимиты."));
+      for(const key of providers){
+        const b=await run(key,"list");
+        if(!root.isConnected)return;
+        root.append(node("h3","",labels[key]));
+        for(const p of b.profiles){
+          const row=button("",()=>{selected=key;void render(page).then(()=>root.parentElement||page.querySelector('[data-profile="'+p.id+'"]')?.focus()).catch(e=>showError("settings-error",e));},"ca-select ca-summary");
+          const info=node("span","ca-info");
+          info.append(node("strong","",p.name+(p.id===b.active?" · Активен":"")),node("small","",details(p)),timerFor(key,p));
+          if(p.updated)info.append(node("small","","Данные от "+new Date(p.updated).toLocaleString("ru-RU")));
+          row.append(info);
+          root.append(row);
+        }
+      }
+      return;
+    }
     const initial = await run(agent,"list");
     if (!root.isConnected) return;
     const toggle = node("input", "bb-switch");
@@ -227,7 +286,32 @@ window.cliAccounts = (() => {
       draw();
       void login(book.created);
     }), "ca-button ca-primary");
+    const order=node("select","bb-input ca-sort");
+    order.setAttribute("aria-label","Порядок выбора аккаунтов");
+    order.add(new Option("По остатку","balance"));order.add(new Option("По порядку в списке","list"));
+    order.onchange=async()=>{
+      try{await run(agent,"sort",{ordered:order.value==="list"});draw();}
+      catch(e){draw();report(String(e),true);}
+    };
     tools.append(search, add);
+    const prefs=node("div","ca-prefs");
+    const priority=node("label","","Приоритет");
+    priority.append(order);prefs.append(priority);
+    const room=activeId;
+    const pin=node("select","bb-input ca-pin");
+    if(room && rooms.has(room)){
+      const label=node("label","","Для чата «"+rooms.get(room).title+"»");
+      label.append(pin);prefs.append(label);
+      pin.onchange=async()=>{
+        pin.disabled=true;
+        try{
+          await run(agent,"pin",{id:pin.value,room});
+          report(pin.value?"Профиль закреплён. В этом чате автопереключение отключено.":"Чат использует общий выбор.");
+        }catch(e){report(String(e),true);}
+        finally{pin.disabled=false;draw();}
+      };
+    }
+    root.append(prefs);
     const rows = node("div","ca-rows");
     root.append(tools, status, rows, node("p","ca-help",
       "Основной профиль использует вход CLI. Чаты остаются в Mecode. При смене аккаунта следующий запрос начнёт новый сеанс CLI без автоматической пересылки истории."));
@@ -253,12 +337,26 @@ window.cliAccounts = (() => {
       } catch (e) {toggle.checked = !toggle.checked; report(String(e),true);}
       finally {toggle.disabled = false;}
     };
+    let dragged=null;
+    async function move(id,position) {
+      if(!id||termActive())return;
+      try{
+        await run(agent,"order",{id,position});
+        draw();
+        rows.querySelector('[data-profile="'+id+'"]')?.focus();
+        report("Приоритет сохранён. Выбор идёт сверху вниз.");
+      }catch(e){report(String(e),true);}
+    }
+    function termActive(){return !!search.value.trim();}
     function draw() {
       const book = books.get(agent);
       const term = search.value.toLowerCase().trim();
       rows.replaceChildren();
-      const sorted = [...book.profiles].sort((a,b) => Number(b.id===book.active) - Number(a.id===book.active));
-      for (const p of sorted) {
+      order.value=book.ordered?"list":"balance";
+      pin.replaceChildren(new Option("Общий выбор",""));
+      for(const p of book.profiles)if(p.ready)pin.add(new Option(p.name,p.id));
+      pin.value=book.pins?.[room]||"";
+      for (const [idx,p] of book.profiles.entries()) {
         if (!p.name.toLowerCase().includes(term)) continue;
         const current = p.id === book.active;
         const row = node("div","ca-row");
@@ -304,8 +402,22 @@ window.cliAccounts = (() => {
           actions.append(refresh);
         }
         actions.append(edit);
-        row.append(choose,actions);
-        rows.append(row);
+        info.append(timerFor(agent,p));
+        const position=node("div","ca-position");
+        for(const [delta,label] of [[-1,"Выше"],[1,"Ниже"]]){
+          const arrow=button(delta<0?"↑":"↓",()=>move(p.id,idx+delta));
+          arrow.setAttribute("aria-label",label+" · "+p.name);
+          arrow.disabled=termActive()||!book.profiles[idx+delta];
+          position.append(arrow);
+        }
+        row.draggable=!term;
+        row.ondragstart=e=>{dragged=p.id;e.dataTransfer.setData("text/plain",p.name);};
+        row.ondragover=e=>{if(dragged){e.preventDefault();row.dataset.drop="true";}};
+        row.ondragleave=()=>delete row.dataset.drop;
+        row.ondragend=()=>{dragged=null;rows.querySelectorAll("[data-drop]").forEach(r=>delete r.dataset.drop);};
+        row.ondrop=e=>{e.preventDefault();delete row.dataset.drop;if(dragged&&p.id!==dragged)void move(dragged,idx);dragged=null;};
+        row.append(position,choose,actions);
+        rows.append(row,historyFor(p));
       }
       if (!rows.childElementCount) rows.append(node("p","ca-help","Аккаунт не найден."));
     }

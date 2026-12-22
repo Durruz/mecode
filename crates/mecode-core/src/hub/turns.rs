@@ -47,7 +47,7 @@ impl Hub {
         let mut targets = router::user_targets(text, st.room.default_target, &preferences.acp_profiles);
         targets.retain(|&agent| self.agent_enabled(&preferences, agent));
         for &agent in &targets {
-            anyhow::ensure!(!self.cli_blocked(agent), "Достигнут порог {}. Выберите другой аккаунт в разделе «Аккаунты» или измените порог.", agent.display());
+            anyhow::ensure!(!self.cli_blocked(agent,&st.room.id), "Достигнут порог {}. Выберите другой аккаунт в разделе «Аккаунты» или измените порог.", agent.display());
         }
         // Ошибка одного ID не должна забирать остальные вложения из черновика.
         let mut unique = std::collections::HashSet::new();
@@ -224,7 +224,7 @@ impl Hub {
             if let Some(run) = st.room.persistent.as_ref().filter(|r| r.active()) {
                 let reason = if !preferences.persistent_mode_enabled { Some("Экспериментальная функция выключена") }
                     else if !self.agent_enabled(&preferences, run.agent) { Some("Агент отключён") }
-                    else if self.cli_blocked(run.agent) { Some("Достигнут порог аккаунта. Выберите профиль и запустите задачу заново.") }
+                    else if self.cli_blocked(run.agent,&st.room.id) { Some("Достигнут порог аккаунта. Выберите профиль и запустите задачу заново.") }
                     else { None };
                 if let Some(reason) = reason {
                     self.pause_persistent(st, turns, crate::persistent::PersistentStatus::Paused, reason);
@@ -466,6 +466,7 @@ impl Hub {
             codex_prompt_chars: prompt.codex_prompt_chars,
             models: usage.map(|u| u.models.clone()).unwrap_or_default(),
         };
+        self.account_usage(&entry);
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }
 
@@ -475,7 +476,7 @@ impl Hub {
         if fresh.is_empty() {
             return false;
         }
-        if self.cli_blocked(agent) {
+        if self.cli_blocked(agent,&st.room.id) {
             self.push(st, Author::System, MessageKind::Chat,
                 format!("Достигнут порог {}. Выберите другой аккаунт.", agent.display()));
             let _ = self.store.save_room(&st.room);
@@ -617,7 +618,7 @@ impl Hub {
         let hub = Arc::clone(self);
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
-        let cfg = self.effective_config_for(preferences, agent);
+        let cfg = self.room_config(&room_id,preferences,agent);
         let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
@@ -767,7 +768,7 @@ impl Hub {
                     continue;
                 }
                 AgentEvent::Limits(l) => {
-                    self.set_limits(agent, *l);
+                    self.room_limits(&room_id,agent,*l);
                     continue;
                 }
                 AgentEvent::Usage(usage) => {

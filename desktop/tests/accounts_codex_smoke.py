@@ -136,6 +136,15 @@ def check(page, folder, _url):
       } catch(e) {return String(e).includes("порог");}
     }""",room_id)
     assert blocked and "MUST_NOT_RUN" not in (profile/"cli-accounts"/"codex"/personal/"test-message").read_text(encoding="utf8")
+    assert state()["profiles"][-1]["days"]
+    def op(action,**fields):
+        return page.evaluate("op=>settingInvoke('cli_accounts',{provider:'codex',op})",dict(action=action,**fields))
+    assert op("order",id=work,position=0)["profiles"][0]["id"]==work
+    assert op("pin",room=room_id,id=work)["pins"][room_id]==work
+    assert room_id not in op("pin",room=room_id,id="")["pins"]
+    page.keyboard.press("Control+Shift+u")
+    page.get_by_role("button",name="Сводка",exact=True).click()
+    wait(lambda:page.locator(".ca-summary").count()>=4)
     assert not errors,errors
     print("Codex only: isolated login, manual selection, catalog, 20/10, 0/0, auto selection and local turn OK")
 
