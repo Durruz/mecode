@@ -164,3 +164,7 @@ cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D war
 - [Файлы проекта](docs/PROJECT-FILES.md)
 - [Как собрать и проверить установщик](docs/WINDOWS-RELEASE.md)
 - [Порт FreeHand и сторонние компоненты](docs/FREEHAND.md) · [Лицензия Microsoft MIT](desktop/freehand/LICENSE) · [Уведомления](desktop/freehand/THIRD_PARTY_NOTICES.md)
+
+## Лицензия
+
+Mecode распространяется по лицензии [MIT](LICENSE). Сторонние компоненты идут под своими лицензиями: порт FreeHand — под [MIT от Microsoft](desktop/freehand/LICENSE), подробности в [уведомлениях](desktop/freehand/THIRD_PARTY_NOTICES.md).
