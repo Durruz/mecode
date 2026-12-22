@@ -332,9 +332,7 @@ async fn run_turn_with_idle(
         for (key, value) in &cfg.env {
             cmd.env(key, value);
         }
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
-        cmd.spawn()
+        ProcessTree::spawn_async(&mut cmd)
     };
     let mut started = spawn(&cfg.bin);
     // Скрипты npm на Windows лежат как `имя.cmd`: пробуем его, если голое имя не найдено.
@@ -344,9 +342,8 @@ async fn run_turn_with_idle(
     {
         started = spawn(&format!("{}.cmd", cfg.bin));
     }
-    let mut child = started
+    let (mut child, tree) = started
         .with_context(|| format!("не удалось запустить `{}`: установлен ли он и есть ли в PATH?", cfg.bin))?;
-    let tree = ProcessTree::of_async(&child);
     let rpc = Rpc { stdin: child.stdin.take().context("нет stdin")?, next_id: 0 };
     let lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
     let mut session = Session {

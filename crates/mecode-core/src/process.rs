@@ -4,7 +4,7 @@
 //! продолжают работать, поэтому на Windows потомки собираются в Job Object.
 
 use std::io::{BufRead, BufReader, Read};
-use std::process::Command;
+use std::process::{Child, Command};
 
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
@@ -17,24 +17,58 @@ pub struct ProcessTree {
 }
 
 impl ProcessTree {
-    pub fn of(child: &std::process::Child) -> Self {
+    /// Запускает процесс без окна консоли сразу внутри дерева.
+    ///
+    /// На Windows он создаётся приостановленным и начинает работать, только попав в задание.
+    /// Иначе быстрая оболочка успевает породить потомка, который заданию не принадлежит
+    /// и переживает «Стоп».
+    pub fn spawn(cmd: &mut Command) -> std::io::Result<(Child, Self)> {
         #[cfg(windows)]
-        return Self::attach(Some(child.as_raw_handle()));
-        #[cfg(not(windows))]
         {
-            let _ = child;
-            Self {}
+            std::os::windows::process::CommandExt::creation_flags(cmd, SUSPENDED);
+            let mut child = cmd.spawn()?;
+            match Self::adopt(child.as_raw_handle(), child.id()) {
+                Ok(tree) => Ok((child, tree)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    Err(error)
+                }
+            }
         }
+        #[cfg(not(windows))]
+        Ok((cmd.spawn()?, Self {}))
     }
 
-    pub fn of_async(child: &tokio::process::Child) -> Self {
+    pub fn spawn_async(cmd: &mut tokio::process::Command) -> std::io::Result<(tokio::process::Child, Self)> {
         #[cfg(windows)]
-        return Self::attach(child.raw_handle());
-        #[cfg(not(windows))]
         {
-            let _ = child;
-            Self {}
+            let mut child = cmd.creation_flags(SUSPENDED).spawn()?;
+            let started = match (child.raw_handle(), child.id()) {
+                (Some(process), Some(id)) => Self::adopt(process, id),
+                _ => Err(std::io::Error::other("процесс завершился при запуске")),
+            };
+            match started {
+                Ok(tree) => Ok((child, tree)),
+                Err(error) => {
+                    let _ = child.start_kill();
+                    Err(error)
+                }
+            }
         }
+        #[cfg(not(windows))]
+        Ok((cmd.spawn()?, Self {}))
+    }
+
+    /// Берёт приостановленный процесс в задание и отпускает его.
+    #[cfg(windows)]
+    fn adopt(process: RawHandle, id: u32) -> std::io::Result<Self> {
+        // В тестах опоздание постоянное, чтобы гонка проявлялась всегда, а не иногда.
+        #[cfg(test)]
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let tree = Self::attach(process);
+        resume(id)?;
+        Ok(tree)
     }
 
     /// Завершает процесс и всех его потомков.
@@ -70,11 +104,10 @@ impl ProcessTree {
         let _ = enabled;
     }
 
-    // Процесс попадает в задание сразу после запуска, раньше, чем успевает загрузиться
-    // и создать потомков. Дальше членство наследуется.
+    // Потомки наследуют членство в задании.
     #[cfg(windows)]
-    fn attach(process: Option<RawHandle>) -> Self {
-        let job = process.map(|process| {
+    fn attach(process: RawHandle) -> Self {
+        let job = (|| {
             use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
             // SAFETY: безымянное задание получает единственного владельца. Дескриптор процесса
             // одолжен у живого `Child`.
@@ -90,16 +123,55 @@ impl ProcessTree {
                 }
                 Ok(job)
             }
-        });
+        })();
         match job {
-            Some(Ok(job)) => Self { job: Some(job) },
-            Some(Err(error)) => {
+            Ok(job) => Self { job: Some(job) },
+            Err(error) => {
                 tracing::warn!("дерево процессов не отслеживается: {error}");
                 Self { job: None }
             }
-            None => Self { job: None },
         }
     }
+}
+
+#[cfg(windows)]
+const SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
+    | windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+
+/// Отпускает главный поток процесса, созданного приостановленным: другие потоки в нём ещё не появились.
+#[cfg(windows)]
+fn resume(process: u32) -> std::io::Result<()> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    // SAFETY: каждый полученный дескриптор сразу получает единственного владельца,
+    // `entry` живёт до конца обхода и знает свой размер.
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+        let mut more = Thread32First(snapshot.as_raw_handle(), &raw mut entry);
+        while more != 0 {
+            if entry.th32OwnerProcessID == process {
+                let raw = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                if raw.is_null() {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let thread = OwnedHandle::from_raw_handle(raw);
+                if ResumeThread(thread.as_raw_handle()) == u32::MAX {
+                    return Err(std::io::Error::last_os_error());
+                }
+                return Ok(());
+            }
+            more = Thread32Next(snapshot.as_raw_handle(), &raw mut entry);
+        }
+    }
+    Err(std::io::Error::other("у нового процесса не нашёлся поток"))
 }
 
 #[cfg(windows)]
@@ -253,7 +325,7 @@ mod tests {
     use std::process::Stdio;
 
     #[cfg(windows)]
-    fn shell_with_ticker(file: &std::path::Path) -> std::process::Child {
+    fn shell_with_ticker(file: &std::path::Path) -> (Child, ProcessTree) {
         // cmd запускает часы через `start /b` и ждёт: часы — внук теста, как у настоящего агента.
         let exe = std::env::current_exe().unwrap();
         let mut cmd = shell_command(&format!(
@@ -261,7 +333,7 @@ mod tests {
             exe.display()
         ));
         cmd.env("MECODE_TEST_TICKER", file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        cmd.spawn().unwrap()
+        ProcessTree::spawn(&mut cmd).unwrap()
     }
 
     #[cfg(windows)]
@@ -274,8 +346,7 @@ mod tests {
             ("hold", |tree| { tree.release(); tree.hold() }, false),
         ] {
             let file = ticker::file(name);
-            let mut child = shell_with_ticker(&file);
-            let tree = ProcessTree::of(&child);
+            let (mut child, tree) = shell_with_ticker(&file);
             ticker::started(&file).await;
             act(&tree);
             drop(tree);

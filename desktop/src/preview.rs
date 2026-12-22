@@ -97,14 +97,12 @@ fn port_is_free(port: u16) -> bool {
 }
 
 fn launch(workspace: &Path, command: &str) -> Result<(Child, ProcessTree, Logs), String> {
-    let mut child = shell_command(command)
+    let (mut child, tree) = ProcessTree::spawn(shell_command(command)
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped()))
         .map_err(|error| format!("Не удалось запустить: {error}"))?;
-    let tree = ProcessTree::of(&child);
     let logs = Logs::default();
     if let Some(stdout) = child.stdout.take() {
         read_stream(stdout, logs.clone(), "stdout");

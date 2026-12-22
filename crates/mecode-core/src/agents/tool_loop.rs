@@ -131,13 +131,6 @@ impl LocalShell {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        {
-            // CREATE_NO_WINDOW: из GUI-приложения не всплывают консольные окна.
-            // У tokio::process::Command creation_flags — собственный метод,
-            // трейт CommandExt здесь не нужен.
-            cmd.creation_flags(0x0800_0000);
-        }
         use crate::hub::console::ShellEvent;
         let id = uuid::Uuid::new_v4().to_string();
         if let Some(tx) = &self.terminal {
@@ -145,8 +138,7 @@ impl LocalShell {
         }
         // При тайм-ауте и отмене дерево отбрасывается и завершает всё, что успела запустить команда.
         let result = timeout(limit, async {
-            let child = cmd.spawn()?;
-            let tree = ProcessTree::of_async(&child);
+            let (child, tree) = ProcessTree::spawn_async(&mut cmd)?;
             let output = child.wait_with_output().await?;
             tree.release();
             std::io::Result::Ok(output)

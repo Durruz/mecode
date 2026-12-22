@@ -466,22 +466,16 @@ async fn run_jsonl_with_idle(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        // CREATE_NO_WINDOW: из GUI-приложения не всплывают консольные окна.
-        cmd.creation_flags(0x0800_0000);
-    }
 
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
-    let child = spawn_with_retry(|| cmd.spawn(), &cancel, launch_retries, |attempt| {
+    let child = spawn_with_retry(|| ProcessTree::spawn_async(&mut cmd), &cancel, launch_retries, |attempt| {
         let _ = tx.try_send(AgentEvent::Activity(format!(
             "Временная ошибка запуска. Повтор {attempt} из {launch_retries}."
         )));
     })
     .await
     .with_context(|| format!("не удалось запустить `{program}`: установлен ли он и есть ли в PATH?"))?;
-    let Some(mut child) = child else { return Ok(()) };
-    let tree = ProcessTree::of_async(&child);
+    let Some((mut child, tree)) = child else { return Ok(()) };
 
     let mut pipe_tasks = JoinSet::new();
     let mut stdin = child.stdin.take().context("нет stdin")?;

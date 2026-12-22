@@ -221,10 +221,7 @@ impl Server {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000);
-        let mut child = cmd.spawn()?;
-        let tree = ProcessTree::of_async(&child);
+        let (mut child, tree) = ProcessTree::spawn_async(&mut cmd)?;
         let reader = BufReader::new(child.stdout.take().context("нет stdout Codex")?);
         let writer = child.stdin.take().context("нет stdin Codex")?;
         let mut protocol = Protocol::new(reader, writer);

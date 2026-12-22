@@ -124,14 +124,12 @@ pub struct PrepareResult {
 }
 
 fn run_prepare(workspace: &std::path::Path, command: &str, limit: Duration) -> Result<PrepareResult, String> {
-    let mut child = shell_command(command)
+    let (mut child, tree) = ProcessTree::spawn(shell_command(command)
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped()))
         .map_err(|error| format!("Не удалось запустить подготовку: {error}"))?;
-    let tree = ProcessTree::of(&child);
     let output = Arc::new(Mutex::new(String::new()));
     for (reader, prefix) in [
         (

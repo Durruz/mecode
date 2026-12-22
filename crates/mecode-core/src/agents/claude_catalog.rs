@@ -49,11 +49,8 @@ pub(super) async fn control(mut cmd: Command, requests: &[(&str, Value)]) -> Res
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
-    let mut child = cmd.spawn()?;
     // A user's plugins or MCP servers must not outlive the answer.
-    let _tree = crate::process::ProcessTree::of_async(&child);
+    let (mut child, _tree) = crate::process::ProcessTree::spawn_async(&mut cmd)?;
     {
         let mut input = child.stdin.take().context("Нет входа Claude Code")?;
         for (id, request) in requests {
