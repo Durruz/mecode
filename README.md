@@ -4,22 +4,22 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-[![Скачать Mecode 0.11.3 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.11.3-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.11.3/Mecode_0.11.3_x64-setup.exe)
+[![Скачать Mecode 0.11.4 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.11.4-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.11.4/Mecode_0.11.4_x64-setup.exe)
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
-[Что нового в 0.11.3](docs/RELEASE-0.11.3.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+[Что нового в 0.11.4](docs/RELEASE-0.11.4.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
-**Mecode 0.11.3** показывает первые строки ответа Codex по мере поступления текста. Нажмите на процент рядом с полем ввода, чтобы увидеть [разбивку контекста по токенам](docs/RELEASE-0.11.3.md). В выпуск также вошли [вход через браузер](docs/RELEASE-0.11.2.md), [быстрый выбор аккаунтов](docs/RELEASE-0.11.1.md) и [рабочее пространство](docs/RELEASE-0.11.0.md).
+**Mecode 0.11.4** показывает, [чем занято окно контекста Claude](docs/RELEASE-0.11.4.md), и выносит кнопку «Ускорение» к полю ввода для моделей, которые его поддерживают. «Стоп» теперь завершает всё, что запустил агент. Ранее добавлены [контекст и потоковый ответ Codex](docs/RELEASE-0.11.3.md), [вход через браузер](docs/RELEASE-0.11.2.md), [быстрый выбор аккаунтов](docs/RELEASE-0.11.1.md) и [рабочее пространство](docs/RELEASE-0.11.0.md).
 
 ![Рабочее окно Mecode в теме Orbit](docs/screenshots/orbit.png)
 
 ## Обновление из приложения
 
-**Версия 0.11.3 устанавливается вручную.** Скачайте [установщик для Windows x64](https://github.com/Durruz/mecode/releases/download/v0.11.3/Mecode_0.11.3_x64-setup.exe), проверьте контрольную сумму, завершите активные задачи и закройте Mecode. Запустите установщик поверх текущей версии.
+**С 0.10.1 и новее** нажмите номер версии рядом с настройками, выберите **Проверить обновления**, затем **Обновить**. Mecode скачает 0.11.4, проверит подпись и предложит установку. Если агент занят, выберите **Установить после завершения**.
 
 ![Меню обновлений Mecode](docs/screenshots/updates-0.10.1.png)
 
-Начиная с 0.10.1, кнопка версии рядом с настройками открывает меню обновлений. Выберите **Проверить обновления**. Для установки прямо из Mecode нужна подпись Tauri. Для выпусков без неё доступна ссылка на GitHub. [Настройки обновлений](docs/SETTINGS.md#обновления-mecode)
+**С 0.10.0 и старше** завершите активные задачи, закройте Mecode и запустите [установщик 0.11.4](https://github.com/Durruz/mecode/releases/download/v0.11.4/Mecode_0.11.4_x64-setup.exe) поверх текущей версии. Для выпусков без подписи Tauri, например 0.11.3, в меню есть только ссылка на GitHub. [Настройки обновлений](docs/SETTINGS.md#обновления-mecode)
 
 ## Чаты, модели и профили
 
@@ -62,7 +62,7 @@
 
 ## Первый запуск
 
-1. Скачайте **[Mecode_0.11.3_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.11.3/Mecode_0.11.3_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
+1. Скачайте **[Mecode_0.11.4_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.11.4/Mecode_0.11.4_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
 2. В [мастере Windows](docs/RELEASE-0.6.0.md) выберите дизайн и инструменты. Все шаги можно пропустить. Если обновляетесь, сначала сделайте резервную копию важных данных и закройте Mecode.
 3. Подключите одного агента из таблицы ниже. Выберите папку в **Проектах**, создайте чат и укажите адресата. Подписки и API-ключи в приложение не входят.
 
@@ -74,10 +74,10 @@
 Для встроенного обновления Mecode проверяет подпись Tauri. Для ручной установки Windows может показать предупреждение о неизвестном издателе, поскольку у EXE нет подписи Authenticode. В папке загрузки выполните команду ниже.
 
 ```powershell
-Get-FileHash .\Mecode_0.11.3_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.11.4_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.11.3/Mecode_0.11.3_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.11.4/Mecode_0.11.4_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Подключить агента
