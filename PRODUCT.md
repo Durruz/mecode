@@ -53,7 +53,7 @@ Mecode —聊天 с агентами, файлы проекта, Git и терм
 
 ## Evidence on Hand
 
-- Новые функции описаны в `docs/RELEASE-0.10.0.md`, результаты проверок — в `docs/HANDOFF.md`.
+- Новые функции описаны в `docs/RELEASE-0.10.1.md`, результаты проверок — в `docs/HANDOFF.md`.
 - `docs/screenshots/orbit.png`, `agent-terminal.png`, `mobile-0.8.1.png`, `settings.png` — реальные снимки интерфейса.
 - `design-preview/desktop.png`, `mobile.png` — предпросмотр.
 - Два чата и стартовый экран Orbit — `desktop/ui/split-chat.js`, `orbit.css` и правки `app.js`, `layouts.js`, `composer.js`.

@@ -248,21 +248,3 @@ pub async fn setup_tool(key: String, upgrade: bool) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())?
 }
-
-#[tauri::command]
-pub async fn setup_release() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Только для Windows")?)
-            .join(r"System32\curl.exe");
-        let response = command(curl).args([
-            "-q", "--fail", "--silent", "--max-time", "12", "--max-filesize", "1048576",
-            "https://api.github.com/repos/Durruz/mecode/releases/latest",
-        ]).output().map_err(|e|e.to_string())?;
-        let failed="GitHub не вернул данные о релизе. Проверьте подключение или откройте страницу релизов.";
-        if !response.status.success() {return Err(failed.into());}
-        let value:serde_json::Value=serde_json::from_slice(&response.stdout).map_err(|_|failed)?;
-        let tag=value["tag_name"].as_str().ok_or(failed)?.trim_start_matches('v');
-        if tag.split('.').count()!=3 || !tag.split('.').all(|v|v.parse::<u32>().is_ok()){return Err(failed.into());}
-        Ok(tag.to_owned())
-    }).await.map_err(|e|e.to_string())?
-}

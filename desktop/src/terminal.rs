@@ -49,6 +49,14 @@ pub struct Terminals {
     sessions: Mutex<HashMap<u32, Session>>,
 }
 
+impl Terminals {
+    pub(crate) fn update_guard(&self) -> Result<impl Drop + '_, String> {
+        let sessions = self.sessions.try_lock().map_err(|_| "Терминал занят")?;
+        if !sessions.is_empty() { return Err("Закройте активные сеансы терминала".into()); }
+        Ok(sessions)
+    }
+}
+
 #[derive(Serialize)]
 pub struct TerminalRead {
     data: String,

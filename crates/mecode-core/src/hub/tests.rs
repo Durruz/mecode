@@ -2,6 +2,22 @@
     use super::compaction::{build_summary, merge_summaries};
 
     #[test]
+    fn update_guard_blocks_queued_and_running_work() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-update-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Update demo", &dir.to_string_lossy())?;
+        assert_eq!(hub.while_idle_for_update(|| hub.rooms.try_lock().is_err()), Ok(true));
+        hub.turns.lock().unwrap().waiting.push_back((room.id.clone(), AgentId::Codex));
+        assert!(hub.while_idle_for_update(|| panic!("must not install")).is_err());
+        hub.turns.lock().unwrap().waiting.clear();
+        hub.rooms.lock().unwrap().get_mut(&room.id).unwrap().running.insert(AgentId::Codex, CancellationToken::new());
+        assert!(hub.while_idle_for_update(|| ()).unwrap_err().contains("Update demo"));
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn delete_connection_preserves_history_and_other_profiles() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-delete-{}", uuid::Uuid::new_v4()));
         let hub = Hub::new(Config::default(), &dir)?;

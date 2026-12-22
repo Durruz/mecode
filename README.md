@@ -4,21 +4,29 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-[![Скачать Mecode 0.10.0 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.10.0-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe)
+[![Скачать Mecode 0.10.1 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.10.1-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.10.1/Mecode_0.10.1_x64-setup.exe)
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
-[Что нового в 0.10.0](docs/RELEASE-0.10.0.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+[Что нового в 0.10.1](docs/RELEASE-0.10.1.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
 ![Рабочее окно Mecode в теме Orbit](docs/screenshots/orbit.png)
 
-## Что нового в 0.10.0
+## Обновление из приложения
+
+Выпуск 0.10.1 добавляет кнопку версии рядом с настройками. Нажмите её, выберите **Проверить обновления** и откройте описание выпуска. Следующее подписанное обновление можно установить прямо из Mecode. Если агент занят, выберите **Установить после завершения** или **Позже**.
+
+![Меню обновлений Mecode](docs/screenshots/updates-0.10.1.png)
+
+Если у вас 0.10.0 или более ранняя версия, [один раз установите 0.10.1 вручную](https://github.com/Durruz/mecode/releases/download/v0.10.1/Mecode_0.10.1_x64-setup.exe). [Подробности](docs/RELEASE-0.10.1.md) · [Настройки обновлений](docs/SETTINGS.md#обновления-mecode)
+
+## Чаты, модели и профили
 
 - **Два чата рядом.** Откройте вторую переписку, чтобы вести две задачи в одном окне.
 - **Аккаунты и лимиты.** Нажмите **Ctrl+Shift+U**. У Codex и Claude Code отдельные профили и пороги переключения. Например, оставьте на основном аккаунте 20% пятичасового лимита и 10% недельного, а на других установите оба порога в 0%.
 - **Выбор модели.** Вернулся ползунок рассуждения со звёздами. Fast и ∞ Persistent для GPT-6.3 Astra появляются при подтверждении поддержки в текущем профиле. Ускорение может увеличить расход лимита.
 - **Контекст Codex.** В меню **+ → Что получит Codex** проверьте текст до отправки. Умный режим сокращает повторные инструкции.
 
-[Подробности и обновление с предыдущей версии](docs/RELEASE-0.10.0.md)
+[Чаты и аккаунты в 0.10.0](docs/RELEASE-0.10.0.md)
 
 ## Команда агентов
 
@@ -52,7 +60,7 @@
 
 ## Первый запуск
 
-1. Скачайте **[Mecode_0.10.0_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
+1. Скачайте **[Mecode_0.10.1_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.10.1/Mecode_0.10.1_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
 2. В [мастере Windows](docs/RELEASE-0.6.0.md) выберите дизайн и инструменты. Все шаги можно пропустить. Если обновляетесь, сначала сделайте резервную копию важных данных и закройте Mecode.
 3. Подключите одного агента из таблицы ниже. Выберите папку в **Проектах**, создайте чат и укажите адресата. Подписки и API-ключи в приложение не входят.
 
@@ -61,13 +69,13 @@
 <details>
 <summary>Проверить установщик в PowerShell</summary>
 
-Установщик без цифровой подписи. В папке загрузки выполните:
+Для встроенного обновления Mecode проверяет подпись Tauri. Для ручной установки Windows может показать предупреждение о неизвестном издателе, поскольку у EXE нет подписи Authenticode. В папке загрузки выполните команду ниже.
 
 ```powershell
-Get-FileHash .\Mecode_0.10.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.10.1_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.10.1/Mecode_0.10.1_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Подключить агента

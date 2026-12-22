@@ -45,6 +45,7 @@ mod projects;
 mod run_review;
 mod settings;
 mod setup;
+mod updates;
 mod tasks;
 mod terminal;
 mod ui_config;
@@ -85,6 +86,8 @@ fn main() {
     };
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<local_runtime::Servers>().shutdown();
@@ -158,7 +161,7 @@ fn main() {
             settings::settings_version,
             setup::setup_inventory,
             setup::setup_tool,
-            setup::setup_release,
+            updates::updates_control,
             chat_api::chat_catalog,
             chat_api::chat_probe,
             chat_api::chat_save,

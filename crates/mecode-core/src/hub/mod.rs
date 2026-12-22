@@ -455,6 +455,28 @@ impl Hub {
     }
 
     /// Каталог данных: здесь сервер хранит и службы доступа (например, устройства).
+    /// Keep room and dispatch locks until the installer has taken over. New
+    /// HTTP messages, automation and retries cannot enter the queue mid-exit.
+    pub fn while_idle_for_update<T>(&self, install: impl FnOnce() -> T) -> Result<T, String> {
+        let rooms = self.rooms.try_lock().map_err(|_| "Обновляются чаты")?;
+        let turns = self.turns.try_lock().map_err(|_| "Обновляется очередь")?;
+        let code = self.code_runs.try_lock().map_err(|_| "Выполняется код")?;
+        if !code.is_empty() {
+            return Err("Дождитесь завершения выполнения кода".into());
+        }
+        let busy: Vec<_> = rooms.values().filter(|s| {
+            !s.running.is_empty() || !s.room.queued.is_empty() || s.workflow_turn.is_some()
+                || s.room.persistent.as_ref().is_some_and(|r| r.active() || r.inflight)
+        }).map(|s| s.room.title.chars().take(48).collect::<String>()).take(3).collect();
+        if !busy.is_empty() {
+            return Err(format!("Дождитесь завершения задач в чатах «{}»", busy.join("», «")));
+        }
+        if turns.running != 0 || !turns.waiting.is_empty() {
+            return Err("Дождитесь завершения задач в очереди".into());
+        }
+        Ok(install())
+    }
+
     pub fn data_dir(&self) -> &std::path::Path {
         &self.data_dir
     }

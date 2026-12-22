@@ -4061,3 +4061,4 @@ document.addEventListener("click", (event) => {
 });
 
 initializeFirstSetup();
+void mecodeUpdates.init();

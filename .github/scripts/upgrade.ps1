@@ -29,14 +29,14 @@ function Check-Installation([string]$version) {
     }
     Write-Host "Installed $actual; registration, protocol and shortcut verified"
 }
-$stable = Join-Path $env:RUNNER_TEMP 'Mecode_0.9.1_x64-setup.exe'
-Invoke-WebRequest 'https://github.com/Durruz/mecode/releases/download/v0.9.1/Mecode_0.9.1_x64-setup.exe' -OutFile $stable
-if ((Get-FileHash $stable).Hash -ne '3ef920c1c8f428d0d28831679805ecea3d68d0c91ab7651bf90e29c03ab053c0') { throw 'Unexpected stable installer SHA-256' }
+$stable = Join-Path $env:RUNNER_TEMP 'Mecode_0.10.0_x64-setup.exe'
+Invoke-WebRequest 'https://github.com/Durruz/mecode/releases/download/v0.10.0/Mecode_0.10.0_x64-setup.exe' -OutFile $stable
+if ((Get-FileHash $stable).Hash -ne '6c94308c18d540397c318fab8d654a6d76d45c1f091abd984e21576385f7b75b') { throw 'Unexpected stable installer SHA-256' }
 $version = (Get-Content 'desktop/tauri.conf.json' -Raw | ConvertFrom-Json).version
 $candidate = (Get-Item -LiteralPath "desktop/target/release/bundle/nsis/Mecode_${version}_x64-setup.exe").FullName
 Write-Host "Candidate SHA-256: $((Get-FileHash $candidate).Hash)"
 Run-Setup $stable @('/S')
-Check-Installation '0.9.1'
+Check-Installation '0.10.0'
 # Sentinels test the installer, not application-level migration. Never launch agents.
 $room = Join-Path $profilePath 'rooms\abcd00004000'
 New-Item -ItemType Directory -Path "$room\attachments" -Force | Out-Null

@@ -1170,11 +1170,11 @@ async function renderEnvironmentSettings(page) {
 }
 
 async function renderUpdatesSettings(page) {
-  const version = await settingInvoke("settings_version");
-  page.append(bbCard("Mecode для Windows",
-    bbRow(`Установлена версия ${version}`, "Проверка запрашивает последний опубликованный выпуск на GitHub. Установка — вручную.",
-      settingsButton("Все выпуски ↗", () => void openMecodeUrl("https://github.com/Durruz/mecode/releases"), "bb-button")),
-    releaseButtons(version)));
+  const host = node("div", "update-box update-settings");
+  page.append(bbCard("Mecode для Windows", host),
+    bbCard("Инструменты Windows", bbRow("Обновления инструментов", "Проверить установленные программы через WinGet.",
+      settingsButton("Проверить", () => openSetupWizard(1), "bb-button"))));
+  mecodeUpdates.mount(host);
 }
 
 async function renderExtensionsSettings(page, catalogPage) {

@@ -96,6 +96,12 @@ pub struct WorkflowRuns {
 }
 
 impl WorkflowRuns {
+    pub(crate) fn update_guard(&self) -> Result<impl Drop + '_, String> {
+        let active = self.active.try_lock().map_err(|_| "Обновляется очередь сценариев")?;
+        if !active.is_empty() { return Err("Дождитесь завершения работы команды или сценария".into()); }
+        Ok(active)
+    }
+
     pub fn new(directory: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&directory)?;
         Ok(Self {

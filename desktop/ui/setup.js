@@ -30,25 +30,6 @@ function renderSetupSettings(page) {
     bbRow("Мастер Mecode", "Дизайн, языки, GitHub, программы Windows и MCP для браузера.", settingsButton("Открыть", () => openSetupWizard(), "bb-button")),
     bbRow("Установленные программы", "Узнать версии и выбрать обновления через WinGet.", settingsButton("Проверить", () => openSetupWizard(1), "bb-button"))));
 }
-function isNewerRelease(latest, current) {
-  const a = latest.split(".").map(Number), b = current.split(".").map(Number);
-  return a.some((v, i) => v > b[i] && a.slice(0, i).every((n, k) => n === b[k]));
-}
-function releaseButtons(version) {
-  const box = node("div", "setup-release");
-  const status = node("p", "");
-  const check = settingsButton("Проверить Mecode", async () => {
-    check.disabled = true;
-    status.textContent = "Проверяем GitHub…";
-    try {
-      const latest = await settingInvoke("setup_release");
-      status.textContent = isNewerRelease(latest, version) ? `Доступна ${latest} · скачайте установщик со страницы релизов.` : `На GitHub нет версии новее ${version}.`;
-    } catch (e) { status.textContent = String(e); }
-    finally { check.disabled = false; }
-  }, "bb-button");
-  box.append(check, settingsButton("Обновления инструментов", () => openSetupWizard(1), "bb-button"), status);
-  return box;
-}
 function setupCheckbox(title, description, state, selected, disabled, change) {
   const label = node("label", "setup-choice");
   const input = node("input");

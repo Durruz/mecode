@@ -72,6 +72,8 @@
   <link rel="stylesheet" href="accounts.css">
   <script src="accounts.js" defer></script>
   <link rel="stylesheet" href="codex-prompt.css">
+  <link rel="stylesheet" href="updates.css">
+  <script src="updates.js" defer></script>
   <script src="codex-prompt.js" defer></script>
   <script src="split-chat.js" defer></script>
   <script src="app.js" defer></script>
@@ -152,6 +154,9 @@
         </div>
       </section>
       <div class="sidebar-bottom">
+        <button id="update-chip" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="update-pop" hidden>
+          <strong id="update-version">Mecode</strong><span id="update-status" role="status">Обновления</span>
+        </button>
         <button type="button" class="sidebar-bottom-item" id="sidebar-settings-toggle" aria-label="Настройки" title="Настройки"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM19 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg> Настройки<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="m9 6 6 6-6 6"/></svg></button>
       </div>
       </div>
@@ -663,5 +668,6 @@
     </div>
     <button type="button" id="settings-close" class="icon-button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
   </dialog>
+  <section id="update-pop" role="dialog" aria-label="Обновления Mecode" class="update-box" hidden></section>
 </body>
 </html>

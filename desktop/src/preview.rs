@@ -25,6 +25,16 @@ pub struct PreviewManager {
     processes: Mutex<HashMap<String, PreviewHandle>>,
 }
 
+impl PreviewManager {
+    pub(crate) fn update_guard(&self) -> Result<impl Drop + '_, String> {
+        let mut processes = self.processes.try_lock().map_err(|_| "Предпросмотр занят")?;
+        if processes.values_mut().any(|h| h.child.try_wait().ok().flatten().is_none()) {
+            return Err("Остановите запущенный предпросмотр проекта".into());
+        }
+        Ok(processes)
+    }
+}
+
 impl Drop for PreviewManager {
     fn drop(&mut self) {
         if let Ok(mut processes) = self.processes.lock() {

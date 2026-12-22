@@ -1,6 +1,6 @@
 {
   "productName": "Mecode",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "identifier": "dev.mecode.desktop",
   "build": { "frontendDist": "./ui" },
   "app": {
@@ -20,10 +20,21 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: http://127.0.0.1:* https:; media-src 'self' blob: http://127.0.0.1:* https:; frame-src http://127.0.0.1:* http://localhost:* https:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwOUQwRjA1NTUwQkZGQjkKUldTNS93dFZCUStkQUJrVVYzM1VnN1pyTC9tcThWNVlrWERPUktOTHR6RzQvZkl2bFFXRzNBOFMK",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/Durruz/mecode/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": ["freehand/"],
+    "resources": [
+      "freehand/LICENSE", "freehand/THIRD_PARTY_NOTICES.md", "freehand/*.py",
+      "freehand/freehand/*.py", "freehand/freehand/prompt.md", "freehand/freehand/runtime/*.py"
+    ],
     "icon": ["icons/mecode.ico", "ui/mecode-mark.png"],
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },

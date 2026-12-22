@@ -613,6 +613,15 @@ impl Pool {
 #[derive(Default)]
 pub struct Servers(Arc<Mutex<Pool>>);
 impl Servers {
+    pub(crate) fn update_guard(&self) -> Result<impl Drop + '_, String> {
+        let mut pool = self.0.try_lock().map_err(|_| "Локальные сервисы заняты")?;
+        pool.reap();
+        if pool.live.values().any(|entry| entry.child.is_some()) {
+            return Err("Остановите локальные сервисы, запущенные в Mecode".into());
+        }
+        Ok(pool)
+    }
+
     pub fn shutdown(&self) {
         if let Ok(mut p) = self.0.lock() {
             p.closed = true;

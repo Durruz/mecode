@@ -41,6 +41,17 @@ function textDrafts() {
   }
   return {
     get enabled() { return enabled; },
+    beforeUpdate() {
+      if (!enabled && [...data.values()].some(value => value.trim())) {
+        throw new Error("Сохраните черновики или включите их сохранение перед обновлением");
+      }
+      flushAll();
+      if (enabled) for (const [id, value] of data) {
+        if (value.trim() && localStorage.getItem(key(id)) !== value) {
+          throw new Error("Не удалось сохранить черновик. Обновление отложено.");
+        }
+      }
+    },
     remember(value) {
       try { localStorage.setItem(draftSwitch, value ? "on" : "off"); }
       catch { showError("settings-error", "Локальное хранилище недоступно."); return; }

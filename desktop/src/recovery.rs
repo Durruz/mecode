@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tauri::State;
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 const MAX: u64 = mecode_core::model::MAX_TRANSCRIPT_BYTES as u64;
 fn root(hub: &Hub) -> PathBuf {
     hub.data_dir().join("recovery-v1")

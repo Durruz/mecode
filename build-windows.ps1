@@ -1,4 +1,5 @@
 # Run from Windows PowerShell with Rust MSVC and Node.js installed.
+param([switch]$SignUpdate)
 $ErrorActionPreference = 'Stop'
 function Run([string]$program, [string[]]$arguments) {
     & $program @arguments
@@ -31,6 +32,7 @@ try {
     if ($hash -ne (Get-FileHash $setup.FullName -Algorithm SHA256).Hash) {
         throw "Installer checksum mismatch"
     }
+    if ($SignUpdate) { & (Join-Path $PSScriptRoot 'sign-update.ps1') }
     $installer = Get-Item "dist/$name"
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Mecode\LocalInstallers')
     try { $key.SetValue($name, "$hash|$($installer.FullName)") } finally { $key.Dispose() }

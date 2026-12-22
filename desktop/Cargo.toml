@@ -1,6 +1,6 @@
 [package]
 name = "mecode"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2021"
 
 [build-dependencies]
@@ -13,13 +13,16 @@ qrcode = {version = "0.14", default-features = false}
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
+semver = "1"
+tempfile = "3"
 portable-pty = "0.9"
 mecode-core = { path = "../crates/mecode-core" }
 mecode-server = { path = "../crates/mecode-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
-tokio = { version = "1", features = ["sync", "time", "process", "io-util"] }
+tokio = { version = "1", features = ["sync", "time", "process", "io-util", "macros", "fs"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -29,6 +32,9 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "W
 windows-core = "0.62"
 winreg = "0.55"
 sha2 = "0.10"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Performance"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_Security", "Win32_System_Performance"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 [workspace]
