@@ -1,5 +1,5 @@
 # Run from Windows PowerShell with Rust MSVC and Node.js installed.
-param([switch]$SignUpdate)
+param([switch]$SignUpdate, [switch]$CleanStaleCache)
 $ErrorActionPreference = 'Stop'
 function Run([string]$program, [string[]]$arguments) {
     & $program @arguments
@@ -8,6 +8,9 @@ function Run([string]$program, [string[]]$arguments) {
 
 Push-Location $PSScriptRoot
 try {
+    if ($CleanStaleCache -or $env:MECODE_CLEAN_BUILD_CACHE -eq '1') {
+        & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply
+    }
     $version = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
     Run cargo @('test', '--workspace', '--locked')
     Run cargo @('test', '--manifest-path', 'desktop/Cargo.toml', '--locked')

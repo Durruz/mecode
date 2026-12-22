@@ -29,6 +29,7 @@ mod chat_api;
 mod local_services;
 mod local_runtime;
 mod monitor;
+mod diagnostics;
 mod mobile;
 mod attachments;
 mod brain;
@@ -225,6 +226,8 @@ fn main() {
             local_services::save_comfy_image,
             local_services::whisper_request,
             monitor::resource_snapshot,
+            diagnostics::machine_local,
+            diagnostics::trim_history,
         ])
         .setup(move |app| {
             #[cfg(windows)]

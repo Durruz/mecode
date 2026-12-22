@@ -81,8 +81,8 @@ impl Updates {
             let info = state
                 .releases
                 .iter()
-                .find(|r| r.version == v && r.signed && !r.preview)
-                .ok_or("Выберите опубликованную стабильную версию с подписью")?;
+                .find(|r| r.version == v && r.signed && (!r.preview || (confirm && target > current)))
+                .ok_or("Выберите подписанную версию и подтвердите установку предварительного выпуска")?;
             let size = info.size;
             state.total = size;
             state.received = 0;

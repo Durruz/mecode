@@ -37,13 +37,14 @@ def check(page, folder, _url):
           await new Promise(resolve=>setTimeout(resolve,240));
           if(f.mode==='offline')throw Error('Нет связи с GitHub');
           return [
-            {version:'0.10.2',newer:f.mode!=='fresh',preview:false,notes:'Проверка предпросмотра <input id="unsafe">',signed:true,rollback:false,size:8400000},
+            {version:'0.11.2-beta.1',newer:true,preview:true,notes:'Beta',signed:true,rollback:false,size:8400000},
+            {version:'0.11.1',newer:f.mode!=='fresh',preview:false,notes:'Проверка предпросмотра <input id="unsafe">',signed:true,rollback:false,size:8400000},
             {version:'0.10.0',newer:false,preview:false,notes:'Архив',signed:false,rollback:false,size:7400000}];
         }
         if(args.action==='download'){
           await new Promise(resolve=>setTimeout(resolve,750));
           if(f.mode==='bad')throw Error('Ошибка подписи. Установка отменена.');
-          return {version:'0.10.2'};
+          return {version:'0.11.1'};
         }
         if(args.action==='progress')return {received:4200000,total:8400000};
         if(args.action==='busy')return f.busy;
@@ -126,6 +127,13 @@ def check(page, folder, _url):
     page.evaluate("fixture.mode='fresh'")
     action("check",settings)
     settings.get_by_text("Установлена последняя стабильная версия.").wait_for()
+    action("channel",settings)
+    settings.get_by_text("Предварительная версия · Beta",exact=True).wait_for()
+    action("download",settings)
+    settings.locator('[data-action="confirm"]').wait_for()
+    action("back",settings)
+    action("channel",settings)
+    assert not settings.locator('[data-action="download"]').count()
     for w,h in [(640,540),(860,700),(1280,800)]:
         page.set_viewport_size({"width":w,"height":h})
         page.wait_for_timeout(250)

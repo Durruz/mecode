@@ -278,6 +278,7 @@ function node(tag, className, value) {
 }
 
 function showError(id, error) {
+  if (error) window.dispatchEvent(new Event("mecode-operation-error"));
   const element = $(id);
   element.textContent = error ? (error.message || String(error)) : "";
   element.hidden = !error;

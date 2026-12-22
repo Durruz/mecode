@@ -110,6 +110,18 @@ impl Deref for History {
     }
 }
 impl Hub {
+    pub fn trim_history(&self, preserve: &[String]) -> serde_json::Value {
+        {
+            let mut rooms = self.rooms.lock().unwrap();
+            for (id,st) in rooms.iter_mut() {
+                if !preserve.contains(id) && st.running.is_empty() && st.room.queued.is_empty() {
+                    st.messages.cool();
+                }
+            }
+        }
+        self.history_stats()
+    }
+
     pub fn history_stats(&self) -> serde_json::Value {
         let rooms = self.rooms.lock().unwrap();
         let mut cold = 0;

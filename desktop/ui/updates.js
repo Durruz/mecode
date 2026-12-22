@@ -22,7 +22,8 @@ const mecodeUpdates = (() => {
   let info, chip, pop, host, initTask, checkTask, rows = [], state = "idle", page = "home", selected;
   let error = "", busy = "", percent = 0, queued = false, interrupted = false;
   let timer, poll, reminder, operation = 0, cancelRequested = false;
-  const latest = () => rows.find(r => !r.preview);
+  const beta=()=>get("channel")==="beta";
+  const latest = () => rows.find(r => !r.preview||beta());
   const inflight = () => ["downloading","verifying","installing","ready","waiting"].includes(state);
   const sizeLabel = n => (n / 1048576).toLocaleString("ru-RU", {maximumFractionDigits:1}) + " МБ";
   const automatic = () => get("auto") === "on" || (info?.defaultProfile && get("auto") !== "off");
@@ -199,8 +200,8 @@ const mecodeUpdates = (() => {
     selected=null;busy="";page="home";paint();
   }
   async function download(r,confirmed=false) {
-    if (inflight() || checkTask || !r || !r.signed || r.preview || !r.newer&&!r.rollback) return;
-    if ((info.portable||r.rollback)&&!confirmed) {selected=r;go("confirm");return;}
+    if (inflight() || checkTask || !r || !r.signed || (r.preview&&!beta()) || !r.newer&&!r.rollback) return;
+    if ((info.portable||r.rollback||r.preview)&&!confirmed) {selected=r;go("confirm");return;}
     const id=++operation;
     selected=r;state="downloading";page="home";queued=false;error="";busy="";percent=0;cancelRequested=false;
     paint();
@@ -209,7 +210,7 @@ const mecodeUpdates = (() => {
       if(!nativeCatalog) {
         const fresh=await invoke("list");
         if(id!==operation)return;
-        const match=fresh.find(v=>v.version===r.version && v.signed && !v.preview && v.rollback===r.rollback);
+        const match=fresh.find(v=>v.version===r.version && v.signed && !!v.preview===!!r.preview && (!v.preview||beta()) && v.rollback===r.rollback);
         if(!match) throw Error("Список выпусков изменился. Повторите проверку.");
         rows=fresh;nativeCatalog=true;selected=match;
       }
@@ -295,12 +296,13 @@ const mecodeUpdates = (() => {
       }else if(page==="details" && selected){
         const r=selected;title("Mecode "+r.version+(r.date?" · "+r.date:""));
         if(r.version===info.current)p("Установленная версия.");
-        else if(r.signed && !r.preview && (r.newer||r.rollback))install(r);
+        else if(r.signed && (!r.preview||beta()) && (r.newer||r.rollback))install(r);
         else p(r.preview?"Предварительный выпуск. Доступна ручная установка.":"Для этой версии доступна только ручная установка через GitHub.");
         if(r.notes)p(r.notes.replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/^#+\s*/gm,"").replace(/\*\*/g,""),"update-notes");
         external(r);back(r.preview?"preview":"versions");
       }else if(page==="confirm" && selected){
         title("Установка Mecode "+selected.version);
+        if(selected.preview)p("Предварительная версия может содержать ошибки. Создайте резервную копию перед установкой.");
         if(info.portable)p("Открыта отдельная копия Mecode. Установщик обновит приложение Windows для текущего пользователя. Эта копия останется в своей папке.");
         if(selected.rollback)p("Перед откатом Mecode создаст копию чатов, настроек и вложений в папке update-backups профиля. Храните её локально.");
         p("После проверки файла Mecode перезапустится, если нет активных задач.");
@@ -326,6 +328,7 @@ const mecodeUpdates = (() => {
         }else{
           const r=latest();
           if(state==="available" && r) {
+            if(r.preview)p("Предварительная версия · Beta");
             if(r.signed){install(r);p("После загрузки приложение перезапустится, если все задачи завершены.","update-footnote");}
             else {p("Версия "+r.version+" доступна для ручной установки.");external(r);}
             row("news","Что нового","notes",()=>choose(r));
@@ -344,6 +347,12 @@ const mecodeUpdates = (() => {
           const last=Number(get("checked"));
           if(last)p("Последняя успешная проверка · "+new Date(last).toLocaleString("ru-RU"),"update-footnote");
           box.append(node("hr"));
+          if(!inflight()&&state!=="checking")row("select","Канал обновлений","channel",()=>{
+            set("channel",beta()?"stable":"beta");
+            if(rows.length)state=decide(true);
+            paint();
+            if(!rows.length)void check(true);
+          },beta()?"Beta":"Стабильный");
           row("clock","Проверять в фоне раз в 6 часов","automatic",()=>{
             set("auto",automatic()?"off":"on");paint();if(automatic()&&!inflight())void check(false);
           },automatic()?"Вкл.":"Выкл.");

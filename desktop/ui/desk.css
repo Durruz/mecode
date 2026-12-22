@@ -28,3 +28,8 @@
 #desk-open[data-unread=true]::after {content:"";position:absolute;inset:2px 2px auto auto;background:var(--accent);border-radius:50%;width:6px;height:6px}
 @media (max-width:700px){.desk-content,.desk header,.desk nav {padding-inline:13px}.desk nav{gap:5px}.desk-btn{padding:5px 9px}}
 @media (prefers-reduced-motion:no-preference) and (hover:hover) {.desk-btn{transition:background-color .12s ease-out,border-color .12s ease-out}}
+
+.desk-hardware {display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:0 12px;font-variant-numeric:tabular-nums;font-size:13px;margin:12px 0}
+.desk-hardware>*{padding:6px 0;border-bottom:1px solid var(--line);text-align:right}
+.desk-hardware>:nth-child(4n+1){text-align:left}
+.desk-errors {max-height:210px;overflow:auto}
