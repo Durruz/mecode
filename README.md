@@ -154,6 +154,7 @@ cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D war
 
 ## Документация
 
+- [План развития](docs/ROADMAP.md)
 - [Как работает Mecode](docs/ARCHITECTURE.md)
 - [Как пользоваться функциями Mecode](docs/USER-GUIDE.md)
 - [Справочник по всем разделам настроек](docs/SETTINGS.md)

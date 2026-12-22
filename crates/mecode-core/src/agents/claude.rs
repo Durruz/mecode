@@ -348,6 +348,13 @@ mod tests {
         spec.mcp_servers.push((&server).into());
         let (turn, prompt) = command(&cfg, &spec);
         let args: Vec<_> = turn.as_std().get_args().collect();
+        assert!(!args.iter().any(|a| *a == "--strict-mcp-config"), "серверы из настроек Claude Code по умолчанию остаются");
+        spec.options.claude_mecode_servers_only = true;
+        let (only, _) = command(&cfg, &spec);
+        for flag in ["--strict-mcp-config", "--mcp-config"] {
+            assert!(only.as_std().get_args().any(|a| a == flag), "{flag}");
+        }
+        spec.options.claude_mecode_servers_only = false;
         let pos = args.iter().position(|a| *a == "--mcp-config").unwrap();
         let mcp: Value = serde_json::from_str(args[pos + 1].to_str().unwrap()).unwrap();
         assert_eq!(mcp["mcpServers"]["mecode_test_tool"]["command"], "node");

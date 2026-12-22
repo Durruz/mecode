@@ -19,6 +19,8 @@ LOGS = ROOT / "target" / "window-tests"
 ALONE = ["codex_context"]  # измеряет задержки: соседние окна исказили бы результат
 NEEDS = {"runtime": "MECODE_TEST_LLAMA"}  # сценарий -> переменная с внешней программой
 LIMIT = 150
+# На сервере GitHub нет ни пользователя, ни его оконной станции: отдельный стол не нужен и не работает.
+LAUNCHER = [] if os.environ.get("GITHUB_ACTIONS") == "true" else [str(TESTS / "separate_desktop.py")]
 PROGRAM = ROOT / "desktop/target/release/mecode.exe"
 
 
@@ -27,7 +29,7 @@ def run(name):
     log = LOGS / f"{name}.log"
     with log.open("wb") as output:
         try:
-            code = subprocess.run([sys.executable, str(TESTS / "separate_desktop.py"), str(TESTS / f"{name}_smoke.py")],
+            code = subprocess.run([sys.executable, *LAUNCHER, str(TESTS / f"{name}_smoke.py")],
                                   cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=LIMIT,
                                   env={"MECODE_TEST_EXE": str(PROGRAM), **os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}).returncode
         except subprocess.TimeoutExpired:

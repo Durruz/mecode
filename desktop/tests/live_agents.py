@@ -1,0 +1,109 @@
+"""Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, /compact и «Стоп» в собранной программе.
+
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex]
+
+Нужен вход в оба CLI. Расходует немного лимита: берёт самые лёгкие модели и короткие запросы.
+Профиль Mecode временный, рабочая папка тоже.
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+import browser_smoke
+
+LIGHT = {"claude": "haiku", "codex": "luna"}
+
+
+def pings(tag):
+    """Живые процессы ping с нашей меткой."""
+    script = f"@(Get-CimInstance Win32_Process -Filter \"name='ping.exe'\" | ? CommandLine -like '*{tag}*').Count"
+    return int(subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True).stdout.strip() or 0)
+
+
+def check(page, folder, _url):
+    page.set_default_timeout(20000)
+
+    def wait(expression, arg=None, seconds=120, what=""):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            result = page.evaluate(expression, arg)
+            if result:
+                return result
+            page.wait_for_timeout(150)
+        raise AssertionError((what or expression, page.evaluate("[...messagesFor(activeId).values()].slice(-4).map(m=>[m.author,m.kind,m.text.slice(0,300)])")))
+
+    def replies(agent):
+        return page.evaluate("a=>[...messagesFor(activeId).values()].filter(m=>m.author===a&&m.kind==='chat').map(m=>m.text)", agent)
+
+    def send(text):
+        draft = page.locator("#draft")
+        draft.fill(text)
+        draft.press("Enter")
+
+    def idle(agent):
+        wait("a=>!rooms.get(activeId).busy.includes(a)", agent, what=f"{agent} не закончил")
+
+    (folder / "note.txt").write_text("Сервер слушает порт 5173.\n", encoding="utf8")
+    page.locator("#chat-mode").wait_for(state="attached")
+    wait("typeof connected !== 'undefined' && connected")
+    page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
+    agents = [name for name in LIGHT if name in sys.argv[1:]] or list(LIGHT)
+    for agent in agents:
+        page.evaluate("folder=>createQuickChat(folder)", str(folder))
+        models = wait("async a=>{await loadModelCatalog?.();return modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)}"
+                      if page.evaluate("typeof loadModelCatalog==='function'") else "a=>modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)", agent, what="список моделей")
+        model = next((m for m in models if LIGHT[agent] in m), models[-1])
+        page.evaluate("([a,model])=>persistAgent(activeId,a,{...rooms.get(activeId).agents[a],model,effort:'low',fast:false,permission:'full'})", [agent, model])
+
+        started = time.monotonic()
+        send(f"@{agent} Прочитай note.txt и ответь одним числом: какой порт?")
+        wait("a=>[...messagesFor(activeId).values()].some(m=>m.author===a&&m.kind==='chat')", agent, what=f"{agent} не ответил")
+        took = time.monotonic() - started
+        idle(agent)
+        assert "5173" in replies(agent)[-1], replies(agent)
+        usage = page.evaluate("a=>rooms.get(activeId).context?.[a]", agent)
+        assert usage and usage["used"] > 0 and usage["window"], usage
+        print(f"PASS {agent} ({model}) ответил за {took:.1f} с, контекст {usage['used']} из {usage['window']}", flush=True)
+
+        count = page.evaluate("messagesFor(activeId).size")
+        send(f"/btw @{agent} какой порт у сервера? Одним числом.")
+        card = page.locator(".aside-card")
+        card.wait_for()
+        wait("()=>/5173/.test(document.querySelector('.aside-answer')?.textContent)", what="ответ /btw")
+        assert page.evaluate("messagesFor(activeId).size") == count
+        card.get_by_role("button", name="Закрыть").click()
+        print(f"PASS {agent} /btw не попал в историю", flush=True)
+
+        send(f"/compact @{agent}")
+        text = wait("([a,n])=>[...messagesFor(activeId).values()].slice(n).find(m=>['compact','error'].includes(m.kind))?.text", [agent, count], what="сжатие")
+        assert "контекст сжат" in text or "сжимать пока нечего" in text, text
+        idle(agent)
+        print(f"PASS {agent} /compact: {text}", flush=True)
+
+        tag = str(20000 + os.getpid() % 9000 + len(agent))
+        send(f"@{agent} Выполни в терминале ровно эту команду и дождись её конца, ничего больше не делай: ping -n 90 -w {tag} 127.0.0.1")
+        for _ in range(90):
+            if pings(tag):
+                break
+            page.wait_for_timeout(500)
+        else:
+            raise AssertionError((f"{agent} не запустил команду", replies(agent)[-1:]))
+        page.locator("#stop").click()
+        idle(agent)
+        page.wait_for_timeout(1500)
+        left = pings(tag)
+        assert not left, f"{agent}: после «Стоп» осталось процессов: {left}"
+        print(f"PASS {agent} «Стоп» завершил команду", flush=True)
+
+
+if __name__ == "__main__":
+    browser_smoke.check = check
+    try:
+        browser_smoke.run(real_agents=True, executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))
+    finally:
+        # Claude Code хранит разговоры по папкам. Убираем только папки этой проверки.
+        for path in (Path.home() / ".claude" / "projects").glob("*mecode-browser-*"):
+            shutil.rmtree(path, ignore_errors=True)

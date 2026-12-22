@@ -58,6 +58,10 @@ jobs:
           path: desktop/target/release
       - name: Click through the real window with simulated agents
         shell: pwsh
+        env:
+          # The default folder has a short 8.3 name, which breaks path comparisons.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           python -m pip install --disable-pip-version-check playwright==1.56.0
           if ($LASTEXITCODE -ne 0) {throw 'Playwright installation failed'}

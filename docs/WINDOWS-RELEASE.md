@@ -28,6 +28,8 @@ npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles n
 
 `python desktop/tests/run_windows.py` запускает все сценарии на собранной программе: по четыре сразу, на отдельном рабочем столе, поэтому окна не мешают работать. Нужны Python с `playwright==1.56.0`, Rust и WebView2. Журналы лежат в `target/window-tests`. Те же сценарии выполняет GitHub после каждой отправки в ветку `release/*`, шаг **Window scenarios**.
 
+Перед выпуском проверьте программу с настоящими агентами: `python desktop/tests/separate_desktop.py desktop/tests/live_agents.py`. Сценарий задаёт Claude и Codex короткий вопрос, проверяет `/btw`, `/compact` и «Стоп». Нужен вход в оба CLI, расходуется немного лимита.
+
 ## Артефакты и проверка
 
 - Оптимизированное приложение находится в `desktop/target/release/mecode.exe`.

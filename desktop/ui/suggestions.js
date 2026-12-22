@@ -48,11 +48,17 @@ class SuggestionList {
   // Клавиши, пока список открыт. true — событие обработано.
   key(event) {
     if (event.isComposing || !this.options.length) return false;
+    const chosen = this.options[this.index];
+    // Имя уже набрано целиком: дополнять нечего, Enter отправляет сообщение.
+    if (event.key === "Enter" && !chosen.command && chosen.token === this.mention()?.token) {
+      this.close();
+      return false;
+    }
     if (["ArrowUp", "ArrowDown"].includes(event.key)) {
       this.index = (this.index + (event.key === "ArrowUp" ? -1 : 1) + this.options.length) % this.options.length;
       this.render();
     } else if (!event.shiftKey && !event.ctrlKey && ["Tab", "Enter"].includes(event.key)) {
-      this.accept(this.options[this.index], event.key === "Enter");
+      this.accept(chosen, event.key === "Enter");
     } else if (event.key === "Escape") this.close();
     else return false;
     event.preventDefault();

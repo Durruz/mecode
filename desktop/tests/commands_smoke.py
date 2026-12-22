@@ -184,6 +184,15 @@ def check(page, folder, _url):
     idle()
     assert "Коротко напиши, где мы сейчас" in log()[-1] and draft.input_value() == ""
 
+    # Полностью набранное имя не мешает отправке одним Enter.
+    draft.fill("")
+    draft.press_sequentially("/compact @claude")
+    menu.wait_for()
+    draft.press("Enter")
+    wait("rooms.get(activeId).busy.includes('claude')")
+    idle()
+    assert "||| /compact" in log()[-1] and draft.input_value() == ""
+
     calls = len(log())
     type_and_enter("/reset claude")
     page.get_by_role("button", name="Забыть", exact=True).click()
