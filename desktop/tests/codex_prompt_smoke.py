@@ -141,13 +141,17 @@ def check(page, folder, _url):
     assert "mecode-question" in send("повтор")
     assert send("SIMULATE_COMPACTION")=="SIMULATE_COMPACTION"
     assert "mecode-question" in send("восстановить")
+    page.evaluate("""async()=>{
+      const msg=Array.from(messagesFor(activeId).values()).findLast(m=>m.kind==="chat" && m.author==="user" && m.text.includes("восстановить"));
+      await settingInvoke("codex_request",{op:{action:"pin",id:activeId,seq:msg.seq,enabled:true}});
+    }""")
     page.evaluate("request(roomPath(activeId,'/compact'),'POST',{summary:'TEST_SUMMARY'})")
     compacted=send("после сжатия")
-    assert "TEST_SUMMARY" in compacted and "mecode-question" in compacted
+    assert "TEST_SUMMARY" in compacted and "mecode-question" in compacted and "Закреплённая цитата" in compacted
     assert send("продолжай")=="продолжай"
     page.evaluate("request(roomPath(activeId,'/clear-context'),'POST',{})")
     cleared=send("после очистки")
-    assert "TEST_SUMMARY" not in cleared and "mecode-question" in cleared
+    assert "TEST_SUMMARY" not in cleared and "mecode-question" in cleared and "Закреплённая цитата" not in cleared
     print("preview, modes, errors, compaction and clear OK",flush=True)
     def account(action,**fields):
         return page.evaluate("op=>settingInvoke('cli_accounts',{provider:'codex',op})",dict(action=action,**fields))

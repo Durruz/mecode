@@ -25,7 +25,6 @@
 .desk-chats .desk-btn {display:block;text-align:left;width:100%;margin-bottom:5px}
 .desk :focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 #desk-open {position:relative}
-#desk-open[data-unread=true]::after {content:"";position:absolute;inset:2px 2px auto auto;background:var(--accent);border-radius:50%;width:6px;height:6px}
 @media (max-width:700px){.desk-content,.desk header,.desk nav {padding-inline:13px}.desk nav{gap:5px}.desk-btn{padding:5px 9px}}
 @media (prefers-reduced-motion:no-preference) and (hover:hover) {.desk-btn{transition:background-color .12s ease-out,border-color .12s ease-out}}
 
@@ -33,3 +32,13 @@
 .desk-hardware>*{padding:6px 0;border-bottom:1px solid var(--line);text-align:right}
 .desk-hardware>:nth-child(4n+1){text-align:left}
 .desk-errors {max-height:210px;overflow:auto}
+
+/* Keep navigation quieter than actions. */
+.desk nav { gap:3px; padding-block:4px 9px }
+.desk nav .desk-btn { border-color:transparent; color:var(--body); background:none; min-height:32px; padding-inline:10px }
+.desk nav .desk-btn:hover { background:var(--hover) }
+.desk nav .desk-btn[aria-pressed=true] { color:var(--accent); background:var(--selected) }
+.desk-row>.desk-option+.desk-btn { border-color:transparent; background:transparent; color:var(--accent) }
+.desk-row>.desk-option+.desk-btn:hover { background:var(--selected) }
+.desk-row:has(>.desk-option) {margin:0; padding-block:3px; border-bottom:1px solid var(--line)}
+.desk header h2 {max-width:100%}

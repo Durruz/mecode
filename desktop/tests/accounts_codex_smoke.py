@@ -141,7 +141,13 @@ def check(page, folder, _url):
         return page.evaluate("op=>settingInvoke('cli_accounts',{provider:'codex',op})",dict(action=action,**fields))
     assert op("order",id=work,position=0)["profiles"][0]["id"]==work
     assert op("pin",room=room_id,id=work)["pins"][room_id]==work
+    catalog=op("models",room=room_id)
+    assert catalog["owner"]==work
+    assert [m["id"] for m in catalog["models"] if m["id"]]==[work]
+    page.evaluate("()=>cliAccounts.sync('codex')")
+    wait(lambda:page.evaluate("id=>modelEntries('codex',id).filter(m=>m.id).map(m=>m.id)",room_id)==[work])
     assert room_id not in op("pin",room=room_id,id="")["pins"]
+    page.evaluate("()=>cliAccounts.sync('codex')")
     page.keyboard.press("Control+Shift+u")
     page.get_by_role("button",name="Сводка",exact=True).click()
     wait(lambda:page.locator(".ca-summary").count()>=4)

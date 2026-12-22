@@ -1015,6 +1015,9 @@ const bbSettingsPages = [
 ];
 
 const bbShortcutDefs = [
+  { id: "workbench",group:0,label:"Рабочее пространство",desc:"Проекты, агенты и проверки.",combo:"Ctrl+Shift+K",run:()=>window.mecodeDesk?.open() },
+  { id: "workSearch",group:0,label:"Поиск по перепискам",desc:"Найти сообщение во всех чатах.",combo:"Ctrl+Shift+F",run:()=>window.mecodeDesk?.open("search") },
+  { id: "workEvents",group:0,label:"Центр уведомлений",desc:"Открыть последние события.",combo:"Ctrl+Shift+J",run:()=>window.mecodeDesk?.open("events") },
   { id: "cliAccounts", group: 3, label: "Сменить аккаунт", desc: "Выбрать профиль Codex или Claude Code.", combo: "Ctrl+Shift+U", run: () => cliAccounts.open() },
   { id: "newChat", group: 0, label: "Новый чат", desc: "Открыть черновик нового чата.", combo: "Ctrl+N", run: () => openNewChatDraft() },
   { id: "search", group: 0, label: "Поиск чатов", desc: "Перейти к поиску в списке чатов.", combo: "Ctrl+K", run: () => {

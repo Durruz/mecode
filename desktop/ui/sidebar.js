@@ -49,6 +49,9 @@ function historyDropTarget(element,workspace) {
 }
 function sidebarGlyph(name) {
   const paths = {
+    pin:"M9 3h6l-1 6 4 4v2H6v-2l4-4z M12 15v6",
+    tune:"M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+    find:"M17 17l4 4M18 10.5A7.5 7.5 0 1 1 3 10.5a7.5 7.5 0 1 1 15 0",
     sort:'M4 6h11M4 11h7M4 16h4m10-9v12m-4-4 4 4 4-4',
     more:'M5 12h.1m6.9 0h.1m6.9 0h.1',
     branch:'M6 4v11m0 0a2.5 2.5 0 1 0 .1 0M18 3a3 3 0 1 0 .1 0M18 9q0 7-10 7',
@@ -69,7 +72,9 @@ function appendRoomGroups(list, sorted, query, buildRow) {
     if (!groups.has(name)) groups.set(name,[]);
     groups.get(name).push(room);
   }
-  for (const [label,items] of groups) {
+  const pinnedFolders=new Set(window.mecodeDesk?.get("folders",[])||[]);
+  const rank=([k,list])=>k===pinnedLabel?0:k.startsWith("path:")&&pinnedFolders.has(list[0]?.workspace)?1:2;
+  for (const [label,items] of [...groups].sort((a,b)=>rank(a)-rank(b))) {
     if (!items.length) continue;
     const key=(showArchive?'archived:':'current:')+label;
     const heading=node(query?'div':'button','room-group-title');
@@ -83,6 +88,7 @@ function appendRoomGroups(list, sorted, query, buildRow) {
       label.startsWith("path:") ? "Без проекта" : label;
     heading.append(node('span','history-group-label',title),count);
     if(path) {
+      if(pinnedFolders.has(path))heading.prepend(sidebarGlyph("pin"));
       heading.title=path;
       historyDropTarget(heading,path);
       historyDropTarget(group,path);

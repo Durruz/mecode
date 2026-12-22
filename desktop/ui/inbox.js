@@ -83,12 +83,12 @@ function openInbox(){
     for(const n of notices){
       if(filter.value && !(filter.value==="unread"?!n.read:filter.value===n.kind))continue;
       const room=rooms.get(n.room);
-      const title=room?.title||"Чат недоступен";
+      const title=room?.title||(n.source==="Аккаунты"?"Выбор профиля":"Чат недоступен");
       const item=settingsButton("",async()=>{
         n.read=true;
         const dest=rooms.get(n.room);
         saveInbox();
-        if(!dest)return;
+        if(!dest){if(n.source==="Аккаунты"){dialog.close();cliAccounts.open();}return;}
         dialog.close();
         await selectRoom(n.room);
         if(n.board)openTeam(dest);

@@ -187,6 +187,7 @@ function refreshLiveTurns(){
       if(el.textContent!==text)el.textContent=text;
       el.hidden=!text;
     };
+    card.dataset.phase=state.kind==="think"?"think":state.warn?"stalled":entry?.writing?"writing":"working";
     set(".turn-phase",(team?room.title+" · ":"")+state.label);
     set(".turn-detail",state.context);
     set(".turn-time",state.elapsed);

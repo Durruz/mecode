@@ -565,6 +565,32 @@ impl Hub {
         let mut changed = false;
         match op["action"].as_str().unwrap_or_default() {
             "list" => {}
+            "models" => {
+                let room = op["room"].as_str().context("Выберите чат")?;
+                let (cfg, revision, owner) = {
+                    let data = self.accounts.lock().unwrap();
+                    let book = data.book(agent);
+                    let owner = book.for_room(room);
+                    ensure!(
+                        book.get(owner)?.ready && book.login.as_deref() != Some(owner),
+                        "Сначала завершите вход."
+                    );
+                    (
+                        self.cli_config(agent, owner),
+                        book.revision,
+                        owner.to_string(),
+                    )
+                };
+                let items = Adapter::from(agent)
+                    .models(&cfg)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("Не удалось получить модели профиля"))?;
+                ensure!(
+                    self.accounts.lock().unwrap().revision(agent) == revision,
+                    "Выбор аккаунта изменился"
+                );
+                return Ok(json!({"owner":owner,"models":items}));
+            }
             "pin" => {
                 let room = op["room"].as_str().context("Выберите чат")?;
                 let rooms = self.rooms.lock().unwrap();

@@ -1575,6 +1575,7 @@ function isListedRoom(room) {
 
 function renderRooms() {
   updatePaperTabs();
+  window.mecodeStudio?.sync();
   chatPanes.forEach(pane => pane.updateRooms());
   if (feed.querySelector(".home-idle")) updateResumeChat();
   const list = $("room-list");
@@ -2155,8 +2156,9 @@ function mergeQuotas(next) {
     }
   }
   const usage = agents.flatMap((agent) => {
-    if (expiredClaude(agent, quotas[agent])) return [];
-    const percent = remainingPercent( quotas[agent]?.windows?.find((window) => window.id === "5h")?.used_percent);
+    const balance=window.cliAccounts?.quota?.(agent,activeId,quotas[agent]) ?? quotas[agent];
+    if (expiredClaude(agent, balance)) return [];
+    const percent = remainingPercent( balance?.windows?.find((window) => window.id === "5h")?.used_percent);
     return Number.isFinite(percent) ? [`${initials[agent]} ${percent.toLocaleString("ru-RU",{maximumFractionDigits:2})}%`] : [];
   });
   $("status-limits").textContent = usage.length ? `Осталось за 5ч · ${usage.join(" / ")}` : "";
@@ -2250,7 +2252,7 @@ function renderLimits() {
 function renderQuotaCards(content, providers) {
   content.replaceChildren();
   for (const agent of providers) {
-    const limits = quotas?.[agent];
+    const limits = window.cliAccounts?.quota?.(agent,activeId,quotas?.[agent]) ?? quotas?.[agent];
     const info = providerInfo.get(agent);
     const isProfile = Boolean(info?.visible_models);
     const group = node("section", `quota-card ${agent}`);
@@ -2500,12 +2502,14 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   }
   activeId = id;
   markRoomRead(rooms.get(id));
+  if(switchingChat)renderLimits();
   const target = rooms.get(id)?.default_target;
   if (messageAgents.includes(target)) composerAgent = target;
   else if (!agents.includes(composerAgent)) composerAgent = agents[0];
   if (id) localStorage.setItem("mecode.room", id);
   else localStorage.removeItem("mecode.room");
   draft.value = drafts.get(id) || "";
+  window.codexPrompt?.paintEstimate?.();
   renderDraftFiles();
   setRoomMenu(false);
   showError("inline-error", null);
@@ -3076,7 +3080,7 @@ async function sendChatMessage(id, raw, invert) {
     if (activeId === id) renderDraftFiles();
     if (drafts.get(id) === raw) {
       drafts.delete(id);
-      if (activeId === id) draft.value = "";
+      if (activeId === id) {draft.value = "";window.codexPrompt?.paintEstimate?.();}
       if (!!paneFor(id)) paneFor(id).input.value = "";
     }
   } catch (error) {

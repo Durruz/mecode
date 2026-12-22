@@ -37,7 +37,7 @@ function modelEntries(agent, roomId = activeId) {
     const edit = modelEdit?.agent === agent ? modelEdit : null;
     return freehandEntries(visible, edit?.catalog, edit?.model);
   }
-  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : modelCatalog?.[agent] || [];
+  return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : window.cliAccounts?.catalog?.(agent,roomId,modelCatalog?.[agent]||[]) ?? modelCatalog?.[agent] ?? [];
 }
 
 // Профиль подключения модели: OpenAI Chat Completions или Anthropic Messages.

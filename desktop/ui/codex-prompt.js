@@ -139,6 +139,7 @@ window.codexPrompt = (() => {
       estimate.hidden=!text||composerAgent!=="codex";
       if(!estimate.hidden)estimate.textContent="≈"+count(Math.ceil(Array.from(text).length/3))+" ток.";
     }
+    window.codexPrompt.paintEstimate=paint;
     draft.addEventListener("input",paint);
     new MutationObserver(paint).observe($("model-current"),{childList:true,characterData:true,subtree:true});
     paint();

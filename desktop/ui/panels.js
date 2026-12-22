@@ -142,7 +142,8 @@
       handle.setPointerCapture(event.pointerId);
       const startX = event.clientX;
       const startWidth = current(name);
-      const sign = name === "sidebar" ? 1 : -1;
+      const flip=document.documentElement.dataset.swap==="yes"&&innerWidth>=1200&&!overlay("sidebar")&&!overlay("inspector");
+      const sign = (name === "sidebar" ? 1 : -1)*(flip?-1:1);
       dragging = true;
       shell.classList.remove("panels-ready", "inspector-wide");
       shell.classList.add("is-resizing");
@@ -186,7 +187,8 @@
       event.preventDefault();
       const startWidth = current(name);
       if (name === "inspector") shell.classList.remove("inspector-wide");
-      apply(name, startWidth + (name === "sidebar" ? step : -step));
+      const flip=document.documentElement.dataset.swap==="yes"&&innerWidth>=1200&&!overlay("sidebar")&&!overlay("inspector");
+      apply(name, startWidth + (name === "sidebar" ? step : -step)*(flip?-1:1));
       persist();
     });
   }

@@ -9,6 +9,8 @@
 
 [Что нового в 0.10.1](docs/RELEASE-0.10.1.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
+**Локальная сборка 0.11.0** включает [изменения шести этапов и инструкцию по проверке](docs/RELEASE-0.11.0.md). Кнопка скачивания выше ведёт на опубликованную 0.10.1.
+
 ![Рабочее окно Mecode в теме Orbit](docs/screenshots/orbit.png)
 
 ## Обновление из приложения

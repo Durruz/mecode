@@ -1,5 +1,6 @@
 """Offline desktop checks in a disposable profile. No real CLI, no updates."""
 import os
+import subprocess
 from pathlib import Path
 import browser_smoke
 from accounts_codex_smoke import CLI
@@ -16,6 +17,7 @@ def check(page, folder, _url):
         raise AssertionError((expr,errors))
     wait("typeof connected!=='undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
+    subprocess.run(["git","init","-q"],cwd=folder,check=True)
     (Path(folder)/"hello.txt").write_text("Before")
     page.evaluate("chooseDesign('orbit')")
     assert page.evaluate("f=>createQuickChat(f)",str(folder))
@@ -33,17 +35,76 @@ def check(page, folder, _url):
     dlg.get_by_role("button",name="Сделать снимок",exact=True).click()
     dlg.get_by_text("Сохранено файлов",exact=False).wait_for()
     shot("project")
+    check_row = dlg.locator(".desk-row").filter(has_text="git diff --check")
+    dialog=page.locator("dialog.chat-confirm")
+    check_row.get_by_role("checkbox").click()
+    dialog.get_by_role("button",name="Отмена").click()
+    check_row.locator("input:enabled:not(:checked)").wait_for(timeout=2500)
+    check_row.get_by_role("button", name="Запустить").click()
+    dialog.get_by_role("button",name="Запустить").click()
+    dlg.locator(".desk-logs summary").filter(has_text="git diff --check · успешно").wait_for()
+    check_row.get_by_role("checkbox").click()
+    dialog.get_by_role("button",name="Включить").click()
+    check_row.locator("input:enabled:checked").wait_for(timeout=2500)
     tab("tabs")
     assert dlg.locator(".desk-chats button").count()
+    dlg.get_by_text("Закрепить папку",exact=True).click()
+    dlg.get_by_text("Открепить папку",exact=True).wait_for()
+    tab("system")
+    dlg.locator(".desk-hardware").get_by_text("Mecode",exact=True).wait_for()
+    dlg.get_by_text("Освободить память",exact=True).click()
+    dlg.get_by_text("Сжато чатов —",exact=False).wait_for()
+    tab("view")
+    dlg.get_by_text("Тёмная",exact=True).click()
+    dlg.get_by_text("Мятный",exact=True).click()
+    dlg.get_by_text("Чаты справа",exact=False).click()
+    wait("document.documentElement.dataset.swap==='yes'")
+    dlg.locator(".ms-preset button").first.click()
+    dlg.get_by_text("Применён профиль",exact=False).wait_for()
+    shot("dark")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width":1360,"height":810})
+    first=page.evaluate("activeId")
+    page.evaluate("""async()=>{
+        await request(roomPath(activeId,'/messages'),'POST',{text:'@codex ORANGE_PEBBLE'});
+    }""")
+    wait("Array.from(messagesFor(activeId).values()).some(m=>m.text==='LOCAL_OK')")
+    wait("!rooms.get(activeId).busy.length")
+    wait("notices.filter(n=>n.source==='Проверка проекта' && n.label.includes('успешно')).length===2")
+    page.evaluate("f=>createQuickChat(f)",str(folder))
+    wait("document.querySelectorAll('.ms-tab').length===2")
+    page.keyboard.press("Control+Shift+f")
+    dlg.locator(".ms-query").fill("ORANGE_PEBBLE")
+    dlg.locator(".ms-result").first.click()
+    assert page.evaluate("activeId")==first
+    wait("historySync===null")
+    page.locator("#draft").fill("Проверь последние изменения в проекте")
+    page.wait_for_timeout(350)
+    if os.getenv("MECODE_SHOTS"):
+        page.screenshot(path=str(Path(os.getenv("MECODE_SHOTS"))/"client.png"))
+    page.keyboard.press("Control+Shift+j")
+    dlg.locator(".ms-event").first.wait_for()
+    tab("view")
+    dlg.get_by_text("Чаты справа",exact=False).click()
+    dlg.get_by_text("Светлая",exact=True).click()
+    dlg.get_by_text("Как в теме",exact=True).click()
     for width,height in [(640,540),(1280,800)]:
         page.set_viewport_size({"width":width,"height":height})
         for item in dlg.locator("nav button").all():
             tab(item.get_attribute("data-page"))
-            page.wait_for_timeout(180)
+            page.wait_for_timeout(550 if item.get_attribute("data-page")=="system" else 180)
             assert dlg.locator(".desk-body").evaluate("el=>el.scrollWidth<=el.clientWidth+1"),item.inner_text()
             assert not dlg.locator(".desk-error").inner_text(),dlg.locator(".desk-error").inner_text()
             if width==640:shot("narrow-"+item.get_attribute("data-page"))
     page.keyboard.press("Escape")
+    handles=page.evaluate("mecodeDesk.get('tabsOpen',[])")
+    assert len(handles)==2
+    page.reload()
+    wait("typeof connected!=='undefined' && connected && !!activeId && document.querySelectorAll('.ms-tab').length===2")
+    assert page.evaluate("mecodeDesk.get('tabsOpen',[])")==handles
+    page.locator(".ms-tab").filter(has=page.locator("[aria-current]")).locator(".ms-tab-close").click()
+    wait("document.querySelectorAll('.ms-tab').length===1")
+    assert page.evaluate("ids=>ids.every(id=>rooms.has(id))",handles)
     assert not errors,errors
     print("Workspace, snapshot, projects and responsive layouts OK")
 

@@ -11,6 +11,34 @@ window.cliAccounts = (() => {
   const button = (text, fn, cls = "ca-button") => settingsButton(text, fn, cls);
   let selected = "codex", timer, noticeTimer;
 
+  const catalogs=new Map();
+  function pinned(agent,room) {
+    const b=books.get(agent);
+    const id=b?.pins?.[room];
+    return id&&id!==b.active?b.profiles.find(p=>p.id===id):null;
+  }
+  function quota(agent,room,fallback) {
+    const p=pinned(agent,room);
+    return p?{windows:p.windows,updated_at:p.updated,plan:p.plan,account:p.name}:fallback;
+  }
+  function catalog(agent,room,fallback) {
+    const p=pinned(agent,room);
+    if(!p)return fallback;
+    const key=agent+"/"+p.id;
+    const cached=catalogs.get(key);
+    if(cached && Date.now()-cached.at<cached.ttl)return cached.items;
+    const entry={items:[],at:Date.now(),ttl:600000};
+    catalogs.set(key,entry);
+    void settingInvoke("cli_accounts",{provider:agent,op:{action:"models",room}}).then(result=>{
+      if(result.owner!==p.id || !Array.isArray(result.models)){catalogs.delete(key);return;}
+      entry.items=result.models;
+      if(pinned(agent,room)?.id===p.id){
+        if(activeId===room)renderControls();
+        if(modelEdit?.agent===agent)renderModelPicker();
+      }
+    }).catch(()=>{entry.ttl=15000;});
+    return entry.items;
+  }
   function notice(text) {
     let box = document.getElementById("ca-notice");
     if (!box) {
@@ -38,6 +66,8 @@ window.cliAccounts = (() => {
     }
     if (action === "login" || action === "refresh") retry.delete(agent);
     if (action === "select" && book.reached) hold.add(agent);
+    if(action==="login"||action==="pin")catalogs.clear();
+    if(action==="pin"||(!previous&&book.pins?.[activeId]))renderControls();
     if (switched) {
       modelCatalog = null;
       modelCatalogLoadedAt = 0;
@@ -54,7 +84,7 @@ window.cliAccounts = (() => {
       const reason=action==="check" ? "порог "+(exhausted.map(w=>w.id==="5h"?"5 ч":"недели").join(" и ")||"лимита") : "вручную";
       const message=labels[agent]+" · "+before.name+" → "+active(book).name+" · "+reason;
       notice(message);
-      window.mecodeDesk?.notify("Аккаунты",message);
+      window.mecodeDesk?.notify("Аккаунты",labels[agent]+" · "+reason);
     }
     if (book.limits) mergeQuotas({[agent]:book.limits});
     else mergeQuotas({});
@@ -112,7 +142,7 @@ window.cliAccounts = (() => {
     change.append(node("span", "", labels[agent] + " · " + text));
     change.title = "Сменить аккаунт " + labels[agent] + " · " + text;
     change.setAttribute("aria-label", change.title);
-    if (book?.reached) change.append(node("small", "", "Порог"));
+    if (pinned ? book?.auto && pinned.include && pinned.margin!=null && pinned.margin<=0 : book?.reached) change.append(node("small", "", "Порог"));
     group.append(change);
   }
   function open(agent = selected) {
@@ -436,6 +466,6 @@ window.cliAccounts = (() => {
     document.addEventListener("close", schedule, true);
     setInterval(schedule, 15000);
   }, {once:true});
-  return {render,open,button:profileButton,schedule,sync,managed,
+  return {render,open,button:profileButton,schedule,sync,managed,quota,catalog,
     outdated:(agent,owner)=>books.has(agent)&&books.get(agent).active!==owner};
 })();

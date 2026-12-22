@@ -11,8 +11,8 @@ window.mecodeDesk=(()=>{
   function put(name,value){localStorage.setItem(key(name),JSON.stringify(value));}
   function notify(title,body,room=null){
     try{
-      put("events",[{title,body:String(body).slice(0,320),room,time:Date.now()},...get("events",[])].slice(0,100));
-      $("desk-open").dataset.unread="true";
+      pushNotice({id:"work-"+crypto.randomUUID(),room:room||"",at:Date.now(),source:title,
+        kind:/ошибка|тайм-аут|не завершена/i.test(title+" "+body)?"error":"done",label:String(body).slice(0,200)});
     }catch{}
   }
   function button(label,fn,cls="desk-btn"){
@@ -76,10 +76,13 @@ window.mecodeDesk=(()=>{
     if(busy||r.queued?.length||checking.has(r.workspace))throw Error("Для снимка нужен свободный чат. Дождитесь завершения задачи.");
     const cp=await request(roomPath(id,"/checkpoints"),"POST");
     if(!cp.files.length)throw Error("Снимок пуст. Проверьте папку или отключите автоматический снимок.");
-    notify("Снимок перед запросом",r.title+" · файлов "+cp.files.length+" · пропущено "+cp.skipped,id);
+    notify("Снимок перед запросом","Файлов "+cp.files.length+" · пропущено "+cp.skipped,id);
   }
-  function confirmCheck(room,kind){
-    return confirm("Разрешить "+checks[kind]+" в папке "+room.workspace+"? Проверка может выполнить код проекта. Выбирайте только доверенные папки.");
+  function confirmCheck(room,kind,automatic=false){
+    const action=automatic?"Запускать после каждого ответа":"Запустить один раз";
+    return confirmChatAction(action+" — "+checks[kind]+"?",
+      "Папка проекта — "+room.workspace+"\nПроверка может выполнить код проекта. Выбирайте только доверенные папки.",
+      automatic?"Включить":"Запустить");
   }
   async function check(room,kinds){
     const folder=room.workspace;
@@ -101,7 +104,6 @@ window.mecodeDesk=(()=>{
     if(!native)return;
     const room=rooms.get(id);
     if(!room?.workspace)return;
-    notify("Задача завершилась",(names[agent]||agent)+" · "+room.title,id);
     if(["codex","claude"].includes(agent))void window.cliAccounts?.sync(agent);
     const folder=room.workspace;
     clearTimeout(timers.get(folder));
@@ -111,7 +113,7 @@ window.mecodeDesk=(()=>{
       if(!r||r.workspace!==folder||[...rooms.values()].some(x=>x.workspace===folder&&(x.busy?.length||x.queued?.length)))return;
       const kinds=rules(r).checks;
       if(kinds.length){
-        try{await check(r,kinds);}catch(e){notify("Проверка не завершена",String(e),id);}
+        try{await check(r,kinds);}catch{notify("Проверка не завершена","Откройте проект и повторите проверку",id);}
       }
     },1000));
   }
@@ -141,12 +143,12 @@ window.mecodeDesk=(()=>{
     root.append(group(snap),title("Проверки после ответа"),text("Включите нужные проверки для этой папки. Их вывод доступен до закрытия приложения."));
     const list=node("div","desk-logs");
     for(const [kind,label] of Object.entries(checks)){
-      root.append(group(option(label,rules(room).checks.includes(kind),enabled=>{
-        if(enabled&&!confirmCheck(room,kind))return false;
+      root.append(group(option(label,rules(room).checks.includes(kind),async enabled=>{
+        if(enabled&&!await confirmCheck(room,kind,true))return false;
         const next=rules(room).checks.filter(k=>k!==kind);
         if(enabled)next.push(kind);setRule(room,{checks:next});
       }),button("Запустить",async b=>{
-        if(!confirmCheck(room,kind))return;
+        if(!await confirmCheck(room,kind))return;
         b.textContent="Проверяю…";
         try{await check(room,[kind]);list.replaceChildren();log(list,room);}
         finally{b.textContent="Запустить";}
@@ -170,17 +172,22 @@ window.mecodeDesk=(()=>{
     }
     if(!groups.size){root.append(text("Откройте папку или создайте чат."));return;}
     const tabs=group(),chats=node("div","desk-chats");
+    const pins=new Set(get("folders",[]));
     function draw(path){
       for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.title===path));
-      chats.replaceChildren(text(path));
+      chats.replaceChildren(text(path),group(button(pins.has(path)?"Открепить папку":"Закрепить папку",()=>{
+        if(pins.has(path))pins.delete(path);else pins.add(path);
+        put("folders",[...pins]);renderRooms();open("tabs");
+      }),button("Новый чат в папке",()=>{close();return createQuickChat(path);})));
       for(const r of groups.get(path)){
         const b=button(r.title||"Без названия",()=>{close();selectRoom(r.id);});
         b.setAttribute("aria-pressed",String(r.id===activeId));
         chats.append(b);
       }
     }
-    for(const path of groups.keys()){
+    for(const path of [...groups.keys()].sort((a,b)=>Number(pins.has(b))-Number(pins.has(a)))){
       const b=button(path.split(/[\\/]/).filter(Boolean).pop()||path,()=>draw(path));
+      if(pins.has(path))b.prepend(sidebarGlyph("pin"));
       b.title=path;tabs.append(b);
     }
     root.append(tabs,chats);
@@ -189,11 +196,7 @@ window.mecodeDesk=(()=>{
   });
   if(native)window.addEventListener("DOMContentLoaded",()=>{
     const launcher=$("desk-open");launcher.hidden=false;launcher.onclick=()=>open();
-    document.addEventListener("keydown",e=>{
-      if(!e.isComposing&&e.ctrlKey&&e.shiftKey&&e.code==="KeyK"&&!document.querySelector("dialog[open]")){
-        e.preventDefault();open();
-      }
-    });
+    launcher.title="Рабочее пространство";
   });
   return {add,open,close,get,put,notify,button,text,title,group,option,error,before,finished,panelGo,busy:()=>checking.size>0};
 })();
