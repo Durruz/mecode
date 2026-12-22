@@ -2,13 +2,14 @@
   align-items:center;gap:6px;container-type:inline-size;
 }
 #sidebar #update-chip {
-  flex:0 1 124px;min-width:0;display:grid;gap:1px;text-align:left;padding:6px 11px;
+  flex:0 1 124px;min-width:0;display:grid;gap:1px;text-align:left;padding:6px 8px;
   background:var(--side-soft,var(--raised));color:var(--text);border:1px solid transparent;
   border-radius:10px;font:600 13px/1.35 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;
 }
 #sidebar #update-chip[hidden],#update-pop[hidden] {display:none}
 #sidebar #update-chip:is(:hover,[aria-expanded=true]) {background:var(--hover);border-color:var(--line-strong)}
-#sidebar #update-chip strong,#sidebar #update-chip span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sidebar #update-chip strong {min-width:0;white-space:normal;overflow-wrap:anywhere;font-weight:650}
+#sidebar #update-chip span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #update-status {color:var(--side-muted,var(--muted));font-size:12px;font-weight:500}
 #update-chip[data-ready=yes] #update-status {color:color-mix(in srgb,var(--accent) 74%,var(--text))}
 #sidebar #update-chip:not([hidden]) + #sidebar-settings-toggle {flex:1 0 auto;width:auto}

@@ -4,6 +4,16 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const path = require('node:path');
 const fs = require('node:fs');
+test('Установщик, приложение и пакет mecode имеют одну версию', () => {
+  const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
+  const version = JSON.parse(read('tauri.conf.json')).version;
+  const manifest = read('Cargo.toml').split(/^\[package\]\s*$/m)[1].split(/^\[/m)[0];
+  const locked = read('Cargo.lock').split(/^\[\[package\]\]\s*$/m).find(block => /^name = "mecode"$/m.test(block));
+  assert.ok(version && locked);
+  for (const section of [manifest, locked]) {
+    assert.equal(section.match(/^version\s*=\s*"([^"]+)"/m)?.[1], version);
+  }
+});
 function load(script, globals = {}) {
   const context = vm.createContext({document:{getElementById:()=>null}, ...globals});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'..','ui',script+'.js'),'utf8'),context);

@@ -20,6 +20,17 @@ def check(page, folder, _url):
     chip.wait_for()
     info=page.evaluate("settingInvoke('updates_control',{action:'info'})")
     assert chip.locator("strong").inner_text()=="v"+info["current"]
+    # Суффикс предварительной сборки должен оставаться видимым рядом с настройками.
+    for width in (176, 212, 220):
+        assert chip.evaluate("""(button,width)=>{
+            const row=button.parentElement, version=button.querySelector('strong');
+            const before=row.style.width;
+            row.style.width=width+'px';
+            const fits=version.scrollWidth<=version.clientWidth+1 && row.scrollWidth<=row.clientWidth+1
+                && button.scrollHeight<=button.clientHeight+1;
+            row.style.width=before;
+            return fits;
+        }""",width), (width,info["current"])
     assert not info["defaultProfile"]
     assert page.evaluate("""async()=>{try{await settingInvoke('updates_control',{action:'install',version:'0.10.9'});return false}catch{return true}}""")
     if os.getenv("MECODE_TEST_CATALOG"):
