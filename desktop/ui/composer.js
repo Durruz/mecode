@@ -184,6 +184,76 @@ function contextLine(agent, usage, label = names[agent]) {
   return block;
 }
 
+const contextCount = new Intl.NumberFormat("ru-RU");
+
+// Each row is disjoint. A missing subset means "unknown", not zero.
+function contextRows(usage) {
+  const b = usage?.breakdown;
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  if (!b || !count(b.input) || !count(b.output) || b.input + b.output !== usage.used) return [];
+  const rows = [];
+  if (count(b.cached) && b.cached <= b.input) {
+    rows.push(["Ввод из кэша", b.cached, "cache"], ["Ввод без кэша", b.input - b.cached, "input"]);
+  } else rows.push(["Входные данные", b.input, "input"]);
+  if (count(b.reasoning) && b.reasoning <= b.output) {
+    rows.push(["Рассуждения", b.reasoning, "reason"], ["Ответ и команды", b.output - b.reasoning, "output"]);
+  } else rows.push(["Вывод модели", b.output, "output"]);
+  return rows;
+}
+
+function contextAgentPanel(agent, usage) {
+  const block = contextLine(agent, usage);
+  if (agent !== "codex" || usage?.used == null) return block;
+  const fmt = n => contextCount.format(n);
+  const stats = block.querySelector(".context-line-stats");
+  if (usage.window > 0) {
+    stats.replaceChildren(node("span", "", `${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
+      node("span", "", `Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
+  } else {
+    stats.replaceChildren(node("span", "", `${fmt(usage.used)} ток.`),
+      node("span", "", "Размер окна неизвестен"));
+  }
+  const rows = contextRows(usage);
+  if (rows.length) {
+    const section = node("div", "context-section");
+    const title = node("div", "context-caption");
+    title.append(node("strong", "", "Чем занято окно"), node("span", "", "Токены"));
+    const bar = node("div", "context-distribution");
+    bar.setAttribute("aria-hidden", "true");
+    const list = node("dl", "context-items");
+    for (const [label, value, kind] of rows) {
+      const segment = node("span", "context-" + kind);
+      segment.style.flexGrow = String(value);
+      bar.append(segment);
+      const term = node("dt", "context-" + kind, label);
+      list.append(term, node("dd", "", fmt(value)));
+    }
+    section.append(title, bar, list, node("p", "context-note",
+      "Данные последнего вызова Codex. Ввод включает историю, инструкции и результаты инструментов."));
+    block.append(section);
+  } else {
+    block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
+  }
+  const parts = usage.prompt_chars;
+  if (Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
+    const detail = node("details", "context-section context-prompt");
+    const summary = node("summary");
+    const estimate = n => "≈ " + fmt(Math.ceil(n / 3));
+    summary.append(node("span", "", "Что отправил Mecode"),
+      node("span", "", estimate(parts.reduce((a,b) => a+b, 0)) + " ток."));
+    const list = node("dl", "context-items");
+    const labels = ["Сообщения", "Ваши инструкции", "Проект и память", "Пути вложений", "Правила и разметка", "Сводка и цитаты"];
+    parts.forEach((value,i) => {
+      if (value) list.append(node("dt", "", labels[i]), node("dd", "", estimate(value)));
+    });
+    detail.append(summary, list, node("p", "context-note",
+      "Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается. Оценки по разделам округлены отдельно."));
+    block.append(detail);
+  }
+  return block;
+}
+
+let contextPanelKey;
 function renderContextPopover(room, used = usedContextAgents(room)) {
   const measured = used.map((agent) => ({ agent, percent: contextPercent(room.context?.[agent]) }))
     .filter(({ percent }) => percent !== null);
@@ -203,8 +273,12 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
   toggle.setAttribute("aria-label", toggle.title);
   if (composerPanel !== "context-toggle") return;
+  // Keep the disclosure, focus and scroll position across unrelated room events.
+  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]])]);
+  if (key === contextPanelKey) return;
+  contextPanelKey = key;
   const contents = used.length
-    ? used.map((agent) => contextLine(agent, room.context?.[agent]))
+    ? used.map((agent) => contextAgentPanel(agent, room.context?.[agent]))
     : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
   $("composer-context").replaceChildren(...contents);
 }

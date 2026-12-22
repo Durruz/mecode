@@ -693,8 +693,29 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .permission-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
 #confirm-full-permission { color: var(--warning); }
 #permission-error { margin: 6px 8px 2px; }
-.context-popover { left: auto; right: 12px; width: 304px; padding: 12px; background: var(--panel); }
+.context-popover { left: auto; right: 12px; width: 350px; padding: 14px; background: var(--panel); overscroll-behavior: contain; }
 .context-popover > h2 { margin: 0 0 10px; font-size: 12px; }
+.context-popover .context-line-stats { font-size: 12px; }
+.context-section { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 11px; font-size: 12px; color: var(--body); }
+.context-caption, .context-prompt summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.context-caption strong, .context-prompt summary { color: var(--text); font-weight: 600; }
+.context-caption span, .context-prompt summary span:last-child { margin-left: auto; color: var(--muted); font-weight: 400; }
+.context-distribution { display: flex; height: 7px; margin: 9px 0 11px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.context-cache { --segment: var(--codex); }
+.context-input { --segment: light-dark(#08796d, #69d6bc); }
+.context-reason { --segment: light-dark(#9554bf, #c59af7); }
+.context-output { --segment: var(--warning); }
+.context-distribution span { background: var(--segment); }
+.context-items { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; margin: 0; align-items: baseline; }
+.context-items dt { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.context-items dd { margin: 0; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+.context-distribution + .context-items dt::before { content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--segment); }
+.context-note { margin: 8px 0 0; color: var(--muted); line-height: 1.45; text-wrap: pretty; }
+.context-prompt summary { cursor: pointer; list-style: none; padding: 2px 0; }
+.context-prompt summary:hover { color: var(--codex); }
+.context-prompt summary::before { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(-45deg); }
+.context-prompt[open] summary::before { transform: translateY(-2px) rotate(45deg); }
+.context-prompt .context-items { margin: 9px 0; }
 .context-line { display: grid; gap: 7px; }
 .context-line + .context-line { border-top: 1px solid var(--line); margin-top: 11px; padding-top: 11px; }
 .context-line-heading, .context-line-stats { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }

@@ -52,11 +52,7 @@ impl Launch {
     fn for_turn(cfg: &AgentConfig, spec: &TurnSpec) -> Option<Self> {
         if !cfg.extra_args.is_empty()
             || !spec.env.is_empty()
-            || !spec.images.is_empty()
-            || !matches!(
-                spec.settings.permission,
-                Permission::Read | Permission::Edits
-            )
+            || spec.images.iter().any(|path| path.to_str().is_none())
         {
             return None;
         }
@@ -71,13 +67,27 @@ impl Launch {
         })
     }
 
+    fn access(&self) -> (&'static str, &'static str, &'static str, &'static str) {
+        // Request and response spell sandbox names differently.
+        match self.settings.permission {
+            Permission::Read => ("read-only", "readOnly", "never", "user"),
+            Permission::Edits => ("workspace-write", "workspaceWrite", "never", "user"),
+            Permission::Auto => ("workspace-write", "workspaceWrite", "on-request", "auto_review"),
+            Permission::Full => ("danger-full-access", "dangerFullAccess", "never", "user"),
+        }
+    }
+
+    fn confirms_access(&self, result: &Value) -> bool {
+        let (_, sandbox, policy, reviewer) = self.access();
+        result["sandbox"]["type"] == sandbox
+            && result["approvalPolicy"] == policy
+            && (result["approvalsReviewer"] == reviewer
+                || (policy == "never" && result["approvalsReviewer"].is_null()))
+    }
+
     fn thread_params(&self, session: Option<&str>) -> anyhow::Result<Value> {
         let cwd = self.workspace.to_str().context("путь проекта не в UTF-8")?;
-        let sandbox = if self.settings.permission == Permission::Read {
-            "read-only"
-        } else {
-            "workspace-write"
-        };
+        let (sandbox, _, policy, reviewer) = self.access();
         let mut config = json!({ "features.memories": self.memories });
         if self.disable_subagents {
             config["features.multi_agent"] = json!(false);
@@ -89,7 +99,8 @@ impl Launch {
         let tier = if self.priority { "priority" } else { "default" };
         config["service_tier"] = json!(tier);
         let mut params =
-            json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": "never", "config": config, "serviceTier":tier });
+            json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": policy,
+                "approvalsReviewer": reviewer, "config": config, "serviceTier":tier });
         if !self.settings.model.is_empty() {
             params["model"] = json!(self.settings.model);
         }
@@ -120,7 +131,7 @@ impl Pool {
         let existing = {
             let mut idle = self.idle.lock().unwrap();
             idle.retain(|entry| entry.since.elapsed() < MAX_IDLE_AGE);
-            // Invalidate a cached session even if this turn uses exec (e.g. an image).
+            // Invalidate a cached session even if this turn uses exec.
             idle.iter()
                 .position(|entry| Some(&entry.session) == spec.session.as_ref())
                 .map(|index| idle.remove(index))
@@ -147,7 +158,7 @@ impl Pool {
             }
         };
         let prompt = codex::prompt(spec);
-        let result = server.protocol.run(&session, &prompt, tx, cancel).await;
+        let result = server.protocol.run(&session, &prompt, &spec.images, tx, cancel).await;
         if result.is_ok() && !cancel.is_cancelled() {
             let mut idle = self.idle.lock().unwrap();
             idle.push(IdleServer {
@@ -293,17 +304,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         .await?;
         self.write(json!({"jsonrpc":"2.0", "method":"initialized"}))
             .await?;
-        let config = self
-            .call("config/read", json!({"cwd":launch.workspace}))
-            .await?;
-        ensure!(
-            matches!(
-                config["config"]["approvals_reviewer"].as_str(),
-                None | Some("user")
-            ),
-            "Codex использует автоматическое согласование"
-        );
-
+        // Request the reviewer explicitly and check the effective policy on
+        // the thread itself. This avoids an extra config/read round trip.
         let method = if session.is_some() {
             "thread/resume"
         } else {
@@ -312,17 +314,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         let result = self.call(method, launch.thread_params(session)?).await?;
         self.effort = launch.settings.effort.clone();
         self.priority = launch.priority;
-        let sandbox = if launch.settings.permission == Permission::Read {
-            "readOnly"
-        } else {
-            "workspaceWrite"
-        };
-        ensure!(
-            result["sandbox"]["type"] == sandbox
-                && result["approvalPolicy"] == "never"
-                && matches!(result["approvalsReviewer"].as_str(), None | Some("user")),
-            "Codex не подтвердил режим доступа"
-        );
+        ensure!(launch.confirms_access(&result), "Codex не подтвердил режим доступа");
         let id = result["thread"]["id"]
             .as_str()
             .context("Codex не вернул ID сессии")?;
@@ -338,6 +330,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         &mut self,
         session: &str,
         prompt: &str,
+        images: &[PathBuf],
         tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
@@ -345,7 +338,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
-            result = self.run_active(session, prompt, tx, &mut turn) => Some(result),
+            result = self.run_active(session, prompt, images, tx, &mut turn) => Some(result),
         };
         if let Some(result) = result {
             return result;
@@ -375,15 +368,20 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         &mut self,
         session: &str,
         prompt: &str,
+        images: &[PathBuf],
         tx: &Sender<AgentEvent>,
         turn: &mut Option<String>,
     ) -> anyhow::Result<()> {
         let mut pending = VecDeque::new();
         let start = tokio::time::timeout(ACK_TIMEOUT, async {
+            let mut input: Vec<_> = images.iter()
+                .map(|path| json!({"type":"localImage", "path":path}))
+                .collect();
+            input.push(json!({"type":"text", "text":prompt, "text_elements":[]}));
             let mut params = json!({
                 "threadId":session, "turnTrigger":"exec",
                 "serviceTier": if self.priority {"priority"} else {"default"},
-                "input":[{"type":"text", "text":prompt, "text_elements":[]}]
+                "input":input
             });
             if !self.effort.is_empty() {params["effort"] = json!(self.effort);}
             let request = self.request("turn/start", params).await?;
@@ -535,10 +533,8 @@ fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
             .collect(),
         "thread/tokenUsage/updated" => {
             let usage = &params["tokenUsage"];
-            vec![AgentEvent::Context {
-                used: usage["last"]["totalTokens"].as_u64(),
-                window: usage["modelContextWindow"].as_u64(),
-            }]
+            codex::context_event(&usage["last"], usage["modelContextWindow"].as_u64())
+                .into_iter().collect()
         }
         "item/started" | "item/completed" => {
             let mut item = params["item"].clone();
@@ -567,6 +563,38 @@ mod tests {
     use super::*;
     use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
     use tokio::sync::mpsc;
+
+    #[test]
+    fn access_must_match_before_sending_a_turn() {
+        for (permission, requested, effective, policy, reviewer) in [
+            (Permission::Read, "read-only", "readOnly", "never", "user"),
+            (Permission::Edits, "workspace-write", "workspaceWrite", "never", "user"),
+            (Permission::Auto, "workspace-write", "workspaceWrite", "on-request", "auto_review"),
+            (Permission::Full, "danger-full-access", "dangerFullAccess", "never", "user"),
+        ] {
+            let launch = Launch {
+                bin: "codex".into(), account_home: None, workspace: ".".into(),
+                settings: AgentSettings { permission, ..Default::default() },
+                memories: false, disable_subagents: true, priority: false,
+            };
+            for session in [None, Some("previous")] {
+                let params = launch.thread_params(session).unwrap();
+                assert_eq!(params["sandbox"], requested);
+                assert_eq!(params["approvalPolicy"], policy);
+                assert_eq!(params["approvalsReviewer"], reviewer);
+            }
+            let response = json!({"sandbox":{"type":effective}, "approvalPolicy":policy, "approvalsReviewer":reviewer});
+            assert!(launch.confirms_access(&response));
+            for field in ["sandbox", "approvalPolicy", "approvalsReviewer"] {
+                let mut mismatch = response.clone();
+                mismatch[field] = json!("unexpected");
+                assert!(!launch.confirms_access(&mismatch));
+            }
+            let mut legacy = response;
+            legacy["approvalsReviewer"] = Value::Null;
+            assert_eq!(launch.confirms_access(&legacy), permission != Permission::Auto);
+        }
+    }
 
     #[test]
     fn shell_notifications_stay_separate_from_chat() {
@@ -649,7 +677,12 @@ mod tests {
                 assert_eq!(params["threadId"], "session");
                 assert_eq!(params["effort"], "persistent");
                 assert_eq!(params["serviceTier"], "priority");
-                assert_eq!(params["input"][0]["text"], prompt);
+                assert_eq!(params["input"].as_array().unwrap().last().unwrap()["text"], prompt);
+                if prompt == "second" {
+                    assert_eq!(params["input"][0], json!({"type":"localImage","path":"тест.png"}));
+                } else {
+                    assert_eq!(params["input"].as_array().unwrap().len(), 1);
+                }
                 // A notification arriving before the RPC acknowledgement must also reach the UI.
                 for (method, params) in [
                     (
@@ -682,8 +715,8 @@ mod tests {
             }
         };
         let turns = async {
-            client.run("session", "first", &tx, &cancel).await.unwrap();
-            client.run("session", "second", &tx, &cancel).await.unwrap();
+            client.run("session", "first", &[], &tx, &cancel).await.unwrap();
+            client.run("session", "second", &["тест.png".into()], &tx, &cancel).await.unwrap();
         };
         tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(mock, turns);
@@ -715,7 +748,7 @@ mod tests {
             .await
             .unwrap();
         };
-        let run = client.run("session", "stop", &tx, &cancel);
+        let run = client.run("session", "stop", &[], &tx, &cancel);
         let ((), result) =
             tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(mock, run) })
                 .await

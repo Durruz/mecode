@@ -153,7 +153,7 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
-def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, executable="desktop/target/release/mecode.exe"):
+def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, executable="desktop/target/release/mecode.exe"):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
@@ -168,7 +168,7 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, executable="
             binary = Path(tmp) / "codex_fixture.exe"
             source.write_text(codex_cli, encoding="utf8")
             subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
-            config["codex"]={"bin":str(binary),"extra_args":["--fixture"]}
+            config["codex"]={"bin":str(binary),"extra_args":[] if codex_server else ["--fixture"]}
         if codex_fixture is not None:
             import sys
             (folder/"exec").write_text(codex_fixture,encoding="utf8")

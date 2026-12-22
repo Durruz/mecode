@@ -32,7 +32,13 @@ interface RoomView extends Room { busy: AgentId[]; queued: AgentId[] }
 type Permission = "read" | "edits" | "auto" | "full";
 interface AgentSettings { model: string /* "" = по умолчанию */; effort: string /* "" = по умолчанию */;
                           permission: Permission; fast: boolean /* только если ModelInfo.fast */ }
-interface ContextUsage { used: number; window: number | null }
+interface ContextUsage {
+  used: number; window: number | null;
+  // Последний вызов Codex. cached входит в input, reasoning входит в output.
+  breakdown?: { input: number; cached: number | null; output: number; reasoning: number | null };
+  // Символы сообщений, инструкций, проекта, путей, разметки и сводки Mecode.
+  prompt_chars?: [number, number, number, number, number, number];
+}
 
 interface ModelInfo { id: string /* "" = по умолчанию */; name: string; description: string;
                       efforts: string[]; default_effort: string | null; is_default: boolean;

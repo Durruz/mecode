@@ -124,21 +124,25 @@ fn diagnostic(kind: &str, message: &str) -> AgentEvent {
     }
 }
 
+fn turn_usage(usage: &Value, model: &Value) -> Option<AgentEvent> {
+    let input = usage["input_tokens"].as_u64()?;
+    let output = usage["output_tokens"].as_u64()?;
+    let read = usage["cached_input_tokens"].as_u64().unwrap_or(0).min(input);
+    Some(AgentEvent::Usage(crate::tokens::TurnUsage {
+        input_tokens: input - read,
+        output_tokens: output,
+        cache_read_tokens: read,
+        model: model.as_str().map(str::to_owned),
+        ..Default::default()
+    }))
+}
+
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     match v["type"].as_str() {
         Some("turn.completed") => {
-            let usage = &v["usage"];
-            if let (Some(input), Some(output)) = (usage["input_tokens"].as_u64(), usage["output_tokens"].as_u64()) {
-                let read = usage["cached_input_tokens"].as_u64().unwrap_or(0).min(input);
-                out.push(AgentEvent::Usage(crate::tokens::TurnUsage {
-                    input_tokens: input - read,
-                    output_tokens: output,
-                    cache_read_tokens: read,
-                    model: v["model"].as_str().map(str::to_owned),
-                    ..Default::default()
-                }));
-            }
+            // Fallback for older CLIs without a per-turn record in the rollout.
+            out.extend(turn_usage(&v["usage"], &v["model"]));
         }
         Some("thread.compacted" | "context_compacted") => out.push(AgentEvent::ContextCompacted),
         Some("thread.started") => {
@@ -253,27 +257,70 @@ fn find_rollout(sessions: &Path, id: &str) -> Option<PathBuf> {
     None
 }
 
-/// Контекст и лимиты из последнего `token_count` в файле сессии Codex.
+/// Контекст, лимиты и расход последнего хода из файла сессии Codex.
 pub fn read_rollout_stats(id: &str, home: Option<PathBuf>) -> Vec<AgentEvent> {
     let Some(path) = home.or_else(codex_home).and_then(|h| find_rollout(&h.join("sessions"), id)) else { return Vec::new() };
     let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
-    let Some(v) = raw
-        .lines()
-        .rev()
-        .filter(|l| l.contains("\"token_count\""))
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
-    else {
-        return Vec::new();
+    rollout_stats(&raw)
+}
+
+fn rollout_stats(raw: &str) -> Vec<AgentEvent> {
+    // On resume, turn.completed can include previous turns. The newest
+    // turn_token_usage sums all calls in this turn, while last_token_usage
+    // describes only the final call. Never cross a turn boundary.
+    let (mut context, mut limits, mut usage) = (None, None, None);
+    for line in raw.lines().rev() {
+        if !line.contains("\"token_count\"") && !line.contains("\"token_usage_record\"")
+            && !line.contains("\"task_started\"") {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<Value>(line) else { continue };
+        let p = &record["payload"];
+        match (record["type"].as_str(), p["type"].as_str()) {
+            (Some("event_msg"), Some("task_started")) => break,
+            (Some("token_usage_record"), _) if usage.is_none() => {
+                usage = turn_usage(&p["turn_token_usage"], &p["model"]);
+            }
+            (Some("event_msg"), Some("token_count")) => {
+                for event in parse_token_count(p) {
+                    match event {
+                        AgentEvent::CodexContext(_) if context.is_none() => context = Some(event),
+                        AgentEvent::Limits(_) if limits.is_none() => limits = Some(event),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    context.into_iter().chain(limits).chain(usage).collect()
+}
+
+/// Rollouts use snake_case, app-server uses camelCase. Only "last" describes
+/// the current window. Cached input and reasoning are subsets, never extras.
+pub(super) fn context_event(last: &Value, window: Option<u64>) -> Option<AgentEvent> {
+    let count = |snake: &str, camel: &str| last[snake].as_u64().or_else(|| last[camel].as_u64());
+    let used = count("total_tokens", "totalTokens")?;
+    let breakdown = match (count("input_tokens", "inputTokens"), count("output_tokens", "outputTokens")) {
+        (Some(input), Some(output)) if input.checked_add(output) == Some(used) => {
+            Some(crate::model::ContextBreakdown {
+                input,
+                cached: count("cached_input_tokens", "cachedInputTokens").filter(|&n| n <= input),
+                output,
+                reasoning: count("reasoning_output_tokens", "reasoningOutputTokens").filter(|&n| n <= output),
+            })
+        }
+        _ => None,
     };
-    parse_token_count(&v["payload"])
+    Some(AgentEvent::CodexContext(crate::model::ContextUsage {
+        used, window, breakdown, prompt_chars: None,
+    }))
 }
 
 pub fn parse_token_count(p: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     let info = &p["info"];
-    if let Some(used) = info["last_token_usage"]["total_tokens"].as_u64() {
-        out.push(AgentEvent::Context { used: Some(used), window: info["model_context_window"].as_u64() });
-    }
+    out.extend(context_event(&info["last_token_usage"], info["model_context_window"].as_u64()));
     if let Some(l) = parse_rate_limits(&p["rate_limits"], "used_percent", "resets_at", "plan_type") {
         out.push(AgentEvent::Limits(Box::new(l)));
     }
@@ -357,10 +404,61 @@ mod tests {
             "rate_limits":{"primary":{"used_percent":6.0,"window_minutes":300,"resets_at":1795193970},
                            "secondary":{"used_percent":22.0,"resets_at":1795712282},"plan_type":"plus"}});
         let evs = parse_token_count(&p);
-        assert_eq!(evs[0], AgentEvent::Context { used: Some(21956), window: Some(475000) });
+        assert_eq!(evs[0], AgentEvent::CodexContext(crate::model::ContextUsage {
+            used: 21956, window: Some(475000), ..Default::default()
+        }));
         let AgentEvent::Limits(l) = &evs[1] else { panic!() };
         assert_eq!(l.plan.as_deref(), Some("plus"));
         assert_eq!(l.windows[1].used_percent, 22.0);
+    }
+
+    #[test]
+    fn resumed_rollout_distinguishes_thread_turn_and_last_call() {
+        let start = json!({"type":"event_msg","payload":{"type":"task_started"}});
+        let call = |input, output, cached| json!({"type":"token_usage_record","payload":{
+            "model":"local-test",
+            "turn_token_usage":{"input_tokens":input,"output_tokens":output,"cached_input_tokens":cached},
+            "thread_token_usage":{"input_tokens":5000,"output_tokens":400}
+        }});
+        let context = json!({"type":"event_msg","payload":{"type":"token_count","info":{
+            "model_context_window":1000,
+            "last_token_usage":{"total_tokens":103,"input_tokens":90,"output_tokens":13}
+        }}});
+        let limits = json!({"type":"event_msg","payload":{"type":"token_count","info":null,
+            "rate_limits":{"primary":{"used_percent":10.0}}}});
+        let log = [start.clone(), call(1000, 100, 0), start.clone(),
+            call(80, 10, 30), call(170, 23, 100), context, limits]
+            .map(|v| v.to_string()).join("\n");
+        let events = rollout_stats(&log);
+        let [AgentEvent::CodexContext(c), AgentEvent::Limits(_), AgentEvent::Usage(u)] =
+            events.as_slice() else { panic!("{events:?}") };
+        assert_eq!((c.used, c.window), (103, Some(1000)));
+        assert_eq!((u.total_input(), u.cache_read_tokens, u.output_tokens), (170, 100, 23));
+        assert_eq!(u.model.as_deref(), Some("local-test"));
+        assert!(rollout_stats(&format!("{log}\n{start}\n{{")).is_empty());
+    }
+
+    #[test]
+    fn context_breakdown_is_one_call_and_never_double_counts() {
+        let last = json!({"total_tokens":103, "input_tokens":90, "cached_input_tokens":70,
+            "output_tokens":13, "reasoning_output_tokens":8});
+        let server = json!({"totalTokens":103, "inputTokens":90, "cachedInputTokens":70,
+            "outputTokens":13, "reasoningOutputTokens":8});
+        let event = context_event(&last, Some(1000));
+        assert_eq!(event, context_event(&server, Some(1000)));
+        let Some(AgentEvent::CodexContext(c)) = event else { panic!() };
+        assert_eq!(c.used, 103);
+        assert_eq!(c.breakdown.unwrap(), crate::model::ContextBreakdown {
+            input: 90, cached: Some(70), output: 13, reasoning: Some(8),
+        });
+        assert_eq!(context_event(&json!({}), None), None);
+        for invalid in [json!({"inputTokens":90,"outputTokens":12,"totalTokens":103}),
+                        json!({"totalTokens":103})] {
+            let Some(AgentEvent::CodexContext(c)) = context_event(&invalid,None) else { panic!() };
+            assert_eq!(c.breakdown, None);
+        }
+        let old: crate::model::ContextUsage = serde_json::from_value(json!({"used":10,"window":100})).unwrap();
+        assert!(old.breakdown.is_none() && old.prompt_chars.is_none());
     }
 
     #[test]

@@ -941,7 +941,7 @@ for raw in sys.stdin:
             let mut rooms = hub.rooms.lock().unwrap();
             let st = rooms.get_mut(&room.id).unwrap();
             st.room.sessions.insert(AgentId::Claude, "old-session".into());
-            st.room.context.insert(AgentId::Claude, ContextUsage { used: 500, window: Some(1000) });
+            st.room.context.insert(AgentId::Claude, ContextUsage { used: 500, window: Some(1000), ..Default::default() });
         }
         let cleared = hub.clear_context(&room.id)?;
         assert!(cleared.sessions.is_empty() && cleared.context.is_empty());

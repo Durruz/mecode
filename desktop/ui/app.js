@@ -1059,14 +1059,16 @@ function renderStreamBody(body, output) {
   renderedStreams.set(body, output);
 }
 
-function scheduleStreams() {
-  if (streamFrame) return;
-  streamFrame = requestAnimationFrame(() => {
-    streamFrame = 0;
+function scheduleStreams(first = false) {
+  const paint = () => {
     const follow = nearBottom();
     renderStreams();
     if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
-  });
+  };
+  // WebView2 can defer animation frames during layout or window activation.
+  // Put the first text in the DOM in this socket task. Batch later updates.
+  if (first) paint();
+  else if (!streamFrame) streamFrame = requestAnimationFrame(paint);
 }
 
 function renderStreams() {
@@ -2646,10 +2648,11 @@ function applyEvent(event) {
     if (activeId === id) renderContext();
   } else if (event.type === "delta" && room) {
     if (!streams.has(id)) streams.set(id, new Map());
+    const first = !streams.get(id).has(event.agent);
     streams.get(id).set(event.agent, event.text);
     turnSignal(id, event.agent);
-    if (activeId === id) scheduleStreams();
-    paneFor(id)?.scheduleStreams();
+    if (activeId === id) scheduleStreams(first);
+    paneFor(id)?.scheduleStreams(first);
   } else if (event.type === "message" && room) {
     const message = event.message;
     // The HTTP snapshot may already contain messages buffered by the socket.

@@ -722,7 +722,24 @@ impl Hub {
         let mut reply_start = 0;
         let mut claude_error: Option<String> = None;
         let mut typing = String::new();
-        let mut last_preview: Option<std::time::Instant> = None;
+        // Send the first fragment immediately. Coalesce bursts, but don't
+        // strand their last fragment while the model is waiting for a tool.
+        let mut next_preview = tokio::time::Instant::now();
+        let mut pending_preview = false;
+        let preview = |typing: &str| {
+            let text = redact(typing.to_owned());
+            let key = (room_id.clone(), agent);
+            if text.len() <= 512 * 1024 {
+                self.previews.lock().unwrap().insert(key, text.clone());
+            } else {
+                self.previews.lock().unwrap().remove(&key);
+            }
+            self.emit(Event::Delta { room_id: room_id.clone(), agent, text });
+            // Keep large cumulative Markdown previews at the previous rate.
+            tokio::time::Instant::now() + std::time::Duration::from_millis(
+                if typing.len() < 16 * 1024 { 25 } else { 50 }
+            )
+        };
         let mut context_changed = false;
         // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
         let mut provider_error: Option<String> = None;
@@ -736,7 +753,20 @@ impl Hub {
         // Время до первого видимого текста: метрика P0 для App Server и CLI.
         let started = std::time::Instant::now();
         let mut first_text_ms: Option<u64> = None;
-        while let Some(ev) = erx.recv().await {
+        loop {
+            let event = if pending_preview {
+                match tokio::time::timeout_at(next_preview, erx.recv()).await {
+                    Ok(event) => event,
+                    Err(_) => {
+                        next_preview = preview(&typing);
+                        pending_preview = false;
+                        continue;
+                    }
+                }
+            } else {
+                erx.recv().await
+            };
+            let Some(ev) = event else { break };
             // Claude Code emits this local API failure as assistant text, then
             // as an error result and finally as an unsuccessful process exit.
             if local && matches!(&ev, AgentEvent::Text(t) | AgentEvent::Error(t)
@@ -753,24 +783,12 @@ impl Hub {
                     continue;
                 }
                 AgentEvent::Delta(chunk) => {
+                    if chunk.is_empty() { continue; }
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     typing.push_str(&chunk);
-                    let now = std::time::Instant::now();
-                    let emit = match last_preview {
-                        None => true,
-                        Some(prev) => now.duration_since(prev) >= std::time::Duration::from_millis(50),
-                    };
-                    if emit {
-                        last_preview = Some(now);
-                        let text = redact(typing.clone());
-                        let key = (room_id.clone(), agent);
-                        // Only the latest redacted preview is needed after a UI reconnect.
-                        if text.len() <= 512 * 1024 {
-                            self.previews.lock().unwrap().insert(key, text.clone());
-                        } else {
-                            self.previews.lock().unwrap().remove(&key);
-                        }
-                        self.emit(Event::Delta { room_id: room_id.clone(), agent, text });
+                    pending_preview = tokio::time::Instant::now() < next_preview;
+                    if !pending_preview {
+                        next_preview = preview(&typing);
                     }
                     continue;
                 }
@@ -791,10 +809,20 @@ impl Hub {
                 AgentEvent::Session(id) => {
                     accepted = true;
                     if agent == AgentId::Codex { confirmed_session = Some(id.clone()); }
-                    st.room.sessions.insert(agent, id);
-                    let _ = self.store.save_room(&st.room);
+                    if st.room.sessions.get(&agent) != Some(&id) {
+                        st.room.sessions.insert(agent, id);
+                        let _ = self.store.save_room(&st.room);
+                    }
                 }
                 AgentEvent::ContextCompacted => compacted = true,
+                AgentEvent::CodexContext(mut usage) => {
+                    if usage.window.is_none() {
+                        usage.window = st.room.context.get(&agent).and_then(|c| c.window);
+                    }
+                    usage.prompt_chars = codex_receipt.as_ref().map(|r| r.prompt_chars);
+                    st.room.context.insert(agent, usage);
+                    context_changed = true;
+                }
                 AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
@@ -820,7 +848,8 @@ impl Hub {
                     accepted = true;
                     self.previews.lock().unwrap().remove(&(room_id.clone(), agent));
                     typing.clear();
-                    last_preview = None;
+                    pending_preview = false;
+                    next_preview = tokio::time::Instant::now();
                     // Codex публикует промежуточные реплики как обычный текст.
                     // Только последнее сообщение может передать задачу другому агенту.
                     if agent == AgentId::Codex {

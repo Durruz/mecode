@@ -353,6 +353,20 @@ impl AgentSettings {
 pub struct ContextUsage {
     pub used: u64,
     pub window: Option<u64>,
+    /// One model call, never the running totals for the turn or session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breakdown: Option<ContextBreakdown>,
+    /// Submitted text only, before Codex adds history, tools or image tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_chars: Option<[usize; 6]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub input: u64,
+    pub cached: Option<u64>,
+    pub output: u64,
+    pub reasoning: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

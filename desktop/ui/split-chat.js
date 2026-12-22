@@ -225,14 +225,17 @@ class SplitChat {
     paintChatStreams(this.id, this.el("split-live"), () => this.feed.lastElementChild);
   }
 
-  scheduleStreams() {
-    if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
+  scheduleStreams(first = false) {
+    const paint = () => {
       this.frame = 0;
       const follow = this.nearBottom();
       this.paintStreams();
       if (follow) this.scroll.scrollTop = this.scroll.scrollHeight;
-    });
+    };
+    if (first) {
+      if (this.frame) cancelAnimationFrame(this.frame);
+      paint();
+    } else if (!this.frame) this.frame = requestAnimationFrame(paint);
   }
 
   updateSend() {

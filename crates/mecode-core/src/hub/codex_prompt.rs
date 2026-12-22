@@ -66,6 +66,7 @@ pub(super) fn fresh_messages(st: &RoomState, agent: AgentId) -> (u64, Vec<Messag
 pub(super) struct Receipt {
     pub state: State,
     pub counts: [u64; 2],
+    pub prompt_chars: [usize; 6],
 }
 
 pub(super) struct Prepared {
@@ -279,11 +280,20 @@ impl Hub {
             standard
         };
         let service = actual.saturating_sub(messages + attachments + global_chars + project_chars);
+        let summary_chars = summary.map_or(0, |s| s.chars().count()).min(service);
         Prepared {
             text,
             receipt: Receipt {
                 state,
                 counts: [standard as u64, actual as u64],
+                prompt_chars: [
+                    messages,
+                    global_chars,
+                    project_chars,
+                    attachments,
+                    service - summary_chars,
+                    summary_chars,
+                ],
             },
             fallback,
             parts: [messages, global_chars, project_chars, attachments, service],
@@ -487,6 +497,26 @@ mod tests {
         p.receipt.state.session = "thread-1".into();
         room.sessions.insert(CODEX, "thread-1".into());
         room.codex_prompt = Some(p.receipt.state);
+    }
+
+    #[test]
+    fn prompt_sections_count_submitted_characters_once() -> anyhow::Result<()> {
+        let tmp = Scratch::new()?;
+        let hub = tmp.hub()?;
+        let mut room = hub.new_room("Codex", tmp.0.clone())?;
+        room.default_target = Target::Codex;
+        let mut prefs = hub.preferences();
+        prefs.custom_instructions = "  кратко  ".into();
+        let msg = user();
+        let first = hub.prepare_codex(&room, &prefs, &[&msg], "проект", false, Some("сводка 📝"));
+        let parts = first.receipt.prompt_chars;
+        assert_eq!(parts, [6, 6, 6, 0, parts[4], 8]);
+        assert!(parts[4] > 0);
+        assert_eq!(parts.iter().sum::<usize>(), first.text.chars().count());
+        acknowledge(&mut room, first);
+        let next = hub.prepare_codex(&room, &prefs, &[&msg], "проект", false, None);
+        assert_eq!(next.receipt.prompt_chars, [6, 0, 0, 0, 0, 0]);
+        Ok(())
     }
 
     #[test]

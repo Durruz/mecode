@@ -68,6 +68,8 @@ pub enum AgentEvent {
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },
+    /// Atomic Codex context snapshot, with optional per-call input/output counters.
+    CodexContext(crate::model::ContextUsage),
     /// Точный usage хода из финального события провайдера (пишется в журнал один раз).
     Usage(crate::tokens::TurnUsage),
     Limits(Box<Limits>),
@@ -213,15 +215,18 @@ impl Adapter {
             }
             Adapter::Codex => {
                 let (cmd, stdin) = codex::command(&cfg.codex, &spec);
-                let session = std::sync::Mutex::new(spec.session.clone());
+                let rollout = std::sync::Mutex::new((spec.session.clone(), false));
                 let res = run_jsonl(
                     cmd,
                     stdin,
                     |v| {
+                        if v["type"] == "turn.completed" {
+                            rollout.lock().unwrap().1 = true;
+                        }
                         let evs = codex::parse_line(&v);
                         for ev in &evs {
                             if let AgentEvent::Session(id) = ev {
-                                *session.lock().unwrap() = Some(id.clone());
+                                rollout.lock().unwrap().0 = Some(id.clone());
                             }
                         }
                         evs
@@ -231,12 +236,16 @@ impl Adapter {
                     spec.launch_retries,
                 )
                 .await;
-                // `codex exec --json` не сообщает контекст и лимиты, они есть в файле сессии.
+                // После прерванного запуска журнал может заканчиваться предыдущим
+                // ходом. Из него допустимо обновить только лимиты аккаунта.
                 let home = cfg.codex.account_home.clone();
-                if let Some(id) = session.into_inner().unwrap()
+                let (session, completed) = rollout.into_inner().unwrap();
+                if let Some(id) = session
                     && let Ok(evs) = tokio::task::spawn_blocking(move || codex::read_rollout_stats(&id, home)).await {
                         for ev in evs {
-                            let _ = tx.send(ev).await;
+                            if completed || matches!(ev, AgentEvent::Limits(_)) {
+                                let _ = tx.send(ev).await;
+                            }
                         }
                     }
                 res
