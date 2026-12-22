@@ -31,6 +31,24 @@ impl Hub {
         Ok(rooms[room_id].room.persistent.clone().unwrap())
     }
 
+    pub fn change_persistent(self:&Arc<Self>, room_id:&str, resume:bool) -> anyhow::Result<PersistentRun> {
+        let mut rooms=self.rooms.lock().unwrap();
+        let mut turns=self.turns.lock().unwrap();
+        let st=rooms.get_mut(room_id).context("Чат не найден")?;
+        let mut run=st.room.persistent.clone().context("Нет запуска")?;
+        if resume {
+            anyhow::ensure!(st.running.is_empty()&&!turns.waiting.iter().any(|(id,_)|id==room_id),"Дождитесь завершения хода.");
+            run.resume()?;
+            st.room.persistent=Some(run);
+            self.drive_persistent(st,&mut turns)?;
+            self.dispatch_turns(&mut rooms,&mut turns);
+        }else{
+            anyhow::ensure!(run.active(),"Цикл уже остановлен.");
+            self.pause_persistent(st,&mut turns,PersistentStatus::Paused,"Пауза пользователя");
+        }
+        Ok(rooms[room_id].room.persistent.clone().unwrap())
+    }
+
     pub fn stop_persistent(&self, room_id: &str) -> anyhow::Result<PersistentRun> {
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
@@ -131,7 +149,9 @@ impl Hub {
             if has_workflow_question(said) {
                 run.settle(PersistentStatus::Stopped, "Агент запросил решение пользователя");
             } else if let Some((status, reason)) = run.completion(said) {
-                run.settle(status, reason);
+                if status==PersistentStatus::Done {run.complete_goal(reason);}else{run.settle(status,reason);}
+            } else {
+                run.record_answer(said);
             }
         }
         self.publish_persistent(st);
@@ -153,7 +173,7 @@ mod tests {
         Ok((hub, room.id, dir))
     }
     fn start(hub: &Arc<Hub>, id: &str, max_rounds: u32) -> anyhow::Result<PersistentRun> {
-        hub.start_persistent(id, PersistentStart { objective: "Run tests".into(), agent: AgentId::Claude, max_rounds, max_minutes: 120 })
+        hub.start_persistent(id, PersistentStart { objective: "Run tests".into(), agent: AgentId::Claude, max_rounds, max_minutes: 120, max_tokens:None,queue:vec![] })
     }
     fn round(hub: &Arc<Hub>, id: &str, status: crate::runs::RunStatus, said: &str) {
         let mut rooms = hub.rooms.lock().unwrap();

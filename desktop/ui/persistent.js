@@ -141,6 +141,10 @@ async function renderPersistentSettings(page) {
   minutes.value = "120";
   minutes.setAttribute("aria-label", "Максимум минут");
 
+  const budget=node("input","bb-input");
+  budget.type="text";budget.inputMode="numeric";budget.placeholder="Без ограничения";
+  const queue=node("textarea");
+  queue.rows=3;queue.placeholder="Каждая следующая цель с новой строки";
   const done = node("p", "settings-status");
   done.setAttribute("role", "status");
 
@@ -153,11 +157,32 @@ async function renderPersistentSettings(page) {
   const stop = settingsButton("Остановить", () => void stopRun(), "bb-button");
   const refresh = settingsButton("Обновить", () => void refreshRun(), "bb-button");
   const runActions = node("div", "settings-row");
-  runActions.append(stop, refresh);
+  const pause=settingsButton("Пауза",async()=>{
+    const room=chatId;
+    const action=run?.status==="paused"?"resume":"pause";
+    pause.disabled=true;
+    try{
+      const changed=await request("/api/rooms/"+encodeURIComponent(room)+"/persistent/"+action,"POST");
+      if(room===chatId){run=changed;paintRun();schedulePoll();}
+    }catch(error){showError("settings-error",error);}
+    finally{pause.disabled=false;}
+  },"bb-button");
+  const report=node("details","desk-log");
+  runActions.append(pause,stop,refresh);
   const runRow = node("div", "bb-row");
   runRow.append(runText, runActions);
 
   function paintRun() {
+    pause.hidden=!run||!["active","paused"].includes(run.status);
+    pause.textContent=run?.status==="paused"?"Продолжить":"Пауза";
+    report.hidden=!run;
+    if(run){
+      report.replaceChildren(node("summary","","Отчёт и очередь"));
+      for(const entry of run.completed||[])report.append(node("p","",entry));
+      if(run.status!=="done")report.append(node("p","","Текущая цель · "+run.objective));
+      for(const entry of run.queue||[])report.append(node("p","","Далее · "+entry));
+      if(run.reason)report.append(node("p","",run.reason));
+    }
     if (!run) {
       runTitle.textContent = "Запусков ещё не было";
       runFacts.textContent = chats.length
@@ -174,6 +199,8 @@ async function renderPersistentSettings(page) {
       `Раунд: ${run.rounds} из ${run.max_rounds}`,
       `Лимит: ${run.max_minutes} мин`
     ];
+    if(run.spent!=null)facts.push((run.estimated?"≈":"")+run.spent+(run.max_tokens?" из "+run.max_tokens:"")+" ток.");
+    if(run.queue?.length)facts.push("В очереди "+run.queue.length);
     const started = persistentClock(run.started_at);
     if (started) facts.push(`начат ${started}`);
     runFacts.textContent = facts.join(" · ");
@@ -281,13 +308,15 @@ async function renderPersistentSettings(page) {
           : "Нет подходящих чатов: создайте обычный неархивный чат без сценария.",
         chatSelect),
       bbRow("Агент", "Кто получает раунды. Сменить агента во время запуска нельзя — остановите цикл и запустите заново.", agentSelect)),
-    bbCard("Текущий запуск", runRow));
+    bbCard("Текущий запуск", runRow, report));
 
   settingsForm(page, [
     settingsField("Цель работы", objective),
+    settingsField("Очередь следующих целей", queue),
+    settingsField("Бюджет токенов на весь запуск", budget),
     settingsField("Максимум раундов (1–500)", rounds),
     settingsField("Максимум минут (1–1440)", minutes),
-    node("p", "settings-note", "Лимиты ограничивают число раундов и время, но не расход токенов и квоту провайдера.")
+    node("p", "settings-note", "Лимиты общие для всех целей. Расход проверяется между раундами и может превысить бюджет за один ход. При отсутствии точных данных используется оценка.")
   ], "Запустить", async () => {
     done.textContent = "";
     showError("settings-error", null);
@@ -300,10 +329,15 @@ async function renderPersistentSettings(page) {
     if (!Number.isInteger(maxMinutes) || maxMinutes < 1 || maxMinutes > 1440) throw new Error("Время — от 1 до 1440 минут.");
     if (!chatId) throw new Error("Нет подходящего чата: создайте обычный неархивный чат.");
     if (!agentSelect.value) throw new Error("Выберите агента.");
+    const maxTokens=Number(budget.value||0);
+    if(budget.value&&(!Number.isInteger(maxTokens)||maxTokens<1||maxTokens>1e9))throw Error("Бюджет — от 1 до 1 000 000 000 токенов.");
+    const goals=(queue.value||"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
     const started = await request(`/api/rooms/${encodeURIComponent(chatId)}/persistent`, "POST", {
       objective: goal,
       agent: agentSelect.value,
       max_rounds: maxRounds,
+      ...(maxTokens?{max_tokens:maxTokens}:{}),
+      ...(goals.length?{queue:goals}:{}),
       max_minutes: maxMinutes
     });
     run = started;
@@ -315,7 +349,7 @@ async function renderPersistentSettings(page) {
 
   page.append(done,
     node("p", "settings-note", "Завершение объявляет сам агент: перед выводом, что цель достигнута, проверьте результат и файлы."),
-    node("p", "settings-note", "После перезапуска Mecode цикл остаётся на паузе — запустите его заново вручную. Новое сообщение пользователя или вопрос агента тоже останавливают цикл."));
+    node("p", "settings-note", "После перезапуска цикл остаётся на паузе. Нажмите «Продолжить» после проверки состояния. Новое сообщение пользователя или вопрос агента тоже останавливают цикл."));
 
   paintRun();
   await refreshRun({ quiet: true });

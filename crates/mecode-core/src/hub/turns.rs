@@ -466,6 +466,11 @@ impl Hub {
             codex_prompt_chars: prompt.codex_prompt_chars,
             models: usage.map(|u| u.models.clone()).unwrap_or_default(),
         };
+        if let Some(run) = self.rooms.lock().unwrap().get_mut(room_id)
+            .and_then(|st| st.room.persistent.as_mut()).filter(|r| r.inflight && r.agent == agent) {
+            run.spent=run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
+            run.estimated |= !entry.exact;
+        }
         self.account_usage(&entry);
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }

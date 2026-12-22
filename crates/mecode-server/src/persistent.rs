@@ -19,6 +19,8 @@ pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/rooms/{id}/persistent", get(status).post(start))
         .route("/api/rooms/{id}/persistent/stop", post(stop))
+        .route("/api/rooms/{id}/persistent/pause", post(pause))
+        .route("/api/rooms/{id}/persistent/resume", post(resume))
 }
 
 async fn status(
@@ -34,6 +36,14 @@ async fn start(
     Json(body): Json<PersistentStart>,
 ) -> ApiResult<PersistentRun> {
     Ok(Json(hub.start_persistent(&id, body)?))
+}
+
+async fn pause(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
+    Ok(Json(hub.change_persistent(&id, false)?))
+}
+
+async fn resume(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
+    Ok(Json(hub.change_persistent(&id, true)?))
 }
 
 async fn stop(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
