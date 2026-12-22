@@ -13,11 +13,15 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
+use super::running::Running;
 use super::{AgentEvent, clip};
+use crate::process::ProcessTree;
 
 const PROTOCOL_VERSION: u64 = 1;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// Молчание агента во время хода, если он не выполняет команду.
+const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 use crate::mcp::McpServerConfig;
 
@@ -163,6 +167,8 @@ struct Session<'a, R> {
     allow_tools: bool,
     message: String,
     mcp_servers: Vec<McpServerConfig>,
+    running: Running,
+    idle_limit: Duration,
 }
 
 impl<R: AsyncBufRead + Unpin> Session<'_, R> {
@@ -171,12 +177,14 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
     /// Без токена читает остаток потока после отмены и закрывает запросы разрешения.
     async fn pump(&mut self, wait_id: u64, collect: bool, cancel: Option<&CancellationToken>) -> anyhow::Result<Option<Value>> {
         loop {
+            // Подготовка ограничена `SETUP_TIMEOUT`, а команда может долго ничего не печатать.
+            let limit = if collect && self.running.is_empty() { self.idle_limit } else { Duration::MAX };
             let line = match cancel {
                 Some(token) => tokio::select! {
                     biased;
                     _ = token.cancelled() => return Ok(None),
-                    line = tokio::time::timeout(std::time::Duration::from_secs(300), self.lines.next_line()) =>
-                        line.context("Агент ACP не отвечал 300 секунд")??,
+                    line = tokio::time::timeout(limit, self.lines.next_line()) =>
+                        line.map_err(|_| anyhow::anyhow!("Агент ACP не отвечал {} секунд", limit.as_secs()))??,
                 },
                 None => self.lines.next_line().await?,
             };
@@ -191,6 +199,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
             match (value["method"].as_str(), id) {
                 (Some("session/update"), None) => {
                     if collect {
+                        self.running.acp_update(&value["params"]["update"]);
                         for event in update_events(&value["params"]["update"], &mut self.message) {
                             let _ = self.tx.send(event).await;
                         }
@@ -301,6 +310,16 @@ pub async fn run_turn(
     tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
+    run_turn_with_idle(cfg, spec, tx, cancel, TURN_IDLE_TIMEOUT).await
+}
+
+async fn run_turn_with_idle(
+    cfg: &AcpConfig,
+    spec: AcpTurn,
+    tx: Sender<AgentEvent>,
+    cancel: CancellationToken,
+    idle_limit: Duration,
+) -> anyhow::Result<()> {
     let spawn = |bin: &str| {
         let mut cmd = Command::new(bin);
         cmd.args(&cfg.args)
@@ -326,13 +345,29 @@ pub async fn run_turn(
     }
     let mut child = started
         .with_context(|| format!("не удалось запустить `{}`: установлен ли он и есть ли в PATH?", cfg.bin))?;
+    let tree = ProcessTree::of_async(&child);
     let rpc = Rpc { stdin: child.stdin.take().context("нет stdin")?, next_id: 0 };
     let lines = BufReader::new(child.stdout.take().context("нет stdout")?).lines();
-    let mut session = Session { rpc, lines, tx: &tx, allow_tools: spec.allow_tools, message: String::new(), mcp_servers: cfg.mcp_servers.clone() };
+    let mut session = Session {
+        rpc,
+        lines,
+        tx: &tx,
+        allow_tools: spec.allow_tools,
+        message: String::new(),
+        mcp_servers: cfg.mcp_servers.clone(),
+        running: Running::default(),
+        idle_limit,
+    };
 
     let result = session.drive(&spec, &cancel).await;
     if result.is_ok() && !cancel.is_cancelled() && !session.message.is_empty() {
         let _ = tx.send(AgentEvent::Text(std::mem::take(&mut session.message))).await;
+    }
+    if result.is_ok() && !cancel.is_cancelled() {
+        // Агент закончил ход сам: процессы, которые он оставил в фоне, продолжают работать.
+        tree.release();
+    } else {
+        tree.kill();
     }
     let _ = child.kill().await;
     result
@@ -391,7 +426,7 @@ mod tests {
     }
 
     const MOCK: &str = r#"
-import json, sys
+import json, os, subprocess, sys, time
 def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 resume = sys.argv[1:] == ["resume"]
 for raw in sys.stdin:
@@ -408,8 +443,18 @@ for raw in sys.stdin:
         send({"jsonrpc":"2.0","id":i,"result":{}})
     elif meth == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
+        if text in ("quiet", "silent"):
+            call = lambda kind, **kw: send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":dict(sessionUpdate=kind, toolCallId="c", title="Сборка", **kw)}})
+            if text == "quiet": call("tool_call", status="in_progress")
+            time.sleep(2.5)
+            if text == "quiet": call("tool_call_update", status="completed")
+            send({"jsonrpc":"2.0","id":i,"result":{"stopReason":"end_turn"}})
+            continue
         if text == "hang":
             send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","title":"Ждём отмены"}}})
+            if sys.argv[1:]:
+                subprocess.Popen(sys.argv[2:], env=dict(os.environ, MECODE_TEST_TICKER=sys.argv[1]),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             assert json.loads(sys.stdin.readline()).get("method") == "session/cancel"
             send({"jsonrpc":"2.0","id":901,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"title":"Правка после отмены"},"options":[{"optionId":"y","kind":"allow_once"},{"optionId":"n","kind":"reject_once"}]}})
             reply = json.loads(sys.stdin.readline())
@@ -463,6 +508,71 @@ for raw in sys.stdin:
             Err(error) if error.to_string().contains("не удалось запустить") => {}
             Err(error) => panic!("{error:#}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Папка с имитацией агента и её запуск.
+    fn mock(name: &str) -> (PathBuf, AcpConfig) {
+        let dir = std::env::temp_dir().join(format!("mecode-acp-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("mock.py");
+        std::fs::write(&script, MOCK).unwrap();
+        let cfg = AcpConfig {
+            bin: if cfg!(windows) { "python".into() } else { "python3".into() },
+            args: vec!["-X".into(), "utf8".into(), "-I".into(), script.to_string_lossy().into_owned()],
+            env: vec![],
+            mcp_servers: vec![],
+        };
+        (dir, cfg)
+    }
+
+    #[tokio::test]
+    async fn silent_command_pauses_the_idle_limit() {
+        for (prompt, finishes) in [("quiet", true), ("silent", false)] {
+            let (dir, cfg) = mock(prompt);
+            let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: prompt.into(), allow_tools: true };
+            let (tx, _rx) = tokio::sync::mpsc::channel(256);
+            let result = run_turn_with_idle(&cfg, spec, tx, CancellationToken::new(), Duration::from_secs(1)).await;
+            let _ = std::fs::remove_dir_all(&dir);
+            match result {
+                Ok(()) => assert!(finishes, "молчание без команды должно завершать ход"),
+                Err(error) if error.to_string().contains("не удалось запустить") => return,
+                Err(error) => assert!(!finishes && error.to_string().contains("не отвечал"), "{error:#}"),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stop_ends_processes_started_by_the_agent() {
+        use crate::process::ticker;
+        let (dir, mut cfg) = mock("stop");
+        let file = dir.join("ticker");
+        cfg.args.extend([
+            file.to_string_lossy().into_owned(),
+            std::env::current_exe().unwrap().to_string_lossy().into_owned(),
+            "--exact".into(), "process::ticker::run".into(), "--nocapture".into(),
+        ]);
+        let spec = AcpTurn { workspace: dir.clone(), session: None, prompt: "hang".into(), allow_tools: true };
+        let (tx, _rx) = tokio::sync::mpsc::channel(256);
+        let cancel = CancellationToken::new();
+        let stop = async {
+            ticker::started(&file).await;
+            cancel.cancel();
+        };
+        let turn = run_turn(&cfg, spec, tx, cancel.clone());
+        tokio::pin!(turn);
+        let result = tokio::select! {
+            result = &mut turn => result,
+            () = stop => turn.await,
+        };
+        match result {
+            Ok(()) => {}
+            // Python не установлен: тест нельзя выполнить на этой машине.
+            Err(error) if error.to_string().contains("не удалось запустить") => return,
+            Err(error) => panic!("{error:#}"),
+        }
+        assert!(!ticker::alive(&file).await, "команда агента пережила «Стоп»");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

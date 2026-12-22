@@ -23,6 +23,7 @@ mod devices;
 mod lan;
 pub use lan::{Lan, LanStatus, serve_desktop};
 mod files;
+mod keys;
 mod mcp_api;
 mod persistent;
 mod preferences;
@@ -30,6 +31,7 @@ mod push;
 mod remote;
 mod skills;
 
+pub use keys::ApiKeys;
 pub use remote::PublicOrigin;
 pub use push::WebPush;
 
@@ -41,12 +43,13 @@ pub fn default_data_dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("mecode")
 }
 
-pub fn router(hub: Arc<Hub>) -> Router {
-    router_with_origin(hub, None, None, None)
+pub fn router(hub: Arc<Hub>, keys: ApiKeys) -> Router {
+    router_with_origin(hub, keys, None, None, None)
 }
 
 fn router_with_origin(
     hub: Arc<Hub>,
+    keys: ApiKeys,
     remote: Option<PublicOrigin>,
     push: Option<Arc<WebPush>>,
     devices: Option<Arc<devices::Devices>>,
@@ -54,7 +57,10 @@ fn router_with_origin(
     let cors = CorsLayer::new()
         .allow_origin(TAURI_ORIGINS.map(HeaderValue::from_static))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
-        .allow_headers([header::CONTENT_TYPE]);
+        .allow_headers([header::CONTENT_TYPE, keys::TOKEN_HEADER])
+        // Заголовок с ключом есть в каждом запросе: не спрашиваем разрешение заново.
+        .max_age(std::time::Duration::from_secs(7200));
+    let keys = Arc::new(keys);
 
     let router = Router::new()
         .route("/", get(index))
@@ -71,6 +77,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/stop", post(stop))
         .route("/api/rooms/{id}/archive", put(set_archived))
         .route("/api/rooms/{id}/clear-context", post(clear_context))
+        .route("/api/rooms/{id}/context", get(claude_context))
         .route("/api/rooms/{id}/compact-preview", get(compact_preview))
         .route("/api/rooms/{id}/compact", post(compact))
         .route("/api/rooms/{id}/code", post(run_code))
@@ -127,28 +134,28 @@ fn router_with_origin(
     };
     router
         .layer(middleware::from_fn(move |request, next| {
-            guard(request, next, remote.clone(), devices.clone())
+            guard(request, next, keys.clone(), remote.clone(), devices.clone())
         }))
         .layer(cors)
         .with_state(hub)
 }
 
 /// Запускает сервер на 127.0.0.1:<port>. Возвращает фактический адрес (port 0 = любой свободный).
-pub async fn serve(hub: Arc<Hub>, port: u16) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
-    serve_with_origin(hub, port, None).await
+pub async fn serve(hub: Arc<Hub>, port: u16, keys: ApiKeys) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    serve_with_origin(hub, port, keys, None).await
 }
 
-pub async fn serve_with_origin(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOrigin>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
-    serve_web(hub, port, public_origin, None).await
+pub async fn serve_with_origin(hub: Arc<Hub>, port: u16, keys: ApiKeys, public_origin: Option<PublicOrigin>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+    serve_web(hub, port, keys, public_origin, None).await
 }
 
-pub async fn serve_web(hub: Arc<Hub>, port: u16, public_origin: Option<PublicOrigin>, push: Option<WebPush>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
+pub async fn serve_web(hub: Arc<Hub>, port: u16, keys: ApiKeys, public_origin: Option<PublicOrigin>, push: Option<WebPush>) -> anyhow::Result<(SocketAddr, tokio::task::JoinHandle<()>)> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let addr = listener.local_addr()?;
     let events = hub.subscribe();
     let push = push.map(Arc::new);
     let devices = devices::Devices::open(hub.data_dir())?;
-    let app = router_with_origin(hub, public_origin, push.clone(), Some(devices));
+    let app = router_with_origin(hub, keys, public_origin, push.clone(), Some(devices));
     let handle = tokio::spawn(async move {
         let server = async {
             if let Err(e) = axum::serve(listener, app).await {
@@ -184,10 +191,11 @@ fn is_public_interface(path: &str) -> bool {
     )
 }
 
-/// Защита от DNS rebinding и запросов с чужих страниц.
+/// Защита от DNS rebinding, запросов с чужих страниц и других программ на этом компьютере.
 async fn guard(
     req: Request,
     next: Next,
+    keys: Arc<ApiKeys>,
     remote: Option<PublicOrigin>,
     devices: Option<Arc<devices::Devices>>,
 ) -> Response {
@@ -231,6 +239,10 @@ async fn guard(
         if !same && !TAURI_ORIGINS.contains(&origin) {
             return (StatusCode::FORBIDDEN, "bad origin").into_response();
         }
+    }
+    if !keys.allow(&req) {
+        let error = "Нужен ключ доступа. Откройте Mecode по ссылке из окна сервера: ключ меняется при каждом запуске.";
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": error }))).into_response();
     }
     next.run(req).await
 }
@@ -364,6 +376,10 @@ struct CompactBody {
 }
 
 /// Черновик сводки для сжатия: интерфейс показывает его для проверки перед `compact`.
+async fn claude_context(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::model::ContextReport> {
+    Ok(Json(hub.claude_context(&id).await?))
+}
+
 async fn compact_preview(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<serde_json::Value> {
     let (summary, up_to) = hub.preview_summary_at(&id)?;
     Ok(Json(json!({ "summary": summary, "up_to": up_to })))

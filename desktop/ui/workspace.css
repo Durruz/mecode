@@ -475,6 +475,7 @@
 .activity-items .activity-details summary { font-size:12px; }
 .activity-items .activity-details pre { padding:9px 10px; color:var(--body); background:var(--page); border-radius:8px; max-height:290px; overflow:auto; }
 .activity-items [data-category=command] summary::marker { color:var(--accent); }
+@container (max-width:640px) { .fast-control { padding-inline:6px; } .fast-control span,.composer-footer #model-toggle:has(~ .fast-control:not([hidden])) :is(.routing-caption,#effort-current) { display:none; } }
 @container (max-width:560px) { #context-value { display:none; } .chat-tool { padding:3px 4px; } .message .message-meta { gap:4px; } }
 .draft-gallery { max-width:min(1100px,94vw); max-height:92dvh; padding:0; color:var(--text); background:var(--panel); border:1px solid var(--line-strong); border-radius:14px; }
 .draft-gallery::backdrop { background:#07090dd9; }

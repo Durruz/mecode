@@ -3,6 +3,14 @@
 Сервер: `cargo run -p mecode-server` → `http://127.0.0.1:7878` (порт в `%APPDATA%\mecode\config.json`).
 Слушает только 127.0.0.1. Запросы с чужим `Origin` получают 403. Разрешены: тот же хост,
 `tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`.
+
+**Ключ.** Каждый запрос к `127.0.0.1` передаёт ключ в заголовке `X-Mecode-Token`, иначе ответ 401. Ключ новый при каждом
+запуске. Отдельный сервер печатает его в первой строке: `Mecode: http://127.0.0.1:7878/#token=<ключ>`. Без ключа доступны
+только страница интерфейса, её значок и `/plugin-sandbox.html`. Там, где заголовок передать нельзя, ключ стоит в адресе:
+
+- `/api/events?token=<ключ>` для WebSocket;
+- `/api/rooms/{id}/file?path=…&token=<ключ файлов>` для картинок и страниц. Это отдельный ключ, он открывает только чтение файлов чата.
+
 Для веб-чата за HTTPS-прокси задайте `--public-origin` и используйте WSS по публичному адресу. [Настройка прокси](SELF-HOST.md).
 
 ## Модель
@@ -42,7 +50,11 @@ interface ContextUsage {
 
 interface ModelInfo { id: string /* "" = по умолчанию */; name: string; description: string;
                       efforts: string[]; default_effort: string | null; is_default: boolean;
-                      fast: boolean /* есть Fast mode: у Codex да, у Claude нет (CLI не даёт в режиме -p) */ }
+                      fast: boolean /* ускорение подтверждено активным CLI */;
+                      fast_speed?: string /* например "1,5×", если CLI сообщил */; persistent: boolean }
+// Чем занято окно Claude. id: messages, system_prompt, system_tools, mcp_tools, memory_files, skills, custom_agents.
+interface ContextReport { used: number; window: number; compact_at?: number /* порог автосжатия CLI */;
+                          parts: { id: string; name: string; tokens: number }[] }
 interface Limits { plan: string | null; account: string | null;
                    windows: { id: "5h" | "7d"; used_percent: number; resets_at: number | null /* unix сек */ }[];
                    updated_at: string }
@@ -87,7 +99,8 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/rooms/{id}/agents/{agent}/stop` | — | `{ok}` — остановить ход и снять ожидающие ходы выбранного агента |
 | PUT | `/api/rooms/{id}/target` | `{target}` | `{ok}` |
 | PUT | `/api/rooms/{id}/agents/{agent}` | `AgentSettings` | `Room`. Адресат задаётся значением `AgentId`. Настройки действуют со следующего хода |
-| GET | `/api/models` | — | `{claude: ModelInfo[], codex: ModelInfo[]}`. У Claude список встроен в ядро, у Codex запрашивается через `codex app-server` |
+| GET | `/api/models` | — | `{claude: ModelInfo[], codex: ModelInfo[]}`. Оба списка сообщают CLI без запроса к модели. Если Claude Code не ответил, список берётся из ядра без ускорения |
+| GET | `/api/rooms/{id}/context` | — | `ContextReport` для сессии Claude в этом чате. Каждый запрос запускает Claude Code на несколько секунд, без запроса к модели. Ошибка, если Claude ещё не отвечал или его версия не сообщает разбивку |
 | GET | `/api/acp-profiles` | — | `{profiles: {id, name, alias, enabled}[], disabled_agents: AgentId[]}`. Включает данные архивных профилей для подписей в истории |
 | GET | `/api/limits` | — | `{claude: Limits\|null, codex: Limits\|null}` — последние известные, хранятся между запусками |
 | POST | `/api/limits/refresh` | — | `{claude, codex, failed: AgentId[]}`. При сбое возвращает последние известные лимиты, указывает провайдера в `failed` и сохраняет причину в `limits.*.error`, не меняя `updated_at`. `?claude=false` — только Codex, `?codex=false` — только Claude |
@@ -176,7 +189,7 @@ interface Limits { plan: string | null; account: string | null;
 
 Для управления аккаунтами десктоп вызывает команду Tauri `cli_accounts` с `provider` (`codex` или `claude`) и `op`. Для предпросмотра запроса Codex используется команда `codex_request`. [Настройка профилей и контекста](SETTINGS.md#аккаунты-codex-и-claude-code).
 
-## События: WebSocket `ws://127.0.0.1:7878/api/events`
+## События: WebSocket `ws://127.0.0.1:7878/api/events?token=<ключ>`
 
 Один сокет на все комнаты, JSON по одному событию в сообщении:
 
@@ -210,7 +223,8 @@ interface Limits { plan: string | null; account: string | null;
 
 ```rust
 let hub = mecode_core::Hub::new(cfg, &data_dir)?;
-let (addr, _server) = mecode_server::serve(hub, 0).await?;  // 0 = свободный порт; addr отдать во фронтенд
+let keys = mecode_server::ApiKeys::random();
+let (addr, _server) = mecode_server::serve(hub, 0, keys.clone()).await?;  // 0 = свободный порт; addr и keys отдать во фронтенд
 ```
 
 В CSP окна нужно разрешить `connect-src http://127.0.0.1:* ws://127.0.0.1:*`.

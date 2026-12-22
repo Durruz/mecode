@@ -50,9 +50,11 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(hub.clone().retention_loop());
     // Расписания работают в ядре даже без окна десктопа.
     tokio::spawn(hub.clone().automation_loop());
-    let (addr, server) = mecode_server::serve_web(hub, port, public_origin, push).await?;
-    let url = format!("http://{addr}");
+    let keys = mecode_server::ApiKeys::random();
+    let (addr, server) = mecode_server::serve_web(hub, port, keys.clone(), public_origin, push).await?;
+    let url = keys.link(addr);
     println!("Mecode: {url}");
+    println!("Ссылка содержит ключ доступа и действует до перезапуска. Не пересылайте её.");
     println!("Данные и настройки: {}", data_dir.display());
 
     if open {

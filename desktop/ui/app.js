@@ -1,6 +1,8 @@
 "use strict";
 
 const apiBase = window.MECODE_API;
+// Меняются при каждом запуске. `files` открывает только файлы чата: он виден в адресах картинок и страниц.
+const apiKeys = window.MECODE_KEYS || { api: "", files: "" };
 const agents = ["claude", "codex"];
 const messageAgents = [...agents, "acp"];
 const names = { user: "Вы", claude: "Claude", codex: "Codex", acp: "ACP", system: "Система" };
@@ -285,14 +287,14 @@ function showError(id, error) {
 }
 
 async function request(path, method = "GET", body, contentType = "application/json") {
-  const init = { method };
+  const init = { method, headers: { "X-Mecode-Token": apiKeys.api } };
   // Only short local reads. Model generation, uploads and mutations have
   // separate lifetimes and must never be replayed by connection recovery.
   if (method === "GET" && (path === "/api/rooms" || path === "/api/providers" || path.includes("/history?"))) {
     init.signal = AbortSignal.timeout(30000);
   }
   if (body !== undefined) {
-    init.headers = { "Content-Type": contentType };
+    init.headers["Content-Type"] = contentType;
     init.body = contentType === "application/json" ? JSON.stringify(body) : body;
   }
   const response = await fetch(apiBase + path, init);
@@ -2521,6 +2523,8 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   renderFeed(true);
   renderContext();
   if (switchingChat && id) uiMotion.enter(feedScroll);
+  // От каталога зависит кнопка ускорения рядом с моделью.
+  if (connected && rooms.get(id)?.agents) void loadModels().catch(() => {});
   if (rooms.get(id)?.workflow) void loadWorkflowRuns().catch(() => {});
   if (id && load) loadHistory(id, true).catch((error) => {
     if (activeId === id) showError("inline-error", error);
@@ -2761,7 +2765,7 @@ function refreshTokenSurfaces() {
 }
 
 function connect() {
-  const socket = new WebSocket(apiBase.replace(/^http/, "ws") + "/api/events");
+  const socket = new WebSocket(`${apiBase.replace(/^http/, "ws")}/api/events?token=${apiKeys.api}`);
   let pendingEvents = null;
   const previews = new Map();
   const opening = setTimeout(() => {

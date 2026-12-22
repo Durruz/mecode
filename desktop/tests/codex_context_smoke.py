@@ -116,7 +116,8 @@ def check(page, folder, _url):
       const file=await uploadCopy(activeId,new File([png],"тест.png",{type:"image/png"}),{},crypto.randomUUID());
       await request(roomPath(activeId,"/messages"),"POST",{text:"Опиши",attachments:[file.id]});
     }""")
-    wait("rooms.get(activeId).busy.includes('codex')")
+    # The turn lasts 350 ms, so its busy state is easy to miss. Attachment paths appear only in this turn.
+    wait("rooms.get(activeId).context.codex.prompt_chars[3] > 0")
     wait("!rooms.get(activeId).busy.includes('codex')")
     assert (folder.parent/"profile"/"main"/"image-flag").is_file()
     ctx=page.evaluate("rooms.get(activeId).context.codex")

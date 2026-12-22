@@ -3,12 +3,12 @@
 //! Обзор собирается из существующих чатов и Git-статуса. Подготовка — явная
 //! команда проекта; её вывод показывается, а повторный запуск начинает заново.
 
-use std::io::{BufRead, BufReader};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mecode_core::model::ProjectContext;
+use mecode_core::process::{read_lines, shell_command, ProcessTree};
 use mecode_core::Hub;
 use serde::Serialize;
 use tauri::State;
@@ -112,6 +112,8 @@ pub fn tasks_set_setup(
     Ok(key)
 }
 
+const PREPARE_LIMIT: Duration = Duration::from_secs(180);
+
 #[derive(Serialize)]
 pub struct PrepareResult {
     pub command: String,
@@ -121,23 +123,15 @@ pub struct PrepareResult {
     pub output: String,
 }
 
-fn run_prepare(workspace: &std::path::Path, command: &str) -> Result<PrepareResult, String> {
-    let (program, args) = if cfg!(windows) {
-        (
-            "cmd",
-            vec!["/D".into(), "/S".into(), "/C".into(), command.to_owned()],
-        )
-    } else {
-        ("sh", vec!["-c".into(), command.to_owned()])
-    };
-    let mut child = Command::new(program)
-        .args(args)
+fn run_prepare(workspace: &std::path::Path, command: &str, limit: Duration) -> Result<PrepareResult, String> {
+    let mut child = shell_command(command)
         .current_dir(workspace)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Не удалось запустить подготовку: {error}"))?;
+    let tree = ProcessTree::of(&child);
     let output = Arc::new(Mutex::new(String::new()));
     for (reader, prefix) in [
         (
@@ -158,22 +152,26 @@ fn run_prepare(workspace: &std::path::Path, command: &str) -> Result<PrepareResu
         let Some(reader) = reader else { continue };
         let output = output.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            read_lines(reader, |line| {
                 if let Ok(mut text) = output.lock() {
                     if text.len() < 32_000 {
                         text.push_str(&format!("[{prefix}] {line}\n"));
                     }
                 }
-            }
+            });
         });
     }
     let started = Instant::now();
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() > Duration::from_secs(180) => {
+            Ok(Some(status)) => {
+                tree.release();
+                break Some(status);
+            }
+            Ok(None) if started.elapsed() > limit => {
                 timed_out = true;
+                tree.kill();
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -204,7 +202,7 @@ pub fn tasks_prepare(hub: State<'_, Arc<Hub>>, room_id: String) -> Result<Prepar
     if context.setup.trim().is_empty() {
         return Err("Для проекта не задана команда подготовки".into());
     }
-    run_prepare(&workspace, context.setup.trim())
+    run_prepare(&workspace, context.setup.trim(), PREPARE_LIMIT)
 }
 
 /// Run only a named, user-selected check for the current trusted workspace.
@@ -229,7 +227,7 @@ pub async fn project_check(
         "node" => "npm test",
         _ => return Err("Неизвестная проверка".into()),
     };
-    tauri::async_runtime::spawn_blocking(move ||run_prepare(&room.room.workspace,command))
+    tauri::async_runtime::spawn_blocking(move ||run_prepare(&room.room.workspace, command, PREPARE_LIMIT))
         .await.map_err(|_| "Проверка прервана".to_string())?
 }
 
@@ -242,9 +240,32 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mecode-tasks-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let command = "echo prepare-ok";
-        let result = run_prepare(&dir, command).unwrap();
+        let result = run_prepare(&dir, command, PREPARE_LIMIT).unwrap();
         assert!(result.success, "{}", result.output);
         assert!(result.output.contains("prepare-ok"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn prepare_accepts_quotes_and_ends_the_whole_command_on_timeout() {
+        let dir = std::env::temp_dir().join(format!("mecode tasks {}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("foreign.txt"), b"\x8f\xe0\xa8\xa2\xa5\xe2\r\n").unwrap();
+        std::fs::write(dir.join("set up.cmd"), "@type foreign.txt\r\n@echo done %~1\r\n").unwrap();
+        let command = format!("\"{}\" \"a b\"", dir.join("set up.cmd").display());
+        let result = run_prepare(&dir, &command, PREPARE_LIMIT).unwrap();
+        assert!(result.success, "{}", result.output);
+        assert!(result.output.ends_with("[out] done a b\n"), "{}", result.output);
+
+        // Внутренний cmd пишет в файл раз в секунду: после тайм-аута файл не должен расти.
+        std::fs::write(dir.join("loop.cmd"), "@echo off\r\n:next\r\necho tick>>ticks.txt\r\nping -n 2 127.0.0.1 >nul\r\ngoto next\r\n").unwrap();
+        let result = run_prepare(&dir, "cmd /D /C .\\loop.cmd", Duration::from_secs(2)).unwrap();
+        assert!(result.timed_out, "{}", result.output);
+        let size = || std::fs::metadata(dir.join("ticks.txt")).unwrap().len();
+        let before = size();
+        std::thread::sleep(Duration::from_millis(2_500));
+        assert_eq!(size(), before, "команда пережила тайм-аут");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

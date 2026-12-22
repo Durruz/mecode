@@ -16,6 +16,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::clip;
+use crate::process::ProcessTree;
 
 /// Потолок длины вывода одного инструмента: защищает контекст от огромных логов.
 pub const MAX_TOOL_OUTPUT: usize = 32_000;
@@ -122,12 +123,7 @@ impl LocalShell {
                 cmd.arg("-lc").arg(command);
                 cmd
             }
-            None => {
-                let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
-                let mut cmd = Command::new(shell);
-                cmd.arg(flag).arg(command);
-                cmd
-            }
+            None => crate::process::shell_command(command).into(),
         };
         // Методы-билдеры tokio::process::Command мутируют cmd на месте.
         cmd.current_dir(&self.workspace)
@@ -147,7 +143,14 @@ impl LocalShell {
         if let Some(tx) = &self.terminal {
             let _ = tx.send(super::AgentEvent::Terminal(ShellEvent::Start { id: id.clone(), command: command.into() })).await;
         }
-        let result = timeout(limit, cmd.output()).await.map_err(|_| ToolError::Timeout)
+        // При тайм-ауте и отмене дерево отбрасывается и завершает всё, что успела запустить команда.
+        let result = timeout(limit, async {
+            let child = cmd.spawn()?;
+            let tree = ProcessTree::of_async(&child);
+            let output = child.wait_with_output().await?;
+            tree.release();
+            std::io::Result::Ok(output)
+        }).await.map_err(|_| ToolError::Timeout)
             .and_then(|res| res.map_err(|error| ToolError::Spawn(error.to_string())));
         let output = match result {
             Ok(output) => output,
@@ -633,6 +636,25 @@ mod tests {
         let command = if cfg!(windows) { "ping -n 4 127.0.0.1 >nul" } else { "sleep 2" };
         let error = shell.execute("bash", &json!({"command": command})).await.unwrap_err();
         assert!(matches!(error, ToolError::Timeout), "{error:?}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn timeout_ends_processes_started_by_the_command() {
+        use crate::process::ticker;
+        let file = ticker::file("tool");
+        let mut shell = LocalShell::new(std::env::temp_dir()).with_timeout(Duration::from_secs(3));
+        shell.bash = None;
+        let command = format!(
+            "set \"MECODE_TEST_TICKER={}\"&& \"{}\" --exact process::ticker::run --nocapture",
+            file.display(),
+            std::env::current_exe().unwrap().display()
+        );
+        let error = shell.execute("bash", &json!({"command": command})).await.unwrap_err();
+        assert!(matches!(error, ToolError::Timeout), "{error:?}");
+        ticker::started(&file).await;
+        assert!(!ticker::alive(&file).await, "команда пережила тайм-аут");
+        std::fs::remove_file(file).unwrap();
     }
 
     #[tokio::test]

@@ -167,7 +167,7 @@ mod tests {
             std::env::temp_dir().join(format!("mecode-public-origin-test-{}", std::process::id()));
         let hub = mecode_core::Hub::new(mecode_core::Config::default(), &folder).unwrap();
         let origin = PublicOrigin::parse("https://mecode.example.test").unwrap();
-        let (addr, server) = crate::serve_with_origin(hub, 0, Some(origin))
+        let (addr, server) = crate::serve_with_origin(hub, 0, crate::ApiKeys::random(), Some(origin))
             .await
             .unwrap();
         assert!(addr.ip().is_loopback());
@@ -218,7 +218,7 @@ mod tests {
             std::env::temp_dir().join(format!("mecode-device-pair-{}", std::process::id()));
         let hub = mecode_core::Hub::new(mecode_core::Config::default(), &folder).unwrap();
         let origin = PublicOrigin::parse("https://mecode.example.test").unwrap();
-        let (addr, server) = crate::serve_with_origin(hub, 0, Some(origin)).await.unwrap();
+        let (addr, server) = crate::serve_with_origin(hub, 0, crate::ApiKeys::random(), Some(origin)).await.unwrap();
 
         // Оболочка интерфейса доступна без входа, данные комнат — нет.
         let shell = raw(addr, "GET / HTTP/1.1\r\nHost: mecode.example.test\r\nConnection: close\r\n\r\n").await;

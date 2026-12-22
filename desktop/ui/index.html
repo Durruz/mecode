@@ -284,6 +284,7 @@
             <div class="composer-tools">
               <button class="icon-button composer-icon" type="button" id="tools-toggle" aria-controls="composer-tools-panel" aria-expanded="false" aria-label="Инструменты сообщения" title="Инструменты сообщения"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
               <button class="model-control" type="button" id="model-toggle" aria-controls="composer-model-panel" aria-expanded="false" aria-label="Выбрать модель и уровень рассуждения"><span class="agent-dot claude" id="model-dot"></span><span class="orbit-only routing-caption">Модель</span><strong id="model-current"></strong><span id="effort-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
+              <button class="fast-control" type="button" id="fast-toggle" aria-label="Ускорение" aria-pressed="false" hidden><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 2 4 14h6.5L9 22l11-13h-8z"/></svg><span>Ускорение</span></button>
             </div>
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
@@ -334,7 +335,7 @@
               </div>
               <div class="reasoning-controls">
                 <span class="reasoning-action" id="fast-option" hidden>
-                  <button type="button" class="reasoning-button" id="fast-mode" aria-label="Быстрый режим" aria-pressed="false" aria-describedby="fast-hint">
+                  <button type="button" class="reasoning-button" id="fast-mode" aria-label="Ускорение" aria-pressed="false" aria-describedby="fast-hint">
                     <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 2 4 14h6.5L9 22l11-13h-8z"/></svg>
                   </button>
                   <span class="reasoning-hint" id="fast-hint" role="tooltip"><strong></strong><span>Повышенный расход</span></span>
@@ -371,7 +372,12 @@
           </section>
           <section class="composer-popover context-popover" id="composer-context-panel" aria-labelledby="context-title" tabindex="-1" hidden>
             <h2 id="context-title" class="section-label">Окно контекста</h2>
+            <p class="context-note">Сколько из этого чата агент помнит сейчас.</p>
             <div id="composer-context"></div>
+            <div class="context-section context-actions" id="context-actions" hidden>
+              <button type="button" id="context-compact">Сжать контекст…</button>
+              <p class="context-note">Старую переписку заменит краткая сводка. История чата останется.</p>
+            </div>
           </section>
         </form>
         <div id="voice-note" hidden role="status"><span></span><button type="button" id="voice-cancel">Отменить</button></div>

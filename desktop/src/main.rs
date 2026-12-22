@@ -286,19 +286,23 @@ fn main() {
                 runs.mobile(&team_hub, id, action, index)
             });
             app.manage(projects::Projects::new(data_dir.join("projects.json")));
-            let (address, lan) =
+            let (address, keys, lan) =
                 tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review, teams))?;
             app.manage(lan);
 
             let initial_room = activation
                 .as_deref()
                 .and_then(|url| notifications::activation_room(&app.config().identifier, url));
-            let initial_room = serde_json::to_string(&initial_room)?;
+            let access = format!(
+                "({})({}, {}, {});",
+                include_str!("api_access.js").trim_end(),
+                serde_json::json!(format!("http://{address}")),
+                serde_json::to_string(&keys)?,
+                serde_json::to_string(&initial_room)?
+            );
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .initialization_script_for_all_frames(include_str!("browser_frame.js"))
-                .initialization_script(format!(
-                    "window.MECODE_API = 'http://{address}';window.MECODE_OPEN_ROOM={initial_room};"
-                ));
+                .initialization_script(access);
             if data_dir_override.is_some() {
                 window = window.data_directory(data_dir.join("webview"));
             }

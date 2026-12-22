@@ -56,6 +56,12 @@ function canUseFast(agent, entry) {
   return entry?.fast === true && (agent === "claude" || (agent === "codex" && settingsPreferences.allowFast));
 }
 
+// Что даёт ускорение и чем за него платят: одинаково для кнопки у поля ввода и в списке моделей.
+function fastText(agent, entry) {
+  return ["Ускорение" + (entry?.fast_speed ? ` ${entry.fast_speed}` : ""),
+    agent === "claude" ? "Возможна отдельная оплата кредитами" : "Повышенный расход лимита"];
+}
+
 function regularEfforts(entry) {
   return [...new Set(["", ...(entry?.efforts || []).filter(v => v !== "persistent")])];
 }
@@ -132,16 +138,23 @@ function renderComposerControls(room) {
   const agentName = names[composerAgent];
   $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
   const effortLabel = effortLabels[effort] || effort || "Авто";
-  const fast = settings?.fast && canUseFast(composerAgent,modelEntry(composerAgent,settings.model));
-  $("effort-current").textContent = (fast ? "⚡ " : "") + effortLabel;
+  const entry = modelEntry(composerAgent, settings?.model || "");
+  const showFast = Boolean(room && settings) && canUseFast(composerAgent, entry);
+  const fast = showFast && settings.fast;
+  $("effort-current").textContent = effortLabel;
   $("effort-current").hidden = false;
-  const modelSummary = [$("model-current").textContent,effortLabel,fast ? "Быстрый режим" : ""].filter(Boolean).join(" · ");
+  const modelSummary = [$("model-current").textContent,effortLabel,fast ? "Ускорение" : ""].filter(Boolean).join(" · ");
   $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
   $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
   $("model-toggle").hidden = !hasModels;
   const canEdit = connected && !creatingRoom && !room?.workflow;
   $("model-toggle").disabled = !hasModels || !canEdit || Boolean(room && !settings);
   if (!hasModels && composerPanel === "model-toggle") closeComposerPopover();
+  const [speed, cost] = fastText(composerAgent, entry);
+  $("fast-toggle").hidden = !showFast;
+  $("fast-toggle").disabled = !canEdit;
+  $("fast-toggle").setAttribute("aria-pressed", String(fast));
+  $("fast-toggle").title = `${speed}${fast ? " включено" : ""}. ${cost}`;
   $("permission-toggle").disabled = !canEdit || Boolean(room && !settings);
   $("permission-toggle").classList.toggle("full-access", effective === "full");
   $("permission-current").textContent = permissionLabel(composerAgent, effective);
@@ -177,13 +190,16 @@ function contextLine(agent, usage, label = names[agent]) {
     block.append(meter(usage.used, usage.window, `Контекст ${names[agent]}`));
   }
   const stats = node("div", "context-line-stats");
-  const tokens = usage?.window > 0 ? `${contextSummary(usage)} ток.` : contextSummary(usage);
-  stats.append(node("span", "", usage?.used == null ? "Нет данных о токенах" : tokens));
-  if (percentage !== null) stats.append(node("span", "", `${100 - percentage}% свободно`));
+  const fmt = n => contextCount.format(n);
+  if (usage?.used == null) stats.append(node("span", "", "Нет данных о токенах"));
+  else if (percentage === null) stats.append(node("span", "", `${fmt(usage.used)} ток.`), node("span", "", "Размер окна неизвестен"));
+  else stats.append(node("span", "", `${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
+    node("span", "", `Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
   block.append(stats);
   return block;
 }
 
+const CONTEXT_NEARLY_FULL = 85;
 const contextCount = new Intl.NumberFormat("ru-RU");
 
 // Each row is disjoint. A missing subset means "unknown", not zero.
@@ -201,36 +217,100 @@ function contextRows(usage) {
   return rows;
 }
 
+// «Чем занято окно»: цветная полоса и список. `side` стоит справа от заголовка.
+function contextDistribution(rows, note, side = node("span", "", "Токены")) {
+  const section = node("div", "context-section");
+  const title = node("div", "context-caption");
+  title.append(node("strong", "", "Чем занято окно"), side);
+  const bar = node("div", "context-distribution");
+  bar.setAttribute("aria-hidden", "true");
+  const list = node("dl", "context-items");
+  for (const [label, value, kind] of rows) {
+    const segment = node("span", "context-" + kind);
+    segment.style.flexGrow = String(value);
+    bar.append(segment);
+    list.append(node("dt", "context-" + kind, label), node("dd", "", contextCount.format(value)));
+  }
+  section.append(title, bar, list, node("p", "context-note", note));
+  return section;
+}
+
+// Разделы окна Claude из ответа Claude Code: понятное название и цвет.
+const claudeContextParts = {
+  messages: ["Переписка, файлы и команды", "talk"],
+  system_tools: ["Встроенные инструменты", "cache"],
+  mcp_tools: ["Инструменты MCP", "output"],
+  skills: ["Навыки", "reason"],
+  memory_files: ["CLAUDE.md и память", "input"],
+  custom_agents: ["Сабагенты", "helpers"],
+  system_prompt: ["Правила Claude и Mecode", "rules"]
+};
+
+function claudeContextRows(report) {
+  return report.parts.map(({ id, name, tokens }) => {
+    const [label, kind] = Object.hasOwn(claudeContextParts, id) ? claudeContextParts[id] : [name, "rules"];
+    return [label, tokens, kind];
+  }).sort((a, b) => b[1] - a[1]);
+}
+
+// Последний подсчёт для открытого чата: { room, used, loading, data, error }.
+let contextReport = null;
+
+// Каждый подсчёт запускает Claude Code, поэтому он идёт при открытии панели или по кнопке,
+// но не на каждом шаге работающего агента.
+async function loadContextReport() {
+  const id = activeId;
+  const used = rooms.get(id)?.context?.claude?.used;
+  if (!used || !connected) return;
+  const known = contextReport?.room === id ? contextReport : null;
+  if (known?.used === used && !known.error) return;
+  const report = contextReport = { room: id, used, loading: true, data: known?.data || null, error: null };
+  const show = () => { if (contextReport === report && activeId === id) renderContextPopover(rooms.get(id)); };
+  show();
+  try {
+    report.data = await request(roomPath(id, "/context"));
+  } catch (error) {
+    report.data = null;
+    report.error = error.message || String(error);
+  }
+  report.loading = false;
+  show();
+}
+
+function claudeContextSection(usage) {
+  const report = contextReport?.room === activeId ? contextReport : null;
+  if (!report) return [];
+  const again = label => {
+    const button = node("button", "context-refresh", label);
+    button.type = "button";
+    button.addEventListener("click", () => { void loadContextReport(); });
+    return button;
+  };
+  if (!report.data) {
+    const section = node("div", "context-section");
+    section.append(node("p", "context-note", report.loading ? "Считаем, чем занято окно…" : report.error));
+    if (!report.loading) section.append(again("Повторить"));
+    return [section];
+  }
+  const side = report.loading ? node("span", "", "Обновляем…") : report.used === usage.used ? undefined : again("Обновить");
+  const limit = report.data.compact_at
+    ? `Claude сам сожмёт старую переписку, когда будет занято около ${contextCount.format(report.data.compact_at)} ток. ` : "";
+  return [contextDistribution(claudeContextRows(report.data), limit + "Инструменты MCP входят в переписку.", side)];
+}
+
 function contextAgentPanel(agent, usage) {
   const block = contextLine(agent, usage);
-  if (agent !== "codex" || usage?.used == null) return block;
-  const fmt = n => contextCount.format(n);
-  const stats = block.querySelector(".context-line-stats");
-  if (usage.window > 0) {
-    stats.replaceChildren(node("span", "", `${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
-      node("span", "", `Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
-  } else {
-    stats.replaceChildren(node("span", "", `${fmt(usage.used)} ток.`),
-      node("span", "", "Размер окна неизвестен"));
+  if (usage?.used == null) return block;
+  if (contextPercent(usage) >= CONTEXT_NEARLY_FULL) {
+    block.append(node("p", "context-note context-warning", "Место заканчивается. Сожмите контекст или продолжите в новом чате."));
   }
+  if (agent === "claude") block.append(...claudeContextSection(usage));
+  if (agent !== "codex") return block;
+  const fmt = n => contextCount.format(n);
   const rows = contextRows(usage);
   if (rows.length) {
-    const section = node("div", "context-section");
-    const title = node("div", "context-caption");
-    title.append(node("strong", "", "Чем занято окно"), node("span", "", "Токены"));
-    const bar = node("div", "context-distribution");
-    bar.setAttribute("aria-hidden", "true");
-    const list = node("dl", "context-items");
-    for (const [label, value, kind] of rows) {
-      const segment = node("span", "context-" + kind);
-      segment.style.flexGrow = String(value);
-      bar.append(segment);
-      const term = node("dt", "context-" + kind, label);
-      list.append(term, node("dd", "", fmt(value)));
-    }
-    section.append(title, bar, list, node("p", "context-note",
+    block.append(contextDistribution(rows,
       "Данные последнего вызова Codex. Ввод включает историю, инструкции и результаты инструментов."));
-    block.append(section);
   } else {
     block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
   }
@@ -267,20 +347,28 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   indicator.textContent = percent != null ? `${percent}%` : usage?.used != null ? tokenNumber.format(usage.used) : "";
   ring.className = percent != null ? `known ${selected}` : "";
   ring.style.setProperty("--used", `${percent ?? 0}%`);
-  ring.classList.toggle("nearly-full", percent != null && percent >= 85);
+  ring.classList.toggle("nearly-full", percent >= CONTEXT_NEARLY_FULL);
   const summary = used.map((agent) => `${names[agent]}: ${contextSummary(room.context?.[agent])}`).join(" · ");
   const toggle = $("context-toggle");
   toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
   toggle.setAttribute("aria-label", toggle.title);
   if (composerPanel !== "context-toggle") return;
   // Keep the disclosure, focus and scroll position across unrelated room events.
-  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]])]);
+  const busy = Boolean(room?.busy.length || room?.queued?.length);
+  const report = contextReport?.room === room?.id ? contextReport : null;
+  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy,
+    report && [report.used, report.loading, report.error]]);
   if (key === contextPanelKey) return;
   contextPanelKey = key;
+  $("context-actions").hidden = !used.length || Boolean(room?.workflow);
+  $("context-compact").disabled = busy;
+  $("context-compact").title = busy ? "Сначала дождитесь ответа агентов" : "";
+  const focused = $("composer-context").contains(document.activeElement);
   const contents = used.length
     ? used.map((agent) => contextAgentPanel(agent, room.context?.[agent]))
     : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
   $("composer-context").replaceChildren(...contents);
+  if (focused) $("composer-context-panel").focus({ preventScroll: true });
 }
 
 // Position footer menus against the actual pane, not the entire desktop. DOMRects
@@ -289,6 +377,8 @@ let stopComposerFit = null;
 function fitComposerPopover(key) {
   const button = $(key), menu = $(composerPanels[key]);
   const form = button.closest("form"), pane = button.closest(".conversation");
+  // Панель контекста длиннее меню, а главное действие у неё внизу.
+  const limit = key === "context-toggle" ? 620 : 480;
   const place = () => {
     if (menu.hidden || !menu.isConnected) return;
     const rect = pane.getBoundingClientRect(), trigger = button.getBoundingClientRect();
@@ -303,7 +393,7 @@ function fitComposerPopover(key) {
     const anchor = upward ? above : below;
     menu.style.top = upward ? "auto" : (anchor - box.top) / scale - form.clientTop + "px";
     menu.style.bottom = upward ? (box.bottom - anchor) / scale - form.clientTop + "px" : "auto";
-    menu.style.maxHeight = Math.max(0,Math.min(480,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
+    menu.style.maxHeight = Math.max(0,Math.min(limit,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
   };
   place();
   const observer = new ResizeObserver(place);
@@ -400,6 +490,7 @@ function showComposerPopover(key) {
     ($("permission-options").querySelector('[aria-pressed="true"]') || $("permission-options").firstElementChild)?.focus();
   } else if (key === "context-toggle") {
     renderContextPopover(rooms.get(activeId));
+    void loadContextReport();
     $("composer-context-panel").focus({ preventScroll: true });
   } else {
     $("attach-files").focus({preventScroll:true});
@@ -654,7 +745,15 @@ function renderModelPicker() {
     const check = node("span", "model-check", "✓");
     check.setAttribute("aria-hidden", "true");
     if (providerInfo.get(edit.agent)?.freehand && entry.name !== entry.id) item.title = entry.id;
-    item.append(dot, node("span", "", entry.name), check);
+    item.append(dot, node("span", "", entry.name));
+    if (canUseFast(edit.agent, entry)) {
+      const mark = node("span", "model-fast", "⚡");
+      mark.setAttribute("role", "img");
+      mark.setAttribute("aria-label", "Есть ускорение");
+      mark.title = "Есть ускорение";
+      item.append(mark);
+    }
+    item.append(check);
     item.addEventListener("click", () => {
       if (edit.model !== entry.id) {
         void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && canUseFast(edit.agent,entry)) }, item);
@@ -677,8 +776,9 @@ function renderModelPicker() {
   $("fast-option").hidden = !showFast;
   fast.disabled = busy || !showFast;
   fast.setAttribute("aria-pressed",String(Boolean(showFast && edit.fast)));
-  $("fast-hint").firstElementChild.textContent = activeModel?.fast_speed ? "Скорость " + activeModel.fast_speed : "Быстрый режим";
-  $("fast-hint").lastElementChild.textContent = edit.agent === "claude" ? "Возможна отдельная оплата кредитами" : "Повышенный расход лимита";
+  const [speed, cost] = fastText(edit.agent, activeModel);
+  $("fast-hint").firstElementChild.textContent = speed;
+  $("fast-hint").lastElementChild.textContent = cost;
   $("persistent-option").hidden = !supportsPersistent;
   $("persistent-mode").disabled = busy || !supportsPersistent;
   $("persistent-mode").setAttribute("aria-pressed",String(persistent));
@@ -741,6 +841,22 @@ async function changeModelSettings(change, trigger) {
       renderModelPicker();
       if (document.activeElement === document.body) restoreFocus();
     }
+  }
+}
+
+// Кнопка у поля ввода: включает ускорение, не открывая список моделей.
+async function toggleFast() {
+  const id = activeId;
+  const agent = composerAgent;
+  const settings = composerAgentSettings(rooms.get(id), agent);
+  if (!settings || !connected || agentWritePending || !canUseFast(agent, modelEntry(agent, settings.model))) return;
+  agentWritePending = true;
+  try {
+    await persistAgent(id, agent, { ...settings, fast: !settings.fast });
+  } catch (error) {
+    if (activeId === id) showError("inline-error", error);
+  } finally {
+    agentWritePending = false;
   }
 }
 
@@ -1004,6 +1120,7 @@ function uploadCopy(id, file, transfer, key) {
     xhr.open("POST", apiBase + roomPath(id, `/attachments?${query}`));
     xhr.responseType = "json";
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("X-Mecode-Token", apiKeys.api);
     xhr.upload.onprogress = (event) => {
       if (transfer.request !== xhr) return;
       transfer.loaded = Math.min(file.size, event.loaded);
@@ -1496,6 +1613,11 @@ function initializeComposer() {
     event.preventDefault();
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
     (options[next] || $("model-search")).focus();
+  });
+  $("fast-toggle").addEventListener("click", () => { void toggleFast(); });
+  $("context-compact").addEventListener("click", () => {
+    closeComposerPopover();
+    void compactRoomContext();
   });
   $("fast-mode").addEventListener("click", (event) => {
     if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model))) return;

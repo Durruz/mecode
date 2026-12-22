@@ -105,16 +105,16 @@ test('Избранное сохраняется отдельно для кажд
 function transfers() {
   const elements = {}, requests = [];
   class Request {
-    constructor(){this.upload={};}
+    constructor(){this.upload={};this.headers={};}
     open(method,path){this.path=path;}
-    setRequestHeader(){}
+    setRequestHeader(name,value){this.headers[name]=value;}
     send(file){this.file=file;requests.push(this);}
     abort(){this.onabort();}
     finish(id){this.status=200;this.response={id};this.onload();}
   }
   const ctx = vm.createContext({activeId:'a', XMLHttpRequest:Request, DOMException, URLSearchParams,
     crypto:require("node:crypto"), request:async()=>null,
-    apiBase:'http://localhost', roomPath:(id,path)=>`/${id}${path}`, pendingFiles:new Map(), sending:new Set(['a','b']),
+    apiBase:'http://localhost', apiKeys:{api:'api-key',files:'files-key'}, roomPath:(id,path)=>`/${id}${path}`, pendingFiles:new Map(), sending:new Set(['a','b']),
     $:id=>(elements[id]??={}), fileSize:n=>`${n} Б`, settingInvoke:async()=>({id:'local-id'}),
     renderDraftFiles(){},renderControls(){},draft:{focus(){}}});
   vm.runInContext(code.slice(code.indexOf('const draftTransfers'),code.indexOf('function addPickedFiles')),ctx);
@@ -127,6 +127,7 @@ test('Отмена загрузки сохраняет готовые файлы
   ctx.pendingFiles.set('a',files);
   assert.equal(ctx.attachmentSummary(files),'Вложения: 3 · Копии: 100 Б · По пути: 1');
   const upload = ctx.uploadFiles('a',files);
+  assert.equal(requests[0].headers['X-Mecode-Token'],'api-key');
   requests[0].finish('saved');
   await new Promise(resolve=>setImmediate(resolve));
   requests[1].upload.onprogress({loaded:15});

@@ -58,12 +58,13 @@ pub async fn serve_desktop(
     hub: Arc<Hub>,
     review: GitReview,
     teams: TeamControl,
-) -> Result<(SocketAddr, Lan)> {
+) -> Result<(SocketAddr, ApiKeys, Lan)> {
     let path = hub.data_dir().join("lan-https");
     let devices = devices::Devices::open(hub.data_dir())?;
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let addr = tcp.local_addr()?;
-    let local = router_with_origin(hub.clone(), None, None, Some(devices.clone()));
+    let keys = ApiKeys::random();
+    let local = router_with_origin(hub.clone(), keys.clone(), None, None, Some(devices.clone()));
     tokio::spawn(async move {
         if let Err(e) = axum::serve(tcp, local).await {
             tracing::error!("local server: {e}");
@@ -82,7 +83,7 @@ pub async fn serve_desktop(
     {
         lan.running.lock().await.error = Some(format!("{e:#}"));
     }
-    Ok((addr, lan))
+    Ok((addr, keys, lan))
 }
 
 impl Lan {

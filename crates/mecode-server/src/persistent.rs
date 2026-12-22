@@ -62,6 +62,10 @@ mod tests {
         std::env::temp_dir().join(format!("mecode-{name}-{}", uuid::Uuid::new_v4()))
     }
 
+    fn keys() -> crate::ApiKeys {
+        crate::ApiKeys { api: "test-key".into(), files: "test-files".into() }
+    }
+
     async fn call(
         app: &Router,
         method: Method,
@@ -71,7 +75,8 @@ mod tests {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::HOST, "127.0.0.1");
+            .header(header::HOST, "127.0.0.1")
+            .header("x-mecode-token", keys().api);
         let body = match body {
             Some(value) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -94,7 +99,7 @@ mod tests {
         let dir = temp_dir("http-persistent-off");
         let hub = Hub::new(Config::default(), &dir)?;
         let room = hub.create_room("Режим", &dir.to_string_lossy())?;
-        let app = crate::router(hub.clone());
+        let app = crate::router(hub.clone(), keys());
         let base = format!("/api/rooms/{}/persistent", room.id);
 
         let (status, run) = call(&app, Method::GET, &base, None).await;
@@ -151,7 +156,7 @@ mod tests {
         let hub = Hub::new(Config::default(), &dir)?;
         let profile = mecode_core::AgentId::AcpProfile(uuid::Uuid::new_v4());
         let room = hub.create_room("Режим", &dir.to_string_lossy())?;
-        let app = crate::router(hub.clone());
+        let app = crate::router(hub.clone(), keys());
         let base = format!("/api/rooms/{}/persistent", room.id);
 
         let (status, settings) = call(

@@ -361,6 +361,25 @@ pub struct ContextUsage {
     pub prompt_chars: Option<[usize; 6]>,
 }
 
+/// Чем занято окно по подсчёту самого CLI: `GET /api/rooms/{id}/context`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextReport {
+    pub used: u64,
+    pub window: u64,
+    /// Порог, после которого CLI сам сожмёт разговор; `None` = автосжатие выключено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_at: Option<u64>,
+    pub parts: Vec<ContextPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextPart {
+    pub id: String,
+    /// Название из CLI для разделов, которых интерфейс ещё не знает.
+    pub name: String,
+    pub tokens: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextBreakdown {
     pub input: u64,

@@ -14,9 +14,11 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
+use super::running::Running;
 use super::{AgentEvent, TurnSpec, codex};
 use crate::config::AgentConfig;
 use crate::model::{AgentSettings, Permission};
+use crate::process::ProcessTree;
 
 const IDLE_CAPACITY: usize = 4;
 const MAX_IDLE_AGE: Duration = Duration::from_secs(300);
@@ -157,8 +159,15 @@ impl Pool {
                 return None;
             }
         };
+        server.tree.hold();
         let prompt = codex::prompt(spec);
         let result = server.protocol.run(&session, &prompt, &spec.images, tx, cancel).await;
+        if cancel.is_cancelled() || !server.protocol.finished {
+            server.tree.kill();
+        } else {
+            // Codex закончил ход сам: фоновые процессы, которые он оставил, продолжают работать.
+            server.tree.release();
+        }
         if result.is_ok() && !cancel.is_cancelled() {
             let mut idle = self.idle.lock().unwrap();
             idle.push(IdleServer {
@@ -177,6 +186,7 @@ impl Pool {
 
 struct Server {
     child: Child,
+    tree: ProcessTree,
     protocol: Protocol<BufReader<ChildStdout>, ChildStdin>,
 }
 
@@ -193,11 +203,12 @@ impl Server {
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000);
         let mut child = cmd.spawn()?;
+        let tree = ProcessTree::of_async(&child);
         let reader = BufReader::new(child.stdout.take().context("нет stdout Codex")?);
         let writer = child.stdin.take().context("нет stdin Codex")?;
         let mut protocol = Protocol::new(reader, writer);
         let session = protocol.prepare(launch, session).await?;
-        Ok((Self { child, protocol }, session))
+        Ok((Self { child, tree, protocol }, session))
     }
 }
 
@@ -211,6 +222,8 @@ struct Protocol<R, W> {
     effort: String,
     priority: bool,
     last_total: Option<u64>,
+    /// Codex сам сообщил о конце хода.
+    finished: bool,
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
@@ -224,6 +237,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             effort: String::new(),
             priority: false,
             last_total: None,
+            finished: false,
         }
     }
 
@@ -335,6 +349,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
         let mut turn = None;
+        self.finished = false;
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
@@ -406,10 +421,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         let _ = tx.send(AgentEvent::Session(session.to_owned())).await;
         let mut usage = crate::tokens::TurnUsage { model: self.model.clone(), ..Default::default() };
         let mut resting_until = Instant::now();
+        let mut running = Running::default();
 
         loop {
             let v = match pending.pop_front() {
                 Some(message) => message,
+                // Команда может долго ничего не печатать. «Стоп» и закрытие соединения действуют и здесь.
+                None if !running.is_empty() => self.read().await?,
                 None => self.read_within(TURN_IDLE_TIMEOUT + resting_until.saturating_duration_since(Instant::now())).await?,
             };
             if let Some(count) = Some(self.take_rejected()).filter(|count| *count > 0) {
@@ -437,6 +455,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 let _ = tx.send(AgentEvent::ContextCompacted).await;
             }
             if v["method"] == "turn/completed" && p["turn"]["id"] == id {
+                self.finished = true;
                 let t = &p["turn"];
                 return match t["status"].as_str() {
                     Some("completed") => Ok(()),
@@ -452,6 +471,9 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             if p["turnId"] == id {
                 if let Some(duration) = codex::rest_duration(v["method"].as_str(), &p["item"]) {
                     resting_until = Instant::now() + duration;
+                }
+                if let Some(kind @ ("item/started" | "item/completed")) = v["method"].as_str() {
+                    running.codex_item(&p["item"], kind == "item/started");
                 }
                 if v["method"] == "thread/tokenUsage/updated"
                     && add_usage(&mut usage, &mut self.last_total, &p["tokenUsage"])
@@ -723,6 +745,113 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    /// Время в тесте виртуальное: часы сразу переходят к ближайшему событию.
+    #[tokio::test(start_paused = true)]
+    async fn silent_command_pauses_the_turn_limit() {
+        for hangs in [false, true] {
+            let (mut client, mut peer) = pair();
+            let (tx, _rx) = mpsc::channel(256);
+            let cancel = CancellationToken::new();
+            let mock = async {
+                let request = receive(&mut peer, "turn/start").await;
+                peer.write(json!({"id":request["id"],"result":{"turn":{"id":"t"}}})).await.unwrap();
+                let item = |method: &str| json!({"method":method,"params":{
+                    "threadId":"session","turnId":"t","item":{"id":"c","type":"commandExecution","command":"build"}
+                }});
+                peer.write(item("item/started")).await.unwrap();
+                tokio::time::sleep(TURN_IDLE_TIMEOUT * 10).await;
+                peer.write(item("item/completed")).await.unwrap();
+                if hangs {
+                    // Команда закончилась, а Codex молчит: отсчёт снова идёт.
+                    tokio::time::sleep(TURN_IDLE_TIMEOUT * 2).await;
+                }
+                let _ = peer.write(json!({"method":"turn/completed","params":{
+                    "threadId":"session","turn":{"id":"t","status":"completed"}
+                }})).await;
+            };
+            let ((), result) = tokio::join!(mock, client.run("session", "build", &[], &tx, &cancel));
+            assert_eq!(client.finished, !hangs);
+            match result {
+                Ok(()) => assert!(!hangs),
+                Err(error) => assert!(hangs && error.to_string().contains("признаков жизни"), "{error}"),
+            }
+        }
+    }
+
+    /// Имитация `codex app-server`: в каждом ходе запускает фоновый процесс и по команде зависает.
+    #[cfg(windows)]
+    const APP_SERVER: &str = r#"
+import json, os, subprocess, sys
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+for raw in sys.stdin:
+    m = json.loads(raw); method = m.get("method"); i = m.get("id")
+    if method == "initialize": send({"id":i,"result":{}})
+    elif method in ("thread/start", "thread/resume"):
+        send({"id":i,"result":{"thread":{"id":"s"},"sandbox":{"type":"readOnly"},"approvalPolicy":"never","approvalsReviewer":"user"}})
+    elif method == "turn/start":
+        text = m["params"]["input"][-1]["text"]
+        send({"id":i,"result":{"turn":{"id":"t"}}})
+        exe, file = os.environ["MECODE_TEST_EXE"], os.path.join(os.path.dirname(sys.argv[0]), "hang" if "HANG" in text else "done")
+        subprocess.Popen([exe, "--exact", "process::ticker::run", "--nocapture"], env=dict(os.environ, MECODE_TEST_TICKER=file),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if "HANG" not in text:
+            send({"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","status":"completed"}}})
+"#;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stop_ends_app_server_commands_but_a_finished_turn_keeps_them() {
+        use crate::process::ticker;
+        let dir = std::env::temp_dir().join(format!("mecode-app-server-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server.py"), APP_SERVER).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        // Codex из npm тоже запускается через .cmd: сам сервер здесь внук Mecode.
+        std::fs::write(
+            dir.join("codex.cmd"),
+            format!("@chcp 65001 >nul\r\n@set \"MECODE_TEST_EXE={}\"\r\n@python -X utf8 -I \"%~dp0server.py\"\r\n", exe.display()),
+        ).unwrap();
+        let cfg = AgentConfig { bin: dir.join("codex.cmd").to_string_lossy().into_owned(), ..Default::default() };
+        let spec = |prompt: &str| TurnSpec {
+            agent: crate::AgentId::Codex,
+            workspace: dir.clone(),
+            session: None,
+            prompt: prompt.into(),
+            system: String::new(),
+            settings: AgentSettings { permission: Permission::Read, ..Default::default() },
+            images: vec![],
+            extra_dirs: vec![],
+            launch_retries: 0,
+            options: Default::default(),
+            env: vec![],
+            mcp_servers: vec![],
+        };
+        let (tx, _rx) = mpsc::channel(256);
+
+        let pool = Pool::default();
+        let Some(result) = pool.run(&cfg, &spec("DONE"), &tx, &CancellationToken::new()).await else {
+            // Python не установлен: тест нельзя выполнить на этой машине.
+            return;
+        };
+        result.unwrap();
+        ticker::started(&dir.join("done")).await;
+        drop(pool);
+        assert!(ticker::alive(&dir.join("done")).await, "ход закончился сам: фоновый процесс остаётся");
+        ticker::stop(&dir.join("done")).await;
+
+        let pool = Pool::default();
+        let cancel = CancellationToken::new();
+        let stop = async {
+            ticker::started(&dir.join("hang")).await;
+            cancel.cancel();
+        };
+        let hanging = spec("HANG");
+        let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, &tx, &cancel), stop);
+        result.unwrap().unwrap();
+        assert!(!ticker::alive(&dir.join("hang")).await, "команда Codex пережила «Стоп»");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

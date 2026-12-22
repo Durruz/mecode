@@ -24,3 +24,27 @@ test("Нет детальных счётчиков или данные непо�
   assert.equal(ui.contextPercent({used:35700,window:null}),null);
   assert.equal(ui.contextPercent({used:260000,window:258400}),100);
 });
+test("Разделы окна Claude названы понятно и идут от большего к меньшему", () => {
+  const rows = ui.claudeContextRows({parts: [
+    {id:"system_prompt", name:"System prompt", tokens:3000},
+    {id:"messages", name:"Messages", tokens:60000},
+    {id:"constructor", name:"Новый раздел", tokens:5000}
+  ]});
+  assert.deepEqual(Array.from(rows, row => Array.from(row)), [
+    ["Переписка, файлы и команды", 60000, "talk"],
+    ["Новый раздел", 5000, "rules"],
+    ["Правила Claude и Mecode", 3000, "rules"]
+  ]);
+});
+test("Ускорение доступно только подтверждённым моделям", () => {
+  vm.runInContext("var settingsPreferences = {allowFast: true};", ui);
+  assert.equal(ui.canUseFast("claude", {fast:true}), true);
+  assert.equal(ui.canUseFast("codex", {fast:true}), true);
+  assert.equal(ui.canUseFast("claude", {fast:false}), false);
+  assert.equal(ui.canUseFast("claude", null), false);
+  assert.equal(ui.canUseFast("acp-1", {fast:true}), false);
+  vm.runInContext("settingsPreferences.allowFast = false;", ui);
+  assert.equal(ui.canUseFast("codex", {fast:true}), false);
+  assert.deepEqual(Array.from(ui.fastText("codex", {fast_speed:"1,5×"})), ["Ускорение 1,5×", "Повышенный расход лимита"]);
+  assert.deepEqual(Array.from(ui.fastText("claude", {})), ["Ускорение", "Возможна отдельная оплата кредитами"]);
+});

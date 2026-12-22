@@ -240,41 +240,39 @@ pub fn html_title(html: &str) -> Option<String> {
 
 /// Текст страницы: без скриптов, стилей, комментариев и разметки.
 pub fn html_to_text(html: &str) -> String {
+    // Одна копия в нижнем регистре на всю страницу: ASCII-замена не меняет длину, смещения совпадают.
+    let lower = html.to_ascii_lowercase();
     let mut text = String::with_capacity(html.len() / 3);
-    let mut rest = html;
-    while let Some(lt) = rest.find('<') {
-        text.push_str(&rest[..lt]);
-        let lower = rest[lt..].to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(found) = html[pos..].find('<') {
+        let lt = pos + found;
+        text.push_str(&html[pos..lt]);
         // Блоки, содержимое которых не текст.
         let skip_to = ["<script", "<style", "<noscript", "<svg", "<!--"]
             .iter()
-            .find(|marker| lower.starts_with(**marker))
+            .find(|marker| lower[lt..].starts_with(**marker))
             .map(|marker| {
-                if *marker == "<!--" {
-                    rest[lt..].find("-->").map(|end| lt + end + 3).unwrap_or(rest.len())
-                } else {
-                    let closing = format!("</{}", &marker[1..]);
-                    lower.find(&closing).and_then(|end| rest[lt + end..].find('>').map(|close| lt + end + close + 1)).unwrap_or(rest.len())
-                }
+                let (closing, end) = if *marker == "<!--" { ("-->".to_owned(), "-->") } else { (format!("</{}", &marker[1..]), ">") };
+                lower[lt..]
+                    .find(&closing)
+                    .and_then(|start| lower[lt + start..].find(end).map(|close| lt + start + close + end.len()))
+                    .unwrap_or(html.len())
             });
         if let Some(next) = skip_to {
-            rest = &rest[next..];
             text.push(' ');
+            pos = next;
             continue;
         }
-        match rest[lt..].find('>') {
-            Some(end) => {
-                let tag = &rest[lt..lt + end + 1];
-                // Блочные теги превращаются в перевод строки, чтобы абзацы не склеивались.
-                if !tag.starts_with("<a ") && !tag.starts_with("</a") {
-                    text.push(' ');
-                }
-                rest = &rest[lt + end + 1..];
-            }
-            None => break,
+        pos = lt;
+        let Some(end) = html[lt..].find('>') else { break };
+        // Блочные теги превращаются в перевод строки, чтобы абзацы не склеивались.
+        let tag = &html[lt..lt + end + 1];
+        if !tag.starts_with("<a ") && !tag.starts_with("</a") {
+            text.push(' ');
         }
+        pos = lt + end + 1;
     }
-    text.push_str(rest);
+    text.push_str(&html[pos..]);
     normalize(&decode_entities(&text))
 }
 
@@ -302,7 +300,8 @@ fn decode_entities(text: &str) -> String {
     while let Some(pos) = rest.find('&') {
         out.push_str(&rest[..pos]);
         let tail = &rest[pos..];
-        let end = tail.find(';').filter(|end| *end <= 10);
+        // Сущность короткая: дальше не ищем, иначе текст из одних `&` читается за квадрат длины.
+        let end = tail.bytes().take(11).position(|byte| byte == b';');
         let Some(end) = end else {
             out.push('&');
             rest = &rest[pos + 1..];
@@ -486,6 +485,25 @@ mod tests {
         assert!(text.contains("Первый абзац."), "текст абзаца: {text}");
         assert!(text.contains("Второй абзац — с сущностями."), "сущности раскрыты: {text}");
         assert!(text.contains("Третий"));
+    }
+
+    #[test]
+    fn unclosed_tag_does_not_repeat_the_text_before_it() {
+        assert_eq!(html_to_text("<p>Текст 1 < 2"), "Текст 1 < 2");
+        assert_eq!(html_to_text("<P>До</P><SCRIPT>x</SCRIPT>после<!-- нет конца"), "До после");
+    }
+
+    #[test]
+    fn large_pages_take_linear_time() {
+        const SIZE: usize = 2 * 1024 * 1024;
+        for piece in ["<b>x", "&", "<!---->", "<script></script>"] {
+            let html = piece.repeat(SIZE / piece.len());
+            let started = std::time::Instant::now();
+            html_to_text(&html);
+            // Раньше 2 МиБ тегов занимали почти минуту даже в сборке release.
+            let elapsed = started.elapsed();
+            assert!(elapsed < std::time::Duration::from_secs(10), "{piece}: {elapsed:?}");
+        }
     }
 
     #[test]

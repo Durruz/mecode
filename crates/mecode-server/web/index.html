@@ -76,6 +76,17 @@ dialog{background:var(--pane);color:var(--fg);border:1px solid var(--line);borde
 </div></div>
 <script type="module">
 const $=s=>document.querySelector(s);let rooms=[],cur=null;
+// Ключ локального сервера приходит в ссылке из его окна. На телефоне вместо него cookie устройства.
+const keyName='mecode.web.token';
+function takeKey(){
+  const given=new URLSearchParams(location.hash.slice(1)).get('token');
+  if(!given)return false;
+  localStorage.setItem(keyName,given);history.replaceState(null,'',location.pathname);
+  return true;
+}
+takeKey();
+const accessKey=()=>localStorage.getItem(keyName)||'';
+const withKey=(headers={})=>accessKey()?{...headers,'X-Mecode-Token':accessKey()}:headers;
 function el(tag,css='',value=''){
   const item=document.createElement(tag);item.className=css;item.textContent=value;return item;
 }
@@ -90,7 +101,7 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape')toggleMenu(false)});
 const api=async(path,options={})=>{
   const headers={};
   if(options.body!=null)headers['Content-Type']=options.body instanceof Blob?'application/octet-stream':'application/json';
-  const response=await fetch(path,{...options,headers});
+  const response=await fetch(path,{...options,headers:withKey(headers)});
   if(response.status===204)return null;
   const data=await response.json().catch(()=>null);
   if(!response.ok){
@@ -182,7 +193,7 @@ let notificationsEnabled = localStorage.getItem('mecode.web.notifications') === 
 let pushActive = false;
 async function pushKey() {
   if (!('PushManager' in window)) return null;
-  const response = await fetch('/api/push/key');
+  const response = await fetch('/api/push/key', {headers:withKey()});
   if (response.status === 404) return null;
   if (!response.ok) throw new Error('Не удалось подключить Web Push.');
   return (await response.json()).public_key;
@@ -652,7 +663,7 @@ $('#pair-go').onclick = async () => {
 function connect() {
   if (!$('#pair').hidden) return;
   const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${scheme}//${location.host}/api/events`);
+  const ws = new WebSocket(`${scheme}//${location.host}/api/events`+(accessKey()?'?token='+encodeURIComponent(accessKey()):''));
   let pending = null;
   async function sync() {
     if (pending) return;
@@ -693,7 +704,7 @@ function connect() {
     $('#live').textContent='Переподключение…';$('#live').classList.remove('on');
     for (const draft of $('#log').querySelectorAll('[id^="typing-"]')) draft.remove();
     if ($('#pair').hidden) setTimeout(async()=>{
-      try {await api('/api/acp-profiles');} catch(e) {if(e.status===403){location.reload();return;}}
+      try {await api('/api/acp-profiles');} catch(e) {if(e.status===403){location.reload();return;}if(e.status===401)showStatusError(e);}
       connect();
     }, 2500);
   };
@@ -713,7 +724,7 @@ async function initialize(){
   api('/api/health').then(h=>$('#health').textContent=`Claude: ${h.claude||'не найден'}\nCodex: ${h.codex||'не найден'}`).catch(()=>{});
   connect();
 }
-window.addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(rooms.some(r=>r.id===id))void open(id);});
+window.addEventListener('hashchange',()=>{if(takeKey()){location.reload();return;}const id=location.hash.slice(1);if(rooms.some(r=>r.id===id))void open(id);});
 void initialize();
 </script>
 </body>

@@ -4,12 +4,14 @@
 pub mod acp;
 pub mod claude;
 mod claude_catalog;
+pub(crate) mod claude_context;
 pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
 pub(crate) mod codex_server;
 pub mod freehand;
 pub mod info;
+mod running;
 pub mod tool_loop;
 
 /// Scope only the child process, never the environment of Mecode or another agent.
@@ -46,6 +48,8 @@ use tokio_util::sync::CancellationToken;
 use crate::config::Config;
 use crate::mcp::McpServerConfig;
 use crate::model::{AgentId, AgentSettings, Limits, Permission};
+use crate::process::ProcessTree;
+use running::Running;
 
 /// Что агент сообщает во время хода.
 #[derive(Clone, Debug, PartialEq)]
@@ -437,6 +441,7 @@ async fn run_jsonl_with_idle(
     .await
     .with_context(|| format!("не удалось запустить `{program}`: установлен ли он и есть ли в PATH?"))?;
     let Some(mut child) = child else { return Ok(()) };
+    let tree = ProcessTree::of_async(&child);
 
     let mut pipe_tasks = JoinSet::new();
     let mut stdin = child.stdin.take().context("нет stdin")?;
@@ -471,37 +476,34 @@ async fn run_jsonl_with_idle(
     tokio::pin!(idle);
     let mut stdout_open = true;
     let mut resting_until = tokio::time::Instant::now();
-    let deliver = |line: String| {
+    let mut running = Running::default();
+    let deliver = |value: Value| {
         let parse = &parse;
         let cancel = &cancel;
         async move {
-            let value: Value = match serde_json::from_str(&line) {
-                Ok(v) => v,
-                Err(_) => return None,
-            };
-            let rest = codex::rest_duration(value["type"].as_str(), &value["item"]);
             for event in parse(value) {
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => return Some(rest),
+                    _ = cancel.cancelled() => return,
                     res = tx.send(event) => {
                         if res.is_err() {
-                            return Some(rest);
+                            return;
                         }
                     }
                 }
             }
-            Some(rest)
         }
     };
     let status = loop {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {
+                tree.kill();
                 let _ = child.kill().await;
                 return Ok(());
             }
-            _ = &mut idle => {
+            _ = &mut idle, if running.is_empty() => {
+                tree.kill();
                 let _ = child.kill().await;
                 anyhow::bail!("тайм-аут: {program} не отвечал {} с", idle_limit.as_secs());
             }
@@ -511,7 +513,10 @@ async fn run_jsonl_with_idle(
             line = lines.next_line(), if stdout_open => {
                 match line? {
                     Some(l) => {
-                        if let Some(rest) = deliver(l).await {
+                        if let Ok(value) = serde_json::from_str::<Value>(&l) {
+                            let rest = codex::rest_duration(value["type"].as_str(), &value["item"]);
+                            running.observe(&value);
+                            deliver(value).await;
                             let now = tokio::time::Instant::now();
                             if let Some(duration) = rest {resting_until = now + duration;}
                             idle.as_mut().reset(now.max(resting_until) + idle_limit);
@@ -531,7 +536,9 @@ async fn run_jsonl_with_idle(
             let next = tokio::time::timeout_at(deadline, lines.next_line()).await;
             match next {
                 Ok(Ok(Some(l))) => {
-                    deliver(l).await;
+                    if let Ok(value) = serde_json::from_str(&l) {
+                        deliver(value).await;
+                    }
                 }
                 Ok(Ok(None)) => break,
                 Ok(Err(e)) => return Err(e.into()),
@@ -541,6 +548,10 @@ async fn run_jsonl_with_idle(
                 break;
             }
         }
+    }
+    // CLI завершился сам. Процессы, которые он намеренно оставил в фоне, продолжают работать.
+    if !cancel.is_cancelled() {
+        tree.release();
     }
     if status.success() {
         return Ok(());
@@ -657,6 +668,16 @@ mod tests {
                 }
             }
             Ok("holder") => std::thread::sleep(Duration::from_secs(4)),
+            Ok("quiet_command") => {
+                println!("{}", serde_json::json!({"type":"item.started","item":{"id":"c","type":"command_execution","command":"build"}}));
+                std::thread::sleep(Duration::from_millis(3_500));
+                println!("{}", serde_json::json!({"type":"item.completed","item":{"id":"c","type":"command_execution","command":"build","exit_code":0}}));
+            }
+            Ok("shell") => {
+                let file = std::env::var_os("MECODE_TEST_SHELL_TICKER").unwrap();
+                crate::process::ticker::command(file.as_ref()).spawn().unwrap();
+                std::thread::sleep(Duration::from_secs(20));
+            }
             Ok("failure") => {
                 eprintln!("fixture diagnostic");
                 std::process::exit(9);
@@ -788,6 +809,44 @@ mod tests {
         assert!(res.is_err());
         let msg = format!("{:?}", res.err());
         assert!(msg.to_lowercase().contains("тайм-аут"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn silent_command_pauses_the_idle_limit() -> anyhow::Result<()> {
+        let mut cmd = sleeping_cli();
+        cmd.env("MECODE_TEST_CLI_STDERR", "quiet_command");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+        run_jsonl_with_idle(cmd, String::new(), |v| codex::parse_line(&v), &tx, CancellationToken::new(), 0, Duration::from_secs(2)).await?;
+        drop(tx);
+        let mut finished = false;
+        while let Some(event) = rx.recv().await {
+            finished |= event == AgentEvent::Activity("$ build → 0".into());
+        }
+        assert!(finished, "ход дождался конца команды");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stop_ends_processes_started_by_the_cli() -> anyhow::Result<()> {
+        use crate::process::ticker;
+        let file = ticker::file("cli");
+        let mut cmd = sleeping_cli();
+        cmd.env("MECODE_TEST_CLI_STDERR", "shell").env("MECODE_TEST_SHELL_TICKER", &file);
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let cancel = CancellationToken::new();
+        let stop = async {
+            ticker::started(&file).await;
+            cancel.cancel();
+        };
+        let (result, ()) = tokio::join!(
+            run_jsonl_with_idle(cmd, String::new(), |_| vec![], &tx, cancel.clone(), 0, Duration::from_secs(30)),
+            stop
+        );
+        result?;
+        assert!(!ticker::alive(&file).await, "команда агента пережила «Стоп»");
+        std::fs::remove_file(file)?;
         Ok(())
     }
 

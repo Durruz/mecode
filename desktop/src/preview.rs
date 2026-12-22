@@ -6,13 +6,13 @@
 //! при открытии.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
+use mecode_core::process::{read_lines, shell_command, ProcessTree};
 use mecode_core::Hub;
 use serde::Serialize;
 use tauri::State;
@@ -39,6 +39,7 @@ impl Drop for PreviewManager {
     fn drop(&mut self) {
         if let Ok(mut processes) = self.processes.lock() {
             for (_, mut handle) in processes.drain() {
+                handle.tree.kill();
                 let _ = handle.child.kill();
                 let _ = handle.child.wait();
             }
@@ -46,9 +47,12 @@ impl Drop for PreviewManager {
     }
 }
 
+type Logs = Arc<Mutex<VecDeque<String>>>;
+
 struct PreviewHandle {
     child: Child,
-    logs: Arc<Mutex<VecDeque<String>>>,
+    tree: ProcessTree,
+    logs: Logs,
     command: String,
     url: String,
     port: Option<u16>,
@@ -92,21 +96,26 @@ fn port_is_free(port: u16) -> bool {
     TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
 
-fn command_line(command: &str) -> (String, Vec<String>) {
-    #[cfg(windows)]
-    {
-        (
-            "cmd".into(),
-            vec!["/D".into(), "/S".into(), "/C".into(), command.into()],
-        )
+fn launch(workspace: &Path, command: &str) -> Result<(Child, ProcessTree, Logs), String> {
+    let mut child = shell_command(command)
+        .current_dir(workspace)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Не удалось запустить: {error}"))?;
+    let tree = ProcessTree::of(&child);
+    let logs = Logs::default();
+    if let Some(stdout) = child.stdout.take() {
+        read_stream(stdout, logs.clone(), "stdout");
     }
-    #[cfg(not(windows))]
-    {
-        ("sh".into(), vec!["-c".into(), command.into()])
+    if let Some(stderr) = child.stderr.take() {
+        read_stream(stderr, logs.clone(), "stderr");
     }
+    Ok((child, tree, logs))
 }
 
-fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, stream: &str, line: String) {
+fn push_log(logs: &Logs, stream: &str, line: String) {
     let text = format!(
         "[{stream}] {}",
         line.trim_end()
@@ -124,14 +133,10 @@ fn push_log(logs: &Arc<Mutex<VecDeque<String>>>, stream: &str, line: String) {
 
 fn read_stream(
     reader: impl std::io::Read + Send + 'static,
-    logs: Arc<Mutex<VecDeque<String>>>,
+    logs: Logs,
     stream: &'static str,
 ) {
-    std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines().map_while(Result::ok) {
-            push_log(&logs, stream, line);
-        }
-    });
+    std::thread::spawn(move || read_lines(reader, |line| push_log(&logs, stream, line)));
 }
 
 fn status_of(
@@ -184,6 +189,10 @@ pub fn preview_status(
     }
     if let Some(code) = finished {
         let handle = processes.remove(&room_id);
+        // Команда закончилась сама: то, что она запустила в фоне, продолжает работать.
+        if let Some(handle) = &handle {
+            handle.tree.release();
+        }
         let logs = handle
             .as_ref()
             .and_then(|handle| {
@@ -255,28 +264,7 @@ pub fn preview_start(
     if processes.contains_key(&room_id) {
         return Err("В этом чате уже запущен предпросмотр. Сначала остановите его.".into());
     }
-    let (program, args) = command_line(command.trim());
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .current_dir(Path::new(&workspace))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|error| format!("Не удалось запустить: {error}"))?;
-    let logs = Arc::new(Mutex::new(VecDeque::new()));
-    if let Some(stdout) = child.stdout.take() {
-        read_stream(stdout, logs.clone(), "stdout");
-    }
-    if let Some(stderr) = child.stderr.take() {
-        read_stream(stderr, logs.clone(), "stderr");
-    }
+    let (child, tree, logs) = launch(&workspace, command.trim())?;
     let url = if url.is_empty() {
         port.map(|port| format!("http://127.0.0.1:{port}"))
             .unwrap_or_default()
@@ -287,6 +275,7 @@ pub fn preview_start(
         room_id.clone(),
         PreviewHandle {
             child,
+            tree,
             logs,
             command: command.trim().to_owned(),
             url,
@@ -319,15 +308,7 @@ pub fn preview_stop(
             logs: Vec::new(),
         });
     };
-    #[cfg(windows)]
-    {
-        use std::process::Command as StdCommand;
-        let _ = StdCommand::new("taskkill")
-            .args(["/PID", &handle.child.id().to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+    handle.tree.kill();
     let _ = handle.child.kill();
     let _ = handle.child.wait();
     let logs = handle
@@ -377,6 +358,31 @@ mod tests {
         assert!(validate_url("http://localhost.example.com").is_err());
         assert!(validate_url("http://localhost@external.test").is_err());
         assert!(validate_url("file:///C:/secret").is_err());
+    }
+
+    #[test]
+    fn launch_accepts_quoted_paths_and_keeps_all_output() {
+        let dir = std::env::temp_dir().join(format!("mecode preview {}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // «Привет» в cp866: раньше чтение останавливалось на такой строке.
+        std::fs::write(dir.join("foreign.txt"), b"\x8f\xe0\xa8\xa2\xa5\xe2\r\n").unwrap();
+        std::fs::write(dir.join("dev server.cmd"), "@type foreign.txt\r\n@echo ready %~1\r\n").unwrap();
+        std::fs::write(dir.join("dev server.sh"), "cat foreign.txt; echo ready $1\n").unwrap();
+        let command = if cfg!(windows) {
+            format!("\"{}\" \"a b\"", dir.join("dev server.cmd").display())
+        } else {
+            format!("sh \"{}\" \"a b\"", dir.join("dev server.sh").display())
+        };
+        let (mut child, _tree, logs) = launch(&dir, &command).unwrap();
+        assert!(child.wait().unwrap().success());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while logs.lock().unwrap().len() < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let logs: Vec<_> = logs.lock().unwrap().iter().cloned().collect();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(logs.len(), 2, "{logs:?}");
+        assert_eq!(logs[1], "[stdout] ready a b");
     }
 
     #[test]

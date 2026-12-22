@@ -221,6 +221,8 @@ pub struct Hub {
     codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_servers: agents::codex_server::Pool,
     models: [ModelCache; 2],
+    /// Один подсчёт заполнения окна Claude за раз.
+    context_probe: tokio::sync::Mutex<()>,
     tx: broadcast::Sender<Event>,
     prompts_lock: Mutex<()>,
     /// Действующие запуски Code Mode: ID → отмена дерева процессов.
@@ -329,6 +331,7 @@ impl Hub {
             codex_refresh: tokio::sync::Mutex::new(None),
             codex_servers: agents::codex_server::Pool::default(),
             models: Default::default(),
+            context_probe: tokio::sync::Mutex::default(),
             prompts_lock: Mutex::new(()),
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
@@ -1104,6 +1107,7 @@ mod accounts;
 mod login_link;
 mod codex_prompt;
 mod compaction;
+mod context;
 mod persistent;
 pub mod console;
 mod prompts;

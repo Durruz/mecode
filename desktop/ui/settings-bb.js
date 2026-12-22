@@ -914,7 +914,7 @@ async function bbFastToggle(config) {
   input.type = "checkbox";
   input.className = "bb-switch";
   input.setAttribute("role", "switch");
-  input.setAttribute("aria-label", "Разрешить быстрый режим");
+  input.setAttribute("aria-label", "Разрешить ускорение Codex");
   input.checked = !config.provider_options?.codex_disable_fast;
   input.addEventListener("change", async () => {
     input.disabled = true;
@@ -930,7 +930,7 @@ async function bbFastToggle(config) {
     }
   });
   settingsPreferences.allowFast = input.checked;
-  return bbRow("Разрешить быстрый режим", "Выключите, чтобы все новые ходы Codex шли на стандартном тарифе, включая очередь. Переключатель Fast скрывается.", input);
+  return bbRow("Разрешить ускорение Codex", "Выключите, чтобы все новые ходы Codex шли на стандартном тарифе, включая очередь. Кнопка «Ускорение» скрывается.", input);
 }
 
 // ---- Горячие клавиши в стиле bb ----

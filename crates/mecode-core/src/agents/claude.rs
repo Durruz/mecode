@@ -22,6 +22,11 @@ pub fn permission_mode(p: Permission) -> &'static str {
 }
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
+    (launch(cfg, spec, serde_json::json!({})), spec.prompt.clone())
+}
+
+/// Запуск CLI с параметрами хода; `settings` дополняет его `--settings`.
+pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) -> Command {
     let s = &spec.settings;
     let mut cmd = Command::new(&cfg.bin);
     cmd.current_dir(&spec.workspace)
@@ -54,7 +59,6 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
         cmd.args(["--disallowedTools", &denied.join(",")]);
     }
     cmd.arg(if o.claude_chrome { "--chrome" } else { "--no-chrome" });
-    let mut settings = serde_json::json!({});
     if spec.agent == crate::AgentId::Claude && s.fast {
         settings["fastMode"] = serde_json::json!(true);
     }
@@ -71,7 +75,7 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
         cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
     }
     cmd.args(&cfg.extra_args);
-    (cmd, spec.prompt.clone())
+    cmd
 }
 
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
@@ -236,6 +240,26 @@ fn tool_summary(block: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn launch_merges_settings_into_one_argument() {
+        let spec = TurnSpec {
+            agent: crate::AgentId::Claude, workspace: ".".into(), session: Some("s".into()), prompt: "привет".into(), system: "правила".into(),
+            settings: crate::AgentSettings { fast: true, ..Default::default() }, images: vec![], extra_dirs: vec![], launch_retries: 0,
+            options: Default::default(), env: vec![], mcp_servers: vec![],
+        };
+        let settings = |cmd: Command| {
+            let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            assert_eq!(args.iter().filter(|a| *a == "--settings").count(), 1);
+            let at = args.iter().position(|a| a == "--settings").unwrap();
+            serde_json::from_str::<Value>(&args[at + 1]).unwrap()
+        };
+        let cfg = AgentConfig::default();
+        let (turn, prompt) = command(&cfg, &spec);
+        assert_eq!(prompt, "привет");
+        assert_eq!(settings(turn), json!({"fastMode":true}), "в обычном ходе хуки пользователя работают");
+        assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))), json!({"disableAllHooks":true,"fastMode":true}));
+    }
 
     #[test]
     fn shell_result_keeps_tool_id_and_text_only() {

@@ -1,0 +1,325 @@
+//! Запуск команд оболочки и завершение всего дерева процессов.
+//!
+//! `Child::kill` завершает только сам процесс. Оболочки, серверы и сборки, которые он запустил,
+//! продолжают работать, поэтому на Windows потомки собираются в Job Object.
+
+use std::io::{BufRead, BufReader, Read};
+use std::process::Command;
+
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+
+/// Процесс и всё, что он запустил. Если дерево просто отбросить, оно завершится;
+/// `release` оставляет потомков работать. На других ОС завершается только сам процесс.
+pub struct ProcessTree {
+    #[cfg(windows)]
+    job: Option<OwnedHandle>,
+}
+
+impl ProcessTree {
+    pub fn of(child: &std::process::Child) -> Self {
+        #[cfg(windows)]
+        return Self::attach(Some(child.as_raw_handle()));
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    pub fn of_async(child: &tokio::process::Child) -> Self {
+        #[cfg(windows)]
+        return Self::attach(child.raw_handle());
+        #[cfg(not(windows))]
+        {
+            let _ = child;
+            Self {}
+        }
+    }
+
+    /// Завершает процесс и всех его потомков.
+    pub fn kill(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+            // SAFETY: дескриптор задания принадлежит `self` и открыт.
+            if unsafe { TerminateJobObject(job.as_raw_handle(), 1) } == 0 {
+                tracing::warn!("не удалось завершить дерево процессов: {}", std::io::Error::last_os_error());
+            }
+        }
+    }
+
+    /// Потомки переживут закрытие дерева: агент завершил ход и оставил их в фоне намеренно.
+    pub fn release(&self) {
+        self.kill_on_close(false);
+    }
+
+    /// Снова завершать потомков вместе с деревом: процесс взят в новый ход.
+    pub fn hold(&self) {
+        self.kill_on_close(true);
+    }
+
+    fn kill_on_close(&self, enabled: bool) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job
+            && let Err(error) = limit(job, enabled)
+        {
+            tracing::warn!("не удалось изменить режим дерева процессов: {error}");
+        }
+        #[cfg(not(windows))]
+        let _ = enabled;
+    }
+
+    // Процесс попадает в задание сразу после запуска, раньше, чем успевает загрузиться
+    // и создать потомков. Дальше членство наследуется.
+    #[cfg(windows)]
+    fn attach(process: Option<RawHandle>) -> Self {
+        let job = process.map(|process| {
+            use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+            // SAFETY: безымянное задание получает единственного владельца. Дескриптор процесса
+            // одолжен у живого `Child`.
+            unsafe {
+                let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if raw.is_null() {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let job = OwnedHandle::from_raw_handle(raw);
+                limit(&job, true)?;
+                if AssignProcessToJobObject(raw, process) == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(job)
+            }
+        });
+        match job {
+            Some(Ok(job)) => Self { job: Some(job) },
+            Some(Err(error)) => {
+                tracing::warn!("дерево процессов не отслеживается: {error}");
+                Self { job: None }
+            }
+            None => Self { job: None },
+        }
+    }
+}
+
+#[cfg(windows)]
+fn limit(job: &OwnedHandle, kill_on_close: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::System::JobObjects::{
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    if kill_on_close {
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    }
+    // SAFETY: структура нужного размера живёт до конца вызова, дескриптор открыт.
+    let done = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Строка команды в системной оболочке, без окна консоли.
+pub fn shell_command(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("cmd");
+        // `arg` превратил бы кавычки внутри команды в `\"`, а cmd такой записи не понимает.
+        // С `/S` он снимает только внешнюю пару кавычек.
+        cmd.raw_arg(format!("/D /S /C \"{command}\"")).creation_flags(0x0800_0000);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(command);
+        cmd
+    }
+}
+
+/// Читает вывод по строкам до конца потока. Строка не в UTF-8 не обрывает чтение.
+pub fn read_lines(reader: impl Read, mut line: impl FnMut(String)) {
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    while reader.read_until(b'\n', &mut bytes).is_ok_and(|read| read > 0) {
+        while matches!(bytes.last(), Some(b'\n' | b'\r')) {
+            bytes.pop();
+        }
+        line(decode(&bytes));
+        bytes.clear();
+    }
+}
+
+/// UTF-8, а если строка не в нём, то кодовая страница консоли: cmd пишет на русской Windows в cp866.
+fn decode(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        #[cfg(windows)]
+        Err(_) => decode_page(bytes, windows_sys::Win32::Globalization::CP_OEMCP),
+        #[cfg(not(windows))]
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+#[cfg(windows)]
+fn decode_page(bytes: &[u8], page: u32) -> String {
+    use windows_sys::Win32::Globalization::MultiByteToWideChar;
+    let Ok(length) = i32::try_from(bytes.len()) else {
+        return String::from_utf8_lossy(bytes).into_owned();
+    };
+    // В однобайтовой и двухбайтовой кодировке символов не больше, чем байтов.
+    let mut wide = vec![0u16; bytes.len()];
+    // SAFETY: оба буфера живут до конца вызова, их длины переданы верно.
+    let count = unsafe { MultiByteToWideChar(page, 0, bytes.as_ptr(), length, wide.as_mut_ptr(), length) };
+    match usize::try_from(count) {
+        Ok(count) if count > 0 => String::from_utf16_lossy(&wide[..count]),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Процесс-«часы» для тестов: пишет в файл, пока жив.
+#[cfg(test)]
+pub(crate) mod ticker {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    const FILE: &str = "MECODE_TEST_TICKER";
+
+    /// Команда запускает тестовый exe в режиме часов.
+    pub(crate) fn command(file: &Path) -> std::process::Command {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "process::ticker::run", "--nocapture"])
+            .env(FILE, file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd
+    }
+
+    pub(crate) fn file(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("mecode-ticker-{name}-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn run() {
+        let Some(file) = std::env::var_os(FILE) else { return };
+        for tick in 0..400 {
+            if tick > 0 && !std::path::Path::new(&file).exists() {
+                return;
+            }
+            std::fs::write(&file, tick.to_string()).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn value(file: &Path) -> String {
+        std::fs::read_to_string(file).unwrap_or_default()
+    }
+
+    pub(crate) async fn started(file: &Path) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while value(file).is_empty() {
+            assert!(std::time::Instant::now() < deadline, "потомок не запустился");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Удаление файла останавливает часы.
+    pub(crate) async fn stop(file: &Path) {
+        while file.exists() {
+            let _ = std::fs::remove_file(file);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    /// Часы идут, если за секунду значение изменилось.
+    pub(crate) async fn alive(file: &Path) -> bool {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let before = value(file);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        value(file) != before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Stdio;
+
+    #[cfg(windows)]
+    fn shell_with_ticker(file: &std::path::Path) -> std::process::Child {
+        // cmd запускает часы через `start /b` и ждёт: часы — внук теста, как у настоящего агента.
+        let exe = std::env::current_exe().unwrap();
+        let mut cmd = shell_command(&format!(
+            "start /b \"\" \"{}\" --exact process::ticker::run --nocapture >nul & ping -n 30 127.0.0.1 >nul",
+            exe.display()
+        ));
+        cmd.env("MECODE_TEST_TICKER", file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.spawn().unwrap()
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn tree_ends_with_its_owner_unless_released() {
+        for (name, act, survives) in [
+            ("kill", (|tree| tree.kill()) as fn(&ProcessTree), false),
+            ("drop", |_| {}, false),
+            ("release", |tree| tree.release(), true),
+            ("hold", |tree| { tree.release(); tree.hold() }, false),
+        ] {
+            let file = ticker::file(name);
+            let mut child = shell_with_ticker(&file);
+            let tree = ProcessTree::of(&child);
+            ticker::started(&file).await;
+            act(&tree);
+            drop(tree);
+            let alive = ticker::alive(&file).await;
+            if survives {
+                // Убираем за собой: сам тест не должен оставлять процессы.
+                let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"])
+                    .stdout(Stdio::null()).stderr(Stdio::null()).status();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&file);
+            assert_eq!(alive, survives, "{name}");
+        }
+    }
+
+    #[test]
+    fn shell_keeps_quotes_and_reads_past_foreign_bytes() {
+        let dir = std::env::temp_dir().join(format!("mecode shell {}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // «Привет» в cp866: недопустимый UTF-8.
+        std::fs::write(dir.join("bytes.txt"), b"\x8f\xe0\xa8\xa2\xa5\xe2\r\n").unwrap();
+        let (script, print, text) = if cfg!(windows) {
+            ("my tool.cmd", "type", "@echo off\r\necho [%~1]\r\n")
+        } else {
+            ("my tool.sh", "cat", "echo \"[$1]\"\n")
+        };
+        std::fs::write(dir.join(script), text).unwrap();
+        let launcher = if cfg!(windows) { "" } else { "sh " };
+        let command = format!("{launcher}\"{}\" \"a b\" && {print} bytes.txt && echo \"after\"", dir.join(script).display());
+        let output = shell_command(&command).current_dir(&dir).output().unwrap();
+        let mut lines = Vec::new();
+        read_lines(&output.stdout[..], |line| lines.push(line));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(lines.len(), 3, "{lines:?} {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(lines[0], "[a b]");
+        assert!(!lines[1].is_empty());
+        assert!(lines[2].contains("after"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn console_code_page_is_decoded() {
+        assert_eq!(decode_page(b"\x8f\xe0\xa8\xa2\xa5\xe2", 866), "Привет");
+        assert_eq!(decode("Привет".as_bytes()), "Привет");
+    }
+}

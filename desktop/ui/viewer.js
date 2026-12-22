@@ -49,7 +49,7 @@ function viewerTitle(target) {
 
 function viewerSource(roomId, target, kind) {
   if (isWebUrl(target)) return target;
-  return `${apiBase}/api/rooms/${encodeURIComponent(roomId)}/file?path=${encodeURIComponent(viewerPathOf(target))}`;
+  return `${apiBase}/api/rooms/${encodeURIComponent(roomId)}/file?path=${encodeURIComponent(viewerPathOf(target))}&token=${apiKeys.files}`;
 }
 
 function normalizeViewerTarget(value) {
