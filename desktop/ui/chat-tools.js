@@ -126,6 +126,8 @@ function messageTool(label, title, action) {
 }
 
 const chatActionIcons = {
+  "Закрепить": "M9 3h6l-1 6 4 4v2H6v-2l4-4z M12 15v6",
+  "В запрос": "M12 5v14M5 12h14",
   "Копировать": "M9 10a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2z M15 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1",
   "Изображение": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M3 17l5-5 4 4 5-6 4 4 M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0",
   "Запомнить": "M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z",
@@ -165,6 +167,25 @@ function messageTools(message) {
   if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
     if(message.author!=="user" && typeof proposeLocalImage==="function"){
       tools.append(chatAction("Изображение", "Открыть описание из ответа в ComfyUI", ()=>proposeLocalImage(message.text)));
+    }
+    if(!rooms.get(id)?.workflow) {
+      const pin=chatAction("Закрепить","Сохранить цитату после сжатия контекста", async btn=>{
+        const enabled=btn.getAttribute("aria-pressed")!=="true";
+        const pins=await settingInvoke("codex_request",{op:{action:"pin",id,seq:message.seq,enabled}});
+        const room=rooms.get(id);
+        if(room)room.context_pins=pins;
+        btn.setAttribute("aria-pressed",String(enabled));
+      });
+      pin.setAttribute("aria-pressed",String(!!rooms.get(id)?.context_pins?.includes(message.seq)));
+      tools.append(pin,chatAction("В запрос","Добавить цитату в черновик",()=>{
+        if(id!==activeId||sending.has(id))return;
+        const quote="Цитата №"+message.seq+"\n"+message.text.split("\n").map(line=>"> "+line).join("\n");
+        if(!draft.value.includes(quote)){
+          draft.value=(draft.value?draft.value+"\n\n":"")+quote;
+          draft.dispatchEvent(new Event("input"));
+        }
+        draft.focus();
+      }));
     }
     tools.append(chatAction("Запомнить", "Сохранить заметку в памяти проекта", () => openProjectMemory(id, message)));
   }

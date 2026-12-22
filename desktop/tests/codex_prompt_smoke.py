@@ -163,6 +163,12 @@ def check(page, folder, _url):
     stats=page.evaluate("settingInvoke('codex_request',{op:{action:'stats'}})")
     for turns,original,sent in stats:
         assert turns==delivered-1 and original>sent,(stats,delivered)
+    page.evaluate("""async()=>{
+      const msg=Array.from(messagesFor(activeId).values()).findLast(m=>m.kind==="chat" && m.author==="user");
+      const op=enabled=>settingInvoke("codex_request",{op:{action:"pin",id:activeId,seq:msg.seq,enabled}});
+      if(!(await op(true)).includes(msg.seq))throw Error("pin did not persist");
+      if((await op(false)).includes(msg.seq))throw Error("pin did not clear");
+    }""")
     assert not errors,errors
     print("Codex only, offline.",delivered,"matching previews incl. 50 consecutive raw messages. Stats",stats,flush=True)
 

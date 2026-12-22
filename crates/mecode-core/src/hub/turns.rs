@@ -521,15 +521,16 @@ impl Hub {
         let fresh: Vec<&Message> = fresh.iter().collect();
         let session = st.room.sessions.get(&agent).cloned();
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
-        let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten();
+        let summary = session.is_none().then_some(st.room.compact.as_ref()).flatten()
+            .map(|c|compaction::pinned_summary(st,&c.summary,c.seq_end));
         let (project, notes, current) = codex_prompt::project_context(&st.room,preferences,&fresh);
         let (mut prompt, system, receipt) = if agent == AgentId::Codex {
-            let input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.map(|c|c.summary.as_str()));
+            let input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.as_deref());
             // A failed or interrupted turn must never leave a stale confirmation.
             st.room.codex_prompt = None;
             (input.text, String::new(), Some(input.receipt))
         } else {
-            let prompt = format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.map(|c| c.summary.as_str()));
+            let prompt = format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.as_deref());
             let system = self.full_system(agent,preferences,&current,st.room.workflow);
             (prompt,system,None)
         };

@@ -56,3 +56,8 @@
   .cp-periods div { display:flex; align-items:baseline; justify-content:space-between; }
   .cp-periods dd { margin:0; font-size:15px; }
 }
+
+.chat-tools button[aria-pressed=true] {color:var(--accent);background:var(--selected)}
+.cp-estimate {cursor:pointer;color:var(--body);font:inherit;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;background:transparent;border:0;padding:4px;flex-shrink:0}
+.cp-estimate:hover,.cp-estimate:focus-visible {color:var(--text);background:var(--raised);border-radius:5px}
+@media (max-width:900px){.cp-estimate{display:none}}

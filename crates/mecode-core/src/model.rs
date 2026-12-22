@@ -727,6 +727,8 @@ pub struct Room {
     /// Old rooms belong to the default CLI profile. Never resume a session in another home.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub session_accounts: HashMap<AgentId, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_pins: Vec<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_prompt: Option<CodexPromptState>,
     /// Последнее сообщение, которое агент уже видел.

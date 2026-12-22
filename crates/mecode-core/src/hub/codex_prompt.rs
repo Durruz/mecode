@@ -292,6 +292,11 @@ impl Hub {
 
     /// Local Tauri command. The preview never creates a chat, consumes an upload or runs a CLI.
     pub fn codex_request(&self, op: Value) -> anyhow::Result<Value> {
+        if op["action"] == "pin" {
+            return Ok(json!(self.pin_context(op["id"].as_str().context("Выберите чат")?,
+                op["seq"].as_u64().context("Выберите сообщение")?,
+                op["enabled"].as_bool().context("Укажите режим")?)?));
+        }
         if op["action"] == "stats" {
             let today = chrono::Local::now().date_naive();
             let mut buckets = [[0i64; 3]; 3];
@@ -420,6 +425,11 @@ impl Hub {
                 .filter(|_| !room.sessions.contains_key(&CODEX))
                 .map(|c| c.summary.as_str())
         });
+        let summary=summary.map(|text| {
+            let through=if predicted.is_some(){next.seq.saturating_sub(1)}else{room.compact.as_ref().map_or(0,|c|c.seq_end)};
+            st.map_or_else(||text.to_owned(),|st|compaction::pinned_summary(st,text,through))
+        });
+        let history_chars:usize=fresh.iter().map(|m|m.text.chars().count()).sum();
         fresh.push(next);
         let fresh: Vec<_> = fresh.iter().collect();
         let (project, _, current) = project_context(&room, &prefs, &fresh);
@@ -429,10 +439,10 @@ impl Hub {
             &fresh,
             &current,
             !project.memory.is_empty(),
-            summary,
+            summary.as_deref(),
         );
         Ok(
-            json!({"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,
+            json!({"historyChars":history_chars,"summaryChars":summary.as_ref().map_or(0,|s|s.chars().count()),"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,
             "fallback":p.fallback,"parts":p.parts,"approximate":approximate,"blocked":self.cli_blocked(CODEX,&room.id),
             "newSession":!room.sessions.contains_key(&CODEX)}),
         )

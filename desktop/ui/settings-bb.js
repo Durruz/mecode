@@ -301,7 +301,7 @@ const providerOptionRows = {
 async function renderProviderOptions(page, agent) {
   const config = await request("/api/settings");
   const options = { ...(config.provider_options || {}) };
-  if (agent === "codex") window.codexPrompt?.settings(page, options);
+  if (agent === "codex") window.codexPrompt?.settings(page, options,config.context_compaction);
   const rows = providerOptionRows[agent].map(([key, title, description]) => {
     const input = node("input");
     input.type = "checkbox";

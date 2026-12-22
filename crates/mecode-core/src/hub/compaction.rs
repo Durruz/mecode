@@ -1,6 +1,40 @@
 use super::*;
 
+/// Include selected chat text only on a fresh session after compaction.
+/// Do not accumulate copies in the persisted summary, or replay tool events.
+pub(super) fn pinned_summary(st: &RoomState, summary: &str, through: u64) -> String {
+    let mut result = summary.to_owned();
+    if st.room.context_pins.is_empty() { return result; }
+    for msg in st.messages.iter().filter(|m| m.seq <= through && m.kind == MessageKind::Chat
+        && m.author != Author::System && st.room.context_pins.contains(&m.seq)) {
+        let text = msg.text.trim();
+        if !text.is_empty() && !result.contains(text) {
+            result.push_str(&format!("\n\nЗакреплённая цитата из истории №{} ({:?})\n{}",msg.seq,msg.author,text));
+        }
+    }
+    result
+}
+
 impl Hub {
+    pub(super) fn pin_context(&self, id: &str, seq:u64, enabled:bool) -> anyhow::Result<Vec<u64>> {
+        let mut rooms=self.rooms.lock().unwrap();
+        let st=rooms.get_mut(id).context("Чат не найден")?;
+        anyhow::ensure!(!st.room.workflow,"Чат сценария");
+        let mut next=st.room.clone();
+        next.context_pins.retain(|n|*n!=seq);
+        if enabled {
+            let history=st.messages.read();
+            let clear=history.iter().filter(|m|m.kind==MessageKind::Clear).map(|m|m.seq).max().unwrap_or_default();
+            anyhow::ensure!(history.iter().any(|m|m.seq==seq && m.seq>clear && m.kind==MessageKind::Chat && m.author!=Author::System && !m.text.trim().is_empty()), "Нужно сообщение из текущего контекста");
+            next.context_pins.push(seq);
+            let chars:usize=history.iter().filter(|m| next.context_pins.contains(&m.seq)).map(|m|m.text.chars().count()).sum();
+            anyhow::ensure!(chars<=12000 && next.context_pins.len()<=30,"Можно закрепить до 30 сообщений общим объёмом до 12 000 символов.");
+        }
+        self.store.save_room(&next)?;
+        st.room=next.clone();
+        self.emit(Event::RoomUpdated{room:Box::new(next)});
+        Ok(st.room.context_pins.clone())
+    }
     /// Очищает контекст агентов: новые сессии CLI, прежняя история остаётся только для чтения.
     pub fn clear_context(self: &Arc<Self>, room_id: &str) -> anyhow::Result<Room> {
         let mut rooms = self.rooms.lock().unwrap();
@@ -16,6 +50,7 @@ impl Hub {
         // Действующая сводка тоже отменяется: иначе ход после очистки продолжался бы
         // со сводки сжатия прежнего разговора.
         st.room.compact = None;
+        st.room.context_pins.clear();
         st.room.cursors.values_mut().for_each(|cursor| *cursor = marker.seq);
         st.room.cursors.extend(AgentId::ALL.map(|agent| (agent, marker.seq)));
         self.store.save_room(&st.room)?;

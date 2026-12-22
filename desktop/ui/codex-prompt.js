@@ -12,7 +12,7 @@ window.codexPrompt = (() => {
   const count = n => number.format(n);
   const call = op => settingInvoke("codex_request", {op});
 
-  function settings(page, options) {
+  function settings(page, options, policy={}) {
     const select = settingsSelect(Object.entries(labels), options.codex_prompt_mode || "smart");
     select.className = "bb-select";
     select.id = "codex-prompt-mode";
@@ -33,6 +33,20 @@ window.codexPrompt = (() => {
       } finally {select.disabled = false;}
     };
     const card = bbCard("Оптимизация контекста",row);
+    const thresholds=[...new Set([50,65,75,80,85,90,95,policy.auto_percent].filter(Boolean))].sort((a,b)=>a-b);
+    const auto=settingsSelect([["off","Выключено"],...thresholds.map(v=>[String(v),v+"% окна"])],policy.safety_gate&&policy.auto_percent?String(policy.auto_percent):"off");
+    auto.id="cp-threshold";
+    auto.className="bb-select";
+    let saved=auto.value;
+    auto.onchange=async()=>{
+      auto.disabled=true;
+      try{
+        await saveCoreSettings({context_compaction:{...policy,safety_gate:auto.value!=="off",auto_percent:auto.value==="off"?null:Number(auto.value)}});
+        saved=auto.value;
+      }catch(e){auto.value=saved;showError("settings-error",e);}
+      finally{auto.disabled=false;}
+    };
+    card.querySelector(".bb-card-body").append(bbRow("Автосжатие во всех чатах","При заполнении окна Mecode сохранит сводку. Значок булавки у сообщения сохранит его текст после сжатия. Очистка контекста снимает закрепления.",auto));
     page.append(card);
     if (!native) return;
     const body = card.querySelector(".bb-card-body");
@@ -87,14 +101,21 @@ window.codexPrompt = (() => {
         count(total) + " симв.",difference === 0 ? "" : "На " + count(Math.abs(difference)) +
           (difference > 0 ? " меньше" : " больше") + " стандартного"].filter(Boolean).join(" · ");
       const parts = node("dl","cp-parts");
-      const names = ["Сообщения","Глобальные инструкции","Проект и память","Пути вложений","Сводка и правила Mecode"];
-      result.parts.forEach((value,i) => {
+      const names = ["Ваше сообщение","Инструкции","Проект и память","Пути файлов","Правила Mecode","История","Сводка"];
+      const values=[...result.parts];
+      for(const [idx,n] of [[0,result.historyChars],[4,result.summaryChars]]){
+        const part=Math.min(n||0,values[idx]);values[idx]-=part;values.push(part);
+      }
+      values.forEach((value,i) => {
         const pair = node("div");
-        pair.append(node("dt","",names[i]),node("dd","",count(value)));
+        pair.append(node("dt","",names[i]),node("dd","","≈"+count(Math.ceil(value/3))+" ток."));
         parts.append(pair);
       });
       dlg.append(parts);
-      const notes = [];
+      const notes = ["Оценка текста ≈"+count(Math.ceil(total/3))+" токенов. Каждый раздел округлён отдельно."];
+      const groups=result.text.split(/\n+/).map(line=>line.trim().replace(/\s+/gu," ")).filter(line=>line.length>=40);
+      const repeated=groups.length-new Set(groups).size;
+      if(repeated)notes.push("Повторяющихся строк в запросе — "+repeated+". Проверьте инструкции и цитаты.");
       if (result.blocked) notes.push("Профиль достиг порога. Отправка приостановлена.");
       if (result.fallback) notes.push("Состояние сеанса не подтверждено. Mecode повторит правила.");
       if (result.approximate) notes.push("Точные пути и длина появятся после загрузки вложений.");
@@ -108,6 +129,19 @@ window.codexPrompt = (() => {
 
   if (native) window.addEventListener("DOMContentLoaded",() => {
     const button = $("preview-codex");
+    const estimate=node("button","cp-estimate");
+    estimate.type="button";estimate.hidden=true;
+    estimate.title="Оценка текста черновика. Открыть полный запрос Codex";
+    estimate.onclick=()=>void preview();
+    $("model-toggle").after(estimate);
+    function paint(){
+      const text=draft.value.trim();
+      estimate.hidden=!text||composerAgent!=="codex";
+      if(!estimate.hidden)estimate.textContent="≈"+count(Math.ceil(Array.from(text).length/3))+" ток.";
+    }
+    draft.addEventListener("input",paint);
+    new MutationObserver(paint).observe($("model-current"),{childList:true,characterData:true,subtree:true});
+    paint();
     button.hidden = false;
     button.onclick = () => {
       closeComposerPopover(true);
