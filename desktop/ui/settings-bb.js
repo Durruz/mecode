@@ -290,7 +290,8 @@ const providerOptionRows = {
     ["claude_disable_workflow", "Отключить инструмент Workflow", "Скрыть встроенный инструмент Workflow Claude Code."],
     ["claude_disable_1m", "Отключить контекст 1M", "Не использовать окно контекста в 1 млн токенов. Действует со следующего хода."],
     ["claude_sandbox", "Песочница Claude Code", "Выполнять команды Bash в песочнице в режимах «Разрешать правки» и «Авто». Работает на macOS, Linux и WSL2; в обычном Windows параметр может не действовать."],
-    ["claude_chrome", "Claude in Chrome", "Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai."]
+    ["claude_chrome", "Claude in Chrome", "Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai."],
+    ["claude_mecode_servers_only", "Только серверы Mecode", "Ускоряет ответы: Claude Code не подключает MCP-серверы и коннекторы из собственных настроек и не ждёт их перед каждым сообщением. Серверы из раздела «Плагины для ИИ» остаются."]
   ],
   codex: [
     ["codex_memories", "Память Codex", "Разрешить Codex вспоминать память и создавать новые записи из чатов Mecode."],

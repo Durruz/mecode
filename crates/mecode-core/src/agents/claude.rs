@@ -51,6 +51,10 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if !servers.is_empty() {
         cmd.arg("--mcp-config").arg(serde_json::json!({"mcpServers":servers}).to_string());
     }
+    // Claude Code ждёт все свои подключения перед каждым ответом: с десятком серверов это секунды.
+    if spec.options.claude_mecode_servers_only {
+        cmd.arg("--strict-mcp-config").env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+    }
     let prompt = match spec.task {
         super::Task::Compact => format!("/compact {}", spec.prompt).trim_end().to_owned(),
         _ => spec.prompt.clone(),

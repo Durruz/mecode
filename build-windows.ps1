@@ -1,6 +1,8 @@
 # Run from Windows PowerShell with Rust MSVC and Node.js installed.
-param([switch]$SignUpdate, [switch]$CleanStaleCache)
+# -SkipTests is for local preview builds only. Never use it for a published release.
+param([switch]$SignUpdate, [switch]$CleanStaleCache, [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
+if ($SkipTests -and $SignUpdate) { throw 'A signed update must be tested: remove -SkipTests' }
 function Run([string]$program, [string[]]$arguments) {
     & $program @arguments
     if ($LASTEXITCODE -ne 0) { throw "$program exited with $LASTEXITCODE" }
@@ -12,10 +14,12 @@ try {
         & (Join-Path $PSScriptRoot 'maintain-build-cache.ps1') -Apply
     }
     $version = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
-    Run cargo @('test', '--workspace', '--locked')
-    Run cargo @('test', '--manifest-path', 'desktop/Cargo.toml', '--locked')
-    Get-ChildItem desktop/ui/*.js | ForEach-Object { Run node @('--check', $_.FullName) }
-    Run node (@('--test') + @(Get-ChildItem desktop/tests-js/*.test.js | ForEach-Object { $_.FullName }))
+    if (-not $SkipTests) {
+        Run cargo @('test', '--workspace', '--locked')
+        Run cargo @('test', '--manifest-path', 'desktop/Cargo.toml', '--locked')
+        Get-ChildItem desktop/ui/*.js | ForEach-Object { Run node @('--check', $_.FullName) }
+        Run node (@('--test') + @(Get-ChildItem desktop/tests-js/*.test.js | ForEach-Object { $_.FullName }))
+    }
     Push-Location desktop
     try {
         Run npm.cmd @('exec', '--yes', '--package', '@tauri-apps/cli@2.13.0', '--', 'tauri', 'build', '--bundles', 'nsis', '--', '--locked')

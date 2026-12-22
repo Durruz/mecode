@@ -427,6 +427,8 @@ pub struct ProviderOptions {
     pub claude_compact_at: u32,
     /// Запускать Claude Code с браузерными инструментами Claude in Chrome.
     pub claude_chrome: bool,
+    /// Не подключать серверы и коннекторы из настроек самого Claude Code, только серверы Mecode.
+    pub claude_mecode_servers_only: bool,
     /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
     pub claude_sandbox: bool,
     /// Включить память Codex (`features.memories`).
@@ -447,6 +449,7 @@ impl Default for ProviderOptions {
             claude_disable_1m: false,
             claude_compact_at: 600_000,
             claude_chrome: false,
+            claude_mecode_servers_only: false,
             claude_sandbox: false,
             codex_memories: false,
             codex_disable_subagents: false,
