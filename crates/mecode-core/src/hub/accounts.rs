@@ -19,6 +19,9 @@ struct Profile {
     cached: Option<Limits>,
     #[serde(default)]
     days: std::collections::BTreeMap<String, DailyUsage>,
+    // Background CLI operations hold a lease even outside a chat turn.
+    #[serde(skip)]
+    lease: Arc<()>,
 }
 
 impl Profile {
@@ -32,6 +35,7 @@ impl Profile {
             week: 0,
             cached: None,
             days: Default::default(),
+            lease: Arc::default(),
         }
     }
 
@@ -88,6 +92,10 @@ struct Book {
     pins: HashMap<String, String>,
     #[serde(default)]
     ordered: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending_removal: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    system_session: Option<String>,
     #[serde(skip)]
     revision: u64,
     #[serde(skip)]
@@ -101,6 +109,8 @@ impl Default for Book {
             auto: false,
             pins: HashMap::new(),
             ordered: false,
+            pending_removal: Vec::new(),
+            system_session: None,
             profiles: vec![Profile::new(MAIN.into(), "Основной".into())],
             revision: 0,
             login: None,
@@ -138,12 +148,17 @@ impl Book {
         let mut ids = std::collections::HashSet::new();
         for p in &self.profiles {
             ensure!(
-                (p.id == MAIN
-                    || Uuid::try_parse(&p.id).is_ok_and(|v| v.simple().to_string() == p.id))
+                (p.id == MAIN || managed_id(&p.id))
                     && ids.insert(&p.id)
                     && p.hours <= 100
                     && p.week <= 100,
                 "Неверные настройки аккаунта"
+            );
+        }
+        for id in &self.pending_removal {
+            ensure!(
+                managed_id(id) && ids.insert(id),
+                "Неверная запись об удалении аккаунта"
             );
         }
         for id in self.pins.values() {
@@ -151,6 +166,48 @@ impl Book {
         }
         Ok(())
     }
+}
+
+fn managed_id(id: &str) -> bool {
+    Uuid::try_parse(id).is_ok_and(|v| v.simple().to_string() == id)
+}
+
+// Only the app-created directory for this provider and UUID is eligible.
+// Reject junctions as well as symlinks, including in the parent directories.
+fn managed_home(dir: &Path, agent: AgentId, id: &str) -> Result<Option<PathBuf>> {
+    ensure!(
+        managed_id(id),
+        "Основной профиль использует системный вход CLI."
+    );
+    let mut path = dir.to_path_buf();
+    for component in ["cli-accounts", &agent.name(), id] {
+        path.push(component);
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => bail!("Не удалось проверить папку аккаунта."),
+        };
+        ensure!(
+            meta.is_dir() && !meta.is_symlink(),
+            "Небезопасный путь к папке аккаунта."
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                meta.file_attributes() & 0x400 == 0,
+                "Папка аккаунта перенаправлена."
+            );
+        }
+    }
+    Ok(Some(path))
+}
+
+fn purge_home(dir: &Path, agent: AgentId, id: &str) -> Result<()> {
+    if let Some(home) = managed_home(dir, agent, id)? {
+        fs::remove_dir_all(home)?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -162,7 +219,7 @@ pub(super) struct Accounts {
 impl Accounts {
     pub(super) fn load(dir: &Path, limits: &mut AllLimits) -> Result<Self> {
         let path = dir.join("cli-accounts.json");
-        let data: Self = if path.exists() {
+        let mut data: Self = if path.exists() {
             serde_json::from_slice(&fs::read(path)?)?
         } else {
             Self::default()
@@ -180,6 +237,18 @@ impl Accounts {
                 *slot(limits, agent) = None;
             }
             limits.owners.insert(agent, book.active.clone());
+        }
+        // A crash or a locked file may have interrupted cleanup after the book was saved.
+        let mut cleaned = false;
+        for agent in [AgentId::Codex, AgentId::Claude] {
+            data.book_mut(agent).pending_removal.retain(|id| {
+                let pending = purge_home(dir, agent, id).is_err();
+                cleaned |= !pending;
+                pending
+            });
+        }
+        if cleaned && data.save(dir).is_err() {
+            tracing::warn!("Не удалось сохранить результат очистки аккаунтов");
         }
         Ok(data)
     }
@@ -202,6 +271,10 @@ impl Accounts {
         fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         fs::rename(tmp, dir.join("cli-accounts.json"))?;
         Ok(())
+    }
+    pub(super) fn signing_in(&self, agent: AgentId) -> bool {
+        let book = self.book(agent);
+        book.login.as_deref() == Some(&book.active)
     }
     pub(super) fn revision(&self, agent: AgentId) -> u64 {
         self.book(agent).revision
@@ -233,10 +306,17 @@ impl Hub {
         }
         cfg
     }
-    pub(super) fn cli_snapshot(&self, agent: AgentId) -> (Config, u64) {
+    pub(super) fn cli_snapshot(&self, agent: AgentId) -> (Config, u64, Arc<()>) {
         let data = self.accounts.lock().unwrap();
         let book = data.book(agent);
-        (self.cli_config(agent, &book.active), book.revision)
+        (
+            self.cli_config(agent, &book.active),
+            book.revision,
+            book.get(&book.active)
+                .expect("validated active account")
+                .lease
+                .clone(),
+        )
     }
     pub(super) fn room_config(&self, room: &str, prefs: &Preferences, agent: AgentId) -> Config {
         if matches!(agent, AgentId::Codex | AgentId::Claude) {
@@ -301,26 +381,40 @@ impl Hub {
     }
 
     pub(super) fn cli_blocked(&self, agent: AgentId, room: &str) -> bool {
+        self.cli_block_reason(agent, room).is_some()
+    }
+    pub(super) fn cli_block_reason(&self, agent: AgentId, room: &str) -> Option<&'static str> {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) {
-            return false;
+            return None;
         }
         let data = self.accounts.lock().unwrap();
         let book = data.book(agent);
         let id = book.for_room(room);
-        if id == book.active {
-            return book.reached(slot(&mut self.limits.lock().unwrap(), agent).as_ref());
+        if book.login.as_deref() == Some(id) {
+            return Some("Дождитесь завершения входа в основной аккаунт.");
         }
-        book.auto
-            && book
-                .get(id)
-                .is_ok_and(|p| p.include && p.margin(p.cached.as_ref()).is_some_and(|v| v <= 0.0))
+        let reached = if id == book.active {
+            book.reached(slot(&mut self.limits.lock().unwrap(), agent).as_ref())
+        } else {
+            book.auto
+                && book.get(id).is_ok_and(|p| {
+                    p.include && p.margin(p.cached.as_ref()).is_some_and(|v| v <= 0.0)
+                })
+        };
+        reached.then_some("Достигнут порог аккаунта. Выберите другой аккаунт в разделе «Аккаунты» или измените порог.")
     }
     pub(super) fn prepare_cli_session(&self, room: &mut Room, agent: AgentId) {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) {
             return;
         }
         let data = self.accounts.lock().unwrap();
-        let id = data.book(agent).for_room(&room.id);
+        let book = data.book(agent);
+        let owner = book.for_room(&room.id);
+        let id = if owner == MAIN {
+            book.system_session.as_deref().unwrap_or(MAIN)
+        } else {
+            owner
+        };
         if room
             .session_accounts
             .get(&agent)
@@ -354,7 +448,7 @@ impl Hub {
                 "windows":quota.map(|q|&q.windows), "plan":quota.and_then(|q|q.plan.as_deref())})
             })
             .collect();
-        json!({"active":book.active, "auto":book.auto, "profiles":profiles, "pins":book.pins, "ordered":book.ordered,
+        json!({"active":book.active, "login":book.login, "auto":book.auto, "profiles":profiles, "pins":book.pins, "ordered":book.ordered,
             "reached":book.reached(active.as_ref()), "limits":active, "revision":book.revision})
     }
     fn change_book<T>(
@@ -395,6 +489,10 @@ impl Hub {
         let book = next.book_mut(agent);
         let mut all = self.limits.lock().unwrap();
         let current = slot(&mut all, agent);
+        ensure!(
+            book.login.as_deref() != Some(MAIN),
+            "Дождитесь завершения системного входа."
+        );
         let target = book.get(id)?;
         ensure!(
             target.ready && book.login.as_deref() != Some(id),
@@ -427,8 +525,143 @@ impl Hub {
         Ok(())
     }
 
-    async fn login_account(&self, agent: AgentId, id: &str) -> Result<()> {
-        {
+    // Prevent new turns from starting between the ownership check and the update.
+    fn edit_idle_profile<T>(
+        &self,
+        agent: AgentId,
+        id: &str,
+        revision: u64,
+        edit: impl FnOnce(&mut Accounts) -> Result<T>,
+    ) -> Result<T> {
+        let rooms = self.rooms.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        let mut data = self.accounts.lock().unwrap();
+        let book = data.book(agent);
+        let profile = book.get(id)?;
+        ensure!(
+            revision == book.revision,
+            "Список аккаунтов изменился. Повторите действие."
+        );
+        ensure!(
+            book.login.as_deref() != Some(id) && book.login.as_deref() != Some(MAIN),
+            "Сначала завершите вход в аккаунт."
+        );
+        ensure!(
+            Arc::strong_count(&profile.lease) == 1,
+            "Идёт проверка аккаунта. Повторите через несколько секунд."
+        );
+        ensure!(
+            !rooms.values().any(|st| book.for_room(&st.room.id) == id
+                && (st.running.contains_key(&agent)
+                    || st
+                        .room
+                        .persistent
+                        .as_ref()
+                        .is_some_and(|run| run.agent == agent && run.active())))
+                && !turns
+                    .waiting
+                    .iter()
+                    .any(|(room, a)| *a == agent && book.for_room(room) == id),
+            "Дождитесь завершения задач этого аккаунта."
+        );
+        edit(&mut data)
+    }
+
+    fn detach_account(&self, agent: AgentId, id: &str, revision: u64) -> Result<bool> {
+        ensure!(
+            id != MAIN,
+            "Основной профиль использует системный вход CLI."
+        );
+        self.edit_idle_profile(agent, id, revision, |data| {
+            let home = managed_home(&self.data_dir, agent, id)?;
+            let mut next = data.clone();
+            let book = next.book_mut(agent);
+            let switched = book.active == id;
+            let mut all = self.limits.lock().unwrap();
+            let mut restored = None;
+            if switched {
+                book.active = MAIN.into();
+                restored = book.get_mut(MAIN)?.cached.take();
+            }
+            book.pins.retain(|_, owner| owner != id);
+            book.profiles.retain(|p| p.id != id);
+            book.pending_removal.push(id.to_owned());
+            book.revision += 1;
+            book.validate()?;
+            // Never erase credentials if the metadata change cannot be committed.
+            next.save(&self.data_dir)?;
+            *data = next;
+            if switched {
+                *slot(&mut all, agent) = restored;
+                all.owners.insert(agent, MAIN.into());
+                self.save_limits(&all);
+            }
+            if agent == AgentId::Codex
+                && let Some(path) = home
+            {
+                self.codex_servers.forget_home(Some(&path));
+            }
+            Ok(switched)
+        })
+    }
+
+    async fn remove_account(
+        &self,
+        agent: AgentId,
+        id: &str,
+        revision: u64,
+    ) -> Result<(bool, bool)> {
+        let switched = self.detach_account(agent, id, revision)?;
+        let dir = self.data_dir.clone();
+        let key = id.to_owned();
+        let cleaned = matches!(
+            tokio::task::spawn_blocking(move || purge_home(&dir, agent, &key)).await,
+            Ok(Ok(()))
+        );
+        if cleaned {
+            let mut data = self.accounts.lock().unwrap();
+            data.book_mut(agent)
+                .pending_removal
+                .retain(|pending| pending != id);
+            if data.save(&self.data_dir).is_err() {
+                tracing::warn!("Не удалось сохранить результат очистки аккаунта");
+            }
+        }
+        Ok((switched, !cleaned))
+    }
+
+    fn begin_system_login(&self, revision: u64) -> Result<()> {
+        let agent = AgentId::Codex;
+        self.edit_idle_profile(agent, MAIN, revision, |data| {
+            let mut next = data.clone();
+            let book = next.book_mut(agent);
+            ensure!(book.login.is_none(), "Дождитесь завершения входа.");
+            book.login = Some(MAIN.to_owned());
+            // A browser login can replace the credentials even if the app exits mid-flow.
+            // Retire old CLI sessions before launching it. Never manipulate auth files.
+            book.system_session = Some(format!("main-{}", Uuid::new_v4().simple()));
+            book.get_mut(MAIN)?.cached = None;
+            book.revision += 1;
+            next.save(&self.data_dir)?;
+            *data = next;
+            if data.book(agent).active == MAIN {
+                let mut all = self.limits.lock().unwrap();
+                *slot(&mut all, agent) = None;
+                self.save_limits(&all);
+            }
+            self.codex_servers.forget_home(None);
+            Ok(())
+        })
+    }
+
+    async fn login_account(&self, agent: AgentId, id: &str, system: Option<u64>) -> Result<()> {
+        if let Some(revision) = system {
+            ensure!(
+                agent == AgentId::Codex && id == MAIN,
+                "Недоступный системный профиль."
+            );
+            self.begin_system_login(revision)?;
+        } else {
             let mut data = self.accounts.lock().unwrap();
             let book = data.book_mut(agent);
             ensure!(
@@ -439,19 +672,24 @@ impl Hub {
         }
         let result = async {
             let cfg = self.cli_config(agent, id);
-            let home = cfg
-                .agent(agent)
-                .account_home
-                .as_deref()
-                .context("Нет папки профиля")?;
-            fs::create_dir_all(home)?;
             let mut cmd = tokio::process::Command::new(&cfg.agent(agent).bin);
-            agents::apply_account(&mut cmd, agent, Some(home));
+            let workdir = if system.is_some() {
+                self.data_dir.join("probe")
+            } else {
+                let home = cfg
+                    .agent(agent)
+                    .account_home
+                    .as_deref()
+                    .context("Нет папки профиля")?;
+                agents::apply_account(&mut cmd, agent, Some(home));
+                home.to_owned()
+            };
+            fs::create_dir_all(&workdir)?;
             if agent == AgentId::Claude {
                 cmd.arg("auth");
             }
             cmd.arg("login")
-                .current_dir(home)
+                .current_dir(workdir)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -466,17 +704,34 @@ impl Hub {
                 status.success(),
                 "CLI не подтвердил вход. Повторите попытку."
             );
-            self.change_book(agent, |book| {
-                book.get_mut(id)?.ready = true;
-                Ok(())
-            })
+            if system.is_none() {
+                self.change_book(agent, |book| {
+                    book.get_mut(id)?.ready = true;
+                    Ok(())
+                })?;
+            }
+            Ok(())
         }
         .await;
-        self.accounts.lock().unwrap().book_mut(agent).login = None;
+        let mut data = self.accounts.lock().unwrap();
+        let book = data.book_mut(agent);
+        book.login = None;
+        if system.is_some() {
+            book.revision += 1;
+        }
         result
     }
 
     async fn probe_account(&self, agent: AgentId, id: &str) -> Result<Limits> {
+        let _profile = {
+            let data = self.accounts.lock().unwrap();
+            let book = data.book(agent);
+            ensure!(
+                book.login.as_deref() != Some(id),
+                "Дождитесь завершения входа."
+            );
+            book.get(id)?.lease.clone()
+        };
         let cfg = self.cli_config(agent, id);
         let dir = self.data_dir.join("probe");
         if agent == AgentId::Claude {
@@ -563,11 +818,19 @@ impl Hub {
         let id = op["id"].as_str().unwrap_or_default();
         let mut created = None;
         let mut changed = false;
+        let mut cleanup_pending = false;
         match op["action"].as_str().unwrap_or_default() {
             "list" => {}
+            "remove" => {
+                ensure!(op["confirm"] == true, "Подтвердите удаление аккаунта.");
+                let revision = op["revision"]
+                    .as_u64()
+                    .context("Обновите список аккаунтов.")?;
+                (changed, cleanup_pending) = self.remove_account(agent, id, revision).await?;
+            }
             "models" => {
                 let room = op["room"].as_str().context("Выберите чат")?;
-                let (cfg, revision, owner) = {
+                let (cfg, revision, owner, _profile) = {
                     let data = self.accounts.lock().unwrap();
                     let book = data.book(agent);
                     let owner = book.for_room(room);
@@ -579,6 +842,7 @@ impl Hub {
                         self.cli_config(agent, owner),
                         book.revision,
                         owner.to_string(),
+                        book.get(owner)?.lease.clone(),
                     )
                 };
                 let items = Adapter::from(agent)
@@ -680,7 +944,14 @@ impl Hub {
                     Ok(())
                 })?;
             }
-            "login" => self.login_account(agent, id).await?,
+            "login" => self.login_account(agent, id, None).await?,
+            "system-login" => {
+                ensure!(op["confirm"] == true, "Подтвердите смену системного входа.");
+                let rev = op["revision"]
+                    .as_u64()
+                    .context("Обновите список аккаунтов.")?;
+                self.login_account(agent, id, Some(rev)).await?;
+            }
             "refresh" => self.refresh_account(agent, id).await?,
             "select" => {
                 self.choose_account(agent, id, None)?;
@@ -694,6 +965,7 @@ impl Hub {
         let mut view = self.account_view(agent);
         view["created"] = json!(created);
         view["changed"] = json!(changed);
+        view["cleanupPending"] = json!(cleanup_pending);
         Ok(view)
     }
 }
@@ -744,6 +1016,153 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn codex_removal_guards_and_recovery() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-remove-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        let room = hub.create_room("Keep", &dir.to_string_lossy())?;
+        let id = hub
+            .cli_accounts(CODEX, json!({"action":"add","name":"Unused"}))
+            .await?["created"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let home = dir.join("cli-accounts").join("codex").join(&id);
+        fs::create_dir_all(&home)?;
+        fs::write(home.join("fixture"), "keep until confirmed")?;
+        let revision = hub.account_view(CODEX)["revision"].as_u64().unwrap();
+        for bad in [MAIN, "../outside", "", "missing"] {
+            assert!(hub.detach_account(CODEX, bad, revision).is_err());
+        }
+        assert!(hub.detach_account(CODEX, &id, revision - 1).is_err());
+        hub.accounts.lock().unwrap().codex.login = Some(id.clone());
+        assert!(hub.detach_account(CODEX, &id, revision).is_err());
+        hub.accounts.lock().unwrap().codex.login = None;
+        let lease = hub.accounts.lock().unwrap().codex.get(&id)?.lease.clone();
+        assert!(hub.detach_account(CODEX, &id, revision).is_err());
+        drop(lease);
+        fs::create_dir(dir.join("cli-accounts.json.tmp"))?;
+        assert!(hub.detach_account(CODEX, &id, revision).is_err());
+        fs::remove_dir(dir.join("cli-accounts.json.tmp"))?;
+        assert!(home.join("fixture").exists());
+        assert_eq!(
+            hub.account_view(CODEX)["profiles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        // Interrupt after persisting the deletion but before cleaning the CLI home.
+        assert!(!hub.detach_account(CODEX, &id, revision)?);
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert!(!home.exists());
+        assert!(
+            hub.accounts
+                .lock()
+                .unwrap()
+                .codex
+                .pending_removal
+                .is_empty()
+        );
+        assert!(hub.room(&room.id).is_ok());
+        assert_eq!(
+            hub.account_view(CODEX)["profiles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        drop(hub);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn codex_system_login_and_profile_deletion_are_isolated() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-system-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir)?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        let mut room = hub.create_room("Keep", &dir.to_string_lossy())?;
+        let login = json!({"action":"system-login","id":MAIN,"revision":0});
+        assert!(hub.cli_accounts(CODEX, login).await.is_err());
+        assert!(
+            hub.cli_accounts(CODEX, json!({"action":"login","id":MAIN}))
+                .await
+                .is_err()
+        );
+        room.sessions.insert(CODEX, "old".into());
+        hub.set_limits(CODEX, limits(46.0, 51.0));
+        hub.turns
+            .lock()
+            .unwrap()
+            .waiting
+            .push_back((room.id.clone(), CODEX));
+        assert!(hub.begin_system_login(0).is_err());
+        hub.turns.lock().unwrap().waiting.clear();
+        hub.begin_system_login(0)?;
+        assert!(hub.cli_blocked(CODEX, &room.id));
+        assert!(hub.account_view(CODEX)["limits"].is_null());
+        hub.accounts.lock().unwrap().codex.login = None;
+        hub.prepare_cli_session(&mut room, CODEX);
+        assert!(room.sessions.is_empty());
+        let session = room.session_accounts[&CODEX].clone();
+        assert_ne!(session, MAIN);
+        let id = hub
+            .cli_accounts(CODEX, json!({"action":"add","name":"Work"}))
+            .await?["created"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        hub.change_book(CODEX, |book| {
+            book.get_mut(&id)?.ready = true;
+            book.pins.insert(room.id.clone(), id.clone());
+            Ok(())
+        })?;
+        hub.set_limits(CODEX, limits(81.0, 93.0));
+        hub.choose_account(CODEX, &id, None)?;
+        hub.set_limits(CODEX, limits(1.0, 1.0));
+        let rev = hub.account_view(CODEX)["revision"].as_u64().unwrap();
+        hub.turns
+            .lock()
+            .unwrap()
+            .waiting
+            .push_back((room.id.clone(), CODEX));
+        assert!(hub.detach_account(CODEX, &id, rev).is_err());
+        hub.turns.lock().unwrap().waiting.clear();
+        let other = dir.join("cli-accounts").join("claude").join(&id);
+        fs::create_dir_all(&other)?;
+        assert!(
+            hub.cli_accounts(CODEX, json!({"action":"remove","id":id,"revision":rev}))
+                .await
+                .is_err()
+        );
+        let removed = hub
+            .cli_accounts(
+                CODEX,
+                json!({"action":"remove","id":id,"revision":rev,"confirm":true}),
+            )
+            .await?;
+        assert_eq!(removed["active"], MAIN);
+        assert_eq!(removed["limits"]["windows"][0]["used_percent"], 19.0);
+        assert!(removed["pins"].as_object().unwrap().is_empty());
+        assert!(other.is_dir());
+        drop(hub);
+        let hub = Hub::new(Config::default(), &dir)?;
+        assert_eq!(
+            hub.account_view(CODEX)["limits"]["windows"][0]["used_percent"],
+            19.0
+        );
+        room.sessions.insert(CODEX, "new".into());
+        hub.prepare_cli_session(&mut room, CODEX);
+        assert_eq!(room.sessions[&CODEX], "new");
+        assert_eq!(room.session_accounts[&CODEX], session);
+        drop(hub);
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 """Use the actual beta WebView2 app with an isolated, offline Codex fixture."""
 import json
 import os
+from pathlib import Path
 import browser_smoke
 
 CLI = r'''
@@ -8,7 +9,10 @@ use std::{io::{self,BufRead,Read},fs,env,path::PathBuf};
 fn main(){
     let home=PathBuf::from(env::var_os("CODEX_HOME").unwrap());
     let cmd=env::args().nth(1).unwrap_or_default();
-    if cmd=="login" {fs::write(home.join("test-login"),"ok").unwrap(); return;}
+    if cmd=="login" {
+        if home.join("deny-login").exists(){std::process::exit(1);}
+        fs::write(home.join("test-login"),"ok").unwrap();return;
+    }
     if cmd=="exec" {
         let mut text=String::new();
         io::stdin().read_to_string(&mut text).unwrap();
@@ -52,7 +56,9 @@ def check(page, folder, _url):
         wait(lambda:[w["used_percent"] for w in (state()["limits"] or {}).get("windows",[])] == [100-h,100-w])
     def screenshot(name):
         page.wait_for_timeout(300)
-        page.screenshot(path="target/accounts-"+name+".png")
+        out=Path("target/accounts-0111")
+        out.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=str(out/(name+".png")))
     page.locator("#chat-mode").wait_for(state="attached")
     wait(lambda:page.evaluate("typeof connected !== 'undefined' && connected"))
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
@@ -86,6 +92,7 @@ def check(page, folder, _url):
         page.set_viewport_size({"width":width,"height":height})
         page.wait_for_timeout(300)
         assert page.locator(".ca-page").evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+        if width==640:screenshot("narrow")
         assert page.locator(".ca-row").evaluate_all("rows=>rows.every(r=>r.scrollWidth <= r.clientWidth + 1)")
     page.set_viewport_size(viewport)
     page.fill(".ca-tools input","рабоч")
@@ -151,7 +158,101 @@ def check(page, folder, _url):
     page.keyboard.press("Control+Shift+u")
     page.get_by_role("button",name="Сводка",exact=True).click()
     wait(lambda:page.locator(".ca-summary").count()>=4)
+    # Primary login and switching are separate actions. The fake login writes
+    # only a marker to the disposable CODEX_HOME, never the real user's home.
+    page.get_by_role("button",name="Codex",exact=True).click()
+    page.locator('.ca-row [data-profile=main]').wait_for()
+    assert not page.locator('.ca-row:has([data-profile=main]) .ca-remove').count()
+    assert page.get_by_role("button",name="Открыть ChatGPT",exact=True).count()==1
+    page.evaluate("""()=>{
+        const real=settingInvoke;
+        window.chatgptLaunches=0;
+        settingInvoke=(cmd,args)=>{
+          if(cmd==='open_chatgpt_desktop'){window.chatgptLaunches++;return Promise.resolve();}
+          return real(cmd,args);
+        };
+    }""")
+    page.get_by_role("button",name="Открыть ChatGPT",exact=True).click()
+    assert page.evaluate("window.chatgptLaunches")==1
+    confirm=page.locator("dialog.chat-confirm")
+    def system_login(accept):
+        page.get_by_role("button",name="Сменить вход",exact=True).click()
+        confirm.get_by_role("button",name="Продолжить" if accept else "Отмена",exact=True).click()
+        confirm.wait_for(state="hidden")
+    system_login(False)
+    assert not (profile/"main"/"test-login").exists()
+    op("auto",enabled=False)
+    page.evaluate("()=>cliAccounts.sync('codex')")
+    denied=profile/"main"/"deny-login"
+    denied.write_text("test")
+    system_login(True)
+    page.locator(".ca-status").filter(has_text="CLI не подтвердил вход").wait_for()
+    assert state()["login"] is None and state()["active"]==personal
+    denied.unlink()
+    system_login(True)
+    page.locator(".ca-status").filter(has_text="Codex подтвердил вход").wait_for()
+    marker=profile/"main"/"test-login"
+    assert marker.exists() and state()["active"]==personal
+    stamp=marker.stat().st_mtime_ns
+    page.keyboard.press("Escape")
+    wait(lambda:not page.locator("#settings-dialog").is_visible())
+    page.evaluate("id=>selectRoom(id)",room_id)
+    def quick(ident):
+        if page.locator("#limits-body").is_hidden():page.locator("#limits-collapse").click()
+        page.locator("#limits-content .quota-card.codex .ca-current").click()
+        dialog=page.locator("dialog.ca-quick")
+        dialog.wait_for()
+        assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        dialog.screenshot(path="target/accounts-0111/quick.png")
+        dialog.locator('[data-profile="'+ident+'"]').click()
+        dialog.wait_for(state="hidden")
+    quick(work)
+    wait(lambda:state()["active"]==work)
+    assert marker.stat().st_mtime_ns==stamp
+    op("pin",room=room_id,id=work)
+    page.evaluate("()=>cliAccounts.sync('codex')")
+    quick(personal)
+    wait(lambda:state()["pins"].get(room_id)==personal)
+    assert state()["active"]==work
+    page.keyboard.press("Control+Shift+u")
+    page.locator(".ca-page").wait_for()
+    personal_home=profile/"cli-accounts"/"codex"/personal
+    work_home=profile/"cli-accounts"/"codex"/work
+    def remove(name,accept):
+        page.get_by_role("button",name="Удалить аккаунт · "+name,exact=True).click()
+        confirm.wait_for()
+        assert "Переписки" in confirm.inner_text()
+        if name=="Личный":
+            assert "Закреплённых чатов — 1" in confirm.inner_text()
+            confirm.screenshot(path="target/accounts-0111/confirm.png")
+        if name=="Рабочий": assert "Активным станет" in confirm.inner_text()
+        confirm.get_by_role("button",name="Удалить" if accept else "Отмена",exact=True).click()
+        confirm.wait_for(state="hidden")
+        if accept:page.locator(".ca-status").filter(has_text="«"+name+"» удалён").wait_for()
+    remove("Личный",False)
+    assert personal_home.exists() and len(state()["profiles"])==3
+    remove("Личный",True)
+    assert not personal_home.exists() and work_home.exists()
+    assert room_id not in state()["pins"] and state()["active"]==work
+    wait(lambda:page.evaluate("id=>modelEntries('codex',id).filter(m=>m.id).map(m=>m.id)",room_id)==[work])
+    remove("Рабочий",True)
+    assert not work_home.exists() and state()["active"]=="main"
+    assert len(state()["profiles"])==1 and state()["profiles"][0]["hours"]==20
+    assert marker.stat().st_mtime_ns==stamp
+    assert page.evaluate("id=>rooms.has(id)",room_id)
+    incomplete=op("add",name="Без входа")["created"]
+    page.fill(".ca-tools input","")
+    page.get_by_role("button",name="Сводка",exact=True).click()
+    page.get_by_role("button",name="Codex",exact=True).click()
+    remove("Без входа",True)
+    assert not (profile/"cli-accounts"/"codex"/incomplete).exists()
+    page.keyboard.press("Escape")
+    page.reload()
+    wait(lambda:page.evaluate("typeof connected !== 'undefined' && connected"))
+    assert len(state()["profiles"])==1 and state()["active"]=="main"
+    assert page.evaluate("id=>rooms.has(id)",room_id)
     assert not errors,errors
+    print("Codex only: confirmed primary login, quick switch, pinned and active removal, cancellation, reload OK")
     print("Codex only: isolated login, manual selection, catalog, 20/10, 0/0, auto selection and local turn OK")
 
 if __name__=="__main__":

@@ -60,15 +60,16 @@ window.cliAccounts = (() => {
     if (previous && previous.revision > book.revision) return previous;
     books.set(agent, book);
     const switched = previous && previous.active !== book.active;
-    if (switched || action === "auto" || action === "edit" || !book.reached) {
+    if (switched || action === "auto" || action === "edit" || action === "system-login" || !book.reached) {
       retry.delete(agent);
       hold.delete(agent);
     }
     if (action === "login" || action === "refresh") retry.delete(agent);
     if (action === "select" && book.reached) hold.add(agent);
-    if(action==="login"||action==="pin")catalogs.clear();
-    if(action==="pin"||(!previous&&book.pins?.[activeId]))renderControls();
-    if (switched) {
+    const system = action==="system-login";
+    if(["login","pin","remove","system-login"].includes(action))catalogs.clear();
+    if(action==="pin"||action==="remove"||system||(!previous&&book.pins?.[activeId]))renderControls();
+    if (switched || (system && book.active==="main")) {
       modelCatalog = null;
       modelCatalogLoadedAt = 0;
       catalogRequest = null;
@@ -79,9 +80,11 @@ window.cliAccounts = (() => {
       }).catch(() => {});
       failedLimitProviders.delete(agent);
       if (quotas) delete quotas[agent];
+    }
+    if (switched) {
       const before=active(previous);
       const exhausted=(before.windows||[]).filter(w=>["5h","7d"].includes(w.id) && 100-w.used_percent<=(w.id==="5h"?before.hours:before.week));
-      const reason=action==="check" ? "порог "+(exhausted.map(w=>w.id==="5h"?"5 ч":"недели").join(" и ")||"лимита") : "вручную";
+      const reason=action==="check" ? "порог "+(exhausted.map(w=>w.id==="5h"?"5 ч":"недели").join(" и ")||"лимита") : action==="remove"?"удаление профиля":"вручную";
       const message=labels[agent]+" · "+before.name+" → "+active(book).name+" · "+reason;
       notice(message);
       window.mecodeDesk?.notify("Аккаунты",labels[agent]+" · "+reason);
@@ -100,7 +103,8 @@ window.cliAccounts = (() => {
     // selected account directly, including on startup with expired quota data.
     const needsQuota = book.auto && profile?.include && profile.margin === null;
     if ((!previous || action === "auto") && needsQuota ||
-        (switched && action === "select" && (agent === "codex" || book.auto))) {
+        (switched && (action === "select" || action === "remove") && (agent === "codex" || book.auto)) ||
+        (system && book.active==="main")) {
       void run(agent, "refresh", {id:book.active}).catch(() => {
         if (books.get(agent)?.active === book.active)
           notice(labels[agent] + " · Не удалось проверить лимиты. Проверьте вход в настройках аккаунта.");
@@ -138,12 +142,54 @@ window.cliAccounts = (() => {
     const book = books.get(agent);
     const pinned = book?.profiles.find(p => p.id===book.pins?.[activeId]);
     const text = pinned ? pinned.name+" · закреплён в чате" : active(book)?.name || "Основной";
-    const change = button("", () => open(agent), "ca-current");
+    const change = button("", () => {
+      if ((books.get(agent)?.profiles.filter(p=>p.ready).length||0)<2) return open(agent);
+      quickSwitch(agent);
+    }, "ca-current");
+    change.setAttribute("aria-haspopup","dialog");
     change.append(node("span", "", labels[agent] + " · " + text));
     change.title = "Сменить аккаунт " + labels[agent] + " · " + text;
     change.setAttribute("aria-label", change.title);
     if (pinned ? book?.auto && pinned.include && pinned.margin!=null && pinned.margin<=0 : book?.reached) change.append(node("small", "", "Порог"));
     group.append(change);
+  }
+  function quickSwitch(agent) {
+    const book=books.get(agent), room=activeId, bound=book.pins?.[room];
+    const dialog=node("dialog","ca-editor ca-quick");
+    const title=node("h2","",labels[agent]+" · Сменить аккаунт");
+    dialog.setAttribute("aria-label",title.textContent);
+    const help=node("p","",bound?"Меняется закрепление только в этом чате.":"Для всех чатов без закрепления. Системный вход сохранится.");
+    const list=node("div","ca-quick-list"), msg=node("p","ca-error");
+    msg.setAttribute("role","alert");
+    let working=false;
+    for(const p of book.profiles.filter(p=>p.ready)) {
+      const current=p.id===(bound||book.active);
+      const choose=button("",async()=>{
+        if(working)return;
+        if(current)return dialog.close();
+        working=true;
+        choose.disabled=true;
+        try{
+          if(bound) await run(agent,"pin",{id:p.id,room});
+          else await run(agent,"select",{id:p.id});
+          dialog.close();
+        }catch(e){msg.textContent=String(e);}
+        finally{working=false;choose.disabled=false;}
+      },"ca-select");
+      const info=node("span","ca-info");
+      info.append(node("strong","",p.name),node("small","",details(p)));
+      choose.append(info,node("span","ca-state",current?"Выбран":p.id==="main"?"Системный":""));
+      choose.setAttribute("aria-pressed",String(current));
+      choose.dataset.profile=p.id;
+      list.append(choose);
+    }
+    const actions=node("div","ca-actions");
+    actions.append(button("Настройки аккаунтов",()=>{dialog.close();open(agent);}),button("Закрыть",()=>dialog.close()));
+    dialog.append(title,help,list,msg,actions);
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    list.querySelector('[aria-pressed="true"]')?.focus();
   }
   function open(agent = selected) {
     selected = agent;
@@ -173,7 +219,9 @@ window.cliAccounts = (() => {
     include.checked = profile?.include ?? true;
     const hours = node("input"), week = node("input");
     if (adding) {
-      form.append(node("p", "", "Вход откроется в браузере через CLI. У нового профиля оба порога равны 0%."));
+      form.append(node("p", "", agent==="codex"
+        ? "Этот вход используется только для Codex в Mecode. Аккаунт ChatGPT Desktop останется прежним. Оба порога нового профиля равны 0%."
+        : "Вход откроется в браузере через CLI. У нового профиля оба порога равны 0%."));
     } else {
       form.append(label("Участвует в автопереключении", include),
         node("p", "", "Оставить в запасе. При достижении любого порога Mecode выбирает другой аккаунт."));
@@ -356,7 +404,7 @@ window.cliAccounts = (() => {
         await run(agent,"login",{id});
         report("Аккаунт подключён. Нажмите на него, чтобы выбрать.");
       } catch (e) {report(String(e),true);}
-      finally {add.disabled=false; draw();}
+      finally {add.disabled=false; if(root.isConnected) draw(); else refreshOpenPage();}
     }
     toggle.onchange = async () => {
       toggle.disabled = true;
@@ -367,6 +415,56 @@ window.cliAccounts = (() => {
       } catch (e) {toggle.checked = !toggle.checked; report(String(e),true);}
       finally {toggle.disabled = false;}
     };
+    function refreshOpenPage(){
+      if(page.isConnected&&page.querySelector('.ca-page[data-provider="'+agent+'"]')) {
+        void render(page).catch(e=>showError("settings-error",e));
+      }
+    }
+    async function removeProfile(p,trigger) {
+      const book=books.get(agent);
+      const count=Object.values(book.pins||{}).filter(id=>id===p.id).length;
+      const fallback=book.profiles.find(row=>row.id==="main");
+      const explanation=[
+        "Mecode удалит локальную папку профиля с сеансами CLI и статистику этого аккаунта. Переписки в Mecode и аккаунт у провайдера сохранятся.",
+        book.active===p.id ? "Активным станет «"+fallback.name+"»." : "",
+        count ? "Закреплённых чатов — "+count+". Они перейдут на общий аккаунт." : ""
+      ].filter(Boolean).join(" ");
+      if(!await confirmChatAction("Удалить «"+p.name+"» из Mecode?",explanation,"Удалить"))return;
+      trigger.disabled=true;
+      try{
+        const result=await run(agent,"remove",{id:p.id,revision:book.revision,confirm:true});
+        if(!root.isConnected)return;
+        if(!result.profiles.some(row=>row.name.toLowerCase().includes(search.value.trim().toLowerCase())))search.value="";
+        draw();
+        report(result.cleanupPending?"Профиль удалён. Часть файлов занята. Mecode повторит очистку при запуске.":
+          "Аккаунт «"+p.name+"» удалён из Mecode.",result.cleanupPending);
+        (rows.querySelector('.ca-select[aria-pressed="true"]')||rows.querySelector(".ca-select")||add).focus();
+      }catch(e){
+        await sync(agent);
+        draw();
+        report(String(e),true);
+      }finally{trigger.disabled=false;}
+    }
+    async function systemLogin(trigger) {
+      const revision=books.get(agent).revision;
+      const ok=await confirmChatAction("Сменить основной вход Codex?",
+        "Откроется браузер. Системный вход может измениться и в других программах, использующих Codex CLI. Следующий запрос основного профиля начнёт новый сеанс. Дополнительные аккаунты сохранятся.",
+        "Продолжить");
+      if(!ok)return;
+      trigger.disabled=add.disabled=true;
+      report("Завершите вход в браузере. Затем проверьте аккаунт в ChatGPT Desktop.");
+      try{
+        await run(agent,"system-login",{id:"main",confirm:true,revision});
+        report("Codex подтвердил вход. Проверьте, что в ChatGPT Desktop выбран тот же аккаунт.");
+      }catch(e){
+        if(books.get(agent)?.active==="main" && quotas)delete quotas[agent];
+        await sync(agent);
+        report(String(e),true);
+      }finally{
+        trigger.disabled=add.disabled=false;
+        if(root.isConnected)draw();else refreshOpenPage();
+      }
+    }
     let dragged=null;
     async function move(id,position) {
       if(!id||termActive())return;
@@ -432,6 +530,26 @@ window.cliAccounts = (() => {
           actions.append(refresh);
         }
         actions.append(edit);
+        if(p.id==="main"){
+          info.append(node("small","ca-protected","Системный вход · защищён"));
+          if(agent==="codex"){
+            const relog=button("Сменить вход",()=>systemLogin(relog));
+            actions.classList.add("ca-system-actions");
+            relog.title="Сменить основной аккаунт Codex через браузер";
+            relog.disabled=!!book.login;
+            const desktop=button("Открыть ChatGPT",async()=>{
+              try{await settingInvoke("open_chatgpt_desktop",{});}
+              catch(e){report(String(e),true);}
+            });
+            actions.append(relog,desktop);
+            info.append(node("small","","В ChatGPT Desktop выберите тот же аккаунт."));
+          }
+        }else{
+          const remove=button("Удалить",()=>removeProfile(p,remove),"ca-button ca-remove");
+          remove.setAttribute("aria-label","Удалить аккаунт · "+p.name);
+          remove.disabled=book.login===p.id;
+          actions.append(remove);
+        }
         info.append(timerFor(agent,p));
         const position=node("div","ca-position");
         for(const [delta,label] of [[-1,"Выше"],[1,"Ниже"]]){

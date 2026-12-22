@@ -14,6 +14,19 @@ async fn codex_request(hub: tauri::State<'_, std::sync::Arc<Hub>>, op: serde_jso
 }
 
 #[tauri::command]
+fn open_chatgpt_desktop() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let root = std::env::var_os("SystemRoot").ok_or("Не найден путь к Windows")?;
+        std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+            .arg(r"shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App")
+            .spawn().map(|_| ()).map_err(|_| "Откройте ChatGPT через меню «Пуск».".to_owned())
+    }
+    #[cfg(not(windows))]
+    Err("Откройте приложение ChatGPT.".to_owned())
+}
+
+#[tauri::command]
 async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: String, op: serde_json::Value)
     -> Result<serde_json::Value, String> {
     let agent = match provider.as_str() {
@@ -101,6 +114,7 @@ fn main() {
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             cli_accounts,
+            open_chatgpt_desktop,
             codex_request,
             attachments::attach_local_reference,
             brain::project_map,

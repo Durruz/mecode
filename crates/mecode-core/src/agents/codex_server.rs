@@ -102,6 +102,13 @@ impl Launch {
 }
 
 impl Pool {
+    /// Release only the idle processes that still hold this profile's files.
+    pub(crate) fn forget_home(&self, home: Option<&std::path::Path>) {
+        self.idle.lock().unwrap().retain(|entry| {
+            entry.launch.account_home.as_deref() != home
+        });
+    }
+
     /// None selects one-shot exec. Only preparation, before turn/start, can fall back.
     pub(crate) async fn run(
         &self,

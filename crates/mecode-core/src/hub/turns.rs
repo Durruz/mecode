@@ -47,7 +47,9 @@ impl Hub {
         let mut targets = router::user_targets(text, st.room.default_target, &preferences.acp_profiles);
         targets.retain(|&agent| self.agent_enabled(&preferences, agent));
         for &agent in &targets {
-            anyhow::ensure!(!self.cli_blocked(agent,&st.room.id), "Достигнут порог {}. Выберите другой аккаунт в разделе «Аккаунты» или измените порог.", agent.display());
+            if let Some(reason)=self.cli_block_reason(agent,&st.room.id) {
+                anyhow::bail!("{} · {reason}",agent.display());
+            }
         }
         // Ошибка одного ID не должна забирать остальные вложения из черновика.
         let mut unique = std::collections::HashSet::new();
@@ -224,8 +226,7 @@ impl Hub {
             if let Some(run) = st.room.persistent.as_ref().filter(|r| r.active()) {
                 let reason = if !preferences.persistent_mode_enabled { Some("Экспериментальная функция выключена") }
                     else if !self.agent_enabled(&preferences, run.agent) { Some("Агент отключён") }
-                    else if self.cli_blocked(run.agent,&st.room.id) { Some("Достигнут порог аккаунта. Выберите профиль и запустите задачу заново.") }
-                    else { None };
+                    else { self.cli_block_reason(run.agent,&st.room.id) };
                 if let Some(reason) = reason {
                     self.pause_persistent(st, turns, crate::persistent::PersistentStatus::Paused, reason);
                 }
@@ -481,9 +482,9 @@ impl Hub {
         if fresh.is_empty() {
             return false;
         }
-        if self.cli_blocked(agent,&st.room.id) {
+        if let Some(reason)=self.cli_block_reason(agent,&st.room.id) {
             self.push(st, Author::System, MessageKind::Chat,
-                format!("Достигнут порог {}. Выберите другой аккаунт.", agent.display()));
+                format!("{} · {reason}", agent.display()));
             let _ = self.store.save_room(&st.room);
             return false;
         }

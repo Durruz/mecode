@@ -699,7 +699,8 @@ impl Hub {
 
     async fn cli_catalog(&self, agent:AgentId) -> Vec<ModelInfo> {
         let mut cache = self.models[usize::from(agent == AgentId::Codex)].lock().await;
-        let (cfg, revision) = self.cli_snapshot(agent);
+        let (cfg, revision, _profile) = self.cli_snapshot(agent);
+        if self.accounts.lock().unwrap().signing_in(agent) { return Vec::new(); }
         if let Some((at, owner, m)) = cache.as_ref()
             && *owner == revision && at.elapsed() < MODELS_TTL {
                 return m.clone();
@@ -1070,7 +1071,8 @@ impl Hub {
         if agent == AgentId::Claude {
             let _ = std::fs::create_dir_all(&probe_dir);
         }
-        let (cfg, revision) = self.cli_snapshot(agent);
+        let (cfg, revision, _profile) = self.cli_snapshot(agent);
+        if self.accounts.lock().unwrap().signing_in(agent) { return Some("Дождитесь завершения входа.".into()); }
         let result = Adapter::from(agent).limits(&cfg, &probe_dir).await;
         let accounts = self.accounts.lock().unwrap();
         if accounts.revision(agent) != revision { return None; }
