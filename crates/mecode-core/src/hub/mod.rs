@@ -1101,6 +1101,7 @@ impl Hub {
 }
 
 mod accounts;
+mod login_link;
 mod codex_prompt;
 mod compaction;
 mod persistent;

@@ -47,14 +47,88 @@ window.cliAccounts = (() => {
       box.setAttribute("role", "status");
       document.body.append(box);
     }
+    // A settings dialog is in the top layer. Keep the toast above it, including
+    // when the login form has just closed or focus has moved to the browser.
     box.textContent = text;
     box.hidden = false;
+    if (box.showPopover) {
+      box.setAttribute("popover","manual");
+      if(box.matches(":popover-open"))box.hidePopover();
+      box.showPopover();
+    } else {
+      (document.querySelector("dialog[open]") || document.body).append(box);
+    }
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => {box.hidden = true;}, 4600);
+    noticeTimer = setTimeout(() => {
+      if(box.hidePopover && box.matches(":popover-open"))box.hidePopover();
+      box.hidden = true;
+    }, 5200);
+  }
+
+  // Link data only lives while this particular CLI login is pending.
+  const loginLinks=new Map(), signingIn=new Map();
+  async function copyLoginLink(url) {
+    try {
+      if(/Windows/i.test(navigator.userAgent))await settingInvoke("copy_login_link",{url});
+      else await navigator.clipboard.writeText(url);
+      notice("Ссылка скопирована в буфер обмена");
+      return true;
+    } catch {
+      notice("Не удалось скопировать ссылку. Попробуйте ещё раз.");
+      return false;
+    }
+  }
+  async function openLoginLink(url,copied=false) {
+    try { await settingInvoke("settings_open_url",{url}); }
+    catch {
+      notice(copied?"Браузер не открылся. Ссылка скопирована в буфер обмена.":"Не удалось открыть браузер. Повторите попытку в настройках аккаунта.");
+    }
+  }
+  function showLoginTools(agent) {
+    const tools=document.querySelector('.ca-page[data-provider="'+agent+'"] .ca-login-tools');
+    if(!tools)return;
+    const link=loginLinks.get(agent);
+    tools.replaceChildren();
+    tools.hidden=!link;
+    if(link) {
+      tools.append(
+        button("Открыть в браузере",()=>openLoginLink(link.url)),
+        button("Скопировать ссылку",()=>copyLoginLink(link.url))
+      );
+      tools.scrollIntoView({block:"nearest"});
+    }
+  }
+  async function accountRequest(agent,action,fields) {
+    const args={provider:agent,op:{action,...fields}};
+    if(action!=="login"&&action!=="system-login")return settingInvoke("cli_accounts",args);
+    if(signingIn.has(agent))throw Error("Завершите текущий вход в браузере.");
+    const channel=new window.__TAURI__.core.Channel();
+    signingIn.set(agent,fields.id);
+    let live=true,link,delivery;
+    channel.onmessage=payload=>{
+      if(!live||link||!payload?.url)return;
+      link=payload;
+      loginLinks.set(agent,link);
+      showLoginTools(agent);
+      delivery=copyLoginLink(link.url).then(copied=>{
+        if(link.open && live)return openLoginLink(link.url,copied);
+      });
+    };
+    try{
+      return await settingInvoke("cli_accounts",{...args,onLogin:channel});
+    }finally{
+      live=false;
+      signingIn.delete(agent);
+      if(link && loginLinks.get(agent)===link) {
+        loginLinks.delete(agent);
+        showLoginTools(agent);
+      }
+      await delivery;
+    }
   }
 
   async function run(agent, action, fields = {}) {
-    const book = await settingInvoke("cli_accounts", {provider: agent, op: {action, ...fields}});
+    const book = await accountRequest(agent,action,fields);
     if (!Array.isArray(book?.profiles)) throw Error("Обновите Mecode для работы с аккаунтами.");
     const previous = books.get(agent);
     if (previous && previous.revision > book.revision) return previous;
@@ -391,8 +465,10 @@ window.cliAccounts = (() => {
     }
     root.append(prefs);
     const rows = node("div","ca-rows");
-    root.append(tools, status, rows, node("p","ca-help",
+    const loginTools=node("div","ca-login-tools");
+    root.append(tools, status, loginTools, rows, node("p","ca-help",
       "Основной профиль использует вход CLI. Чаты остаются в Mecode. При смене аккаунта следующий запрос начнёт новый сеанс CLI без автоматической пересылки истории."));
+    showLoginTools(agent);
     function report(text, failed=false) {
       status.textContent = text;
       status.classList.toggle("ca-error", failed);
@@ -401,7 +477,9 @@ window.cliAccounts = (() => {
       report("Завершите вход через " + labels[agent] + " в системном браузере.");
       add.disabled = true;
       try {
-        await run(agent,"login",{id});
+        const task=run(agent,"login",{id});
+        draw();
+        await task;
         report("Аккаунт подключён. Нажмите на него, чтобы выбрать.");
       } catch (e) {report(String(e),true);}
       finally {add.disabled=false; if(root.isConnected) draw(); else refreshOpenPage();}
@@ -479,6 +557,8 @@ window.cliAccounts = (() => {
     function draw() {
       const book = books.get(agent);
       const term = search.value.toLowerCase().trim();
+      const pendingLogin=signingIn.get(agent);
+      add.disabled=!!pendingLogin;
       rows.replaceChildren();
       order.value=book.ordered?"list":"balance";
       pin.replaceChildren(new Option("Общий выбор",""));
@@ -501,7 +581,8 @@ window.cliAccounts = (() => {
         choose.setAttribute("aria-pressed",String(current));
         choose.dataset.profile = p.id;
         const info = node("span","ca-info"), title = node("strong","",p.name);
-        const text = current ? "Активен" : !p.ready ? "Войти" : "Выбрать";
+        choose.disabled=!p.ready && !!pendingLogin;
+        const text = pendingLogin===p.id ? "Вход…" : current ? "Активен" : !p.ready ? "Войти" : "Выбрать";
         const reserve = p.include ? "Резерв на 5 ч " + p.hours + "% · на неделю " + p.week + "%" : "Только вручную";
         info.append(title,node("small","ca-balance",details(p)),node("small","",reserve));
         const low = node("small","ca-low","Достигнут порог");
@@ -536,7 +617,7 @@ window.cliAccounts = (() => {
             const relog=button("Сменить вход",()=>systemLogin(relog));
             actions.classList.add("ca-system-actions");
             relog.title="Сменить основной аккаунт Codex через браузер";
-            relog.disabled=!!book.login;
+            relog.disabled=!!pendingLogin;
             const desktop=button("Открыть ChatGPT",async()=>{
               try{await settingInvoke("open_chatgpt_desktop",{});}
               catch(e){report(String(e),true);}
@@ -547,7 +628,7 @@ window.cliAccounts = (() => {
         }else{
           const remove=button("Удалить",()=>removeProfile(p,remove),"ca-button ca-remove");
           remove.setAttribute("aria-label","Удалить аккаунт · "+p.name);
-          remove.disabled=book.login===p.id;
+          remove.disabled=pendingLogin===p.id;
           actions.append(remove);
         }
         info.append(timerFor(agent,p));

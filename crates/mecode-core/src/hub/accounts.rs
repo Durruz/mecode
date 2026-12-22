@@ -3,7 +3,7 @@
 use super::*;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
-use std::{fs, process::Stdio};
+use std::fs;
 use uuid::Uuid;
 
 const MAIN: &str = "main";
@@ -654,7 +654,13 @@ impl Hub {
         })
     }
 
-    async fn login_account(&self, agent: AgentId, id: &str, system: Option<u64>) -> Result<()> {
+    async fn login_account(
+        &self,
+        agent: AgentId,
+        id: &str,
+        system: Option<u64>,
+        link: Option<login_link::Receiver<'_>>,
+    ) -> Result<()> {
         if let Some(revision) = system {
             ensure!(
                 agent == AgentId::Codex && id == MAIN,
@@ -672,7 +678,6 @@ impl Hub {
         }
         let result = async {
             let cfg = self.cli_config(agent, id);
-            let mut cmd = tokio::process::Command::new(&cfg.agent(agent).bin);
             let workdir = if system.is_some() {
                 self.data_dir.join("probe")
             } else {
@@ -681,29 +686,22 @@ impl Hub {
                     .account_home
                     .as_deref()
                     .context("Нет папки профиля")?;
-                agents::apply_account(&mut cmd, agent, Some(home));
                 home.to_owned()
             };
             fs::create_dir_all(&workdir)?;
-            if agent == AgentId::Claude {
-                cmd.arg("auth");
-            }
-            cmd.arg("login")
-                .current_dir(workdir)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
-            #[cfg(windows)]
-            cmd.creation_flags(0x0800_0000);
-            let status = tokio::time::timeout(Duration::from_secs(300), cmd.status())
-                .await
-                .context("Время входа истекло.")?
-                .context("Не удалось запустить CLI.")?;
-            ensure!(
-                status.success(),
-                "CLI не подтвердил вход. Повторите попытку."
-            );
+            login_link::sign_in(
+                agent,
+                || {
+                    let mut cmd = tokio::process::Command::new(&cfg.agent(agent).bin);
+                    if system.is_none() {
+                        agents::apply_account(&mut cmd, agent, Some(&workdir));
+                    }
+                    cmd.current_dir(&workdir);
+                    cmd
+                },
+                link,
+            )
+            .await?;
             if system.is_none() {
                 self.change_book(agent, |book| {
                     book.get_mut(id)?.ready = true;
@@ -811,6 +809,14 @@ impl Hub {
 
     /// Only exposed as a native desktop command. Never mounted on local or LAN HTTP.
     pub async fn cli_accounts(&self, agent: AgentId, op: Value) -> Result<Value> {
+        self.cli_accounts_with_login(agent, op, None).await
+    }
+    pub async fn cli_accounts_with_login(
+        &self,
+        agent: AgentId,
+        op: Value,
+        link: Option<login_link::Receiver<'_>>,
+    ) -> Result<Value> {
         ensure!(
             matches!(agent, AgentId::Codex | AgentId::Claude),
             "Неверный провайдер"
@@ -944,13 +950,13 @@ impl Hub {
                     Ok(())
                 })?;
             }
-            "login" => self.login_account(agent, id, None).await?,
+            "login" => self.login_account(agent, id, None, link).await?,
             "system-login" => {
                 ensure!(op["confirm"] == true, "Подтвердите смену системного входа.");
                 let rev = op["revision"]
                     .as_u64()
                     .context("Обновите список аккаунтов.")?;
-                self.login_account(agent, id, Some(rev)).await?;
+                self.login_account(agent, id, Some(rev), link).await?;
             }
             "refresh" => self.refresh_account(agent, id).await?,
             "select" => {

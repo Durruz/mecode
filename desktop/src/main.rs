@@ -27,14 +27,21 @@ fn open_chatgpt_desktop() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: String, op: serde_json::Value)
+async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: String, op: serde_json::Value,
+    webview: tauri::Webview, on_login: Option<tauri::ipc::JavaScriptChannelId>)
     -> Result<serde_json::Value, String> {
     let agent = match provider.as_str() {
         "codex" => mecode_core::AgentId::Codex,
         "claude" => mecode_core::AgentId::Claude,
         _ => return Err("Неизвестный провайдер".into()),
     };
-    hub.cli_accounts(agent, op).await.map_err(|e| e.to_string())
+    if let Some(id) = on_login {
+        let channel = id.channel_on(webview);
+        let deliver = |url: &str, open: bool| channel.send(serde_json::json!({"url":url,"open":open})).is_ok();
+        hub.cli_accounts_with_login(agent, op, Some(&deliver)).await.map_err(|e| e.to_string())
+    } else {
+        hub.cli_accounts(agent, op).await.map_err(|e| e.to_string())
+    }
 }
 
 mod mcp_check;
@@ -174,6 +181,7 @@ fn main() {
             settings::settings_notification_permission,
             notifications::show_windows_notification,
             settings::settings_open_url,
+            settings::copy_login_link,
             settings::settings_version,
             setup::setup_inventory,
             setup::setup_tool,

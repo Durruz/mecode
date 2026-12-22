@@ -102,11 +102,13 @@
   .ca-tabs .ca-button { flex:1; }
 }
 #ca-notice {
-  position:fixed; z-index:9999; bottom:30px; left:50%; transform:translateX(-50%);
+  position:fixed; z-index:9999; inset:auto auto 30px 50%; transform:translateX(-50%);
+  margin:0; border:0; font:inherit; font-size:14px; text-align:center; box-shadow:0 6px 24px #0003;
   padding:12px 18px; border:1px solid var(--line-strong); border-radius:10px;
   color:var(--text); background:var(--raised); pointer-events:none; max-width:80vw; overflow-wrap:anywhere;
 }
 
+.ca-login-tools:not([hidden]) { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
 .ca-prefs { display:flex; flex-wrap:wrap; gap:12px; margin:15px 0; }
 .ca-prefs label { display:grid; min-width:0; flex:1 1 175px; gap:6px; font-size:12px; color:var(--body); overflow-wrap:anywhere; }
 #settings-content .ca-prefs select { width:100%; min-width:0; max-width:100%; }

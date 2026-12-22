@@ -262,6 +262,39 @@ pub fn settings_notification_permission(enabled: bool) -> Result<(), String> {
     Err("Настройка разрешения WebView2 доступна в Windows".into())
 }
 
+// A sign-in URL is short-lived. Keep it out of Windows clipboard history
+// and cloud sync, even if the default browser already has foreground focus.
+#[cfg(windows)]
+fn write_login_link(url: &str) -> windows::core::Result<bool> {
+    use windows::ApplicationModel::DataTransfer::{Clipboard, ClipboardContentOptions, DataPackage};
+    let text = DataPackage::new()?;
+    text.SetText(&windows::core::HSTRING::from(url))?;
+    let options = ClipboardContentOptions::new()?;
+    options.SetIsAllowedInHistory(false)?;
+    options.SetIsRoamable(false)?;
+    Clipboard::SetContentWithOptions(&text, &options)
+}
+
+#[tauri::command]
+pub async fn copy_login_link(window: tauri::WebviewWindow, url: String) -> Result<(), String> {
+    const FAILED: &str = "Не удалось скопировать ссылку.";
+    if window.label() != "main" || url.len() > 8192 || !url.starts_with("https://")
+        || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(FAILED.into());
+    }
+    #[cfg(windows)]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window.run_on_main_thread(move || {
+            let _ = tx.send(write_login_link(&url).unwrap_or(false));
+        }).map_err(|_| FAILED.to_owned())?;
+        if rx.await.unwrap_or(false) {
+            return Ok(());
+        }
+    }
+    Err(FAILED.into())
+}
+
 #[tauri::command]
 pub fn settings_open_url(url: &str) -> Result<(), String> {
     if url.len() > 8192 {
