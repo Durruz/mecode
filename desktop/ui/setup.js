@@ -173,7 +173,7 @@ function openSetupWizard(start = 0) {
     for (const t of selected()) body.append(node("p", "setup-plan", `${t.update ? "Обновить" : "Установить"} · ${setupTools[t.key][0]} — ${t.package}${t.update ? ` → ${t.update}` : ""}`));
     for (const p of selectedPlugins()) body.append(node("p", "setup-plan", `Подключить MCP · ${p.name} — ${p.command} ${p.args.join(" ")}`));
     if (selected().length) body.append(sub("Подтверждая установку, вы соглашаетесь с условиями источника WinGet и лицензиями выбранных пакетов. Windows может запросить права администратора. После установки перезапустите Mecode для обновления PATH."));
-    if (plugins.size) body.append(sub("Выбранные MCP будут доступны совместимым ACP-агентам в новых сессиях. Управление: Настройки → ACP-агент."));
+    if (plugins.size) body.append(sub("Выбранные MCP будут доступны совместимым ACP-агентам в новых сессиях. Управление: Настройки → Плагины для ИИ."));
     if (!plugins.size && !selected().length) body.append(sub("Никакие программы и расширения устанавливаться не будут."));
   }
   function render() {

@@ -57,13 +57,14 @@ const settingsSections = [
   ["remote", "Мобильные устройства", "bb connect Mobile подключение мобильный доступ сервер HTTPS телефон", renderRemoteSettings],
   ["environment", "Переменные окружения", "Environment variables переменные среды", renderEnvironmentSettings],
   ["updates", "Обновления", "Updates версия", renderUpdatesSettings],
-  ["extensions", "Установленные плагины", "Installed plugins расширения шаблоны", (page) => renderExtensionsSettings(page, false)],
-  ["marketplaces", "Магазин расширений", "Plugin marketplaces каталоги расширений Skills навыки MCP", renderMarket],
+  ["ai-plugins", "Плагины для ИИ", "MCP инструменты Context Mode Claude Opus Codex FreeHand", renderMcpSettings],
+  ["ai-skills", "Навыки для ИИ", "Skills скиллы SKILL.md инструкции", page => renderLibrarySettings(page, "skill")],
+  ["extensions", "Плагины Mecode", "Установленные плагины приложения панели команды каталог", renderMarket],
   ["experiments", "Экспериментальные функции", "Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP Непрерывная работа непрерывный режим автопродолжение цикл раунды persistent", renderExperimentalSettings, true],
   ["community", "Сообщество", "Community issues", renderCommunitySettings],
   ["guide", "Справка Mecode", "справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики", renderGuideSettings, true],
   ["questions", "Вопросы пользователю", "Ask User Question", renderQuestionSettings, true],
-  ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты", (page) => renderProviderOptions(page, "claude"), true],
+  ["claude-code", "Провайдер Claude Code", "Claude Code provider память субагенты сжатие контекста лимит токенов 600", (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", "ACP-агент", "ACP providers внешний агент opencode MCP инструменты", renderAcpSettings, true],
   ["connections", "Подключения моделей", "Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter CCode OpenAI Chat Completions API ключ локальные модели", renderConnections, true],
   ["agents", "Агенты", "Claude Code свой API URL ключ DeepSeek Anthropic", renderClaudeApiSettings, true],
@@ -85,7 +86,7 @@ const settingsGroups = [
   ["Модели и агенты", ["connections", "accounts", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   ["Рабочее пространство", ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   ["Инструменты", ["automations", "workflows", "browser", "machines", "remote"]],
-  ["Расширения", ["extensions", "marketplaces", "experiments", "community"]],
+  ["Расширения", ["ai-plugins", "ai-skills", "extensions", "experiments", "community"]],
 ];
 
 function applySettingsPreferences() {
@@ -1177,7 +1178,7 @@ async function renderUpdatesSettings(page) {
   mecodeUpdates.mount(host);
 }
 
-async function renderExtensionsSettings(page, catalogPage) {
+async function renderExtensionsSettings(page, catalogPage, openCatalog) {
   const list = node("ul", "settings-list");
   let snapshot = await settingInvoke("extensions_list");
   const matches=catalogPage ? marketFilters(page,draw) : null;
@@ -1287,7 +1288,7 @@ async function renderExtensionsSettings(page, catalogPage) {
     }
     if (!snapshot.installed.length) {
       const empty = node("li", "settings-empty", "Плагинов пока нет. ");
-      empty.append(settingsButton("Открыть каталог", () => void openSettingsSection("marketplaces")));
+      empty.append(settingsButton("Открыть каталог", openCatalog));
       list.append(empty);
     }
   }
@@ -1554,6 +1555,7 @@ async function renderLibrarySettings(page, kind) {
   search.placeholder="Поиск по названию и тексту";
   search.setAttribute("aria-label",search.placeholder);
   if(kind==="skill") {
+    page.append(node("p", "settings-note", "Создайте навык или импортируйте SKILL.md. Чтобы добавить инструкции в сообщение, выберите «Навыки» в чате."));
     title.placeholder="Название навыка";
     editor.placeholder="Инструкции для агента";
     skillImport(page,edit);

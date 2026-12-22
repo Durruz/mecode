@@ -61,8 +61,7 @@
   & .topbar .brand { font-size: 18px; letter-spacing: -.5px; }
   & #sidebar .sidebar-inner { padding-top: 16px; }
   & #sidebar .new-room { border-radius: var(--orbit-radius); box-shadow: none; }
-  & #sidebar .sidebar-nav { background: none; border: 0; padding: 0; margin-bottom: 16px; }
-  & #sidebar .sidebar-nav-item { height: 35px; font-size: 13px; }
+  & #sidebar .sidebar-nav { background: var(--orbit-surface); border-color: transparent; }
   & #sidebar .sidebar-search { background: var(--orbit-surface); border-color: transparent; }
   & #sidebar .sidebar-search:focus-within { border-color: var(--accent); box-shadow: none; }
   & #sidebar .room-sort { font-size: 12px; }

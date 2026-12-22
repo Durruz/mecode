@@ -128,7 +128,10 @@ fn copy_tree(source: &Path, dest: &Path, depth: u8) -> Result<(), String> {
         if depth == 0
             && matches!(
                 name.to_str(),
-                Some("mecode.lock" | "webview" | "update-backups" | "cli-accounts" | "recovery-v1")
+                Some(
+                    "mecode.lock" | "webview" | "update-backups" | "cli-accounts" | "recovery-v1"
+                        | "speech" | "cloud-agents"
+                )
             )
         {
             continue;
@@ -180,7 +183,7 @@ mod tests {
     fn backup_preserves_chats_and_skips_signins() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        for path in ["cli-accounts", "rooms/abc/attachments"] {
+        for path in ["cli-accounts", "speech", "cloud-agents", "rooms/abc/attachments"] {
             std::fs::create_dir_all(root.join(path)).unwrap();
         }
         std::fs::write(root.join("rooms/abc/attachments/text"), b"hello").unwrap();
@@ -199,6 +202,8 @@ mod tests {
             b"hello"
         );
         assert!(copy.join("preferences.json").exists());
-        assert!(!copy.join("cli-accounts").exists() && !copy.join("update-backups").exists());
+        for path in ["cli-accounts", "update-backups", "speech", "cloud-agents"] {
+            assert!(!copy.join(path).exists(), "{path}");
+        }
     }
 }

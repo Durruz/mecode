@@ -178,6 +178,11 @@ pub(crate) fn agents_clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.chars().take(max).collect::<String>()) }
 }
 
+/// Картинки с диска окно показывает только из папки чата, поэтому агент должен знать, куда их класть.
+pub(crate) const PICTURE_RULE: &str =
+    "To show a picture in the chat, write ![description](<absolute path with forward slashes>) for an image inside the project folder. \
+Pictures from your own image tool are attached automatically.";
+
 pub(crate) const QUESTION_PROTOCOL: &str =
     "When you genuinely need a user decision, end the response with a separate fenced code block tagged mecode-question. \
 Use valid JSON with a question string and an options array of 2 to 4 distinct option strings. \
@@ -197,6 +202,7 @@ Do not mention @{other_tag} when you need nothing from {other}, otherwise you tw
 - Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
 - The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\
 - Reply in the language the user writes in.\n\
+- {PICTURE_RULE}\n\
 - {QUESTION_PROTOCOL}"
     )
 }

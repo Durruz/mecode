@@ -82,6 +82,9 @@
   <script src="app.js" defer></script>
   <script src="services-media.js" defer></script>
   <script src="services-main.js" defer></script>
+  <link rel="stylesheet" href="speech.css">
+  <script src="speech.js" defer></script>
+  <script src="cloud-agents.js" defer></script>
   <script src="artifacts.js" defer></script>
   <script src="checkpoints.js" defer></script>
   <script src="configs.js" defer></script>
@@ -102,6 +105,7 @@
         </div>
         <div class="launch-menu" id="launch-menu" role="group" aria-label="Открыть рабочую папку в приложении" hidden></div>
       </div>
+      <button class="icon-button" id="open-cloud" type="button" aria-label="Облачные агенты" title="Облачные агенты · Dot и Claude Duet"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.02A4 4 0 0 1 17.5 19z"/></svg></button>
       <button class="icon-button" id="open-services" type="button" aria-label="Локальные сервисы" title="Локальные сервисы · модели, ComfyUI и whisper.cpp"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></button>
       <button class="icon-button" id="open-monitor" type="button" aria-label="Ресурсы и расходы" title="Ресурсы и расходы"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></button>
       <button class="icon-button" id="open-inbox" type="button" aria-label="Центр уведомлений" title="Центр уведомлений"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10a7 7 0 0114 0v4l2 3H3l2-3zM10 20q2 2 4 0"/></svg><span id="inbox-count" hidden></span></button>
@@ -123,17 +127,18 @@
           <button type="button" class="new-room" id="new-room"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg>Новый чат<kbd aria-hidden="true" id="sidebar-new-key"></kbd></button>
         </div>
         <nav class="sidebar-nav" aria-label="Навигация">
-          <button type="button" class="sidebar-nav-item" id="nav-projects"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a1 1 0 0 1-1-1ZM3 10h18"/></svg> Проекты</button>
-          <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 4h18v5H3zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg> Архив</button>
+          <button type="button" class="sidebar-nav-item" id="nav-projects" aria-label="Проекты" title="Проекты"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a1 1 0 0 1-1-1ZM3 10h18"/></svg><span>Проекты</span></button>
+          <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false" aria-label="Архив" title="Показать архив"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 4h18v5H3zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg><span>Архив</span></button>
+          <button type="button" class="sidebar-nav-item" id="nav-duet" aria-pressed="false" aria-label="Claude Duet" title="Claude Duet" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M15 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9l3-2h3M11 9h8a2 2 0 0 1 2 2v9l-3-2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"/></svg><span>Duet</span></button>
         </nav>
         <div class="sidebar-section">
           <div class="sidebar-section-head">
             <span class="sidebar-section-title" id="rooms-title">Чаты</span>
-            <button type="button" class="room-sort" id="room-sort" title="Порядок: по последней активности">По активности</button>
-          </div>
-          <div class="history-layout">
-            <button type="button" id="history-projects" aria-pressed="false">По проектам</button>
-            <button type="button" id="history-compact" aria-pressed="false">Компактно</button>
+            <div class="history-tools" role="group" aria-label="Вид списка чатов">
+              <button type="button" class="room-sort" id="room-sort" title="Порядок: по последней активности">По активности</button>
+              <button type="button" id="history-projects" aria-pressed="false" aria-label="Группировать по проектам" title="Группировать по проектам"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 10V6a1 1 0 0 1 1-1h3l2 2h5a1 1 0 0 1 1 1v2M3 10v8a1 1 0 0 0 1 1h3M10 13h11M10 17h11M10 21h7"/></svg></button>
+              <button type="button" id="history-compact" aria-pressed="false" aria-label="Компактный список" title="Компактный список"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg></button>
+            </div>
           </div>
           <div class="sidebar-search">
             <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21"/></svg>
@@ -289,7 +294,7 @@
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
               <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span><span id="context-value" hidden></span></button>
-              <button type="button" class="icon-button composer-icon" id="voice-input" title="Диктовка через whisper.cpp" aria-label="Диктовка через whisper.cpp" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
+              <button type="button" class="icon-button composer-icon" id="voice-input" title="Диктовка · правой кнопкой — выбрать микрофон" aria-label="Диктовка" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
               <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
@@ -304,9 +309,10 @@
             <button type="button" id="open-skills"><i aria-hidden="true">◇</i> Навыки…</button>
             <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
             <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
+            <button type="button" id="open-speech"><i aria-hidden="true">◉</i> Настройка диктовки…</button>
             <button type="button" id="open-prompts"><i aria-hidden="true">›_</i> Промпты…</button>
             <button type="button" id="preview-codex" hidden><i aria-hidden="true">≡</i> Что получит Codex</button>
-            <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины…</button>
+            <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины для ИИ…</button>
             <div class="plugin-commands" id="plugin-commands" hidden></div>
           </section>
           <section class="composer-popover model-popover" id="composer-model-panel" aria-label="Модель и рассуждение" hidden>
@@ -380,7 +386,7 @@
             </div>
           </section>
         </form>
-        <div id="voice-note" hidden role="status"><span></span><button type="button" id="voice-cancel">Отменить</button></div>
+        <div id="voice-note" hidden role="status"><div id="voice-meter" class="mic-level" hidden aria-hidden="true"></div><span></span><button type="button" id="voice-cancel">Отменить</button></div>
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
         <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
@@ -448,6 +454,18 @@
         </form>
         <p class="inline-error" id="split-error" role="alert" hidden></p>
       </div>
+    </section>
+    <section id="duet-view" class="duet-view" hidden aria-labelledby="duet-title">
+      <header class="conversation-header">
+        <div class="heading-group"><h2 id="duet-title">Claude Duet</h2><span id="duet-site"></span></div>
+        <div class="header-actions">
+          <button type="button" class="icon-button duet-action" id="duet-reload" title="Открыть Duet заново">Обновить</button>
+          <button type="button" class="icon-button duet-action" id="duet-browser" title="Открыть Duet в браузере">В браузере</button>
+          <button type="button" class="icon-button" id="duet-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
+        </div>
+      </header>
+      <p class="inline-error" id="duet-error" role="alert" hidden></p>
+      <div id="duet-host"><p>Claude Duet</p></div>
     </section>
     </div>
 
@@ -617,6 +635,71 @@
     <div id="skills-list"></div>
     <p class="inline-error" id="skills-error" role="alert" hidden></p>
   </dialog>
+  <dialog id="speech-dialog" aria-labelledby="speech-title">
+    <div class="dialog-header"><h2 id="speech-title">Диктовка</h2><button type="button" class="icon-button" id="speech-close" aria-label="Закрыть">×</button></div>
+    <section class="mic-preview">
+      <label for="speech-device">Микрофон для записи в Mecode</label>
+      <select id="speech-device"><option value="">По умолчанию</option></select>
+      <div id="speech-meter" class="mic-level" aria-hidden="true"></div>
+      <p id="speech-signal" role="status"></p>
+      <p>Проверка звука идёт на устройстве. После закрытия окна микрофон отключится. Win + H и Claude Desktop используют собственные настройки микрофона.</p>
+    </section>
+    <p>Нажмите микрофон, продиктуйте сообщение и нажмите ещё раз. Текст появится в поле ввода.</p>
+    <div class="speech-model speech-online">
+      <div><strong>Codex Voice · ChatGPT <span class="speech-current" id="speech-codex-state"></span></strong>
+      <p>Речь передаётся в OpenAI в реальном времени через аккаунт Codex этого чата. Дождитесь сигнала «Говорите». Язык определяется автоматически. Действуют лимиты голосового режима.</p></div>
+      <div class="speech-actions"><button type="button" class="send" id="speech-codex-use">Выбрать Codex</button><button type="button" class="icon-button" id="speech-codex-off" hidden>Отключить</button></div>
+    </div>
+    <div class="speech-model speech-online">
+      <div><strong>Claude · Quick Write <span class="speech-current" id="speech-claude-state"></span></strong>
+      <p>В Claude Desktop откройте Settings → Desktop app → Quick write и включите Dictate anywhere. Оставьте клавишу Right Ctrl и приложение запущенным.</p>
+      <p>Удерживайте микрофон мышью или правый Ctrl в поле сообщения. Claude передаёт речь в Anthropic и вставляет текст при отпускании. Лимит записи — 2 минуты.</p></div>
+      <div class="speech-actions"><button type="button" class="send" id="speech-claude-use">Выбрать Claude</button><button type="button" class="icon-button" id="speech-claude-open">Открыть Claude Desktop</button><button type="button" class="icon-button" id="speech-claude-off" hidden>Отключить</button></div>
+    </div>
+    <div class="speech-model speech-online">
+      <div><strong>Голосовой ввод Windows <span class="speech-current" id="speech-windows-state"></span></strong>
+      <p>Без ключа и загрузки моделей. Микрофон откроет панель Win + H в поле сообщения. Речь обрабатывает Microsoft через интернет. Язык зависит от раскладки клавиатуры.</p></div>
+      <div class="speech-actions"><button type="button" class="send" id="speech-windows-use">Выбрать Windows</button><button type="button" class="icon-button" id="speech-windows-off" hidden>Отключить в Mecode</button></div>
+    </div>
+    <div class="speech-model speech-online">
+      <div><strong>OpenAI · без скачивания <span class="speech-current" id="speech-online-state"></span></strong>
+      <p>Запись отправляется в OpenAI для распознавания. API оплачивается отдельно от подписки ChatGPT.</p></div>
+      <input id="speech-key" class="bb-input" type="password" autocomplete="off" aria-label="API-ключ OpenAI" placeholder="API-ключ OpenAI на время работы Mecode">
+      <div class="speech-actions"><button type="button" class="send" id="speech-online-use">Включить OpenAI</button><button type="button" class="icon-button" id="speech-offline-use">Отключить и забыть ключ</button></div>
+    </div>
+    <details id="speech-offline"><summary>Локальная диктовка без отправки аудио</summary>
+      <div id="speech-models"></div>
+    </details>
+    <div id="speech-progress" hidden><progress id="speech-bar" max="100" value="0" aria-label="Загрузка модели"></progress><button type="button" class="icon-button" id="speech-stop">Остановить</button><span id="speech-progress-text"></span></div>
+    <label>Язык речи<select id="speech-language"></select></label>
+    <p id="speech-message" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="cloud-dialog" aria-labelledby="cloud-title">
+    <div class="dialog-header"><h2 id="cloud-title">Облачные агенты</h2><button type="button" class="icon-button" id="cloud-close" aria-label="Закрыть">×</button></div>
+    <p>Эти агенты работают на своих сайтах. Войдите в аккаунт при первом открытии, Mecode запомнит вход. Они не видят этот чат и файлы проекта.</p>
+    <p>Claude Duet открывается внутри Mecode, Dot — в отдельном окне. Чтобы получать уведомления, не закрывайте Mecode и окно Dot.</p>
+    <div class="cloud-list">
+      <div class="cloud-agent">
+        <div><strong>Dot</strong><p>Постоянный агент ChatGPT. Нужен платный план ChatGPT.</p></div>
+        <div class="speech-actions">
+          <button type="button" class="send" data-cloud="dot" data-place="window" aria-label="Открыть Dot">Открыть</button>
+          <button type="button" class="icon-button" data-cloud="dot" data-place="browser" aria-label="Открыть Dot в браузере">В браузере</button>
+        </div>
+      </div>
+      <div class="cloud-agent">
+        <div><strong>Claude Duet</strong><p>Постоянный агент Claude. Нужен план Pro, Max, Ultra или Team.</p></div>
+        <div class="speech-actions">
+          <button type="button" class="send" data-cloud="duet" data-place="window" aria-label="Открыть Claude Duet">Открыть</button>
+          <button type="button" class="icon-button" data-cloud="duet" data-place="browser" aria-label="Открыть Claude Duet в браузере">В браузере</button>
+        </div>
+      </div>
+    </div>
+    <p>Если вход через Google не открывается, выберите другой способ входа или откройте агента в браузере.</p>
+    <div class="cloud-foot"><button type="button" class="icon-button" id="cloud-copy">Скопировать черновик</button></div>
+    <p id="cloud-status" role="status" hidden></p>
+  </dialog>
+
   <dialog id="prompts-dialog" aria-labelledby="prompts-title">
     <div class="dialog-header">
       <h2 id="prompts-title">Сохранённые промпты</h2>

@@ -202,6 +202,23 @@ pub async fn settings_notification_permission(
     window: tauri::WebviewWindow,
     enabled: bool,
 ) -> Result<(), String> {
+    let url = window.url().map_err(|error| error.to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str() != Some("tauri.localhost")
+        || url.port().is_some()
+    {
+        return Err("Разрешение доступно только для локальной страницы Mecode".into());
+    }
+    set_notification_permission(&window, &url, enabled).await
+}
+
+/// WebView2 refuses web notifications without asking, so the site has to be allowed in advance.
+#[cfg(windows)]
+pub(crate) async fn set_notification_permission(
+    window: &tauri::WebviewWindow,
+    site: &tauri::Url,
+    enabled: bool,
+) -> Result<(), String> {
     use tokio::sync::oneshot;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2Profile4, ICoreWebView2_13, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
@@ -210,14 +227,7 @@ pub async fn settings_notification_permission(
     use webview2_com::SetPermissionStateCompletedHandler;
     use windows_core::{HSTRING, Interface, PCWSTR};
 
-    let url = window.url().map_err(|error| error.to_string())?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str() != Some("tauri.localhost")
-        || url.port().is_some()
-    {
-        return Err("Разрешение доступно только для локальной страницы Mecode".into());
-    }
-    let origin = HSTRING::from(url.origin().ascii_serialization());
+    let origin = HSTRING::from(site.origin().ascii_serialization());
     let state = if enabled {
         COREWEBVIEW2_PERMISSION_STATE_ALLOW
     } else {

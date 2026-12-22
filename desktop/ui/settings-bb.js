@@ -298,6 +298,34 @@ const providerOptionRows = {
   ]
 };
 
+const claudeCompactChoices = [[200000, "200 тыс. токенов"], [300000, "300 тыс. токенов"], [400000, "400 тыс. токенов"],
+  [600000, "600 тыс. токенов"], [800000, "800 тыс. токенов"], [0, "Решает Claude Code (около 967 тыс.)"]];
+
+function claudeCompactRow(options) {
+  const current = Number(options.claude_compact_at) || 0;
+  const choices = claudeCompactChoices.some(([value]) => value === current) ? claudeCompactChoices
+    : [[current, `${contextCount.format(current)} токенов`], ...claudeCompactChoices];
+  const select = settingsSelect(choices, String(current));
+  select.className = "bb-select";
+  select.setAttribute("aria-label", "Сжимать контекст Claude Code");
+  select.addEventListener("change", async () => {
+    const before = options.claude_compact_at;
+    select.disabled = true;
+    try {
+      options.claude_compact_at = Number(select.value);
+      await saveCoreSettings({ provider_options: { claude_compact_at: options.claude_compact_at } });
+      showError("settings-error", null);
+    } catch (error) {
+      options.claude_compact_at = before;
+      select.value = String(before);
+      showError("settings-error", error);
+    } finally {
+      select.disabled = false;
+    }
+  });
+  return bbRow("Сжимать контекст Claude Code", "Когда переписка дорастёт до этого размера, Claude Code сам сожмёт её и продолжит. Действует со следующего хода. У моделей с окном меньше выбранного сжатие начнётся раньше.", select);
+}
+
 async function renderProviderOptions(page, agent) {
   const config = await request("/api/settings");
   const options = { ...(config.provider_options || {}) };
@@ -325,6 +353,7 @@ async function renderProviderOptions(page, agent) {
     });
     return bbRow(title, description, input);
   });
+  if (agent === "claude") rows.unshift(claudeCompactRow(options));
   const extra = agent === "claude"
     ? [bbToggle("commandDescriptions", "Описания команд", "Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки.", () => { if (activeId) renderFeed(false); })]
     : [];
@@ -421,7 +450,7 @@ async function renderAcpSettings(page) {
   }));
   page.append(create, node("p", "", "Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента."));
 
-  await renderMcpSettings(page);
+  page.append(prefsLink("Плагины для ИИ", "ai-plugins"));
 }
 
 function claudeApiModelList() {
@@ -784,7 +813,7 @@ async function renderClaudeApiSettings(page) {
   const rows=[bbRow("Подключения моделей","OpenAI Chat Completions и Anthropic Messages",prefsLink("Подключить","connections")),
     bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
     bbRow("FreeHand",Object.values(profiles).some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
-    bbRow("Внешние агенты",`Профилей ACP: ${Object.values(profiles).filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP и MCP","acp-agent"))];
+    bbRow("Внешние агенты",`Профилей ACP: ${Object.values(profiles).filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP","acp-agent"))];
   page.append(bbCard("Подключения", ...rows));
   for (const [id, profile] of Object.entries(profiles)) {
     if (profile.claude_api) page.append(editClaudeApiProfile(id, profile, "agents"));
@@ -868,7 +897,7 @@ async function renderMcpSettings(page) {
           command.value = server.command;
           args.value = (server.args || []).join("\n");
           env.value = Object.entries(server.env || {}).map(([key, value]) => `${key}=${value}`).join("\n");
-          status.textContent = `Изменяется сервер «${server.name}». После изменения разрешите сервер в FreeHand заново.`;
+          status.textContent = `Изменяется сервер «${server.name}». После изменения заново разрешите доступ для Claude Code, Codex и FreeHand.`;
         }));
         actions.append(settingsButton("Удалить", async () => {
           if (!await confirmChatAction("Удалить MCP-сервер?",server.name,"Удалить")) return;
@@ -896,7 +925,7 @@ async function renderMcpSettings(page) {
     bbRow("Аргументы", "Один аргумент на строку.", args),
     bbRow("Переменные среды", "Строки вида КЛЮЧ=значение.", env),
   ], "Добавить сервер", saveServer);
-  page.append(node("p", "", "MCP-серверы — внешние инструменты для ACP-агентов. Отключённый сервер не передаётся агентам."), list, status, formCard);
+  page.append(node("p", "", "MCP-серверы — внешние инструменты для ACP-агентов. Для Claude Code (включая Opus), Codex или FreeHand разрешите доступ на карточке сервера и откройте новый чат."), list, status, formCard);
   await reload();
 }
 

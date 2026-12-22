@@ -202,7 +202,7 @@ impl Hub {
             )
         } else if mode == Mode::Smart || structured {
             format!(
-                "Reply in the user's language. In Mecode, mention another agent only for an intentional handoff.\n{QUESTION_PROTOCOL}"
+                "Reply in the user's language. In Mecode, mention another agent only for an intentional handoff.\n{PICTURE_RULE}\n{QUESTION_PROTOCOL}"
             )
         } else {
             String::new()
@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(clean.text, msg.text);
         prefs.provider_options.codex_prompt_mode = Mode::Standard;
         let standard = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
-        assert_eq!(standard.receipt.counts, [1407, 1407]);
+        assert_eq!(standard.receipt.counts, [1601, 1601]);
         assert!(standard.text.contains("ComfyUI"));
         acknowledge(&mut room, standard);
         let next = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);

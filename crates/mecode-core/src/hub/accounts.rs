@@ -318,6 +318,11 @@ impl Hub {
                 .clone(),
         )
     }
+    pub fn voice_codex_config(&self, room: &str) -> (String, std::path::PathBuf) {
+        let cfg = self.room_config(room, &self.preferences(), AgentId::Codex).codex;
+        (cfg.bin, cfg.account_home.unwrap_or_default())
+    }
+
     pub(super) fn room_config(&self, room: &str, prefs: &Preferences, agent: AgentId) -> Config {
         if matches!(agent, AgentId::Codex | AgentId::Claude) {
             let data = self.accounts.lock().unwrap();

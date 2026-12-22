@@ -38,6 +38,16 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     }
     cmd.args(["--json", "--skip-git-repo-check"]);
     cmd.args(permission_args(s.permission));
+    for (name, server) in super::cli_servers(spec) {
+        // exec only accepts overrides via argv. Keep credentials off the command line.
+        if !server.env.is_empty() {
+            tracing::warn!("Codex exec skipped MCP server {name} with private environment");
+            continue;
+        }
+        let command = serde_json::json!(server.command);
+        let args = serde_json::json!(server.args);
+        cmd.arg("-c").arg(format!("mcp_servers.{name}={{command={command},args={args}}}"));
+    }
     if !s.model.is_empty() {
         cmd.args(["-m", &s.model]);
     }
@@ -137,6 +147,26 @@ fn turn_usage(usage: &Value, model: &Value) -> Option<AgentEvent> {
     }))
 }
 
+/// Итог инструмента рисования. App-server пишет поля как `savedPath`, `codex exec` — как `saved_path`.
+fn picture(item: &Value) -> AgentEvent {
+    let text = |camel: &str, snake: &str| {
+        item[camel].as_str().or_else(|| item[snake].as_str()).filter(|s| !s.is_empty())
+    };
+    if !item["failure"].is_null() {
+        let limit = item["failure"]["type"] == "usageLimitExceeded" || item["failure"]["type"] == "usage_limit_exceeded";
+        return AgentEvent::Warning(if limit {
+            "Codex не нарисовал картинку: закончился лимит изображений в подписке.".into()
+        } else {
+            "Codex не смог нарисовать картинку.".into()
+        });
+    }
+    match (text("savedPath", "saved_path"), text("result", "result")) {
+        (Some(path), _) => AgentEvent::Image(super::Picture::File(path.into())),
+        (None, Some(data)) => AgentEvent::Image(super::Picture::Base64(data.into())),
+        (None, None) => AgentEvent::Warning("Codex не передал готовую картинку.".into()),
+    }
+}
+
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     match v["type"].as_str() {
@@ -155,6 +185,9 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             if item["type"] == "command_execution"
                 && let (Some(id), Some(cmd)) = (item["id"].as_str(), item["command"].as_str()) {
                 out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+            }
+            if item["type"] == "image_generation" {
+                out.push(AgentEvent::Progress("картинка: рисует…".into()));
             }
             // Share the completed-item formatting but never stream assistant text or reasoning here.
             if matches!(item["type"].as_str(), Some("command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "reasoning")) {
@@ -208,6 +241,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                     out.push(AgentEvent::Activity(format!("поиск: {}", item["query"].as_str().unwrap_or(""))));
                 }
                 Some("reasoning") => out.push(AgentEvent::Activity(super::claude::THINKING.into())),
+                Some("image_generation") => out.push(picture(item)),
                 Some(kind @ ("error" | "warning")) => {
                     out.push(diagnostic(kind, item["message"].as_str().unwrap_or("ошибка Codex")));
                 }

@@ -39,6 +39,12 @@ fn sensitive_component(name: &str) -> bool {
             .any(|part| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == *part || word.strip_suffix('s') == Some(*part)))
 }
 
+fn on_network(path: &Path) -> bool {
+    use std::path::Prefix;
+    matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(_)))
+}
+
 /// Приводит запрошенный путь к настоящему файлу внутри одного из разрешённых корней.
 pub fn resolve(roots: &[PathBuf], workspace: &Path, requested: &str) -> Result<PathBuf, &'static str> {
     let text = requested.trim();
@@ -53,6 +59,10 @@ pub fn resolve(roots: &[PathBuf], workspace: &Path, requested: &str) -> Result<P
     };
     let path = PathBuf::from(text);
     let full = if path.is_absolute() { path } else { workspace.join(path) };
+    // Даже проверка сетевого пути обращается к чужому компьютеру и передаёт ему имя пользователя Windows.
+    if on_network(&full) && !roots.iter().any(|root| full.starts_with(root)) {
+        return Err("Файл вне папок этого чата");
+    }
     let canonical = full.canonicalize().map_err(|_| "Файл не найден")?;
     if !canonical.is_file() {
         return Err("Это не файл");
@@ -147,6 +157,10 @@ mod tests {
         assert!(resolve(&roots, &work, "api-token.txt").is_err());
         assert!(resolve(&roots, &work, "sub").is_err(), "папка не файл");
         assert!(resolve(&roots, &work, "нет.png").is_err());
+        #[cfg(windows)]
+        for remote in [r"\\192.0.2.1\share\pic.png", "//192.0.2.1/share/pic.png", r"\\?\UNC\192.0.2.1\share\pic.png"] {
+            assert_eq!(resolve(&roots, &work, remote), Err("Файл вне папок этого чата"), "к чужому компьютеру не обращаемся: {remote}");
+        }
         let url = format!("file:///{}", work.join("sub").join("pic.png").to_string_lossy().replace('\\', "/"));
         assert!(resolve(&roots, &work, &url).is_ok(), "ссылка file:///");
         std::fs::remove_dir_all(base).unwrap();

@@ -22,7 +22,30 @@ pub fn permission_mode(p: Permission) -> &'static str {
 }
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
-    (launch(cfg, spec, serde_json::json!({})), spec.prompt.clone())
+    let mut cmd = launch(cfg, spec, serde_json::json!({}));
+    let mut servers = serde_json::Map::new();
+    for (name, server) in super::cli_servers(spec) {
+        let mut env = serde_json::Map::new();
+        for (i, (key, value)) in server.env.iter().enumerate() {
+            let var = format!("MECODE_MCP_{name}_{i}");
+            cmd.env(&var, value);
+            env.insert(key.clone(), Value::String(format!("${{{var}}}")));
+        }
+        let mut args = server.args.clone();
+        // Context Mode uses the host name to select its session journal.
+        if server.name.starts_with("Context Mode ") && args.len() == 3
+            && args[0].ends_with("server.mjs") && args[1] == "--agent" && args[2] == "codex"
+        {
+            args[2] = "claude-code".into();
+        }
+        servers.insert(name, serde_json::json!({
+            "command":server.command, "args":args, "env":env
+        }));
+    }
+    if !servers.is_empty() {
+        cmd.arg("--mcp-config").arg(serde_json::json!({"mcpServers":servers}).to_string());
+    }
+    (cmd, spec.prompt.clone())
 }
 
 /// Запуск CLI с параметрами хода; `settings` дополняет его `--settings`.
@@ -64,6 +87,10 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     }
     if o.claude_sandbox && matches!(s.permission, Permission::Edits | Permission::Auto) {
         settings["sandbox"] = serde_json::json!({"enabled":true,"autoAllowBashIfSandboxed":true});
+    }
+    // Больше окна модели Claude Code не возьмёт, поэтому моделям на 200 тыс. порог не мешает.
+    if spec.agent == crate::AgentId::Claude && let Some(window) = o.claude_compact_window() {
+        settings["autoCompactWindow"] = serde_json::json!(window);
     }
     if settings.as_object().is_some_and(|s|!s.is_empty()) {
         cmd.arg("--settings").arg(settings.to_string());
@@ -255,10 +282,31 @@ mod tests {
             serde_json::from_str::<Value>(&args[at + 1]).unwrap()
         };
         let cfg = AgentConfig::default();
+        let mut spec = spec;
+        let mut server = crate::mcp::McpServer {
+            name: "test tool".into(), command: "node".into(),
+            env: [("TOKEN".into(), "private-value".into())].into(),
+            ..Default::default()
+        };
+        spec.mcp_servers.push((&server).into());
+        let (plain, _) = command(&cfg, &spec);
+        assert!(!plain.as_std().get_args().any(|a| a == "--mcp-config"));
+        server.cli_agents = true;
+        spec.mcp_servers.push((&server).into());
         let (turn, prompt) = command(&cfg, &spec);
+        let args: Vec<_> = turn.as_std().get_args().collect();
+        let pos = args.iter().position(|a| *a == "--mcp-config").unwrap();
+        let mcp: Value = serde_json::from_str(args[pos + 1].to_str().unwrap()).unwrap();
+        assert_eq!(mcp["mcpServers"]["mecode_test_tool"]["command"], "node");
+        assert!(!mcp.to_string().contains("private-value"));
         assert_eq!(prompt, "привет");
-        assert_eq!(settings(turn), json!({"fastMode":true}), "в обычном ходе хуки пользователя работают");
-        assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))), json!({"disableAllHooks":true,"fastMode":true}));
+        assert_eq!(settings(turn), json!({"fastMode":true,"autoCompactWindow":633000}), "в обычном ходе хуки пользователя работают");
+        assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))),
+            json!({"disableAllHooks":true,"fastMode":true,"autoCompactWindow":633000}));
+        spec.options.claude_compact_at = 0;
+        assert_eq!(settings(launch(&cfg, &spec, json!({}))), json!({"fastMode":true}), "порог выбирает сам Claude Code");
+        spec.options.claude_compact_at = 1000;
+        assert_eq!(settings(launch(&cfg, &spec, json!({})))["autoCompactWindow"], 100_000, "меньше Claude Code не принимает");
     }
 
     #[test]

@@ -16,6 +16,12 @@ use tauri_plugin_dialog::DialogExt;
 #[cfg(windows)]
 mod platform;
 
+/// Ties a child to Mecode: Windows ends it when the returned handle closes.
+#[cfg(windows)]
+pub(crate) fn attach(child: &Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    platform::attach(child)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {

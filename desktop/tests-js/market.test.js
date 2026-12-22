@@ -24,6 +24,7 @@ test("Импорт навыка оставляет инструкции без �
   for(const s of ["---\nname: test\n---\n","---\nname: test","x".repeat(33000),"\0"])assert.throws(()=>ctx.skillFile(s,"test"));
 });
 test("Список доступов MCP учитывает отключение сервера и отдельное разрешение FreeHand",()=>{
+  assert.match(ctx.serverAccess({cli_agents:true}),/Claude Code, Codex/);
   assert.match(ctx.serverAccess({}),/только ACP/);
   assert.match(ctx.serverAccess({freehand:true}),/ACP и FreeHand/);
   assert.doesNotMatch(ctx.serverAccess({freehand:true,disabled:true}),/FreeHand/);

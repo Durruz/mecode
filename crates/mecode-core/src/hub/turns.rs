@@ -642,6 +642,8 @@ impl Hub {
     ) {
         let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt } = provider;
         let agent = spec.agent;
+        // Claude Code сообщает полное окно модели, а сжимает раньше: место считаем до сжатия.
+        let compact_at = spec.options.claude_compact_limit().filter(|_| agent == AgentId::Claude);
         let claude_cli = agent == AgentId::Claude || (claude_api.is_some() && claude_mode == ClaudeMode::Full);
         let local = chat.as_ref().map(|api| &api.base_url)
             .or_else(|| claude_api.as_ref().map(|api| &api.base_url))
@@ -719,6 +721,8 @@ impl Hub {
         });
 
         let mut said = String::new();
+        // Нарисованное ждёт следующей реплики: картинка стоит под текстом, который её описывает.
+        let mut pictures: Vec<Attachment> = Vec::new();
         let mut reply_start = 0;
         let mut claude_error: Option<String> = None;
         let mut typing = String::new();
@@ -796,6 +800,21 @@ impl Hub {
                     self.room_limits(&room_id,agent,*l);
                     continue;
                 }
+                AgentEvent::Image(picture) => {
+                    let (hub, room) = (Arc::clone(&self), room_id.clone());
+                    let saved = tokio::task::spawn_blocking(move || hub.save_agent_picture(&room, picture)).await
+                        .map_err(anyhow::Error::from).and_then(|saved| saved);
+                    match saved {
+                        Ok(file) => {
+                            accepted = true;
+                            pictures.push(file);
+                        }
+                        Err(error) => if let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
+                            self.push(st, agent.into(), MessageKind::Activity, redact(format!("Картинку не удалось добавить в чат: {error:#}")));
+                        },
+                    }
+                    continue;
+                }
                 AgentEvent::Usage(usage) => {
                     // Финальный result приходит последним: сохраняем только его.
                     exact_usage = Some(usage);
@@ -823,14 +842,18 @@ impl Hub {
                     st.room.context.insert(agent, usage);
                     context_changed = true;
                 }
-                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_) => {}
+                AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_)
+                | AgentEvent::Image(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
                     if let Some(u) = used {
                         c.used = u;
                     }
                     if window.is_some() || is_freehand {
-                        c.window = window;
+                        c.window = match compact_at {
+                            Some(limit) => window.map(|size| size.min(limit)),
+                            None => window,
+                        };
                     }
                     context_changed = true;
                 }
@@ -863,7 +886,7 @@ impl Hub {
                     {
                         signals.failure = Some("Агент попросил уточнение. Откройте чат запуска, чтобы прочитать вопрос.".into());
                     }
-                    self.push(st, agent.into(), MessageKind::Chat, t);
+                    self.push_with(st, agent.into(), MessageKind::Chat, t, std::mem::take(&mut pictures));
                 }
                 AgentEvent::Progress(a) => {
                     self.emit(Event::AgentProgress { room_id: room_id.clone(), agent, text: redact(a) });
@@ -919,11 +942,18 @@ impl Hub {
         };
         if !typing.trim().is_empty() {
             if let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
-                self.push(st, agent.into(), MessageKind::Chat, format!("Неполный ответ\n\n{}", redact(typing)));
+                self.push_with(st, agent.into(), MessageKind::Chat, format!("Неполный ответ\n\n{}", redact(typing)),
+                    std::mem::take(&mut pictures));
             }
             if failure.is_none() && provider_error.is_none() && !token.is_cancelled() {
                 failure = Some("Поток завершился до конца ответа.".into());
             }
+        }
+        // Ход закончился сразу после рисования: картинка не должна пропасть.
+        if !pictures.is_empty() && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
+            const READY: &str = "Картинка готова.";
+            if said.trim().is_empty() { said.push_str(READY); }
+            self.push_with(st, agent.into(), MessageKind::Chat, READY.into(), pictures);
         }
         self.console.lock().unwrap().finish_turn(&room_id, agent, token.is_cancelled(), &redact);
         // CLI не запустился или упал до ответа: возвращаем курсор, чтобы сообщение вошло в повторный ход.

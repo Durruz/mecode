@@ -47,9 +47,34 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
 use crate::mcp::McpServerConfig;
+
+fn cli_servers(spec: &TurnSpec) -> std::collections::BTreeMap<String, &McpServerConfig> {
+    let mut servers = std::collections::BTreeMap::new();
+    for server in spec.mcp_servers.iter().filter(|s| s.cli_agents) {
+        let slug: String = server.name.chars().take(36).map(|c| {
+            if c.is_ascii_alphanumeric() { c } else { '_' }
+        }).collect();
+        let base = format!("mecode_{slug}");
+        let mut name = base.clone();
+        let mut i = 1;
+        while servers.contains_key(&name) {
+            i += 1;
+            name = format!("{base}_{i}");
+        }
+        servers.insert(name, server);
+    }
+    servers
+}
 use crate::model::{AgentId, AgentSettings, Limits, Permission};
 use crate::process::ProcessTree;
 use running::Running;
+
+/// Готовая картинка агента: файл на диске или, если его нет, содержимое в base64.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Picture {
+    File(std::path::PathBuf),
+    Base64(String),
+}
 
 /// Что агент сообщает во время хода.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +86,8 @@ pub enum AgentEvent {
     Delta(String),
     /// Реплика в чат.
     Text(String),
+    /// Картинка, которую нарисовал агент. Прикрепляется к его следующей реплике.
+    Image(Picture),
     /// Действие: команда, правка файла, инструмент.
     Activity(String),
     /// Live tool status, never appended as a second history entry.

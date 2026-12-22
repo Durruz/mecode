@@ -1678,7 +1678,7 @@ function initializeComposer() {
   $("close-skills").addEventListener("click", () => $("skills-dialog").close());
   $("skills-search").addEventListener("input", drawSkills);
   $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
-  $("open-plugins").addEventListener("click", () => openSettingsPage("marketplaces", "Магазин расширений недоступен"));
+  $("open-plugins").addEventListener("click", () => openSettingsPage("ai-plugins", "Плагины для ИИ недоступны"));
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

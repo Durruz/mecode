@@ -2151,3 +2151,118 @@ for raw in sys.stdin:
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
+
+    /// Имитация `codex app-server`, которая рисует: картинка приходит событием, а не текстом.
+    #[cfg(windows)]
+    const DRAWING_SERVER: &str = r#"
+import base64, json, os, sys
+HERE = os.path.dirname(sys.argv[0])
+PNG = b"\x89PNG\r\n\x1a\n" + b"picture"
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def item(o): send({"method":"item/completed","params":{"threadId":"s","turnId":"t","item":o}})
+def say(text): item({"type":"agentMessage","id":"m","text":text})
+def draw(**extra): item({"type":"imageGeneration","id":"exec-1","status":"completed","failure":None, **extra})
+for raw in sys.stdin:
+    m = json.loads(raw); i = m.get("id"); method = m.get("method")
+    if method == "initialize": send({"id":i,"result":{}})
+    elif method in ("thread/start", "thread/resume"):
+        p = m["params"]
+        kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
+        send({"id":i,"result":{"thread":{"id":"s"},"sandbox":{"type":kind},"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"]}})
+    elif method == "turn/start":
+        text = m["params"]["input"][-1]["text"].split("---")[-1]
+        send({"id":i,"result":{"turn":{"id":"t"}}})
+        if "FILE" in text:
+            path = os.path.join(HERE, "exec-1.png")
+            with open(path, "wb") as f: f.write(PNG)
+            draw(savedPath=path, result="ignored")
+            say("Вот маяк"); say("Готово")
+        elif "SILENT" in text: draw(savedPath=None, result=base64.b64encode(PNG).decode())
+        else:
+            path = os.path.join(HERE, "secret.png")
+            with open(path, "w") as f: f.write("KEY=1")
+            draw(savedPath=path); say("Не вышло")
+        send({"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","status":"completed"}}})
+"#;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn codex_pictures_are_attached_to_its_reply() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, account) = (dir.join("project"), dir.join("account"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&account)?;
+        std::fs::write(account.join("server.py"), DRAWING_SERVER)?;
+        std::fs::write(account.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0server.py\"\r\n")?;
+        let mut config = Config::default();
+        config.codex.bin = account.join("codex.cmd").to_string_lossy().into_owned();
+        let data = dir.join("data");
+        let hub = Hub::new(config.clone(), &data)?;
+        let room = hub.create_room("Рисунки", &workspace.to_string_lossy())?;
+        let turn = async |text: &str| -> anyhow::Result<Vec<Message>> {
+            let before = hub.messages(&room.id)?.len();
+            hub.send(&room.id, &format!("@codex {text}"), SendOptions::default())?;
+            settle(&hub, &room.id).await;
+            Ok(hub.messages(&room.id)?.into_iter().skip(before).filter(|m| m.author == Author::Codex).collect())
+        };
+        let png = b"\x89PNG\r\n\x1a\npicture";
+
+        let replies = turn("FILE").await?;
+        assert_eq!(replies.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Вот маяк", "Готово"]);
+        let [file] = &replies[0].attachments[..] else { panic!("картинка стоит под своим текстом: {replies:?}") };
+        assert!(replies[1].attachments.is_empty(), "картинка не повторяется");
+        assert!(file.is_image && file.local.is_none());
+        assert_eq!(file.name, "exec-1.png");
+        assert!(file.path.starts_with(std::path::absolute(data.join("rooms").join(&room.id))?), "лежит в папке чата: {:?}", file.path);
+        std::fs::remove_file(account.join("exec-1.png"))?;
+        assert_eq!(std::fs::read(&file.path)?, png, "исходник больше не нужен");
+
+        // Codex закончил ход молча: картинка всё равно в чате.
+        let replies = turn("SILENT").await?;
+        assert_eq!(replies.len(), 1);
+        assert_eq!((replies[0].text.as_str(), replies[0].attachments.len()), ("Картинка готова.", 1));
+        assert_eq!(std::fs::read(&replies[0].attachments[0].path)?, png);
+
+        // Под видом картинки другой файл в чат не попадает, а ответ не теряется.
+        let replies = turn("BROKEN").await?;
+        assert_eq!(replies.iter().map(|m| m.kind).collect::<Vec<_>>(), [MessageKind::Activity, MessageKind::Chat]);
+        assert!(replies[0].text.contains("не изображение"), "{}", replies[0].text);
+        assert!(replies[1].attachments.is_empty());
+
+        // После перезапуска картинки на месте, а второй агент получает путь к ним.
+        let saved = hub.messages(&room.id)?;
+        drop(hub);
+        let hub = Hub::new(config, &data)?;
+        let loaded = hub.messages(&room.id)?;
+        assert_eq!(loaded.iter().map(|m| &m.attachments).collect::<Vec<_>>(), saved.iter().map(|m| &m.attachments).collect::<Vec<_>>());
+        let first = loaded.iter().find(|m| !m.attachments.is_empty()).unwrap();
+        assert!(format_prompt(AgentId::Claude, &[first]).contains(&first.attachments[0].path.display().to_string()));
+        assert!(hub.save_agent_picture("missing", agents::Picture::Base64("iVBORw0KGgo=".into())).is_err());
+        assert!(!data.join("rooms").join("missing").exists(), "удалённый чат не появляется снова");
+        assert!(hub.save_agent_picture(&room.id, agents::Picture::File(r"\\192.0.2.1\share\a.png".into())).is_err());
+        drop(hub);
+        // Поддельный Codex держит папку проекта, пока завершается.
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn claude_compacts_at_600k_by_default_and_the_choice_survives() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        // Настройки прошлых версий поля не знают.
+        let old: crate::model::ProviderOptions = serde_json::from_str(r#"{"claude_chrome":true}"#)?;
+        assert_eq!((old.claude_compact_limit(), old.claude_compact_window()), (Some(600_000), Some(633_000)));
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_compact_at": 0 } }))?;
+        assert_eq!(hub.preferences().provider_options.claude_compact_window(), None);
+        assert!(hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_compact_at": -5 } })).is_err());
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_compact_at": 400_000 } }))?;
+        drop(hub);
+        assert_eq!(Hub::new(Config::default(), &dir)?.preferences().provider_options.claude_compact_window(), Some(433_000));
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }

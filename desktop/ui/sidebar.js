@@ -47,6 +47,13 @@ function historyDropTarget(element,workspace) {
     if (workspaceKey(rooms.get(id).workspace)!==workspaceKey(workspace)) void moveRoomToProject(id,workspace);
   });
 }
+// The same project keeps the same dot colour in every chat and after a restart.
+function projectHue(workspace) {
+  const hues=[22,48,148,178,222,258,298,345];
+  let hash=7;
+  for (const char of workspaceKey(workspace||"")) hash=(hash*31+char.codePointAt(0))>>>0;
+  return hues[hash%hues.length];
+}
 function sidebarGlyph(name) {
   const paths = {
     pin:"M9 3h6l-1 6 4 4v2H6v-2l4-4z M12 15v6",
@@ -87,6 +94,8 @@ function appendRoomGroups(list, sorted, query, buildRow) {
     const title=path ? projectForWorkspace(path)?.name || workspaceName(path) :
       label.startsWith("path:") ? "Без проекта" : label;
     heading.append(node('span','history-group-label',title),count);
+    // The heading already names the project, so its rows need no second line.
+    group.classList.toggle('one-project',label.startsWith('path:'));
     if(path) {
       if(pinnedFolders.has(path))heading.prepend(sidebarGlyph("pin"));
       heading.title=path;

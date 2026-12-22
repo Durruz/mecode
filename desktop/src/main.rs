@@ -46,6 +46,7 @@ async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: Stri
 
 mod mcp_check;
 mod chat_api;
+mod cloud_agents;
 mod local_services;
 mod local_runtime;
 mod monitor;
@@ -65,6 +66,7 @@ mod project_files;
 mod projects;
 mod run_review;
 mod settings;
+mod speech;
 mod setup;
 mod updates;
 mod tasks;
@@ -81,6 +83,15 @@ async fn lan_status(lan: tauri::State<'_, mecode_server::Lan>) -> Result<mecode_
 #[tauri::command]
 async fn lan_switch(lan: tauri::State<'_, mecode_server::Lan>, enabled: bool) -> Result<mecode_server::LanStatus, String> {
     lan.toggle(enabled).await.map_err(|e| format!("{e:#}"))
+}
+
+/// Downloaded models and cloud sign-ins belong to this PC and stay out of the roaming profile.
+fn local_root(app: &tauri::AppHandle, hub: &Hub, default_profile: bool) -> Result<PathBuf, String> {
+    if default_profile {
+        app.path().app_local_data_dir().map_err(|e| e.to_string())
+    } else {
+        Ok(hub.data_dir().to_path_buf())
+    }
 }
 
 fn main() {
@@ -115,6 +126,7 @@ fn main() {
                 if let Some(services) = window.app_handle().get_webview_window("services") {
                     let _ = services.destroy();
                 }
+                cloud_agents::close_all(window.app_handle());
             }
         })
         .manage(local_runtime::Servers::default())
@@ -247,6 +259,18 @@ fn main() {
             local_services::comfy_request,
             local_services::save_comfy_image,
             local_services::whisper_request,
+            speech::speech_status,
+            speech::speech_cloud_key,
+            speech::speech_windows,
+            speech::speech_claude_hold,
+            speech::speech_claude_open,
+            speech::speech_codex_offer,
+            speech::speech_install,
+            speech::speech_cancel,
+            speech::speech_remove,
+            speech::speech_transcribe,
+            cloud_agents::cloud_agent_open,
+            cloud_agents::cloud_agent_embed,
             monitor::resource_snapshot,
             diagnostics::machine_local,
             diagnostics::trim_history,
@@ -267,6 +291,9 @@ fn main() {
             let hub = Hub::new(config, &data_dir)?;
             app.manage(hub.clone());
             recovery::schedule(&hub);
+            app.manage(speech::Speech::new(
+                local_root(app.handle(), &hub, data_dir_override.is_none())?.join("speech"),
+            ));
             app.manage(extensions::Extensions::new(
                 data_dir.join("extensions.json"),
             ));

@@ -1245,7 +1245,13 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .viewer-text { max-height: 68vh; overflow: auto; margin: 0; }
 .viewer-browse { display: flex; gap: 6px; margin-bottom: 8px; }
 .viewer-browse input { flex: 1; min-width: 0; }
-.message-image { max-width: 100%; max-height: 320px; border-radius: 8px; cursor: zoom-in; }
+.chat-picture { display: grid; justify-items: start; gap: 8px; min-width: 0; margin: 10px 0; }
+.chat-picture-open { display: block; max-width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); cursor: zoom-in; }
+.chat-picture-open img { display: block; max-width: 100%; max-height: min(460px, 40dvh); object-fit: contain; }
+.chat-picture-save { max-width: 100%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+.chat-picture-save:hover { text-decoration: underline; text-underline-offset: 3px; }
+.chat-picture-save:disabled { opacity: .6; cursor: progress; }
+.chat-picture-missing { margin: 6px 0; color: var(--muted); }
 .attachment-open { cursor: pointer; }
 
 #tokens-dialog { max-height: 82vh; overflow: auto; width: min(560px, calc(100% - 28px)); }

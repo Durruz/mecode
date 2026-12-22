@@ -260,7 +260,8 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
         };
 
         let mcp_servers: Vec<serde_json::Value> = self.mcp_servers.iter().map(|s| {
-            json!({"command": s.command, "args": s.args, "env": s.env})
+            let env: Vec<_> = s.env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
+            json!({"name": s.name, "command": s.command, "args": s.args, "env": env})
         }).collect();
         let session = match spec.session.as_deref().zip(restore_method) {
             Some((existing, method)) => {
@@ -271,7 +272,7 @@ impl<R: AsyncBufRead + Unpin> Session<'_, R> {
                 existing.to_string()
             }
             None => {
-                let Some(created) = self.setup("session/new", json!({"cwd": cwd, "mcpServers": []}), false, cancel).await?
+                let Some(created) = self.setup("session/new", json!({"cwd": cwd, "mcpServers": mcp_servers}), false, cancel).await?
                 else {
                     return Ok(());
                 };

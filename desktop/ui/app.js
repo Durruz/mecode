@@ -240,6 +240,21 @@ function markdownWorkspacePath(href) {
   return path.replace(/:\d+$/, "");
 }
 
+// Картинка на этом компьютере. Адреса сайтов и сетевые папки остаются подписью:
+// сама их загрузка сообщила бы чужому серверу, что чат открыт.
+function markdownPicturePath(href) {
+  let path;
+  try { path = decodeURIComponent(href); } catch { return ""; }
+  path = path.replace(/^\/(?=[a-z]:[\\/])/i, "");
+  if (/^[a-z][a-z\d+.-]+:/i.test(path) || /^[\\/]{2}/.test(path) || /[\u0000-\u001f]/.test(path)) return "";
+  return /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(path) ? path : "";
+}
+
+function pictureAttribute(href) {
+  const path = markdownPicturePath(href);
+  return path && ` data-picture="${markdown.utils.escapeHtml(path)}"`;
+}
+
 // CLI часто оставляет пробелы и скобки в путях Windows без угловых скобок.
 // Расширяем только разбор адреса ссылки, сохраняя блоки кода и обычный Markdown.
 const parseDestination = markdown.helpers.parseLinkDestination;
@@ -267,10 +282,14 @@ markdown.renderer.rules.link_open = (tokens, index) => {
   const open = /^https?:\/\//i.test(href) ? ` data-href="${url}" role="link" tabindex="0"`
     : path ? ` data-workspace-path="${markdown.utils.escapeHtml(path)}" role="link" tabindex="0"` : "";
   const title = path ? markdown.utils.escapeHtml(path) : url;
-  return `<span class="markdown-link" title="${title}"${open}>`;
+  return `<span class="markdown-link" title="${title}"${open}${pictureAttribute(href)}>`;
 };
 markdown.renderer.rules.link_close = () => "</span>";
-markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
+markdown.renderer.rules.image = (tokens, index) => {
+  const label = markdown.utils.escapeHtml(tokens[index].content);
+  const picture = pictureAttribute(tokens[index].attrGet("src") || "");
+  return picture ? `<span class="markdown-picture"${picture}>${label}</span>` : label;
+};
 
 function node(tag, className, value) {
   const element = document.createElement(tag);
@@ -481,15 +500,16 @@ function appendReplyPart(article, group, message) {
     const answer = splitAgentQuestion(message.text);
     const part = node("div", "reply-part");
     part.dataset.seq = message.seq;
+    let inText = new Set();
     if (answer.text) {
       const body = node("div", "markdown");
       body.innerHTML = markdown.render(answer.text);
       decorateCodeBlocks(body);
-      decorateMessageMedia(body, message.room_id);
+      inText = decorateMessageMedia(body, message.room_id, message.attachments);
       part.append(body);
     }
     if (answer.question) part.append(showAgentQuestion(answer, message.author, message.room_id));
-    appendMessageFiles(part, message);
+    appendMessageFiles(part, message, inText);
     part.append(messageTools(message));
     content.append(part);
     group.answer = part;
@@ -504,11 +524,18 @@ function appendReplyPart(article, group, message) {
   article.dataset.lastSeq = message.seq;
 }
 
-function appendMessageFiles(parent, message) {
-  if (!message.attachments?.length) return;
+function appendMessageFiles(parent, message, inText = new Set()) {
+  const roomId = message.room_id || activeId;
   const files = node("div", "attachment-list");
-  for (const item of message.attachments) files.append(attachmentPreview(item, message.room_id || activeId));
-  parent.append(files);
+  for (const item of message.attachments || []) {
+    if (inText.has(item.name)) continue;
+    // Картинка в ответе агента и есть ответ, поэтому она крупная. Вложения пользователя остаются миниатюрами.
+    if (message.author !== "user" && item.is_image && item.path && !item.local) {
+      parent.append(chatPicture(roomId, item.path, `Картинка от ${names[message.author] || message.author}`,
+        () => attachmentChip(item, undefined, roomId)));
+    } else files.append(attachmentPreview(item, roomId));
+  }
+  if (files.childElementCount) parent.append(files);
 }
 
 function providerIssue(text) {
@@ -1501,7 +1528,10 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   }
   const folder = node('span','history-folder',shortWorkspace(room.workspace));
   folder.title = room.workspace || 'Без папки';
-  details.append(folder);
+  const dot = node("i", "history-dot");
+  dot.title = folder.title;
+  dot.style.setProperty("--project-hue", projectHue(room.workspace));
+  details.append(dot, folder);
   const stamp = roomStamp(room);
   if (stamp) {
     const when = new Date(stamp);
@@ -1522,10 +1552,10 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
     button.append(state);
   }
   if (unread) {
-    const dot = node("span", "room-unread-dot");
-    dot.setAttribute("aria-hidden", "true");
-    dot.title = "Непрочитанные сообщения";
-    button.append(dot);
+    const mark = node("span", "room-unread-dot");
+    mark.setAttribute("aria-hidden", "true");
+    mark.title = "Непрочитанные сообщения";
+    button.append(mark);
   }
   button.addEventListener("dragstart", (event) => {
     event.dataTransfer.setData("text/mecode-room", room.id);
@@ -1616,6 +1646,7 @@ function setProjectsView(open) {
   if (view) view.hidden = !open;
   $("nav-projects").setAttribute("aria-pressed", String(open));
   if (open) {
+    window.mecodeDuet?.close();
     if (typeof closeComposerPopover === "function") closeComposerPopover(true);
     if (window.__TAURI__?.core?.invoke) void refreshProjects();
     else paintProjects();
@@ -2495,6 +2526,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   for (const pane of chatPanes) if (pane.id && (!id || id === pane.id)) pane.close();
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
+  if (!syncing) window.mecodeDuet?.close();
   closeComposerPopover();
   setLaunchMenu(false);
   const switchingChat = activeId !== id;

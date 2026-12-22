@@ -37,10 +37,8 @@ async function renderMarket(page) {
   const content=node("div","market-content");
   page.append(tabs,content);
   const views=[
-    ["Каталог",target=>renderExtensionsSettings(target,true)],
-    ["Установленные",target=>renderExtensionsSettings(target,false)],
-    ["Skills",target=>renderLibrarySettings(target,"skill")],
-    ["MCP",renderMcpSettings]
+    ["Установленные",target=>renderExtensionsSettings(target,false,()=>show(1))],
+    ["Каталог Mecode",target=>renderExtensionsSettings(target,true)]
   ];
   async function show(index) {
     for(const [i,el] of [...tabs.children].entries()) el.setAttribute("aria-pressed",String(index===i));
@@ -92,6 +90,7 @@ function skillImport(page,edit) {
 
 function serverAccess(server) {
   if(server.disabled) return "Отключён для всех агентов";
+  if(server.cli_agents) return "Новые сессии · ACP, Claude Code, Codex"+(server.freehand?", FreeHand":"");
   return "Новые сессии · "+(server.freehand?"ACP и FreeHand":"только ACP");
 }
 function addMcpCheck(card,actions,server) {
@@ -122,6 +121,19 @@ function addMcpCheck(card,actions,server) {
     finally { allow.disabled=false; }
   },"bb-button");
   allow.disabled=!!server.disabled;
-  actions.append(check,allow);
+  const label=()=>server.cli_agents?"Отключить Claude и Codex":"Разрешить Claude и Codex";
+  const cli=settingsButton(label(),async()=>{
+    if(!server.cli_agents && !await confirmChatAction("Разрешить Claude Code и Codex запускать сервер?",[server.command,...server.args].join(" ")+"\nДоступ действует во всех проектах. Разрешайте только доверенные команды.","Разрешить"))return;
+    cli.disabled=true;
+    try {
+      await saveCoreSettings({mcp_servers:{servers:{[server.id]:{cli_agents:!server.cli_agents}}}});
+      server.cli_agents=!server.cli_agents;
+      status.textContent=serverAccess(server);
+      cli.textContent=label();
+    } catch(e) { tools.textContent=e.message||String(e); }
+    finally { cli.disabled=false; }
+  },"bb-button");
+  cli.disabled=!!server.disabled;
+  actions.append(check,cli,allow);
   card.append(status,tools);
 }

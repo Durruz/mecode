@@ -470,14 +470,51 @@ impl Hub {
         self.emit(Event::RoomUpdated { room: Box::new(room) });
     }
 
+    /// Кладёт картинку агента в папку чата: исходник лежит в папке аккаунта CLI, откуда окно файлы не берёт.
+    pub(crate) fn save_agent_picture(&self, room_id: &str, picture: agents::Picture) -> anyhow::Result<Attachment> {
+        use base64::Engine;
+        const MAX: usize = crate::model::MAX_ATTACHMENT_BYTES;
+        let (bytes, name) = match picture {
+            agents::Picture::File(path) => {
+                // Сетевой путь заставил бы Windows обратиться к чужому компьютеру.
+                anyhow::ensure!(path.is_absolute() && !path.to_string_lossy().starts_with(r"\\"), "нужен путь на этом компьютере");
+                let size = std::fs::metadata(&path).context("файл картинки не найден")?.len();
+                anyhow::ensure!(size <= MAX as u64, "картинка больше 100 МиБ");
+                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                (std::fs::read(&path).context("файл картинки не читается")?, name)
+            }
+            agents::Picture::Base64(data) => {
+                anyhow::ensure!(data.len() / 4 * 3 <= MAX, "картинка больше 100 МиБ");
+                let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).context("картинка повреждена")?;
+                (bytes, "picture".into())
+            }
+        };
+        let kind = match &bytes[..] {
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [0xFF, 0xD8, 0xFF, ..] => "jpg",
+            [b'G', b'I', b'F', b'8', ..] => "gif",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+            _ => anyhow::bail!("это не изображение PNG, JPEG, WebP или GIF"),
+        };
+        // Под блокировкой: у удалённого чата папка не должна появиться снова.
+        let rooms = self.rooms.lock().unwrap();
+        anyhow::ensure!(rooms.contains_key(room_id), "чат не найден");
+        let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+        self.store.save_attachment(room_id, &id, &format!("{}.{kind}", agents::clip(&name, 80)), &bytes)
+    }
+
     pub(crate) fn push(&self, st: &mut RoomState, author: Author, kind: MessageKind, text: String) -> Message {
+        self.push_with(st, author, kind, text, Vec::new())
+    }
+
+    pub(crate) fn push_with(&self, st: &mut RoomState, author: Author, kind: MessageKind, text: String, attachments: Vec<Attachment>) -> Message {
         let msg = Message {
             seq: st.next_seq(),
             author,
             kind,
             text,
             ts: Utc::now(),
-            attachments: Vec::new(),
+            attachments,
             plan: false,
         };
         self.push_message(st, msg.clone());

@@ -122,7 +122,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const more = $("orbit-more-menu");
   const extra = new Set(["open-inbox", "open-project-files"]);
   const entries = [];
-  for (const action of bar.querySelectorAll(".top-actions > button:is(#open-services,#open-monitor,#open-tasks,#open-preview,#open-run-review,#open-changes,#open-inbox,#open-project-files)")) {
+  for (const action of bar.querySelectorAll(".top-actions > button:is(#open-cloud,#open-services,#open-monitor,#open-tasks,#open-preview,#open-run-review,#open-changes,#open-inbox,#open-project-files)")) {
     action.classList.add(extra.has(action.id) ? "orbit-extra" : "orbit-secondary");
     const entry = document.createElement("button");
     entry.type = "button";

@@ -3,7 +3,7 @@ window.mecodeStudio=(()=>{
   if(!window.__TAURI__?.core?.invoke)return null;
   const {add,get,put,title,text,group,button,option,close,open,panelGo,error}=window.mecodeDesk;
   const html=document.documentElement;
-  let tabs,rail,live,activeTab="",signature="";
+  let tabs,hub,live,activeTab="",signature="";
   const store=(key,value)=>{put(key,value);apply();};
   const badges={violet:"Фиолетовый",blue:"Лазурный",mint:"Мятный",rose:"Розовый"};
   function apply(){
@@ -21,8 +21,12 @@ window.mecodeStudio=(()=>{
   function sync(){
     if(!tabs)return;
     const busy=[...rooms.values()].filter(r=>r.busy?.length||r.queued?.length).length;
-    const next=busy?"В работе · "+busy:"Рабочее место";
-    if(live.textContent!==next)live.textContent=next;
+    const next=busy?String(busy):"";
+    if(live.textContent!==next){
+      live.textContent=next;live.hidden=!busy;
+      hub.title=busy?"Агенты · чатов в работе: "+busy:"Агенты";
+      hub.setAttribute("aria-label",hub.title);
+    }
     tabs.hidden=html.dataset.studio==="no"||!get("tabs",true)||savedDesign()==="paper"||!activeId;
     if(tabs.hidden)return;
     let ids=get("tabsOpen",[]).filter(id=>rooms.has(id));
@@ -61,10 +65,6 @@ window.mecodeStudio=(()=>{
         if(delta<0||delta+item.offsetWidth>tabs.clientWidth)tabs.scrollLeft+=delta;
       }
     }
-  }
-  function icon(name,caption,page){
-    const b=button("",()=>open(page),"ms-icon");
-    b.append(sidebarGlyph(name));b.setAttribute("aria-label",caption);b.title=caption;return b;
   }
   add("live","Агенты",root=>{
     root.append(title("Задачи во всех чатах"),text("Откройте нужный чат или выведите его рядом с текущим."),
@@ -182,11 +182,14 @@ window.mecodeStudio=(()=>{
     }
   });
   window.addEventListener("DOMContentLoaded",()=>{
-    rail=node("div","ms-rail");live=node("span");
-    const hub=button("",()=>open("live"),"ms-hub");
-    hub.append(sidebarGlyph("busy"),live);
-    rail.append(hub,icon("find","Поиск по перепискам","search"),icon("tune","Вид и профили","view"));
-    document.querySelector("#sidebar .sidebar-top").after(rail);
+    live=node("b","nav-badge");live.hidden=true;
+    hub=button("",()=>open("live"),"sidebar-nav-item ms-hub");
+    hub.title="Агенты";hub.setAttribute("aria-label","Агенты");
+    hub.append(sidebarGlyph("busy"),node("span","","Агенты"),live);
+    document.querySelector("#sidebar .sidebar-nav").prepend(hub);
+    const view=button("",()=>open("view"),"ms-view");
+    view.title="Вид и профили";view.setAttribute("aria-label",view.title);view.append(sidebarGlyph("tune"));
+    document.querySelector("#sidebar .history-tools").append(view);
     tabs=node("nav","ms-tabs");tabs.setAttribute("aria-label","Открытые чаты");
     document.querySelector("main.conversation .conversation-header").after(tabs);
     apply();

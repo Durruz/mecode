@@ -13,9 +13,9 @@ MODELS = [
 ]
 PARTS = [("system_prompt",3000,"used"),("system_tools",17000,"used"),("system_tools_deferred",16000,"deferred"),
          ("memory_files",2100,"used"),("custom_agents",400,"used"),("skills",8300,"used"),("messages",302500,"used"),
-         ("autocompact_buffer",33000,"buffer"),("free_space",633700,"free")]
+         ("autocompact_buffer",33000,"buffer"),("free_space",266700,"free")]
 CONTEXT = {"categories":[{"id":i,"name":i,"tokens":n,"kind":k} for i,n,k in PARTS],"totalTokens":333300,
-           "rawMaxTokens":1000000,"autoCompactThreshold":967000,"isAutoCompactEnabled":True}
+           "rawMaxTokens":633000,"autoCompactThreshold":600000,"isAutoCompactEnabled":True}
 
 def reply(ident, body):
     return json.dumps({"type":"control_response","response":{"subtype":"success","request_id":ident,"response":body}})
@@ -110,7 +110,7 @@ def check(page, folder, _url):
     wait("rooms.get(activeId).agents.claude.fast && !agentWritePending")
     assert fast.get_attribute("aria-pressed")=="true" and "включено" in fast.get_attribute("title")
     flags=turn("С ускорением")
-    assert '{"fastMode":true}' in flags and "disableAllHooks" not in flags,flags
+    assert '{"autoCompactWindow":633000,"fastMode":true}' in flags and "disableAllHooks" not in flags,flags
     fast.press("Space")
     wait("!rooms.get(activeId).agents.claude.fast && !agentWritePending")
     assert "fastMode" not in turn("Снова обычная скорость")
@@ -128,7 +128,8 @@ def check(page, folder, _url):
     numbers=[int("".join(s.split())) for s in panel.locator(".context-items dd").all_text_contents()]
     assert numbers==[302500,17000,8300,3000,2100,400],numbers
     text=" ".join(panel.inner_text().split())
-    for part in ("33% занято","333 300 из 1 000 000 ток.","Свободно 666 700","Переписка, файлы и команды","около 967 000"):
+    # Окно модели 1 млн, но место считаем до сжатия: по умолчанию это 600 тыс.
+    for part in ("56% занято","333 300 из 600 000 ток.","Свободно 266 700","Переписка, файлы и команды","около 600 000"):
         assert part in text,(part,text)
     flags=log("context.log")[0]
     for flag in ('"disableAllHooks":true',"--strict-mcp-config","--no-session-persistence","--no-chrome","--resume 11111111"):
@@ -162,9 +163,9 @@ def check(page, folder, _url):
     page.set_viewport_size({"width":1280,"height":800})
 
     # Пока агент работает и после его ответа подсчёт сам не запускается: его обновляет кнопка.
-    (home/"used").write_text("899998")
+    (home/"used").write_text("559998")
     turn("SLOW ещё ход")
-    wait("rooms.get(activeId).context.claude.used===900000")
+    wait("rooms.get(activeId).context.claude.used===560000")
     assert "Место заканчивается" in panel.inner_text()
     assert len(log("context.log"))==1
     (home/"fail").touch()

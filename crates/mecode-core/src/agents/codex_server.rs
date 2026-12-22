@@ -45,6 +45,7 @@ struct Launch {
     account_home: Option<PathBuf>,
     workspace: PathBuf,
     settings: AgentSettings,
+    mcp: Value,
     memories: bool,
     disable_subagents: bool,
     priority: bool,
@@ -63,6 +64,9 @@ impl Launch {
             account_home: cfg.account_home.clone(),
             workspace: spec.workspace.clone(),
             settings: spec.settings.clone(),
+            mcp: Value::Object(super::cli_servers(spec).into_iter().map(|(name, s)| {
+                (name, json!({"command": s.command, "args": s.args, "env": s.env}))
+            }).collect()),
             memories: spec.options.codex_memories,
             disable_subagents: spec.options.codex_disable_subagents,
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
@@ -91,6 +95,9 @@ impl Launch {
         let cwd = self.workspace.to_str().context("путь проекта не в UTF-8")?;
         let (sandbox, _, policy, reviewer) = self.access();
         let mut config = json!({ "features.memories": self.memories });
+        if self.mcp.as_object().is_some_and(|m| !m.is_empty()) {
+            config["mcp_servers"] = self.mcp.clone();
+        }
         if self.disable_subagents {
             config["features.multi_agent"] = json!(false);
             config["features.multi_agent_v2"] = json!(false);
@@ -559,16 +566,17 @@ fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
                 .into_iter().collect()
         }
         "item/started" | "item/completed" => {
-            let mut item = params["item"].clone();
-            let kind = match item["type"].as_str() {
+            let kind = match params["item"]["type"].as_str() {
                 Some("agentMessage") => "agent_message",
                 Some("commandExecution") => "command_execution",
                 Some("fileChange") => "file_change",
                 Some("mcpToolCall") => "mcp_tool_call",
                 Some("webSearch") => "web_search",
                 Some("reasoning") => "reasoning",
+                Some("imageGeneration") => "image_generation",
                 _ => return Vec::new(),
             };
+            let mut item = params["item"].clone();
             item["type"] = json!(kind);
             if kind == "command_execution" {
                 item["exit_code"] = item["exitCode"].take();
@@ -597,7 +605,7 @@ mod tests {
             let launch = Launch {
                 bin: "codex".into(), account_home: None, workspace: ".".into(),
                 settings: AgentSettings { permission, ..Default::default() },
-                memories: false, disable_subagents: true, priority: false,
+                mcp: json!({}), memories: false, disable_subagents: true, priority: false,
             };
             for session in [None, Some("previous")] {
                 let params = launch.thread_params(session).unwrap();
@@ -640,6 +648,26 @@ mod tests {
         assert_eq!(turn_events("item/started",&file),[AgentEvent::Progress("файлы: add readme.md".into())]);
         assert!(turn_events("item/started",&json!({"item":{"type":"agentMessage","text":"partial"}})).is_empty());
         assert_eq!(turn_events("item/started",&json!({"item":{"type":"reasoning","text":"private"}})),[AgentEvent::Progress(super::super::claude::THINKING.into())]);
+    }
+
+    #[test]
+    fn generated_picture_reaches_the_chat() {
+        use super::super::Picture;
+        let item = |extra: Value| {
+            let mut item = json!({"type":"imageGeneration","id":"exec-1","status":"completed","failure":null});
+            item.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            turn_events("item/completed", &json!({"item":item}))
+        };
+        // Файл важнее содержимого: в событии приходит и то и другое.
+        assert_eq!(item(json!({"savedPath":"C:\\codex\\exec-1.png","result":"iVBORw0KGgo="})),
+            [AgentEvent::Image(Picture::File("C:\\codex\\exec-1.png".into()))]);
+        assert_eq!(item(json!({"savedPath":null,"result":"iVBORw0KGgo="})),
+            [AgentEvent::Image(Picture::Base64("iVBORw0KGgo=".into()))]);
+        assert!(matches!(&item(json!({"result":""}))[..], [AgentEvent::Warning(_)]), "без картинки ход не падает");
+        assert!(matches!(&item(json!({"failure":{"type":"usageLimitExceeded","limitId":"x"}}))[..],
+            [AgentEvent::Warning(text)] if text.contains("лимит")));
+        assert!(matches!(&turn_events("item/started", &json!({"item":{"type":"imageGeneration","id":"exec-1","status":"in_progress"}}))[..],
+            [AgentEvent::Progress(_)]));
     }
 
     fn pair() -> (TestProtocol, TestProtocol) {

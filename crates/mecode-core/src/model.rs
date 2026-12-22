@@ -411,7 +411,7 @@ pub(crate) struct CodexPromptState {
 }
 
 /// Дополнительные параметры запуска CLI-провайдеров (страницы Claude Code и Codex в настройках).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderOptions {
     /// Отключить автопамять Claude Code.
@@ -422,6 +422,8 @@ pub struct ProviderOptions {
     pub claude_disable_workflow: bool,
     /// Отключить окно контекста в 1M токенов.
     pub claude_disable_1m: bool,
+    /// На скольких токенах Claude Code сжимает старую переписку. `0` — решает сам Claude Code.
+    pub claude_compact_at: u32,
     /// Запускать Claude Code с браузерными инструментами Claude in Chrome.
     pub claude_chrome: bool,
     /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
@@ -433,6 +435,39 @@ pub struct ProviderOptions {
     /// Не включать быстрый тариф Codex, даже если он сохранён в чате.
     pub codex_disable_fast: bool,
     pub codex_prompt_mode: CodexPromptMode,
+}
+
+impl Default for ProviderOptions {
+    fn default() -> Self {
+        Self {
+            claude_disable_memory: false,
+            claude_disable_subagents: false,
+            claude_disable_workflow: false,
+            claude_disable_1m: false,
+            claude_compact_at: 600_000,
+            claude_chrome: false,
+            claude_sandbox: false,
+            codex_memories: false,
+            codex_disable_subagents: false,
+            codex_disable_fast: false,
+            codex_prompt_mode: CodexPromptMode::default(),
+        }
+    }
+}
+
+impl ProviderOptions {
+    /// Claude Code сжимает переписку за столько токенов до конца заданного окна (проверено на 2.1.355).
+    const CLAUDE_COMPACT_RESERVE: u64 = 33_000;
+
+    /// Порог сжатия в токенах. Меньше 67 000 Claude Code не принимает: окно у него от 100 000.
+    pub fn claude_compact_limit(&self) -> Option<u64> {
+        (self.claude_compact_at > 0).then(|| u64::from(self.claude_compact_at).max(67_000))
+    }
+
+    /// Значение `autoCompactWindow`, при котором сжатие начнётся на выбранном пороге.
+    pub fn claude_compact_window(&self) -> Option<u64> {
+        self.claude_compact_limit().map(|limit| limit + Self::CLAUDE_COMPACT_RESERVE)
+    }
 }
 
 /// Заметка памяти проекта.

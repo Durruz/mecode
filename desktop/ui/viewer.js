@@ -200,18 +200,93 @@ function renderBrowsePanel(content) {
   queueMicrotask(() => input.focus());
 }
 
-function isLocalMediaSource(value) {
-  return value && !isWebUrl(value) && !/^(data|blob|javascript):/i.test(value);
+function pictureName(target) {
+  return viewerPathOf(target).split(/[\\/]/).at(-1).toLowerCase();
 }
 
-// Картинки из ответов агентов: локальные пути показываем через сервер, клик открывает в панели.
-function decorateMessageMedia(root, roomId = activeId) {
-  for (const image of root.querySelectorAll("img")) {
-    const original = image.getAttribute("src") || "";
-    if (isLocalMediaSource(original)) image.src = viewerSource(roomId, original, "image");
-    image.classList.add("message-image");
-    image.addEventListener("click", () => openInViewer(original, undefined, roomId));
+// Что умеет сохранять save_comfy_image.
+const savedPictures = { png: "PNG", jpg: "JPEG", jpeg: "JPEG", webp: "WebP" };
+
+async function savePicture(source) {
+  const response = await fetch(source);
+  if (!response.ok) throw new Error("Файл картинки недоступен.");
+  const blob = await response.blob();
+  const url = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Файл картинки не читается."));
+    reader.readAsDataURL(blob);
+  });
+  return settingInvoke("save_comfy_image", { bytes: url.slice(url.indexOf(",") + 1) });
+}
+
+// Крупная картинка в ответе агента: клик открывает её в панели, ссылка сохраняет исходный файл.
+function chatPicture(roomId, target, label, failed) {
+  const card = node("figure", "chat-picture");
+  const source = viewerSource(roomId, target, "image");
+  const format = savedPictures[pictureName(target).split(".").at(-1)];
+  if (format && window.__TAURI__) {
+    const save = settingsButton(`Скачать картинку в оригинальном качестве (${format})`, async () => {
+      save.disabled = true;
+      try {
+        await savePicture(source);
+        showError("inline-error", null);
+      } catch (error) {
+        showError("inline-error", error);
+      } finally {
+        save.disabled = false;
+      }
+    }, "chat-picture-save");
+    card.append(save);
   }
+  const image = node("img");
+  image.alt = label;
+  image.loading = "lazy";
+  image.addEventListener("error", () => failed ? card.replaceWith(failed()) : card.remove(), { once: true });
+  image.addEventListener("load", () => {
+    // Картинка появилась в последнем ответе и сдвинула его конец за край окна.
+    const scroll = card.closest(".feed-scroll");
+    if (!scroll || card.closest(".message")?.nextElementSibling) return;
+    const gap = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+    if (gap <= card.offsetHeight + 90) scroll.scrollTop = scroll.scrollHeight;
+  }, { once: true });
+  image.src = source;
+  const open = settingsButton("", () => openInViewer(target, label, roomId), "chat-picture-open");
+  open.setAttribute("aria-label", `Открыть в панели: ${label}`);
+  open.append(image);
+  card.append(open);
+  return card;
+}
+
+const MAX_CHAT_PICTURES = 8;
+
+// Показывает картинки, на которые агент сослался в тексте: ![подпись](путь) или обычной ссылкой.
+// Возвращает имена вложений, которые уже видны в тексте.
+function decorateMessageMedia(root, roomId = activeId, files = []) {
+  const attached = new Map(files.filter((file) => file.is_image && file.path).map((file) => [file.name.toLowerCase(), file]));
+  const shown = new Set();
+  const seen = new Set();
+  const last = new Map(); // блок текста -> последняя картинка под ним
+  for (const mark of root.querySelectorAll("[data-picture]")) {
+    const inline = mark.classList.contains("markdown-picture");
+    const file = attached.get(pictureName(mark.dataset.picture));
+    // Нарисованное уже стоит под ответом: ссылка на него или на копию была бы повтором.
+    if (!inline && attached.size) continue;
+    const target = file?.path || mark.dataset.picture;
+    if (seen.has(target) || seen.size >= MAX_CHAT_PICTURES) continue;
+    seen.add(target);
+    if (file) shown.add(file.name);
+    const label = mark.textContent.trim() || viewerTitle(target);
+    const card = chatPicture(roomId, target, label, inline ? () => node("p", "chat-picture-missing", `${label} (файл недоступен)`) : null);
+    const block = mark.closest("li, table, p, h1, h2, h3, h4, h5, h6") || mark;
+    if (block.tagName === "LI") block.append(card);
+    else (last.get(block) || block).after(card);
+    last.set(block, card);
+    if (!inline) continue;
+    mark.remove();
+    if (block.tagName === "P" && !block.textContent.trim()) block.hidden = true;
+  }
+  return shown;
 }
 
 document.addEventListener("click", (event) => {
