@@ -13,6 +13,7 @@ def check(page, folder, _url):
                 return
             page.wait_for_timeout(100)
         raise AssertionError((expr,errors))
+    page.locator("#chat-mode").wait_for(state="attached")
     wait("typeof connected!=='undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
     chip=page.locator("#update-chip")
