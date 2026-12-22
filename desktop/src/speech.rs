@@ -352,8 +352,10 @@ pub fn speech_remove(window: tauri::WebviewWindow, speech: State<'_, Speech>, mo
 fn audible(wav: &[u8]) -> bool {
     wav.get(44..).is_some_and(|data| {
         let loud = data
-            .chunks_exact(2)
-            .filter(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 250)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter(|s| i16::from_le_bytes(**s).unsigned_abs() > 250)
             .count();
         loud > 160
     })
@@ -732,8 +734,8 @@ mod tests {
         let mut wav = vec![0; 44 + 32_000];
         assert!(!audible(&wav));
         assert!(!audible(&wav[..10]));
-        for sample in wav[44..].chunks_exact_mut(2).take(2_000) {
-            sample.copy_from_slice(&3_000i16.to_le_bytes());
+        for sample in wav[44..].as_chunks_mut::<2>().0.iter_mut().take(2_000) {
+            *sample = 3_000i16.to_le_bytes();
         }
         assert!(audible(&wav));
     }
