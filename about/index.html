@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Как устроен Mecode: Rust, Tauri и открытый код</title>
+<meta name="description" content="Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.">
+<link rel="canonical" href="https://durruz.github.io/mecode/about/"><link rel="icon" href="../mecode.ico"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<meta property="og:type" content="article"><meta property="og:site_name" content="Mecode"><meta property="og:locale" content="ru_RU"><meta property="og:title" content="Как устроен Mecode: Rust, Tauri и открытый код"><meta property="og:description" content="Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT."><meta property="og:url" content="https://durruz.github.io/mecode/about/"><meta property="og:image" content="https://durruz.github.io/mecode/orbit.png"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Как устроен Mecode: Rust, Tauri и открытый код", "description": "Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.", "url": "https://durruz.github.io/mecode/about/", "inLanguage": "ru", "author": {"@type": "Person", "name": "Durruz", "url": "https://github.com/Durruz"}, "about": {"@type": "SoftwareApplication", "name": "Mecode", "url": "https://durruz.github.io/mecode/", "sameAs": "https://github.com/Durruz/mecode"}}</script>
+<style>*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:0 5vw 60px;background:#101419;color:#f5f7fb;font:17px/1.55 system-ui}nav{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:24px 0;border-bottom:1px solid #35404b}nav span a{margin-left:16px}a{color:#92e9c4;text-underline-offset:5px}main{max-width:760px}h1{font-size:clamp(34px,6vw,60px);line-height:1.1;letter-spacing:-.04em;margin:48px 0 16px}h2{letter-spacing:-.03em;margin-top:42px}p,li{color:#c1ccd5}li{margin:12px 0}code{overflow-wrap:anywhere;color:#92e9c4}.download{display:inline-block;background:#92e9c4;color:#101419;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:650}footer{max-width:760px;margin-top:56px;padding-top:20px;border-top:1px solid #35404b}footer p{font-size:15px;color:#8f9ba5}</style></head>
+<body><nav><a href="../">← Mecode</a><span><a href="../codex/">Codex</a><a href="../claude-code/">Claude Code</a><a href="../harness/">Харнесс</a><a href="../about/">О проекте</a><a href="https://github.com/Durruz/mecode">GitHub ↗</a></span></nav>
+<main><h1>Как устроен Mecode</h1>
+<p>Mecode — не модель и не замена агентам. Это приложение, которое запускает Codex, Claude Code, FreeHand и другие агенты, передаёт им задачи и собирает их работу в одном чате. Что такое харнесс и где в нём место Mecode, объясняет страница <a href="../harness/">что такое харнесс для ИИ-агентов</a>.</p>
+<h2>Что делает Mecode</h2>
+<ul><li>Разбирает <code>@упоминания</code> и отправляет сообщение нужному агенту.</li>
+<li>Ведёт очередь ходов, сессии агентов, сжатие контекста и журнал запусков.</li>
+<li>Показывает команды агента, их вывод и изменения в Git.</li>
+<li>Подключает агентов по Agent Client Protocol и модели по OpenAI-совместимому API.</li></ul>
+<h2>На чём написан: Rust и Tauri</h2>
+<ul><li><strong>Ядро</strong> — Rust (раст): крейт <code>mecode-core</code> с чатами, агентами и хранением.</li>
+<li><strong>Сервер</strong> — axum, слушает только 127.0.0.1.</li>
+<li><strong>Окно</strong> — Tauri и WebView2, интерфейс без фреймворка.</li></ul>
+<p>Чаты и настройки хранятся на вашем компьютере в папке <code>%APPDATA%\mecode</code>. При обращении к агенту запрос и выбранный контекст уходят его провайдеру.</p>
+<h2>Собрать из исходников</h2>
+<p>Нужен <a href="https://rustup.rs">Rust</a>, а для Windows ещё MSVC Build Tools, Windows SDK и WebView2.</p>
+<p><code>cargo run --manifest-path desktop/Cargo.toml</code></p>
+<h2>Автор и лицензия</h2>
+<p>Mecode делает <a href="https://github.com/Durruz">Durruz</a>. Код открыт на <a href="https://github.com/Durruz/mecode">GitHub</a> под лицензией MIT. Mecode — независимый проект и не связан с Anthropic и OpenAI.</p>
+<p><a class="download" href="https://github.com/Durruz/mecode/releases/latest">Скачать Mecode для Windows x64 ↓</a></p></main>
+<footer><p>Mecode — независимый проект с открытым кодом. Автор — <a href="https://github.com/Durruz">Durruz</a>, лицензия <a href="https://github.com/Durruz/mecode/blob/main/LICENSE">MIT</a>. Проект не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI.</p></footer></body></html>
