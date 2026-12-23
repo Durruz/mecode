@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Что такое харнесс (harness) для ИИ-агентов — Mecode</title>
+<meta name="description" content="Харнесс, или harness, — программа вокруг языковой модели, которая превращает её в агента: цикл, инструменты, контекст и права. Объяснение и пример на Mecode.">
+<link rel="canonical" href="https://durruz.github.io/mecode/harness/"><link rel="icon" href="../mecode.ico"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<meta property="og:type" content="article"><meta property="og:site_name" content="Mecode"><meta property="og:locale" content="ru_RU"><meta property="og:title" content="Что такое харнесс (harness) для ИИ-агентов — Mecode"><meta property="og:description" content="Харнесс, или harness, — программа вокруг языковой модели, которая превращает её в агента: цикл, инструменты, контекст и права. Объяснение и пример на Mecode."><meta property="og:url" content="https://durruz.github.io/mecode/harness/"><meta property="og:image" content="https://durruz.github.io/mecode/orbit.png"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Что такое харнесс (harness) для ИИ-агентов — Mecode", "description": "Харнесс, или harness, — программа вокруг языковой модели, которая превращает её в агента: цикл, инструменты, контекст и права. Объяснение и пример на Mecode.", "url": "https://durruz.github.io/mecode/harness/", "inLanguage": "ru", "author": {"@type": "Person", "name": "Durruz", "url": "https://github.com/Durruz"}, "about": {"@type": "SoftwareApplication", "name": "Mecode", "url": "https://durruz.github.io/mecode/", "sameAs": "https://github.com/Durruz/mecode"}}</script>
+<style>*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:0 5vw 60px;background:#101419;color:#f5f7fb;font:17px/1.55 system-ui}nav{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:24px 0;border-bottom:1px solid #35404b}nav span a{margin-left:16px}a{color:#92e9c4;text-underline-offset:5px}main{max-width:760px}h1{font-size:clamp(34px,6vw,60px);line-height:1.1;letter-spacing:-.04em;margin:48px 0 16px}h2{letter-spacing:-.03em;margin-top:42px}p,li{color:#c1ccd5}li{margin:12px 0}code{overflow-wrap:anywhere;color:#92e9c4}.download{display:inline-block;background:#92e9c4;color:#101419;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:650}footer{max-width:760px;margin-top:56px;padding-top:20px;border-top:1px solid #35404b}footer p{font-size:15px;color:#8f9ba5}</style></head>
+<body><nav><a href="../">← Mecode</a><span><a href="../codex/">Codex</a><a href="../claude-code/">Claude Code</a><a href="../harness/">Харнесс</a><a href="../about/">О проекте</a><a href="https://github.com/Durruz/mecode">GitHub ↗</a></span></nav>
+<main><h1>Что такое харнесс для ИИ-агентов</h1>
+<p>Харнесс (harness, иногда пишут «харнес») — это программа вокруг языковой модели, которая делает из неё агента. Модель только пишет текст и решает, что делать дальше. Всё остальное делает харнесс: даёт ей инструменты, выполняет команды, следит за контекстом и правами.</p>
+<p>Коротко: агент = модель + харнесс.</p>
+<h2>Из чего состоит харнесс</h2>
+<ul><li><strong>Цикл.</strong> Харнесс вызывает модель, выполняет инструменты, которые она попросила, и возвращает ей результат, пока задача не закончена или не исчерпан лимит.</li>
+<li><strong>Инструменты.</strong> Чтение и запись файлов, команды в терминале, поиск, внешние API.</li>
+<li><strong>Контекст и память.</strong> Что модель увидит в следующем ходе, а что сожмётся или выпадет, когда окно контекста заполнится.</li>
+<li><strong>Права и песочница.</strong> Что агенту можно делать без спроса, а что только после подтверждения.</li>
+<li><strong>Подагенты.</strong> Отдельные агенты со своим контекстом для частей задачи.</li></ul>
+<p>Одна и та же модель в разных харнессах работает заметно по-разному: от харнесса зависит, что она видит и что может сделать.</p>
+<h2>Примеры харнессов</h2>
+<p>Claude Code от Anthropic и Codex CLI от OpenAI — харнессы для работы с кодом: они ведут цикл, запускают команды и меняют файлы. Модели у них свои, а логика вокруг модели и есть харнесс.</p>
+<h2>Где здесь Mecode</h2>
+<p>Mecode работает уровнем выше и выполняет роль харнесса для нескольких агентов сразу. Он запускает Codex и Claude Code, отправляет сообщение нужному агенту по <code>@упоминанию</code>, ведёт очередь ходов и журнал запусков, показывает команды и изменения в Git. «Стоп» завершает агента вместе со всеми запущенными им процессами.</p>
+<p>Для моделей, подключённых по API, Mecode использует встроенное ядро FreeHand, портированное с Microsoft FreeHand. Оно ведёт цикл и запускает команды через Git Bash, а полный доступ к проекту подтверждается отдельно в каждом доверенном чате.</p>
+<p>Ядро Mecode написано на Rust, подробнее — на странице <a href="../about/">как устроен Mecode</a>.</p>
+<p><a class="download" href="https://github.com/Durruz/mecode/releases/latest">Скачать Mecode для Windows x64 ↓</a></p>
+<h2>Источники</h2>
+<ul><li><a href="https://www.freecodecamp.org/news/what-is-an-agent-harness/">freeCodeCamp: What is an agent harness</a></li>
+<li><a href="https://github.com/Durruz/mecode/blob/main/docs/ARCHITECTURE.md">Как работает Mecode: слои и ход агента</a></li></ul></main>
+<footer><p>Mecode — независимый проект с открытым кодом. Автор — <a href="https://github.com/Durruz">Durruz</a>, лицензия <a href="https://github.com/Durruz/mecode/blob/main/LICENSE">MIT</a>. Проект не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI.</p></footer></body></html>
