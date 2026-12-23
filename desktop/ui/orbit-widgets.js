@@ -158,8 +158,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   // Media queries use the unzoomed viewport; available layout pixels do not.
   function fitToolbar(width) {
-    bar.toggleAttribute("data-compact", width < 610);
-    bar.toggleAttribute("data-mini", width < 330);
+    bar.toggleAttribute("data-compact", width < 800 || document.documentElement.hasAttribute("data-minimal"));
+    bar.toggleAttribute("data-mini", width < 400);
     if (more.matches(":popover-open")) {
       if (!bar.hasAttribute("data-compact")) more.hidePopover();
       else refreshMore();
@@ -167,6 +167,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   fitToolbar(bar.clientWidth);
   new ResizeObserver(([entry])=>fitToolbar(entry.contentRect.width)).observe(bar);
+  new MutationObserver(() => fitToolbar(bar.clientWidth)).observe(document.documentElement,
+    {attributes:true, attributeFilter:["data-minimal"]});
   $("orbit-idle-toggle").onclick = event => {
     const button = event.currentTarget;
     button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));

@@ -54,6 +54,7 @@ function installCloudPanel(){
   }
   function show(next){
     if(next===open)return;
+    if(next)window.mecodeViews?.close();
     if(next&&projectsOpen)setProjectsView(false);
     open=next;focus=!!next;
     view.hidden=!next;
