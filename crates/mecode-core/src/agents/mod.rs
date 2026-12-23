@@ -248,6 +248,7 @@ impl Adapter {
             Adapter::Codex => {
                 let (cmd, stdin) = codex::command(&cfg.codex, &spec);
                 let rollout = std::sync::Mutex::new((spec.session.clone(), false));
+                let pictures = std::sync::Mutex::new(codex::DrawnPictures::new(cfg.codex.account_home.clone(), spec.session.clone()));
                 let res = run_jsonl(
                     cmd,
                     stdin,
@@ -255,7 +256,7 @@ impl Adapter {
                         if v["type"] == "turn.completed" {
                             rollout.lock().unwrap().1 = true;
                         }
-                        let evs = codex::parse_line(&v);
+                        let evs = pictures.lock().unwrap().add_to(codex::parse_line(&v));
                         for ev in &evs {
                             if let AgentEvent::Session(id) = ev {
                                 rollout.lock().unwrap().0 = Some(id.clone());
@@ -270,6 +271,9 @@ impl Adapter {
                 .await;
                 // После прерванного запуска журнал может заканчиваться предыдущим
                 // ходом. Из него допустимо обновить только лимиты аккаунта.
+                for picture in pictures.into_inner().unwrap().take() {
+                    let _ = tx.send(picture).await;
+                }
                 let home = cfg.codex.account_home.clone();
                 let (session, completed) = rollout.into_inner().unwrap();
                 if let Some(id) = session

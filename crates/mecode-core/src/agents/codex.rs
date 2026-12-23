@@ -3,6 +3,7 @@
 use serde_json::Value;
 use tokio::process::Command;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
@@ -29,6 +30,85 @@ pub fn permission_args(p: Permission) -> Vec<String> {
     }
 }
 
+/// Без выбранной песочницы Windows Codex молча понижает «запись в папку» до «только чтение».
+/// Выбор он предлагает только в терминале, поэтому Mecode берёт ту, что не требует прав администратора.
+/// Собственный выбор пользователя в `config.toml` не меняется.
+pub(super) fn windows_sandbox(permission: Permission, home: Option<&Path>, workspace: &Path) -> Option<&'static str> {
+    if !cfg!(windows) || !matches!(permission, Permission::Edits | Permission::Auto) {
+        return None;
+    }
+    let chosen = home.map(Path::to_path_buf).or_else(codex_home).into_iter().chain([workspace.join(".codex")])
+        .any(|dir| std::fs::read_to_string(dir.join("config.toml")).is_ok_and(|text| names_windows_sandbox(&text)));
+    (!chosen).then_some("unelevated")
+}
+
+fn names_windows_sandbox(config: &str) -> bool {
+    let plain = |s: &str| s.chars().filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'')).collect::<String>();
+    let mut section = String::new();
+    config.trim_start_matches('\u{feff}').lines().map(str::trim).any(|line| {
+        if let Some(header) = line.strip_prefix('[') {
+            section = plain(header.split(']').next().unwrap_or_default());
+            return false;
+        }
+        let Some((key, value)) = line.split_once('=') else { return false };
+        match (section.as_str(), plain(key).as_str()) {
+            ("windows", "sandbox") | ("", "windows.sandbox") => true,
+            ("", "windows") => plain(value).contains("sandbox="),
+            _ => false,
+        }
+    })
+}
+
+/// `codex exec` не сообщает о нарисованных картинках, а только кладёт их в папку сессии.
+pub(super) struct DrawnPictures {
+    root: Option<PathBuf>,
+    session: Option<String>,
+    seen: HashSet<PathBuf>,
+}
+
+impl DrawnPictures {
+    pub(super) fn new(home: Option<PathBuf>, session: Option<String>) -> Self {
+        let root = home.or_else(codex_home).map(|home| home.join("generated_images"));
+        let mut pictures = Self { root, session, seen: HashSet::new() };
+        // Картинки прошлых ходов уже в чате.
+        pictures.take();
+        pictures
+    }
+
+    /// Дополняет события хода: картинка встаёт перед репликой, которая её описывает.
+    pub(super) fn add_to(&mut self, events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+        let mut out = Vec::with_capacity(events.len());
+        for event in events {
+            match &event {
+                AgentEvent::Session(id) => self.session = Some(id.clone()),
+                AgentEvent::Image(super::Picture::File(path)) => {
+                    self.seen.insert(path.clone());
+                }
+                AgentEvent::Text(_) => out.extend(self.take()),
+                _ => {}
+            }
+            out.push(event);
+        }
+        out
+    }
+
+    pub(super) fn take(&mut self) -> Vec<AgentEvent> {
+        let (Some(root), Some(session)) = (&self.root, &self.session) else { return Vec::new() };
+        if session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Vec::new();
+        }
+        let mut files: Vec<_> = std::fs::read_dir(root.join(session)).into_iter().flatten().flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()) && !self.seen.contains(&entry.path()))
+            .map(|entry| (entry.metadata().and_then(|meta| meta.modified()).ok(), entry.path()))
+            .collect();
+        files.sort();
+        files.into_iter().map(|(_, path)| {
+            self.seen.insert(path.clone());
+            AgentEvent::Image(super::Picture::File(path))
+        }).collect()
+    }
+}
+
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     let s = &spec.settings;
     let mut cmd = Command::new(&cfg.bin);
@@ -38,6 +118,9 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     }
     cmd.args(["--json", "--skip-git-repo-check"]);
     cmd.args(permission_args(s.permission));
+    if let Some(sandbox) = windows_sandbox(s.permission, cfg.account_home.as_deref(), &spec.workspace) {
+        cmd.args(["-c", &format!("windows.sandbox=\"{sandbox}\"")]);
+    }
     for (name, server) in super::cli_servers(spec) {
         // exec only accepts overrides via argv. Keep credentials off the command line.
         if !server.env.is_empty() {
@@ -398,6 +481,32 @@ mod tests {
         for error in ["401 Unauthorized", "Failed to parse config.toml", "Codex is ignoring 1 invalid argument", "invalid setting is ignored."] {
             assert_eq!(parse_line(&json!({"type":"error","message":error})), [AgentEvent::Error(error.into())]);
         }
+    }
+
+    #[test]
+    fn windows_sandbox_is_chosen_only_when_the_user_has_not() -> anyhow::Result<()> {
+        for text in ["[windows]\nsandbox = \"elevated\"", "\u{feff}[ windows ] # выбор\r\n sandbox=\"unelevated\"",
+            "windows.sandbox = \"elevated\"", "windows = { sandbox = \"elevated\" }"] {
+            assert!(names_windows_sandbox(text), "{text}");
+        }
+        for text in ["", "sandbox_mode = \"workspace-write\"", "[windows]\n# sandbox = \"elevated\"\n[other]\nsandbox = 1",
+            "[projects.'d:\\windows']\nsandbox = 1"] {
+            assert!(!names_windows_sandbox(text), "{text}");
+        }
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (home, project) = (dir.join("home"), dir.join("project"));
+        std::fs::create_dir_all(&home)?;
+        std::fs::create_dir_all(project.join(".codex"))?;
+        let pick = |permission| windows_sandbox(permission, Some(&home), &project);
+        let ours = cfg!(windows).then_some("unelevated");
+        assert_eq!([Permission::Read, Permission::Edits, Permission::Auto, Permission::Full].map(pick), [None, ours, ours, None]);
+        for config in [home.join("config.toml"), project.join(".codex/config.toml")] {
+            std::fs::write(&config, "[windows]\nsandbox = \"elevated\"\n")?;
+            assert_eq!(pick(Permission::Auto), None, "{}", config.display());
+            std::fs::remove_file(config)?;
+        }
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

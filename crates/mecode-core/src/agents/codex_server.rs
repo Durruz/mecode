@@ -52,6 +52,7 @@ struct Launch {
     memories: bool,
     disable_subagents: bool,
     priority: bool,
+    windows_sandbox: Option<&'static str>,
 }
 
 impl Launch {
@@ -73,6 +74,7 @@ impl Launch {
             memories: spec.options.codex_memories,
             disable_subagents: spec.options.codex_disable_subagents,
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
+            windows_sandbox: codex::windows_sandbox(spec.settings.permission, cfg.account_home.as_deref(), &spec.workspace),
         })
     }
 
@@ -100,6 +102,9 @@ impl Launch {
         let mut config = json!({ "features.memories": self.memories });
         if self.mcp.as_object().is_some_and(|m| !m.is_empty()) {
             config["mcp_servers"] = self.mcp.clone();
+        }
+        if let Some(sandbox) = self.windows_sandbox {
+            config["windows.sandbox"] = json!(sandbox);
         }
         if self.disable_subagents {
             config["features.multi_agent"] = json!(false);
@@ -170,8 +175,13 @@ impl Pool {
         };
         let (mut server, session) = match prepared {
             Ok(Ok(ready)) => ready,
-            _ => {
-                tracing::debug!("Codex app-server setup unavailable; using exec");
+            // Запасной путь беднее: без живой печати и /btw. Причина должна остаться в журнале.
+            Ok(Err(error)) => {
+                tracing::warn!("Codex app-server недоступен, ход идёт через exec: {error:#}");
+                return None;
+            }
+            Err(_) => {
+                tracing::warn!("Codex app-server не ответил за {} с, ход идёт через exec", setup.as_secs());
                 return None;
             }
         };
@@ -660,7 +670,7 @@ mod tests {
             let launch = Launch {
                 bin: "codex".into(), account_home: None, workspace: ".".into(),
                 settings: AgentSettings { permission, ..Default::default() },
-                mcp: json!({}), memories: false, disable_subagents: true, priority: false,
+                mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None,
             };
             for session in [None, Some("previous")] {
                 let params = launch.thread_params(session).unwrap();

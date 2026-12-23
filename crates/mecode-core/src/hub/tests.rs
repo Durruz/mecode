@@ -2168,6 +2168,8 @@ for raw in sys.stdin:
     elif method in ("thread/start", "thread/resume"):
         p = m["params"]
         kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
+        # Как настоящий Codex на Windows: без выбранной песочницы запись в папку молча превращается в чтение.
+        if kind == "workspaceWrite" and "windows.sandbox" not in p["config"]: kind = "readOnly"
         send({"id":i,"result":{"thread":{"id":"s"},"sandbox":{"type":kind},"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"]}})
     elif method == "turn/start":
         text = m["params"]["input"][-1]["text"].split("---")[-1]
@@ -2196,6 +2198,7 @@ for raw in sys.stdin:
         std::fs::write(account.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0server.py\"\r\n")?;
         let mut config = Config::default();
         config.codex.bin = account.join("codex.cmd").to_string_lossy().into_owned();
+        config.codex.account_home = Some(account.clone());
         let data = dir.join("data");
         let hub = Hub::new(config.clone(), &data)?;
         let room = hub.create_room("Рисунки", &workspace.to_string_lossy())?;
@@ -2242,6 +2245,60 @@ for raw in sys.stdin:
         assert!(hub.save_agent_picture(&room.id, agents::Picture::File(r"\\192.0.2.1\share\a.png".into())).is_err());
         drop(hub);
         // Поддельный Codex держит папку проекта, пока завершается.
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
+    /// Запасной `codex exec` о картинках молчит: он только складывает их в папку сессии.
+    #[cfg(windows)]
+    const DRAWING_EXEC: &str = r#"
+import json, os, sys, time
+if "exec" not in sys.argv: sys.exit(1)
+text = sys.stdin.read()
+folder = os.path.join(os.environ["CODEX_HOME"], "generated_images", "s-1"); os.makedirs(folder, exist_ok=True)
+def send(o): print(json.dumps(o), flush=True)
+def say(text): send({"type":"item.completed","item":{"type":"agent_message","text":text}})
+def draw(name):
+    time.sleep(0.5)  # рисование не мгновенное: прошлая реплика уже в чате
+    with open(os.path.join(folder, name), "wb") as f: f.write(b"\x89PNG\r\n\x1a\npicture")
+send({"type":"thread.started","thread_id":"s-1"})
+if "FIRST" in text: say("Рисую"); draw("exec-1.png"); say("Вот маяк")
+elif "LAST" in text: say("Сейчас будет"); draw("exec-2.png")
+else: say("Без картинок")
+send({"type":"turn.completed","usage":{}})
+"#;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pictures_drawn_through_codex_exec_reach_the_chat_once() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, account) = (dir.join("project"), dir.join("account"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&account)?;
+        std::fs::write(account.join("exec.py"), DRAWING_EXEC)?;
+        std::fs::write(account.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0exec.py\" %*\r\n")?;
+        let mut config = Config::default();
+        config.codex.bin = account.join("codex.cmd").to_string_lossy().into_owned();
+        config.codex.account_home = Some(account.clone());
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Запасной путь", &workspace.to_string_lossy())?;
+        let turn = async |text: &str| -> anyhow::Result<Vec<(String, Vec<String>)>> {
+            let before = hub.messages(&room.id)?.len();
+            hub.send(&room.id, &format!("@codex {text}"), SendOptions::default())?;
+            settle(&hub, &room.id).await;
+            Ok(hub.messages(&room.id)?.into_iter().skip(before).filter(|m| m.author == Author::Codex)
+                .map(|m| (m.text, m.attachments.into_iter().map(|a| a.name).collect())).collect())
+        };
+        let said = |text: &str, files: &[&str]| (text.to_owned(), files.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+        assert_eq!(turn("FIRST").await?, [said("Рисую", &[]), said("Вот маяк", &["exec-1.png"])]);
+        assert_eq!(turn("NOTHING").await?, [said("Без картинок", &[])], "старая картинка не повторяется");
+        let last = turn("LAST").await?;
+        assert_eq!(last.iter().flat_map(|(_, files)| files).collect::<Vec<_>>(), ["exec-2.png"], "{last:?}");
+        drop(hub);
         for _ in 0..100 {
             if std::fs::remove_dir_all(&dir).is_ok() { break; }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;

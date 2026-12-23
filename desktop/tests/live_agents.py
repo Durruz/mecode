@@ -1,6 +1,10 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture]
+
+Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
+Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
+--picture просит Codex нарисовать одну картинку: она тратит лимит изображений.
 
 Нужен вход в оба CLI. Расходует немного лимита: берёт самые лёгкие модели и короткие запросы.
 Профиль Mecode временный, рабочая папка тоже.
@@ -15,6 +19,9 @@ import time
 import browser_smoke
 
 LIGHT = {"claude": "haiku", "codex": "luna"}
+PERMISSION = {"claude": "full", "codex": "auto"}
+# На низком рассуждении Luna иногда выдумывает ответ, не открывая файл.
+EFFORT = {"claude": "low", "codex": "medium"}
 
 
 def pings(tag):
@@ -32,6 +39,9 @@ def check(page, folder, _url):
             result = page.evaluate(expression, arg)
             if result:
                 return result
+            # Лимит, вход или сеть: ждать дальше нечего.
+            error = page.evaluate("[...(typeof activeId==='undefined'||!activeId?[]:messagesFor(activeId).values())].find(m=>m.kind==='error')?.text")
+            assert not error, (what or expression, error)
             page.wait_for_timeout(150)
         raise AssertionError((what or expression, page.evaluate("[...messagesFor(activeId).values()].slice(-4).map(m=>[m.author,m.kind,m.text.slice(0,300)])")))
 
@@ -46,6 +56,9 @@ def check(page, folder, _url):
     def idle(agent):
         wait("a=>!rooms.get(activeId).busy.includes(a)", agent, what=f"{agent} не закончил")
 
+    # tempfile закрывает папку так, что в правах нет самого пользователя, и песочница Codex её не читает.
+    # У настоящих проектов права обычные.
+    subprocess.run(["icacls", str(folder.parent), "/grant", f"{os.environ['USERNAME']}:(OI)(CI)F"], check=True, capture_output=True)
     (folder / "note.txt").write_text("Сервер слушает порт 5173.\n", encoding="utf8")
     page.locator("#chat-mode").wait_for(state="attached")
     wait("typeof connected !== 'undefined' && connected")
@@ -56,7 +69,7 @@ def check(page, folder, _url):
         models = wait("async a=>{await loadModelCatalog?.();return modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)}"
                       if page.evaluate("typeof loadModelCatalog==='function'") else "a=>modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)", agent, what="список моделей")
         model = next((m for m in models if LIGHT[agent] in m), models[-1])
-        page.evaluate("([a,model])=>persistAgent(activeId,a,{...rooms.get(activeId).agents[a],model,effort:'low',fast:false,permission:'full'})", [agent, model])
+        page.evaluate("([a,model,permission,effort])=>persistAgent(activeId,a,{...rooms.get(activeId).agents[a],model,effort,fast:false,permission})", [agent, model, PERMISSION[agent], EFFORT[agent]])
 
         started = time.monotonic()
         send(f"@{agent} Прочитай note.txt и ответь одним числом: какой порт?")
@@ -67,6 +80,25 @@ def check(page, folder, _url):
         usage = page.evaluate("a=>rooms.get(activeId).context?.[a]", agent)
         assert usage and usage["used"] > 0 and usage["window"], usage
         print(f"PASS {agent} ({model}) ответил за {took:.1f} с, контекст {usage['used']} из {usage['window']}", flush=True)
+
+        made = folder / f"{agent}.txt"
+        send(f"@{agent} Создай в этой папке файл {made.name} с текстом ready. Больше ничего не делай.")
+        for _ in range(240):
+            if made.is_file() and made.stat().st_size:
+                break
+            page.wait_for_timeout(500)
+        idle(agent)
+        assert made.is_file() and b"ready" in made.read_bytes().replace(b"\0", b""), replies(agent)[-1:]
+        print(f"PASS {agent} создал файл в режиме {PERMISSION[agent]}", flush=True)
+
+        if agent == "codex" and "--picture" in sys.argv:
+            send("@codex Нарисуй маленький синий круг на белом фоне. Одна картинка, без пояснений.")
+            picture = wait("()=>[...messagesFor(activeId).values()].flatMap(m=>m.author==='codex'&&m.attachments||[]).find(a=>a.is_image)", seconds=240, what="картинка в чате")
+            idle(agent)
+            size = Path(picture["path"]).stat().st_size
+            wait("()=>[...document.querySelectorAll('#messages img')].some(i=>i.complete&&i.naturalWidth>100)", what="картинка на экране")
+            page.screenshot(path="target/window-tests/live-picture.png")
+            print(f"PASS {agent} картинка в чате: {picture['name']}, {size} байт", flush=True)
 
         count = page.evaluate("messagesFor(activeId).size")
         send(f"/btw @{agent} какой порт у сервера? Одним числом.")
