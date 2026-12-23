@@ -149,7 +149,7 @@ async function renderFreehandMcp(page){
   const box=card.querySelector(".bb-card-body");page.append(card);
   const servers=await request("/api/mcp/servers");
   box.append(bbRow("Доступ по серверам", "Разрешение действует для всех профилей FreeHand с полным доступом. Инструменты запускаются по запросу модели, без подтверждения каждого действия.",settingsButton("Управление",()=>openSettingsSection("acp-agent"),"bb-button")));
-  if (!servers.length)box.append(bbRow("Нет серверов", "Добавьте Browser Use или Agent Browser через мастер настройки.",settingsButton("Мастер",()=>openSetupWizard(),"bb-button")));
+  if (!servers.length)box.append(bbRow("Нет серверов", "Добавьте Browser Use или Agent Browser через мастер настройки.",settingsButton("Мастер",()=>openSetupWizard("mcp"),"bb-button")));
   for(const server of servers){
     const check=node("input");check.type="checkbox";check.className="bb-switch";check.checked=!!server.freehand;check.disabled=!!server.disabled;check.setAttribute("aria-label",`FreeHand · ${server.name}`);
     check.addEventListener("change",async()=>{

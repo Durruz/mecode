@@ -1174,7 +1174,7 @@ async function renderUpdatesSettings(page) {
   const host = node("div", "update-box update-settings");
   page.append(bbCard("Mecode для Windows", host),
     bbCard("Инструменты Windows", bbRow("Обновления инструментов", "Проверить установленные программы через WinGet.",
-      settingsButton("Проверить", () => openSetupWizard(1), "bb-button"))));
+      settingsButton("Проверить", () => openSetupWizard("tools"), "bb-button"))));
   mecodeUpdates.mount(host);
 }
 

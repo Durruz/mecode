@@ -38,7 +38,7 @@ def check(page, folder, _url):
     page.locator(".turn-terminal").click()
     panel = page.locator("#panel-content")
     panel.locator('.shell-entry[data-state=running]').wait_for()
-    assert panel.locator(".shell-cmd").inner_text().startswith("python -c")
+    assert panel.locator(".shell-cmd").first.inner_text().startswith("python -c")
     assert page.evaluate("terminalSessions.size") == 0
     page.locator("#feed").get_by_text("TEST_REPLY", exact=True).wait_for()
     panel.locator('.shell-entry[data-state=failed]').wait_for()

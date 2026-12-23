@@ -4,6 +4,7 @@ python desktop/tests/run_windows.py                  все сценарии
 python desktop/tests/run_windows.py commands orbit   только выбранные
 
 Программу берёт из desktop/target/release/mecode.exe. Журналы и снимки остаются в target/window-tests.
+С MECODE_TEST_INSTALL=1 сценарий essentials по-настоящему ставит программы через WinGet: только для одноразовых машин.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -16,9 +17,12 @@ import time
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
 LOGS = ROOT / "target" / "window-tests"
-ALONE = ["codex_context"]  # измеряет задержки: соседние окна исказили бы результат
+INSTALL = "essentials" if os.environ.get("MECODE_TEST_INSTALL") else None  # меняет программы и PATH всей машины
+# По одному и в этом порядке, после остальных. codex_context измеряет задержки: соседние окна исказили бы результат.
+ALONE = ["codex_context"] + ([INSTALL] if INSTALL else [])
 NEEDS = {"runtime": "MECODE_TEST_LLAMA"}  # сценарий -> переменная с внешней программой
 LIMIT = 150
+INSTALL_LIMIT = 900  # сам сценарий ждёт WinGet до 600 с
 # На сервере GitHub нет ни пользователя, ни его оконной станции: отдельный стол не нужен и не работает.
 LAUNCHER = [] if os.environ.get("GITHUB_ACTIONS") == "true" else [str(TESTS / "separate_desktop.py")]
 PROGRAM = ROOT / "desktop/target/release/mecode.exe"
@@ -27,13 +31,14 @@ PROGRAM = ROOT / "desktop/target/release/mecode.exe"
 def run(name):
     started = time.monotonic()
     log = LOGS / f"{name}.log"
+    limit = INSTALL_LIMIT if name == INSTALL else LIMIT
     with log.open("wb") as output:
         try:
             code = subprocess.run([sys.executable, *LAUNCHER, str(TESTS / f"{name}_smoke.py")],
-                                  cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=LIMIT,
+                                  cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=limit,
                                   env={"MECODE_TEST_EXE": str(PROGRAM), **os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}).returncode
         except subprocess.TimeoutExpired:
-            code = f"не уложился в {LIMIT} с"
+            code = f"не уложился в {limit} с"
     return name, code, round(time.monotonic() - started), log
 
 
@@ -57,19 +62,22 @@ def main():
     failed = []
 
     def report(result):
-        name, code, seconds, _ = result
+        name, code, seconds, log = result
         print(f"{'ok  ' if code == 0 else 'FAIL'} {name} · {seconds} с" + ("" if code == 0 else f" · {code}"), flush=True)
+        if name == INSTALL:
+            print(log.read_text("utf-8", "replace"), flush=True)
         if code != 0:
             failed.append(result)
 
     with ThreadPoolExecutor(options.jobs) as pool:
         for result in pool.map(run, [name for name in names if name not in ALONE]):
             report(result)
-    for name in names:
-        if name in ALONE:
+    for name in ALONE:
+        if name in names:
             report(run(name))
     for _ in range(options.retries):
-        again, failed = failed, []
+        # Установку не повторяем: во второй раз программы уже на месте, и поломка осталась бы незамеченной.
+        again, failed = [r for r in failed if r[0] != INSTALL], [r for r in failed if r[0] == INSTALL]
         for name, *_ in again:
             print(f"повтор {name}")
             report(run(name))
