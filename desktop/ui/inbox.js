@@ -91,6 +91,7 @@ function openInbox(){
         if(!dest){if(n.source==="Аккаунты"){dialog.close();cliAccounts.open();}return;}
         dialog.close();
         await selectRoom(n.room);
+        window.mecodeViews?.revealChat();
         if(n.board)openTeam(dest);
       },"inbox-row");
       item.dataset.kind=n.kind;

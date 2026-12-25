@@ -87,6 +87,13 @@ def check(page, folder, _url):
     code.write_text("export const theme = 'light';\n", encoding="utf-8")
     (folder / "README.md").write_text("Переключение темы\n", encoding="utf-8")
     (folder / "модель.obj").write_text(CUBE, encoding="utf-8")
+    nested = folder / "C#" / "api"
+    nested.mkdir(parents=True)
+    sample = nested / "readme#1.log"
+    sample.write_text("Новый файл в новой папке\n", encoding="utf-8")
+    (nested / "data.zip").write_bytes(b"PK")
+    picture = nested / "figure.svg"
+    picture.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>')
     first = page.evaluate("f => createQuickChat(f)", str(folder))
     assert first and page.evaluate("activeId") == first
     page.evaluate("changeComposerTarget('codex')")
@@ -100,13 +107,22 @@ def check(page, folder, _url):
 
     page.keyboard.press("Alt+2")
     wait("!!document.querySelector('.pp-stage .model-stage canvas, .pp-stage .model-status') && !document.querySelector('.pp-stage .model-status')?.textContent.includes('Загружаем')")
-    if page.evaluate("!!document.createElement('canvas').getContext('webgl2')"):
-        assert page.locator(".model-stage canvas").is_visible(), page.locator(".pp-stage").inner_text()
-        page.locator('.model-controls [aria-label="Приблизить"]').click()
-    else:
-        assert "WebGL" in page.locator(".model-status").inner_text()
+    assert page.locator(".model-stage canvas").is_visible(), page.locator(".pp-stage").inner_text()
+    assert page.evaluate("!!document.querySelector('.model-stage canvas').getContext('webgl2')")
+    page.locator('.model-controls [aria-label="Приблизить"]').click()
     check_layout()
     page.screenshot(path="target/work-project.png", animations="disabled")
+    page.evaluate("path => mecodeViews.preview(path)", str(sample))
+    wait("document.querySelector('.pp-stage pre')?.textContent.includes('Новый файл')")
+    page.evaluate("path => mecodeViews.preview(path)", str(nested / "data.zip"))
+    page.get_by_role("button", name="Показать в Проводнике", exact=True).wait_for()
+    page.evaluate("path => mecodeViews.preview(path)", str(picture))
+    wait("document.querySelector('.pp-stage img')?.naturalWidth === 32")
+    picture.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="65" height="32"/>')
+    page.locator(".pp-refresh").click()
+    wait("document.querySelector('.pp-stage img')?.naturalWidth === 65")
+    page.evaluate("path => mecodeViews.preview(path)", str(folder / "README.md"))
+    wait("document.querySelector('.pp-stage pre')?.textContent.includes('Переключение')")
     if page.locator(".pp-nav").is_hidden():
         page.locator(".pp-files").click()
     page.locator('.pp-entry[data-path="src"]').click()
@@ -125,6 +141,22 @@ def check(page, folder, _url):
 
     page.evaluate("settingsPreferences.colorMode = 'dark'; applyColorMode()")
     page.keyboard.press("Alt+3")
+    page.locator(".wr-file").filter(has_text="readme#1.log").click()
+    wait("document.querySelector('.wr-diff')?.innerText.includes('Новый файл')")
+    page.locator(".wr-note").fill("Оставить до коммита")
+    for digit in "0151":
+        page.locator(".wr-note").dispatch_event("keydown", {"altKey": True, "key": digit, "code": "Numpad" + digit})
+    assert page.evaluate("document.activeElement.matches('.wr-note')")
+    assert page.locator("#draft").input_value() == "Мой черновик"
+    git("add", "C#")
+    git("commit", "-m", "Новая папка")
+    page.reload()
+    wait("typeof connected !== 'undefined' && connected && window.mecodeViews !== undefined && !!activeId")
+    page.keyboard.press("Alt+3")
+    page.locator(".wr-scope").select_option("notes")
+    assert page.locator(".wr-note").input_value() == "Оставить до коммита"
+    page.locator(".wr-note").fill("")
+    page.locator(".wr-scope").select_option("working")
     page.locator(".wr-file").filter(has_text="theme.js").click()
     wait("document.querySelector('.wr-diff')?.innerText.includes('light')")
     page.locator(".wr-seen").click()
@@ -147,7 +179,7 @@ def check(page, folder, _url):
     other.mkdir()
     (other / "README.md").write_text("Другой проект", encoding="utf-8")
     page.evaluate("f => createQuickChat(f)", str(other))
-    wait("!!document.querySelector('.wr-status') && !document.querySelector('.wr-diff')")
+    wait("document.querySelector('.wr-status')?.textContent.includes('Git-репозиторий') && !document.querySelector('.wr-diff')")
     view("project")
     wait("document.querySelector('.pp-stage pre')?.textContent.includes('Другой проект')")
     page.evaluate("id => selectRoom(id)", first)
@@ -168,7 +200,7 @@ def check(page, folder, _url):
     page.locator(".wr-note").wait_for()
     for theme in ("studio", "paper", "classic", "orbit"):
         page.evaluate("t => chooseDesign(t)", theme)
-        for width, height, zoom in ((1280, 800, 1), (1024, 720, 1), (860, 700, 1.25), (390, 640, 1), (640, 390, 1.5)):
+        for width, height, zoom in ((1280, 800, 1), (1024, 720, 1), (860, 700, 1.25), (750, 700, 1.25), (900, 720, 1.5), (390, 640, 1), (640, 390, 1.5)):
             page.set_viewport_size({"width": width, "height": height})
             page.evaluate("z => document.documentElement.style.zoom = z", zoom)
             page.wait_for_timeout(100)
@@ -182,7 +214,8 @@ def check(page, folder, _url):
     assert page.locator("#draft").input_value().endswith("Проверь ещё раз")
     view("project")
     page.locator(".pp-stage pre").wait_for()
-    view("chat")
+    page.evaluate("window.MECODE_OPEN_ROOM = activeId; window.dispatchEvent(new Event('mecode-open-room'))")
+    wait("!$('work-view').getClientRects().length && !!$('draft').getClientRects().length")
     assert not errors, errors
     print("PASS minimal layout, narrow menu, themes and zoom", flush=True)
 

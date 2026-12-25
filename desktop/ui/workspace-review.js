@@ -1,12 +1,23 @@
 "use strict";
 
 // Keep unsubmitted notes when changing files, rooms or workspace views.
-const workspaceReviewNotes = new Map();
+const workspaceReviewNotes = textDrafts("mecode.review.note.v1.");
 const workspaceReviewPaths = new Map();
+
+function forgetReviewNotes(roomId) {
+  const prefix = JSON.stringify([roomId]).slice(0, -1) + ",";
+  for (const key of workspaceReviewNotes.keys()) {
+    if (key?.startsWith(prefix)) workspaceReviewNotes.delete(key);
+  }
+}
 
 function renderWorkspaceReview(container, roomId) {
   const workspace = rooms.get(roomId)?.workspace;
   const roomKey = JSON.stringify([roomId, workspace]);
+  const notePrefix = roomKey + "/";
+  const noteFiles = () => [...workspaceReviewNotes.keys()]
+    .filter(key => key?.startsWith(notePrefix))
+    .map(key => ({ path: key.slice(notePrefix.length), status: "✎" }));
   if (container.firstElementChild?.dataset.reviewRoom === roomKey) return;
   const root = node("section", "workspace-review");
   root.dataset.reviewRoom = roomKey;
@@ -37,6 +48,15 @@ function renderWorkspaceReview(container, roomId) {
 
   let generation = 0;
   let overview;
+  // An agent may commit, rename or delete a file while its note is still a draft.
+  function syncNotesOption() {
+    const count = noteFiles().length;
+    const option = scope.querySelector('option[value="notes"]');
+    const label = "Мои замечания · " + count;
+    if (!option && count) addOption(scope, "notes", label);
+    if (option && !count && scope.value !== "notes") option.remove();
+    else if (option) option.textContent = label;
+  }
   const current = (id) => generation === id && root.isConnected && activeId === roomId
     && rooms.get(roomId)?.workspace === workspace;
 
@@ -62,6 +82,7 @@ function renderWorkspaceReview(container, roomId) {
       addOption(scope, "all", "Все изменения");
       if (overview.comparison) addOption(scope, "committed", "Изменения в коммитах");
       for (const commit of overview.commits) addOption(scope, commit.id, `${commit.short} · ${commit.subject}`);
+      syncNotesOption();
       scope.value = previous || "";
       if (!scope.value) scope.value = overview.working.count || !overview.comparison ? "working" : "all";
       scope.hidden = false;
@@ -76,13 +97,19 @@ function renderWorkspaceReview(container, roomId) {
   async function selectScope() {
     const id = ++generation;
     const key = scope.value;
-    reviewScopes.set(roomId, key);
+    const notesOnly = key === "notes";
+    if (!notesOnly) reviewScopes.set(roomId, key);
+    syncNotesOption();
     const includeWorking = key === "working" || key === "all";
-    const commit = !includeWorking && key !== "committed";
+    const commit = !notesOnly && !includeWorking && key !== "committed";
     const revision = commit ? key : key === "working" ? null : overview.comparison;
     const scopeKey = JSON.stringify([roomKey, key]);
     scope.title = scope.selectedOptions[0].textContent;
     let group = key === "all" ? overview.all || overview.working : overview[key];
+    if (notesOnly) {
+      const files = noteFiles();
+      group = { files, count: files.length };
+    }
     if (commit) {
       body.replaceChildren(status("Читаем коммит…"));
       try {
@@ -94,6 +121,7 @@ function renderWorkspaceReview(container, roomId) {
       if (!current(id)) return;
     }
     if (!group?.files.length) {
+      if (notesOnly) return body.replaceChildren(status("Замечаний нет."));
       const empty = key === "working" ? "В рабочей копии нет изменений." : "В этом сравнении нет изменений.";
       const another = overview.commits.length || overview.all?.count || overview.working.count || overview.committed?.count;
       body.replaceChildren(status(overview.message || (another ? empty + " Выберите другой набор в списке сверху." : empty)));
@@ -132,6 +160,7 @@ function renderWorkspaceReview(container, roomId) {
     seen.append(inspectorGlyph("accept"), node("span", "", "Просмотрено"));
     seen.setAttribute("aria-label", "Просмотрено");
     fileBar.append(path, picker, wrap, seen);
+    wrap.hidden = seen.hidden = notesOnly;
     const diff = node("div", "wr-diff");
     diff.classList.toggle("review-wrap", reviewDisplay.wrap);
     diff.classList.toggle("review-hide-numbers", !reviewDisplay.numbers);
@@ -209,13 +238,17 @@ function renderWorkspaceReview(container, roomId) {
       path.replaceChildren(node("span", "", file.path.slice(0, start)), node("span", "", file.path.slice(start)));
       path.title = picker.title = file.path;
       updateSeenButton();
-      noteKey = JSON.stringify([scopeKey, file.path]);
+      noteKey = notePrefix + file.path;
       note.value = workspaceReviewNotes.get(noteKey) || "";
       add.disabled = !note.value.trim();
       feedback.hidden = true;
       diff.setAttribute("aria-label", `Изменения в ${file.path}`);
       diff.replaceChildren(status("Читаем файл…"));
       diff.scrollTop = diff.scrollLeft = 0;
+      if (notesOnly) {
+        diff.replaceChildren(status("Здесь можно изменить замечание или перенести его в черновик чата."));
+        return;
+      }
       const compare = file.status === "?" ? null : revision;
       try {
         const result = await settingInvoke("workspace_git_diff", {roomId, path: file.path, revision: compare, commit, includeWorking});
@@ -253,6 +286,7 @@ function renderWorkspaceReview(container, roomId) {
       draft.dispatchEvent(new Event("input", {bubbles: true}));
       note.value = "";
       workspaceReviewNotes.delete(noteKey);
+      syncNotesOption();
       add.disabled = true;
       feedback.textContent = "Замечание добавлено в черновик чата.";
       feedback.hidden = false;
@@ -263,6 +297,7 @@ function renderWorkspaceReview(container, roomId) {
       feedback.hidden = true;
       if (note.value) workspaceReviewNotes.set(noteKey, note.value);
       else workspaceReviewNotes.delete(noteKey);
+      syncNotesOption();
     };
     note.onkeydown = event => {
       if (event.ctrlKey && event.key === "Enter" && !event.isComposing) {

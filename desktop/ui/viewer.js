@@ -20,11 +20,11 @@ function isWebUrl(target) {
 
 function viewerPathOf(target) {
   let text = String(target || "").trim();
-  text = text.replace(/[#?].*$/, (rest) => (/^[#]/.test(rest) ? "" : rest));
+  // В пути # допустим, в URL он отделяет фрагмент.
   if (/^file:\/\//i.test(text)) {
-    text = text.replace(/^file:\/\/\/?/i, "");
+    text = text.replace(/^file:\/\/\/?/i, "").replace(/[?#].*$/, "");
     try { text = decodeURIComponent(text); } catch { /* оставим как есть */ }
-  }
+  } else if (!isWebUrl(text)) text = text.replace(/#L\d+(?:-L?\d+)?$/i, "");
   return text;
 }
 
@@ -80,6 +80,7 @@ function openInViewer(rawTarget, titleHint, roomId = activeId) {
     viewerTabs.set(roomId, tabs);
   }
   setPanelVisibility($("inspector"), true);
+  if (!isWebUrl(target) && panel === "viewer:" + tab.id) $("panel-content").replaceChildren();
   selectPanel(`viewer:${tab.id}`);
 }
 

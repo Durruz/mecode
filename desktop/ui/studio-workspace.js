@@ -115,7 +115,12 @@ window.mecodeStudio=(()=>{
           box.replaceChildren();
           for(const m of matches){
             if(!rooms.has(m.room_id))continue;
-            const row=button("",()=>{close();selectRoom(m.room_id,{load:false});return loadHistory(m.room_id,false,m.seq);},"ms-result");
+            const row=button("",()=>{
+              close();
+              selectRoom(m.room_id,{load:false});
+              window.mecodeViews?.revealChat();
+              return loadHistory(m.room_id,false,m.seq);
+            },"ms-result");
             row.append(node("strong","",m.room_title),text(m.excerpt));box.append(row);
           }
           if(!box.children.length)box.append(text("Совпадений нет."));

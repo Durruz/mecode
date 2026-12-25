@@ -72,8 +72,9 @@ window.mecodeViews = (() => {
 
   function fit() {
     const width = bar.clientWidth;
-    const folded = width < 1100 || document.documentElement.dataset.design === "paper";
-    picker.toggleAttribute("data-small", width < 530);
+    const paper = document.documentElement.dataset.design === "paper";
+    const folded = width < 1100 || paper;
+    picker.toggleAttribute("data-small", width < (paper ? 660 : 530));
     picker.toggleAttribute("data-centered", !folded && width >= 1370);
     if (folded === options.hasAttribute("popover")) return;
     const restoreFocus = picker.contains(document.activeElement);
@@ -112,6 +113,7 @@ window.mecodeViews = (() => {
   }
   tools.append(maximize, close);
   function layout() {
+    const follow = feedScroll.clientHeight > 0 && nearBottom();
     const open = current !== "chat";
     if (open) shell.dataset.workView = current;
     else delete shell.dataset.workView;
@@ -135,6 +137,7 @@ window.mecodeViews = (() => {
     maximize.setAttribute("aria-pressed", String(expanded));
     fitWorkspace();
     syncEffectiveDrawerLayouts();
+    if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
   }
   function revealChat(force = false) {
     if (force || !$("chat-panes").getClientRects().length) show("chat");
@@ -146,7 +149,7 @@ window.mecodeViews = (() => {
       try {
         const path = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
         if (!path || !empty.isConnected) return;
-        const id = await createQuickChat(path);
+        const id = await createQuickChat(path, null, { fromComposer: true });
         if (!id && empty.isConnected) message.textContent = $("inline-error").textContent || "Не удалось создать чат. Проверьте подключение и повторите попытку.";
         if (id && empty.isConnected && activeId !== id) selectRoom(id);
       } catch (error) {

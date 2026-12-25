@@ -108,6 +108,7 @@
   overflow-wrap: anywhere;
   color: var(--muted);
 }
+.pp-status .pp-tool { margin: 8px auto 0; color: var(--accent); }
 .pp-stage .viewer-body {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);

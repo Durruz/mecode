@@ -118,6 +118,8 @@ async fn serve(
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let headers = response.headers_mut();
+    // При повторном просмотре файл по этому пути мог измениться.
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     let active = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

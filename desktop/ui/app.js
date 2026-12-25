@@ -207,8 +207,10 @@ let desiredRoom = window.MECODE_OPEN_ROOM || localStorage.getItem("mecode.room")
 window.addEventListener("mecode-open-room", () => {
   const id = window.MECODE_OPEN_ROOM;
   window.MECODE_OPEN_ROOM = null;
-  if (rooms.has(id)) selectRoom(id);
-  else desiredRoom = id;
+  if (rooms.has(id)) {
+    selectRoom(id);
+    window.mecodeViews?.revealChat();
+  } else desiredRoom = id;
 });
 let health = null;
 let connected = false;
@@ -2579,6 +2581,7 @@ function forgetRoom(id) {
   streams.delete(id);
   turnInfo.delete(id);
   drafts.delete(id);
+  forgetReviewNotes(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
   if (pinnedRooms.delete(id)) savePinnedRooms();

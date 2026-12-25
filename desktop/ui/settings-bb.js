@@ -1129,7 +1129,8 @@ const bbReservedCombos = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+
 let bbCapture = null;
 
 function bbShortcutAction(event) {
-  if (event.isComposing || event.repeat) return null;
+  // Windows использует Alt и цифровой блок для ввода символов по коду.
+  if (event.isComposing || event.repeat || (event.altKey && event.code.startsWith("Numpad"))) return null;
   const combo = bbNormalizeCombo(event);
   if (!combo || !combo.includes("+") || bbReservedCombos.has(combo)) return null;
   return bbShortcutDefs.find((def) => bbShortcutOf(def.id) === combo)?.id ?? null;

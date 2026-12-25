@@ -107,7 +107,22 @@ function renderProjectPreview(container, roomId, target) {
       else pre.textContent = text;
       view.replaceChildren(text ? pre : status("Файл пуст."));
     } catch (error) {
-      if (valid() && view.isConnected) view.replaceChildren(status(error.message || String(error)));
+      if (!valid() || !view.isConnected) return;
+      const message = status(error.message || String(error));
+      const reveal = workspaceButton("Показать в Проводнике", async () => {
+        reveal.disabled = true;
+        try {
+          await settingInvoke("workspace_reveal_file", {
+            roomId, path: workspace.replace(/[\\/]+$/, "") + "/" + path, revealOnly: true
+          });
+        } catch (reason) {
+          message.textContent = reason.message || String(reason);
+        } finally {
+          reveal.disabled = false;
+        }
+      }, "pp-tool");
+      message.append(reveal);
+      view.replaceChildren(message);
     }
   }
 
@@ -179,7 +194,10 @@ function renderProjectPreview(container, roomId, target) {
       const fragment = document.createDocumentFragment();
       for (const entry of entries) {
         const dir = entry.kind === "directory";
-        const button = workspaceButton("", () => choose(entry), "pp-entry");
+        const button = workspaceButton("", event => {
+          // Второй щелчок по папке может прийти уже в новый список.
+          if (event.detail <= 1) choose(entry);
+        }, "pp-entry");
         button.title = entry.name;
         button.dataset.path = entry.path;
         button.disabled = entry.kind === "link";

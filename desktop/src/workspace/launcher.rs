@@ -35,11 +35,15 @@ pub async fn workspace_reveal_file(
     hub: State<'_, Arc<Hub>>,
     room_id: String,
     path: String,
+    reveal_only: Option<bool>,
 ) -> Result<(), String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = room_workspace(&hub, &room_id)?;
         let file = checked_reveal_path(&root, Path::new(&path))?;
+        if reveal_only == Some(true) {
+            return reveal_file(&file);
+        }
         #[cfg(windows)]
         if launch_local_installer(&root, &file)? {
             return Ok(());
