@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -170,7 +171,6 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
             subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
             config["codex"]={"bin":str(binary),"extra_args":[] if codex_server else ["--fixture"]}
         if codex_fixture is not None:
-            import sys
             (folder/"exec").write_text(codex_fixture,encoding="utf8")
             config["codex"]={"bin":sys.executable,"extra_args":["--fixture"]}
         if claude_fixture is not None:
@@ -205,7 +205,10 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
                     check(page,folder,f"http://127.0.0.1:{server.server_port}")
                 except Exception:
                     print(page.url, page.locator("#panel-content").inner_text()[:700])
-                    page.screenshot(path="target/browser090-failure.png")
+                    # Сценарии идут одновременно: у каждого свой снимок.
+                    shots=Path("target/window-tests")
+                    shots.mkdir(parents=True,exist_ok=True)
+                    page.screenshot(path=shots/(Path(sys.argv[0]).stem+"-failure.png"))
                     raise
                 browser.close()
         finally:

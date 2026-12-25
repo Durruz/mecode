@@ -71,6 +71,14 @@ def check(page, folder, _url):
     board.get_by_text("Сохранить ответ",exact=True).click()
     board.get_by_text("Продолжить",exact=True).click()
     page.locator(".chat-confirm .send").click()
+    # Чат сам обновляет общий список запусков и может узнать о завершении раньше доски.
+    page.evaluate("""async id=>{
+        for(let i=0;i<600;i++){
+            if((await loadWorkflowRuns()).find(r=>r.id===id).status==='completed')return;
+            await new Promise(done=>setTimeout(done,30));
+        }
+        throw Error('Автопилот не завершился');
+    }""",paused["id"])
     board.locator(".team-done").nth(1).wait_for()
     result=state()
     assert result["team"]["tasks"][1]["result"]["answer"]=="ALL_DONE"

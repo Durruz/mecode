@@ -194,6 +194,14 @@ fn is_public_interface(path: &str) -> bool {
     )
 }
 
+/// Отказ в доступе. Если ответить, пока клиент ещё шлёт тело, соединение рвётся и причину он не увидит.
+/// Поэтому короткое тело дочитываем. Долго ждать чужую программу или принимать от неё много не будем.
+async fn refuse(req: Request, reply: impl IntoResponse) -> Response {
+    let body = axum::body::to_bytes(req.into_body(), 64 * 1024);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), body).await;
+    reply.into_response()
+}
+
 /// Защита от DNS rebinding, запросов с чужих страниц и других программ на этом компьютере.
 async fn guard(
     req: Request,
@@ -235,17 +243,17 @@ async fn guard(
             headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
             return response;
         }
-        return (StatusCode::FORBIDDEN, "bad host").into_response();
+        return refuse(req, (StatusCode::FORBIDDEN, "bad host")).await;
     }
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|o| o.to_str().ok()) {
         let same = origin == format!("http://{host}");
         if !same && !TAURI_ORIGINS.contains(&origin) {
-            return (StatusCode::FORBIDDEN, "bad origin").into_response();
+            return refuse(req, (StatusCode::FORBIDDEN, "bad origin")).await;
         }
     }
     if !keys.allow(&req) {
         let error = "Нужен ключ доступа. Откройте Mecode по ссылке из окна сервера: ключ меняется при каждом запуске.";
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": error }))).into_response();
+        return refuse(req, (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))).await;
     }
     next.run(req).await
 }

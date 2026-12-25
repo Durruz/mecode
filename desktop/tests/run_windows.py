@@ -70,8 +70,10 @@ def main():
             report(run(name))
     for _ in range(options.retries):
         again, failed = failed, []
-        for name, *_ in again:
-            print(f"повтор {name}")
+        for name, _, _, log in again:
+            # Повтор перепишет журнал, а причина редкого падения видна только в первом.
+            first = log.replace(log.with_name(f"{name}-first.log"))
+            print(f"повтор {name}, в первый раз:\n" + first.read_text("utf-8", "replace")[-3000:], flush=True)
             report(run(name))
     for name, _, _, log in failed:
         print(f"\n==== {name}\n" + log.read_text("utf-8", "replace")[-3000:])

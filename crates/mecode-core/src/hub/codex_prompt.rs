@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 const CODEX: AgentId = AgentId::Codex;
 pub(super) const PLAN: &str = "\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.";
-const IMAGE: &str = "\nIf asked to generate an image in ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.";
+const IMAGE: &str = "\nDraw pictures with your own image tool. Only if you have none or the user names ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.";
 const WORKFLOW: &str = "\nВ этом чате сценария выполняй только шаг, который прислал пользователь.";
 const PROJECT: &str = "Current project context (replaces previous project notes):\n";
 
@@ -637,8 +637,10 @@ mod tests {
         assert_eq!(clean.text, msg.text);
         prefs.provider_options.codex_prompt_mode = Mode::Standard;
         let standard = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
-        assert_eq!(standard.receipt.counts, [1601, 1601]);
-        assert!(standard.text.contains("ComfyUI"));
+        assert_eq!(standard.receipt.counts, [1648, 1648]);
+        // Просьба «нарисуй» достаётся рисующему инструменту агента, а не заготовке для ComfyUI.
+        let own = standard.text.find("your own image tool. Only if you have none").expect("свой инструмент первым");
+        assert!(own < standard.text.find("mecode-image").unwrap() && standard.text.contains("ComfyUI"));
         acknowledge(&mut room, standard);
         let next = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
         assert_eq!(

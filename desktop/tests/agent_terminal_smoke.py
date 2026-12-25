@@ -2,7 +2,7 @@
 import browser_smoke
 
 FIXTURE = r'''
-import json, sys, time, subprocess
+import json, os, sys, time, subprocess
 assert "--fixture" in sys.argv
 sys.stdin.buffer.read()
 def emit(kind, **fields):
@@ -10,8 +10,8 @@ def emit(kind, **fields):
 for i, script in enumerate(["print('Mecode terminal ready')", "import sys; sys.exit(7)"]):
     item = dict(type="command_execution", id=f"test{i}", command=f'python -c "{script}"')
     emit("item.started", item=item)
-    if i == 0:
-        time.sleep(3)
+    while i == 0 and not os.path.exists("continue"):
+        time.sleep(.05)
     proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     output = proc.stdout + proc.stderr
     if i == 1:
@@ -40,6 +40,7 @@ def check(page, folder, _url):
     panel.locator('.shell-entry[data-state=running]').wait_for()
     assert panel.locator(".shell-cmd").inner_text().startswith("python -c")
     assert page.evaluate("terminalSessions.size") == 0
+    (folder / "continue").touch()
     page.locator("#feed").get_by_text("TEST_REPLY", exact=True).wait_for()
     panel.locator('.shell-entry[data-state=failed]').wait_for()
     assert panel.locator(".shell-entry").count() == 2

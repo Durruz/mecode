@@ -399,7 +399,7 @@ fn lan_router(
                     .unwrap_or_default();
                 let path = req.uri().path();
                 if !origin.accepts_device(host, req.method(), req.headers(), path) {
-                    return StatusCode::FORBIDDEN.into_response();
+                    return crate::refuse(req, StatusCode::FORBIDDEN).await;
                 }
                 if !is_public_interface(path) {
                     let revoked = devices.revoke_signal.subscribe();
@@ -413,18 +413,18 @@ fn lan_router(
                         })
                         .map(str::to_owned)
                     else {
-                        return StatusCode::FORBIDDEN.into_response();
+                        return crate::refuse(req, StatusCode::FORBIDDEN).await;
                     };
                     let Some(access) = devices.authorized_access(&token).await else {
-                        return StatusCode::FORBIDDEN.into_response();
+                        return crate::refuse(req, StatusCode::FORBIDDEN).await;
                     };
                     let readonly = access == devices::Access::View;
                     if readonly && !matches!(*req.method(), Method::GET | Method::HEAD) {
-                        return (
+                        let reply = (
                             StatusCode::FORBIDDEN,
                             Json(json!({"error":"Только просмотр"})),
-                        )
-                            .into_response();
+                        );
+                        return crate::refuse(req, reply).await;
                     }
                     req.extensions_mut().insert(Viewer {
                         readonly,

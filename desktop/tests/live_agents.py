@@ -96,7 +96,7 @@ def check(page, folder, _url):
             picture = wait("()=>[...messagesFor(activeId).values()].flatMap(m=>m.author==='codex'&&m.attachments||[]).find(a=>a.is_image)", seconds=240, what="картинка в чате")
             idle(agent)
             size = Path(picture["path"]).stat().st_size
-            wait("()=>[...document.querySelectorAll('#messages img')].some(i=>i.complete&&i.naturalWidth>100)", what="картинка на экране")
+            wait("()=>[...document.querySelectorAll('#feed img')].some(i=>i.complete&&i.naturalWidth>100)", what="картинка на экране")
             page.screenshot(path="target/window-tests/live-picture.png")
             print(f"PASS {agent} картинка в чате: {picture['name']}, {size} байт", flush=True)
 
