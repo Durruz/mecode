@@ -121,6 +121,8 @@ def check(page, folder, _url):
             shot("installed")
             print("после установки:", [row(key).inner_text() for key in KEYS], flush=True)
             assert states() == ["ready"] * 5, states()
+            chosen = page.evaluate("setupSaved(setupChosenKey)")
+            assert sorted(chosen) == sorted(missing), (chosen, missing)
     else:
         assert states() == ["ready"] * 5, "PATH не дополнен из записей Windows"
     # FreeHand берёт первый python.exe из PATH. Им не должен стать ярлык Microsoft Store.
@@ -128,6 +130,9 @@ def check(page, folder, _url):
     close("Пропустить")
 
     # Одна кнопка ставит всё по очереди, ошибка одной программы не мешает остальным.
+    # После реального запуска в профиле уже есть выбор пользователя. У имитации
+    # своя начальная запись, чтобы проверить и её сохранность, и добавление новых.
+    page.evaluate("setupSave(setupChosenKey, ['python'])")
     page.evaluate(FIXTURE)
     setup(missing=["git", "uv"], old=["node"], fail={"node": "WinGet 0x8A150107: нет связи с сервером загрузки. Проверьте интернет."})
     open_check()
@@ -227,7 +232,8 @@ def check(page, folder, _url):
     assert "Программы · Не удалось: uv" in news.inner_text() and "Обязательные программы" in news.inner_text()
     news.click()
     until(lambda: send.inner_text() == "Установить недостающее · 1", "из уведомления открывается проверка")
-    assert page.evaluate("setupFixture.chosen") == ["git", "node", "uv"], "выбор человека запоминается"
+    chosen = page.evaluate("setupFixture.chosen")
+    assert sorted(chosen) == ["git", "node", "python", "uv"], ("выбор человека запоминается", chosen)
     close()
     print("PASS скрытая установка и уведомление", flush=True)
 

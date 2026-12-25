@@ -257,6 +257,10 @@ def check(page, folder, _url):
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="mecode-views-webview-", ignore_cleanup_errors=True) as profile:
-        with patch.dict(os.environ, {"WEBVIEW2_USER_DATA_FOLDER": profile}):
+        env = {"WEBVIEW2_USER_DATA_FOLDER": profile}
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # На сервере без GPU строим ту же модель через программный WebGL.
+            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--use-angle=swiftshader"
+        with patch.dict(os.environ, env):
             browser_smoke.check = check
             browser_smoke.run(codex_fixture=CODEX, executable=os.environ.get("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))
