@@ -236,6 +236,21 @@ def check(page, folder, _url):
     page.locator(".pp-stage pre").wait_for()
     page.evaluate("window.MECODE_OPEN_ROOM = activeId; window.dispatchEvent(new Event('mecode-open-room'))")
     wait("!$('work-view').getClientRects().length && !!$('draft').getClientRects().length")
+    page.evaluate("""() => {
+        mecodeViews.show('project');
+        pushNotice({id:'extra',label:'Тест перехода',room:activeId,at:Date.now(),kind:'done'});
+        openInbox();
+    }""")
+    page.locator('.inbox-row').filter(has_text='Тест перехода').click()
+    page.locator('#draft').wait_for()
+    page.evaluate("() => {mecodeViews.show('review'); mecodeDesk.open('search')}")
+    page.locator('.ms-query').fill('Проверь переключение темы')
+    page.locator('.ms-result').first.click()
+    page.locator('#draft').wait_for()
+    page.evaluate("() => {mecodeViews.show('project'); mecodeDesk.open('events')}")
+    page.locator('.ms-event').filter(has_text='Тест перехода').get_by_text('К чату').click()
+    page.locator('#draft').wait_for()
+    print("PASS inbox, search and event list reveal the chat", flush=True)
     assert not errors, errors
     print("PASS minimal layout, narrow menu, themes and zoom", flush=True)
 

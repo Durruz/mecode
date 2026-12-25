@@ -13,8 +13,9 @@ window.mecodeStudio=(()=>{
     html.dataset.tint=get("tint","native");
     if(tabs)sync();
   }
-  function jump(id){
+  function jump(id,reveal=false){
     if(!rooms.has(id))return;
+    if(reveal)window.mecodeViews?.revealChat();
     if(paneFor(id)) {paneFor(id).input.focus();return;}
     selectRoom(id);
   }
@@ -80,7 +81,7 @@ window.mecodeStudio=(()=>{
         if(!row){
           row=node("div","ms-status");row.dataset.id=r.id;
           const name=node("strong"),sub=node("small");
-          const actions=group(button("Открыть",()=>{close();jump(r.id);}));
+          const actions=group(button("Открыть",()=>{close();jump(r.id,true);}));
           if(activeId&&r.id!==activeId&&!paneFor(r.id)&&chatPanes.some(p=>!p.id)){
             actions.append(button("Рядом",()=>{
               const p=chatPanes.find(p=>!p.id);if(!p)throw Error("Все панели заняты.");
@@ -137,7 +138,7 @@ window.mecodeStudio=(()=>{
     for(const e of recent){
       const slot=node("div","ms-event");
       slot.append(node("strong","",(e.read?"":"• ")+e.title),node("time","",new Date(e.time).toLocaleString("ru-RU")),text(e.body));
-      if(e.room&&rooms.has(e.room))slot.append(button("К чату",()=>{close();jump(e.room);}));
+      if(e.room&&rooms.has(e.room))slot.append(button("К чату",()=>{close();jump(e.room,true);}));
       root.append(slot);
     }
   });
