@@ -151,7 +151,7 @@ impl AutomationStore {
             schedule: draft.schedule,
             enabled: draft.enabled,
             weekdays: draft.weekdays,
-            utc_offset_minutes: draft.utc_offset_minutes.or_else(|| Some(local_offset().local_minus_utc() / 60)),
+            utc_offset_minutes: draft.utc_offset_minutes.or(Some(local_offset().local_minus_utc() / 60)),
             catch_up: draft.catch_up,
             last_run: None,
             last_status: None,
