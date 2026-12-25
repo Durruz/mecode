@@ -3,18 +3,18 @@
 // Только текст и только профиль этого окна. File, абсолютные пути вложений и авторизация не сериализуются.
 const draftPrefix = "mecode.draft.v1.";
 const draftSwitch = "mecode.keepDrafts";
-function textDrafts() {
+function textDrafts(prefix = draftPrefix) {
   const data = new Map();
   const timers = new Map();
-  const key = (id) => draftPrefix + (id || "home");
+  const key = (id) => prefix + (id || "home");
   let enabled = false;
   try {
     enabled = localStorage.getItem(draftSwitch) !== "off";
     if (enabled) {
       for (let i = 0; i < localStorage.length; i++) {
         const name = localStorage.key(i);
-        if (!name?.startsWith(draftPrefix)) continue;
-        const id = name.slice(draftPrefix.length);
+        if (!name?.startsWith(prefix)) continue;
+        const id = name.slice(prefix.length);
         const value = localStorage.getItem(name);
         if (value) data.set(id === "home" ? null : id, value);
       }
@@ -35,12 +35,13 @@ function textDrafts() {
   window.addEventListener("pagehide", flushAll);
   document.addEventListener("visibilitychange", () => { if (document.hidden) flushAll(); });
   function mark(id) {
-    if (!id) return;
+    if (!id || prefix !== draftPrefix) return;
     const badge = document.querySelector(`.room-button[data-room="${CSS.escape(id)}"] .room-draft`);
     if (badge) badge.hidden = !hasRoomDraft(id);
   }
   return {
     get enabled() { return enabled; },
+    keys: () => data.keys(),
     beforeUpdate() {
       if (!enabled && [...data.values()].some(value => value.trim())) {
         throw new Error("Сохраните черновики или включите их сохранение перед обновлением");
@@ -83,6 +84,7 @@ function rememberDraftsRow() {
   control.setAttribute("aria-label", "Сохранять черновики");
   control.addEventListener("change", () => {
     drafts.remember(control.checked);
+    workspaceReviewNotes.remember(drafts.enabled);
     control.checked = drafts.enabled;
   });
   return bbRow("Сохранять черновики", "Только текст, локально на этом устройстве. Отключение стирает сохранённые копии, но не текущий текст в окне.", control);

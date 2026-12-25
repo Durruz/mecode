@@ -163,6 +163,7 @@ const mecodeUpdates = (() => {
     drafts.set(activeId,draft.value);
     for(const pane of chatPanes) if(pane.id)drafts.set(pane.id,pane.input.value);
     drafts.beforeUpdate();
+    workspaceReviewNotes.beforeUpdate();
     saveChatGrid();
     if(activeId)localStorage.setItem("mecode.room",activeId);
     else localStorage.removeItem("mecode.room");

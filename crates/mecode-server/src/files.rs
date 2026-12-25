@@ -21,6 +21,7 @@ use tower_http::services::ServeFile;
 #[derive(Deserialize)]
 struct FileQuery {
     path: String,
+    view: Option<u64>,
 }
 
 pub fn routes() -> Router<Arc<Hub>> {
@@ -100,6 +101,7 @@ async fn serve(
     Query(query): Query<FileQuery>,
     request: Request,
 ) -> Response {
+    let preview = query.view.is_some();
     let found = tokio::task::spawn_blocking(move || {
         let (roots, workspace) = roots_for(&hub, &id)?;
         resolve(&roots, &workspace, &query.path)
@@ -118,6 +120,11 @@ async fn serve(
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let headers = response.headers_mut();
+    // У просмотра свой адрес для каждого открытия. В ленте сохраняем повторное
+    // использование изображений, иначе пересоздание сообщений сдвигает прокрутку.
+    if preview {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     let active = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

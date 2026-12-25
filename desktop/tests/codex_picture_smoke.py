@@ -161,7 +161,10 @@ def check(page, folder, _url):
     outside = folder.parent / "outside.png"
     png(outside, 40, 40, 0)
     turn("ЧУЖАЯ", say(f"[вне проекта](<{outside.as_posix()}>) и [нет файла](outputs/нет.png)\n\n![Схема](нет.png)\n\n![с сайта](https://example.test/a.png)"))
-    page.wait_for_timeout(500)
+    # WebView2 начинает загрузку lazy-изображений только вблизи видимой области.
+    last.scroll_into_view_if_needed()
+    last.get_by_text("Схема (файл недоступен)", exact=True).wait_for()
+    last.locator("img").first.wait_for(state="detached")
     assert last.locator(".markdown-link").count() == 2 and last.locator("img").count() == 0
     assert "Схема (файл недоступен)" in last.inner_text() and "с сайта" in last.inner_text()
     turn("ЛИМИТ", {"type": "imageGeneration", "id": "exec-2", "status": "failed", "failure": {"type": "usageLimitExceeded", "limitId": "x"}},

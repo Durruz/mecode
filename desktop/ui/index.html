@@ -94,11 +94,23 @@
   <script src="plugins.js" defer></script>
   <script src="studio-workspace.js" defer></script>
   <link rel="stylesheet" href="studio-workspace.css">
+  <link rel="stylesheet" href="model-viewer.css">
+  <link rel="stylesheet" href="project-preview.css">
+  <link rel="stylesheet" href="workspace-review.css">
+  <link rel="stylesheet" href="work-views.css">
+  <script src="model-viewer.js" defer></script>
+  <script src="workspace-review.js" defer></script>
+  <script src="project-preview.js" defer></script>
+  <script src="work-views.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <button class="icon-button layout-toggle" id="navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Чаты" title="Панель чатов"><span class="layout-icon" aria-hidden="true"></span></button>
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Mecode</div>
+    <div id="work-view-picker">
+      <button id="work-view-toggle" type="button" popovertarget="work-view-options" aria-label="Вид рабочей области" title="Вид рабочей области"></button>
+      <div id="work-view-options" role="group" aria-label="Вид рабочей области"></div>
+    </div>
     <div class="top-actions">
       <div class="workspace-launcher" id="workspace-launcher">
         <div class="launch-split">
@@ -177,6 +189,10 @@
     <div class="panel-resizer panel-resizer-sidebar" data-panel="sidebar" role="separator" aria-orientation="vertical" aria-label="Ширина списка чатов" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
     <div class="panel-resizer panel-resizer-inspector" data-panel="inspector" role="separator" aria-orientation="vertical" aria-label="Ширина панели контекста" tabindex="0" title="Потяните, чтобы изменить ширину; двойной щелчок — сбросить"></div>
 
+    <section id="work-view" hidden aria-label="Рабочая область">
+      <div id="work-view-tools" role="group" aria-label="Инструменты проекта"></div>
+      <div id="work-view-content"></div>
+    </section>
     <div class="chat-panes" id="chat-panes">
     <main class="conversation" aria-labelledby="room-title">
 

@@ -1,0 +1,152 @@
+.workspace-review {
+  --wr-add: #86dfbb;
+  --wr-remove: #ffabae;
+  --wr-subtle: color-mix(in srgb, var(--muted) 80%, var(--text));
+  container: review / size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--page);
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+[data-mode=light] .workspace-review { --wr-add: #126445; --wr-remove: #aa2633; }
+.workspace-review :is(strong, h4) { font-weight: 600; color: var(--text); }
+#work-view .workspace-review :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wr-bar, .wr-heading, .wr-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.wr-bar > svg { flex: none; color: var(--wr-subtle); }
+.wr-branch, .wr-path, .wr-name, .wr-tree summary, .wr-bar select {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wr-branch { margin-right: auto; }
+.wr-bar select, .wr-note {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  font: inherit;
+}
+.wr-bar select { height: 32px; padding: 0 6px; cursor: pointer; }
+.wr-scope { max-width: min(60%, 420px); }
+.wr-picker { display: none; }
+.wr-tool, .wr-file, .wr-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--body);
+}
+.wr-tool, .wr-add { flex: none; justify-content: center; white-space: nowrap; }
+.wr-tool:disabled, .wr-add:disabled { background: var(--hover); color: var(--muted); }
+.workspace-review :is(button:enabled, summary):hover { background: var(--hover); color: var(--text); }
+.workspace-review .wr-tool[aria-pressed=true] { background: var(--selected); color: var(--accent); }
+.workspace-review .wr-tool[aria-pressed=true]:hover { color: var(--text); }
+.wr-bar select:hover, .wr-note:hover { border-color: var(--muted); }
+.wr-body, .wr-code, .wr-files { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.wr-code, .wr-files { flex-direction: column; }
+.wr-files { flex: 0 0 clamp(208px, 30%, 300px); border-right: 1px solid var(--line); background: var(--panel); }
+.wr-heading { flex-wrap: wrap; justify-content: space-between; gap: 4px; min-height: 45px; }
+.workspace-review .change-numbers { font: 12px var(--mono); white-space: nowrap; }
+.workspace-review .change-numbers .added { color: var(--wr-add); }
+.workspace-review .change-numbers .removed { color: var(--wr-remove); }
+.wr-tree, .wr-diff { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.wr-tree { padding: 6px; }
+.wr-tree summary { padding: 6px; cursor: pointer; color: var(--wr-subtle); border-radius: 6px; }
+.wr-file { width: 100%; text-align: left; }
+.wr-file .change-numbers { margin-left: auto; max-width: 50%; overflow: hidden; }
+.wr-file > svg, .wr-file-status { flex: none; width: 16px; }
+.wr-file-status { text-align: center; font: 12px var(--mono); color: var(--wr-subtle); }
+.wr-file > svg { display: none; color: var(--wr-add); }
+.wr-file.is-viewed > svg { display: block; }
+.wr-file.is-viewed .wr-file-status { display: none; }
+.workspace-review .wr-file[aria-current] { background: var(--selected); color: var(--text); }
+.wr-file[aria-current] .wr-name { font-weight: 600; }
+.wr-code .wr-bar { background: var(--page); gap: 4px; }
+.wr-path { flex: 1; display: flex; }
+.wr-path span { overflow: hidden; text-overflow: ellipsis; }
+.wr-path span:first-child { flex: 0 2 auto; color: var(--wr-subtle); font-weight: 400; }
+.wr-diff { padding-bottom: 12px; }
+.wr-diff h4 {
+  position: sticky;
+  left: 0;
+  margin: 0;
+  padding: 10px 12px 6px;
+  font-size: 12px;
+}
+/* Both patches share one scroll area, even for long, unwrapped lines. */
+.wr-diff .review-patch {
+  width: max-content;
+  min-width: 100%;
+  max-height: none;
+  overflow: visible;
+  border-radius: 0;
+  tab-size: 4;
+  font: 13px/1.6 var(--mono);
+}
+.wr-diff.review-wrap .review-patch { width: 100%; }
+.wr-diff .review-line { width: 100%; }
+.wr-diff .review-code { min-width: 0; padding: 0 12px; }
+.wr-diff .review-number { width: 6ch; padding-left: 1ch; color: var(--wr-subtle); }
+.wr-diff .review-meta { color: var(--wr-subtle); }
+.wr-diff .review-added { background: color-mix(in srgb, var(--wr-add) 10%, transparent); color: var(--wr-add); }
+.wr-diff .review-removed { background: color-mix(in srgb, var(--wr-remove) 11%, transparent); color: var(--wr-remove); }
+.wr-status, .wr-diff .empty-panel {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--wr-subtle);
+  overflow-wrap: anywhere;
+}
+.wr-body > .wr-status, .workspace-review > .wr-status { margin: auto; max-width: 55ch; text-align: center; overflow: auto; max-height: 100%; }
+.wr-footer { border-top: 1px solid var(--line); border-bottom: none; padding-block: 10px; }
+.wr-note {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 16px;
+  field-sizing: content;
+  max-height: min(7lh, 25cqh);
+  resize: none;
+}
+.wr-note::placeholder { color: var(--muted); }
+.wr-add { min-height: 36px; padding-inline: 12px; font-weight: 600; }
+.wr-add:enabled { color: var(--accent-ink); background: var(--accent); }
+.workspace-review .wr-add:enabled:hover { color: var(--accent-ink); background: var(--accent-hover); }
+
+@container review (width < 640px) {
+  .wr-files, .wr-path { display: none; }
+  .wr-picker { display: block; flex: 1; }
+  .wr-bar, .wr-footer { padding-inline: 8px; }
+}
+@container review (width < 480px) {
+  .wr-seen span { display: none; }
+  .wr-diff .review-code { padding-inline: 8px; }
+  .wr-bar select { padding-inline: 4px; }
+  .wr-note { padding-inline: 8px; }
+}
+@container review (height < 350px) {
+  .wr-bar, .wr-heading, .wr-footer { padding-block: 3px; }
+  .wr-heading { min-height: 39px; }
+  .wr-code > .wr-status { max-height: 18cqh; overflow: auto; padding-block: 4px; }
+}

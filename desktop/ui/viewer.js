@@ -4,7 +4,8 @@
 const viewerTabs = new Map(); // id чата -> вкладки
 let viewerCounter = 0;
 const viewerExtensions = {
-  image: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"],
+  image: ["png", "apng", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"],
+  model: ["glb", "gltf", "obj", "stl"],
   video: ["mp4", "webm", "mov", "m4v", "ogv"],
   audio: ["mp3", "wav", "ogg", "oga", "m4a", "flac", "aac", "opus"],
   pdf: ["pdf"],
@@ -19,11 +20,11 @@ function isWebUrl(target) {
 
 function viewerPathOf(target) {
   let text = String(target || "").trim();
-  text = text.replace(/[#?].*$/, (rest) => (/^[#]/.test(rest) ? "" : rest));
+  // В пути # допустим, в URL он отделяет фрагмент.
   if (/^file:\/\//i.test(text)) {
-    text = text.replace(/^file:\/\/\/?/i, "");
+    text = text.replace(/^file:\/\/\/?/i, "").replace(/[?#].*$/, "");
     try { text = decodeURIComponent(text); } catch { /* оставим как есть */ }
-  }
+  } else if (!isWebUrl(text)) text = text.replace(/#L\d+(?:-L?\d+)?$/i, "");
   return text;
 }
 
@@ -65,6 +66,10 @@ function normalizeViewerTarget(value) {
 function openInViewer(rawTarget, titleHint, roomId = activeId) {
   const target = normalizeViewerTarget(rawTarget);
   if (!roomId || !target) return;
+  if (roomId === activeId && window.mecodeViews?.isOpen() && !isWebUrl(target)) {
+    window.mecodeViews.preview(target);
+    return;
+  }
   const tabs = viewerTabs.get(roomId) || [];
   let tab = tabs.find((item) => item.target === target);
   if (!tab) {
@@ -75,6 +80,7 @@ function openInViewer(rawTarget, titleHint, roomId = activeId) {
     viewerTabs.set(roomId, tabs);
   }
   setPanelVisibility($("inspector"), true);
+  if (!isWebUrl(target) && panel === "viewer:" + tab.id) $("panel-content").replaceChildren();
   selectPanel(`viewer:${tab.id}`);
 }
 
@@ -121,24 +127,40 @@ function openExternally(target) {
 
 function renderViewerPanel(content, tabId) {
   const tab = visibleViewerTabs().find((item) => item.id === tabId);
+  if (tab && content.querySelector(".viewer-body")?.dataset.viewerId === tabId) return;
   content.replaceChildren();
   if (!tab) {
     queueMicrotask(() => selectPanel("activity"));
     return;
   }
-  const source = viewerSource(tab.roomId, tab.target, tab.kind);
   const bar = node("div", "viewer-bar");
   const label = node("small", "viewer-target", isWebUrl(tab.target) ? tab.target : viewerPathOf(tab.target));
   label.title = label.textContent;
   bar.append(label);
   if (isWebUrl(tab.target)) bar.append(settingsButton("В браузере", () => openExternally(tab.target), "icon-button viewer-action"));
-  const reload = settingsButton("↻", () => renderViewerPanel(content, tabId), "icon-button viewer-action");
+  const reload = settingsButton("↻", () => {
+    content.replaceChildren();
+    renderViewerPanel(content, tabId);
+  }, "icon-button viewer-action");
   reload.title = "Обновить";
   reload.setAttribute("aria-label", "Обновить");
   bar.append(reload);
+  const body = renderViewerBody(tab);
+  body.dataset.viewerId = tabId;
+  content.append(bar, body);
+}
+
+let viewerRequest = 0;
+function renderViewerBody(tab) {
+  const url = viewerSource(tab.roomId, tab.target, tab.kind);
+  // WebView2 может повторно использовать ещё видимое изображение даже при Cache-Control: no-store.
+  const source = isWebUrl(tab.target) ? url : url + "&view=" + ++viewerRequest;
   const body = node("div", `viewer-body viewer-${tab.kind}`);
   const failed = (text) => body.replaceChildren(node("p", "empty-panel", text));
-  if (tab.kind === "image") {
+  if (tab.kind === "model") {
+    if (isWebUrl(tab.target)) failed("Для просмотра 3D откройте модель из папки проекта.");
+    else renderModelPreview(body, source, tab.target);
+  } else if (tab.kind === "image") {
     const image = node("img", "viewer-image");
     image.alt = tab.title;
     image.src = source;
@@ -179,7 +201,7 @@ function renderViewerPanel(content, tabId) {
   } else {
     failed("Этот тип файла нельзя показать в панели.");
   }
-  content.append(bar, body);
+  return body;
 }
 
 function renderBrowsePanel(content) {
@@ -196,7 +218,7 @@ function renderBrowsePanel(content) {
     event.preventDefault();
     if (input.value.trim()) openInViewer(input.value);
   });
-  content.append(form, node("p", "empty-panel", "Откройте сайт, фото, видео, PDF или файл из папки чата. Ссылки в ответах агентов тоже открываются здесь."));
+  content.append(form, node("p", "empty-panel", "Откройте сайт, фото, видео, 3D-модель, PDF или файл из папки чата. Ссылки в ответах агентов тоже открываются здесь."));
   queueMicrotask(() => input.focus());
 }
 

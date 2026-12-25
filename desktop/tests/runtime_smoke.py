@@ -73,7 +73,8 @@ def check(page, folder, _url):
         field("program").wait_for()
         assert child.locator("#runtime-program-list option").evaluate_all("(a,path)=>a.some(o=>o.value.replaceAll('/',String.fromCharCode(92))===path)",str(exe))
         assert child.locator("#runtime-model-list option").evaluate_all("(a,path)=>a.some(o=>o.value.replaceAll('/',String.fromCharCode(92))===path)",str(model))
-        for key,value in {"program":exe,"model":model,"context":2048,"layers":24,"threads":2,"port":port}.items():
+        layers = int(os.environ.get("MECODE_TEST_GPU_LAYERS", "24"))
+        for key,value in {"program":exe,"model":model,"context":2048,"layers":layers,"threads":2,"port":port}.items():
             field(key).fill(str(value))
         print("PASS real executable and model discovered, constrained settings",flush=True)
         command("start")
@@ -93,7 +94,11 @@ def check(page, folder, _url):
         assert child.locator(".cx-catalog button").count()>0,child.locator(".cx-status").inner_text()
         child.get_by_text("Проверить модель",exact=True).click()
         child.locator("#question .primary").click()
-        wait_for(child,"!document.querySelector('.cx-fields').disabled",timeout=125000)
+        # После подтверждения форма ещё может быть доступна до начала запроса.
+        wait_for(child, """() => {
+            const status = document.querySelector('.cx-status');
+            return status?.classList.contains('failed') || status?.textContent.includes('Модель ответила');
+        }""", timeout=125000)
         assert "Модель ответила" in child.locator(".cx-status").inner_text(),child.locator(".cx-status").inner_text()
         snap("reply")
         print("PASS real llama.cpp catalog and inference via Mecode",flush=True)

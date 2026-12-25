@@ -270,6 +270,14 @@ fn is_supported_text(path: &Path) -> bool {
             | "bat"
             | "cmd"
             | "csv"
+            | "tsv"
+            | "markdown"
+            | "jsonl"
+            | "log"
+            | "cfg"
+            | "conf"
+            | "diff"
+            | "patch"
     ) || matches!(
         filename.as_str(),
         "readme"
@@ -281,6 +289,7 @@ fn is_supported_text(path: &Path) -> bool {
             | ".gitattributes"
             | ".editorconfig"
             | "cargo.lock"
+            | "yarn.lock"
     )
 }
 
@@ -708,6 +717,7 @@ pub(crate) fn git_status(root: &Path) -> GitStatus {
             "core.fsmonitor=false",
             "status",
             "--porcelain=v2",
+            "--untracked-files=all",
             "--branch",
             "-z",
             "--",

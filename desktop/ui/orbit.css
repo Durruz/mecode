@@ -282,7 +282,7 @@
 
 /* A compact toolbar follows the space left by the Windows interface scale.
    The original actions remain the single source of availability and behavior. */
-:root[data-design=orbit] {
+:root {
   & .topbar[data-compact] { gap:4px; padding-inline:8px; }
   & .topbar[data-compact] .brand { display:none; }
   & .topbar[data-compact] .top-actions { display:flex; flex:1; min-width:0; justify-content:flex-end; gap:2px; }
@@ -308,6 +308,8 @@
   & #orbit-more-menu button:is(:hover,:focus-visible):enabled { background:var(--hover); color:var(--text); }
   & #orbit-more-menu button:focus-visible { outline-offset:-2px; }
   & #orbit-more-menu button:disabled { color:var(--muted); opacity:.58; }
+}
+:root[data-design=orbit] {
   & main.conversation:has(.home-idle) .composer-area { padding-bottom:clamp(16px,4vh,36px); }
   & main.conversation:has(.home-idle) #orbit-dashboard { padding-top:10px; margin-top:12px; border-top:1px solid var(--line); }
   & main.conversation:has(.home-idle) #orbit-idle-toggle {

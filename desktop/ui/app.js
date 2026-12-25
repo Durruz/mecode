@@ -207,8 +207,10 @@ let desiredRoom = window.MECODE_OPEN_ROOM || localStorage.getItem("mecode.room")
 window.addEventListener("mecode-open-room", () => {
   const id = window.MECODE_OPEN_ROOM;
   window.MECODE_OPEN_ROOM = null;
-  if (rooms.has(id)) selectRoom(id);
-  else desiredRoom = id;
+  if (rooms.has(id)) {
+    selectRoom(id);
+    window.mecodeViews?.revealChat();
+  } else desiredRoom = id;
 });
 let health = null;
 let connected = false;
@@ -245,7 +247,7 @@ function markdownPicturePath(href) {
   try { path = decodeURIComponent(href); } catch { return ""; }
   path = path.replace(/^\/(?=[a-z]:[\\/])/i, "");
   if (/^[a-z][a-z\d+.-]+:/i.test(path) || /^[\\/]{2}/.test(path) || /[\u0000-\u001f]/.test(path)) return "";
-  return /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(path) ? path : "";
+  return /\.(?:apng|png|jpe?g|gif|webp|bmp|avif|svg)$/i.test(path) ? path : "";
 }
 
 function pictureAttribute(href) {
@@ -1638,6 +1640,7 @@ let projectsOpen = false;
 let projectDialogFiles = [];
 
 function setProjectsView(open) {
+  if (open) window.mecodeViews?.close();
   projectsOpen = open;
   document.body.classList.toggle("projects-open", open);
   const view = $("projects-view");
@@ -1982,6 +1985,7 @@ function scheduleMessageSearch() {
 }
 
 function renderControls() {
+  window.mecodeViews?.sync();
   chatPanes.forEach(pane => pane.renderControls());
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
@@ -2577,6 +2581,7 @@ function forgetRoom(id) {
   streams.delete(id);
   turnInfo.delete(id);
   drafts.delete(id);
+  forgetReviewNotes(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
   if (pinnedRooms.delete(id)) savePinnedRooms();
@@ -3174,6 +3179,7 @@ function openRoomDialog(mode, roomId = activeId, trigger = $("room-actions-toggl
 
 function openNewChatDraft() {
   if ($("new-room").disabled) return;
+  window.mecodeViews?.close();
   if (!hasRoomDraft(null)) newChatWorkspace = rooms.get(activeId)?.workspace || newChatWorkspace || defaultWorkspace;
   selectRoom(null, { load: false });
   setDrawer($("sidebar"), false);
@@ -3870,6 +3876,7 @@ $("room-list").addEventListener("click", async (event) => {
     return;
   }
   if (paneFor(room) && !seq) {
+    window.mecodeViews?.close();
     setDrawer($("sidebar"), false);
     paneFor(room).input.focus();
     return;
@@ -3879,6 +3886,7 @@ $("room-list").addEventListener("click", async (event) => {
   setDrawer($("sidebar"), false);
   if (!seq && $("chat-panes").classList.contains("is-split")) draft.focus({preventScroll:true});
   if (seq) {
+    window.mecodeViews?.close();
     try {
       await navigateHistory(Number(seq), "jump");
     } catch (error) {
@@ -3904,7 +3912,7 @@ function syncEffectiveDrawerLayouts() {
   const shell = document.querySelector(".shell");
   for (const [id, threshold] of [["sidebar", 650], ["inspector", 940]]) {
     const cls = `effective-${id}-drawer`;
-    const next = !panelLayouts[id].narrow.matches && shell.clientWidth <= threshold;
+    const next = !panelLayouts[id].narrow.matches && (shell.clientWidth <= threshold || shell.hasAttribute("data-work-view") || shell.hasAttribute("data-minimal"));
     if (shell.classList.contains(cls) === next) continue;
     shell.classList.toggle(cls, next);
     const drawer = $(id);
@@ -4010,7 +4018,10 @@ function revealChatFile(event) {
   if (!link || event.defaultPrevented || !activeId || !window.__TAURI__) return;
   event.preventDefault();
   const roomId = paneAt(link)?.id || activeId;
-  settingInvoke("workspace_reveal_file", { roomId, path: link.dataset.workspacePath })
+  const path = link.dataset.workspacePath;
+  if (roomId === activeId && window.mecodeViews?.isOpen()) return window.mecodeViews.preview(path);
+  if (viewerKind(path) === "model") return openInViewer(path, null, roomId);
+  settingInvoke("workspace_reveal_file", { roomId, path })
     .catch((error) => showChatError(roomId, error));
 }
 

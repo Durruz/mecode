@@ -1095,7 +1095,10 @@ const bbShortcutDefs = [
   { id: "settingsNext", group: 3, label: "Следующий раздел настроек", desc: "Перейти к следующему разделу настроек, по кругу.", combo: "Ctrl+Alt+]", run: () => bbStepSettingsPage(1), allowInModal: true },
   { id: "settingsPrev", group: 3, label: "Предыдущий раздел настроек", desc: "Перейти к предыдущему разделу настроек, по кругу.", combo: "Ctrl+Alt+[", run: () => bbStepSettingsPage(-1), allowInModal: true },
   { id: "refreshLimits", group: 3, label: "Обновить лимиты", desc: "Обновить лимиты подписок в боковой панели.", combo: "Ctrl+Alt+L", run: () => { if (!$("refresh-limits").disabled) $("refresh-limits").click(); } },
-  { id: "toggleArchive", group: 3, label: "Список или архив чатов", desc: "Переключить список чатов между обычным видом и архивом.", combo: "Ctrl+Alt+A", run: () => $("archive-toggle").click() }
+  { id: "toggleArchive", group: 3, label: "Список или архив чатов", desc: "Переключить список чатов между обычным видом и архивом.", combo: "Ctrl+Alt+A", run: () => $("archive-toggle").click() },
+  { id: "viewChat", group: 1, label: "Диалог", desc: "Вернуться к переписке.", combo: "Alt+1", run: () => window.mecodeViews?.revealChat(true) },
+  { id: "viewProject", group: 1, label: "Проект", desc: "Посмотреть файлы текущего чата.", combo: "Alt+2", run: () => window.mecodeViews?.show("project") },
+  { id: "viewReview", group: 1, label: "Ревью", desc: "Проверить изменения Git.", combo: "Alt+3", run: () => window.mecodeViews?.show("review") }
 ];
 
 function bbShortcutOf(id) {
@@ -1126,7 +1129,8 @@ const bbReservedCombos = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+
 let bbCapture = null;
 
 function bbShortcutAction(event) {
-  if (event.isComposing || event.repeat) return null;
+  // Windows использует Alt и цифровой блок для ввода символов по коду.
+  if (event.isComposing || event.repeat || (event.altKey && event.code.startsWith("Numpad"))) return null;
   const combo = bbNormalizeCombo(event);
   if (!combo || !combo.includes("+") || bbReservedCombos.has(combo)) return null;
   return bbShortcutDefs.find((def) => bbShortcutOf(def.id) === combo)?.id ?? null;

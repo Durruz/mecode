@@ -96,6 +96,7 @@ function openInbox(){
         if(!dest){if(noticePlaces[n.source]){dialog.close();noticePlaces[n.source][1]();}return;}
         dialog.close();
         await selectRoom(n.room);
+        window.mecodeViews?.revealChat();
         if(n.board)openTeam(dest);
       },"inbox-row");
       item.dataset.kind=n.kind;
