@@ -4,6 +4,7 @@
 .setup-header { padding:21px 26px 0; display:grid; grid-template-columns:1fr auto; align-items:center; background:linear-gradient(112deg,color-mix(in srgb,var(--accent) 8%,var(--page)),var(--page)); }
 .setup-brand { font-size:12px; font-weight:650; letter-spacing:.04em; color:var(--accent); }
 .setup-header h2,.github-download h2 { grid-column:1/-1; margin:9px 0 19px; font:650 clamp(20px,3vw,26px)/1.2 'Segoe UI',sans-serif; }
+.setup-header h2:focus { outline:none; }
 .setup-steps { grid-column:1/-1; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; margin:0; padding:0; list-style:none; }
 .setup-steps[hidden] { display:none; }
 .setup-steps li { padding:0 0 9px; font:600 12px 'Segoe UI',sans-serif; color:var(--muted); border-bottom:3px solid var(--line); }

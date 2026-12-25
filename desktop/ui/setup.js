@@ -20,7 +20,7 @@ const setupPlugins = [
   { id: "mecodeBrowserUse", name: "Browser Use", dep: "uv", desc: "Управление браузером через Python. Для облака может потребоваться ключ и оплата.", command: "uvx", args: ["--from", "browser-use==1.0.12", "browser-use", "--mcp"] },
   { id: "mecodeAgentBrowser", name: "Agent Browser", dep: "node", desc: "Автоматизация браузера от Vercel. Для отдельного Chrome: npx --yes agent-browser@0.45.0 install.", command: "cmd.exe", args: ["/d", "/c", "npx.cmd", "--yes", "agent-browser@0.45.0", "mcp"] }
 ];
-// Без этих программ часть функций не работает. Наличие и версии проверяет setup.rs.
+// Без этих программ часть функций не работает. Наличие и версии проверяет setup/essentials.rs.
 const setupEssentials = {
   webview2: ["WebView2", "Окно Mecode, браузер проекта, Claude Duet и Dot", "https://developer.microsoft.com/microsoft-edge/webview2/"],
   git: ["Git и Git Bash", "Изменения файлов, команда агентов, FreeHand", "https://git-scm.com/downloads/win"],
@@ -28,23 +28,99 @@ const setupEssentials = {
   python: ["Python", "FreeHand и Code Mode", "https://www.python.org/downloads/windows/"],
   uv: ["uv", "Browser Use и плагины на Python", "https://docs.astral.sh/uv/getting-started/installation/"]
 };
-const setupMissing = found => found.items.filter(item => item.state !== "ready");
-const setupMissingId = found => setupMissing(found).map(item => item.key).join(",");
 const setupDoneKey = "mecode.setup.completed";
-// Чего не хватало, когда человек закрыл проверку: о том же самом второй раз не спрашиваем.
-const setupMissingKey = "mecode.setup.missing";
+// О чём окно уже спрашивало. О том же самом оно второй раз само не откроется.
+const setupAskedKey = "mecode.setup.asked";
+// Что человек ставил из этого окна. Для таких программ Mecode берёт подходящую копию, даже если старая стоит в PATH раньше.
+const setupChosenKey = "mecode.setup.chosen";
+function setupSaved(name) {
+  try { return JSON.parse(localStorage.getItem(name)).filter(key => setupEssentials[key]); }
+  catch { return []; }
+}
+function setupSave(name, keys) { localStorage.setItem(name, JSON.stringify([...new Set(keys)])); }
+
+// Проверка и установка живут отдельно от мастера: его можно скрыть, пока WinGet работает.
+const setupPrograms = {winget:false, items:null, updates:{}, problem:"", searchProblem:"", checking:false, searching:false, searched:false, installing:null, round:0};
+function updateSetupPrograms(values) {
+  Object.assign(setupPrograms, values);
+  document.dispatchEvent(new Event("setup-programs"));
+}
+const setupMissing = items => (items || []).filter(item => item.state !== "ready");
+// WinGet может знать о другой, более старой копии: понижать версию не предлагаем.
+const setupNewer = (next, now) => !now || next.localeCompare(now, "en", {numeric:true}) > 0;
+const setupUpdatable = () => (setupPrograms.items || []).filter(({key, state, version}) =>
+  state === "ready" && setupPrograms.updates[key] && setupNewer(setupPrograms.updates[key], version));
+async function checkSetupPrograms() {
+  if (setupPrograms.installing) return;
+  const round = setupPrograms.round + 1;
+  updateSetupPrograms({round, items:null, updates:{}, problem:"", searchProblem:"", checking:true, searching:false, searched:false});
+  let found = null, problem = "";
+  try { found = await settingInvoke("setup_essentials", {chosen:setupSaved(setupChosenKey)}); }
+  catch (e) { problem = String(e); }
+  if (round === setupPrograms.round) updateSetupPrograms({checking:false, problem, winget:!!found?.winget, items:found?.items || null});
+}
+// WinGet отвечает секунды, а на плохой сети до двух минут, поэтому новые версии приходят после проверки.
+async function searchSetupUpdates() {
+  const {round} = setupPrograms;
+  updateSetupPrograms({searching:true, searched:true});
+  let updates = {}, searchProblem = "";
+  try { updates = await settingInvoke("setup_updates"); }
+  catch (e) { searchProblem = String(e); }
+  // Ответ, который начали ждать до новой проверки или установки, уже неверен.
+  if (round === setupPrograms.round) updateSetupPrograms({updates, searchProblem, searching:false});
+}
+// Итог работы, за которой окно уже не следит.
+function setupNotice(failed, done) {
+  pushNotice({id:"setup/" + Date.now(), room:"", at:Date.now(), source:"Программы", kind:failed.length ? "error" : "done",
+    label:failed.length ? `Не удалось: ${failed.join(", ")}` : `Готово: ${done.join(", ")}`});
+}
+function installSetupPrograms(work) {
+  const run = async () => {
+    const failed = [];
+    const put = (key, item) => updateSetupPrograms({items:setupPrograms.items.map(old => old.key === key ? item : old)});
+    setupSave(setupChosenKey, [...setupSaved(setupChosenKey), ...setupMissing(work).map(item => item.key)]);
+    updateSetupPrograms({round:setupPrograms.round + 1, updates:{}, searchProblem:"", searching:false, searched:true});
+    for (const item of work) put(item.key, {...item, state:"queued", error:""});
+    for (const item of work) {
+      put(item.key, {...item, state:"installing", error:""});
+      try { put(item.key, await settingInvoke("setup_essential", {key:item.key, upgrade:item.state === "ready"})); }
+      catch (e) { failed.push(item.key); put(item.key, {...item, error:String(e)}); }
+    }
+    // Новые версии ищем заново: список WinGet уже другой.
+    updateSetupPrograms({installing:null, searched:false});
+    if (document.querySelector("#setup-wizard[data-step=check]")) return;
+    const names = keys => keys.map(key => setupEssentials[key][0]);
+    setupNotice(names(failed), names(work.map(item => item.key)));
+  };
+  return setupPrograms.installing ||= Promise.resolve().then(run);
+}
+// Кому помешает замена Node.js, Git или Python: на них работают агенты, их плагины и команды в терминале.
+function setupUsers() {
+  const agents = [...rooms.values()].some(room => room.busy?.length);
+  const terminals = [...terminalSessions.values()].some(session => session.id);
+  return [agents && "Агент ещё отвечает.", terminals && "Открыт терминал."].filter(Boolean).join(" ");
+}
+
 function initializeFirstSetup() {
   if (!window.__TAURI__?.core?.invoke || window.MECODE_OPEN_ROOM) return;
   if (localStorage.getItem(setupDoneKey)) void checkEssentials();
   else if (!document.querySelector("dialog[open]")) openSetupWizard();
 }
 async function checkEssentials() {
-  let found;
-  try { found = await settingInvoke("setup_essentials"); }
-  catch (e) { console.warn("Проверка программ", e); return; }
-  const missing = setupMissingId(found);
-  if (!missing) localStorage.removeItem(setupMissingKey);
-  else if (localStorage.getItem(setupMissingKey) !== missing && !document.querySelector("dialog[open]")) openSetupWizard("check", {only:true, found});
+  // Окно, которое открывается само, ждёт паузу в наборе: иначе оно съест буквы.
+  let typed = -Infinity;
+  const note = () => { typed = performance.now(); };
+  document.addEventListener("keydown", note, true);
+  try {
+    await checkSetupPrograms();
+    if (!setupPrograms.items) return;
+    const missing = setupMissing(setupPrograms.items).map(item => item.key);
+    const asked = setupSaved(setupAskedKey).filter(key => missing.includes(key));
+    setupSave(setupAskedKey, asked);
+    if (missing.every(key => asked.includes(key))) return;
+    while (performance.now() - typed < 1500) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!document.querySelector("dialog[open]")) openSetupWizard("check", {only:true, checked:true});
+  } finally { document.removeEventListener("keydown", note, true); }
 }
 function renderSetupSettings(page) {
   page.append(bbCard("Первоначальная настройка",
@@ -64,13 +140,13 @@ function setupCheckbox(title, description, state, selected, disabled, change) {
   label.append(input, text, node("span", "setup-tag", state));
   return label;
 }
-function openSetupWizard(start = "check", {only = false, found = null} = {}) {
+function openSetupWizard(start = "check", {only = false, checked = false} = {}) {
   if (document.getElementById("setup-wizard")) return;
   const dialog = node("dialog", "setup-wizard");
   dialog.id = "setup-wizard";
   dialog.setAttribute("aria-labelledby", "setup-title");
   const head = node("header", "setup-header");
-  const title = node("h2"); title.id = "setup-title";
+  const title = node("h2"); title.id = "setup-title"; title.tabIndex = -1;
   const steps = node("ol", "setup-steps");
   steps.setAttribute("aria-label", "Этапы настройки");
   const progress = node("span", "setup-progress-label");
@@ -86,12 +162,9 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
   };
   const flow = only ? [start] : Object.keys(pages);
   let page = flow.indexOf(start), design = savedDesign(), busy = false, done = false;
-  let needs = found, checking = false, needsError = "";
-  // Версии новее из WinGet. Он отвечает несколько секунд, поэтому приходят после проверки.
-  let updates = {}, searching = false, searched = false, searchError = "", notice = "", round = 0;
   const at = name => flow[page] === name;
   const last = () => page === flow.length - 1;
-  let inventory, loading = false, scanError = "", mcpError = "", registered = [], serversReady = false;
+  let inventory, outdated = false, loading = false, scanError = "", mcpError = "", registered = [], serversReady = false;
   const picked = new Set(), plugins = new Set();
   const toggle = (set, id, checked) => checked ? set.add(id) : set.delete(id);
   const selected = () => (inventory?.tools || []).filter(t => picked.has(t.key));
@@ -99,67 +172,60 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
   const tool = key => inventory?.tools.find(t => t.key === key);
   const sub = message => node("p", "setup-note", message);
   const action = (label, run) => settingsButton(label, run, "setup-action");
-  function close() {
-    if (busy) return;
+  // Окно закрывается в любой момент, в том числе по Escape: всё, что уже началось, доделается без него.
+  const close = () => dialog.close();
+  document.addEventListener("setup-programs", programsChanged);
+  dialog.addEventListener("close", () => {
     localStorage.setItem(setupDoneKey, "1");
-    if (needs) {
-      if (setupMissing(needs).length) localStorage.setItem(setupMissingKey, setupMissingId(needs));
-      else localStorage.removeItem(setupMissingKey);
-    }
-    dialog.close();
-  }
-  dialog.addEventListener("cancel", e => { e.preventDefault(); close(); });
-  // Повторный Escape Chromium обрабатывает сам, без события cancel. Во время установки фокус вне окна, поэтому слушаем документ.
-  const escape = e => {
-    if (e.key !== "Escape" || [...document.querySelectorAll("dialog[open]")].at(-1) !== dialog) return;
-    e.preventDefault(); e.stopPropagation(); close();
-  };
-  document.addEventListener("keydown", escape, true);
-  dialog.addEventListener("close", () => { document.removeEventListener("keydown", escape, true); dialog.remove(); }, {once:true});
+    document.removeEventListener("setup-programs", programsChanged);
+    dialog.remove();
+  }, {once:true});
   const skip = action("Пропустить", close);
   head.append(node("span", "setup-brand", "Mecode  /  Настройка"), skip, title, progress, steps);
-  const back = action("Назад", () => { if (!busy && page > 0) { page--; render(); } });
+  const back = action("Назад", () => { if (!busy && page > 0) go(page - 1); });
   const next = settingsButton("Далее", advance, "send");
   const count = node("span", "setup-count");
   foot.append(back, count, next);
   dialog.append(head,body,foot);
   document.body.append(dialog);
+  // Кнопка установки сама фокус не получает: пробел или Enter, нажатый при наборе текста, не должен ничего ставить.
+  const installs = () => at("check") && setupPrograms.winget && !setupPrograms.installing && setupMissing(setupPrograms.items).length > 0;
+  function focusMain() {
+    const held = document.activeElement;
+    if (dialog.contains(held) && held !== title && held !== dialog) return;
+    (next.disabled || installs() ? title : next).focus();
+  }
+  function go(index) {
+    page = index;
+    render();
+    if (at("check")) programsChanged();
+    focusMain();
+  }
+  function programsChanged() {
+    const {items, winget, searched, installing} = setupPrograms;
+    // Поиск сам сообщит об изменении и вернёт нас сюда.
+    if (at("check") && items && winget && !searched && !installing) { void searchSetupUpdates(); return; }
+    if (installing) outdated = true;
+    else if (outdated) { outdated = false; inventory = null; }
+    if (busy || done || !at("check") && !at("mcp") && (!at("tools") || inventory)) return;
+    const top = body.scrollTop;
+    render();
+    body.scrollTop = top;
+    focusMain();
+  }
   function summary() {
     if (at("check")) {
-      const missing = needs ? setupMissing(needs).length : 0, newer = updatable().length;
-      count.textContent = !needs || checking ? "" : `Готово ${needs.items.length - missing} из ${needs.items.length}`;
-      // Кнопка «Далее» не меняет смысл под курсором: обновление без недостающих программ запускает отдельная кнопка.
-      next.textContent = checking ? "Проверяем…" : missing && needs.winget ? newer ? `Установить и обновить · ${missing + newer}` : `Установить недостающее · ${missing}` : last() ? "Готово" : "Далее →";
+      const {items, checking, installing} = setupPrograms;
+      const missing = setupMissing(items).length, newer = setupUpdatable().length;
+      count.textContent = items ? `Готово ${items.length - missing} из ${items.length}` : "";
+      // «Далее» не меняет смысл под курсором: обновление без недостающих программ запускает отдельная кнопка.
+      next.textContent = checking ? "Проверяем…" : installing ? "Устанавливаем…" : !installs() ? last() ? "Готово" : "Далее →"
+        : newer ? `Установить и обновить · ${missing + newer}` : `Установить недостающее · ${missing}`;
       return;
     }
     const n = selected().length + plugins.size;
     count.textContent = at("design") ? `Шаг ${page+1} из ${flow.length}` : n ? `Выбрано: ${n}` : "Без установки";
     next.textContent = !last() ? "Далее →" : n ? "Подтвердить и применить" : "Сохранить дизайн";
-  }
-  const updatable = () => (needs?.items || []).filter(item => item.state === "ready" && updates[item.key]);
-  async function search() {
-    const mine = ++round;
-    searching = searched = true; searchError = "";
-    let found = {}, problem = "";
-    try { found = await settingInvoke("setup_updates"); }
-    catch (e) { problem = String(e); }
-    // Ответ, который начали ждать до установки или новой проверки, уже неверен.
-    if (mine !== round) return;
-    updates = found; searchError = problem; searching = false;
-    if (dialog.open && !busy && at("check")) render();
-  }
-  function forget() { round++; updates = {}; searching = searched = false; searchError = notice = ""; }
-  async function inspect() {
-    checking = true; needsError = "";
-    try { needs = await settingInvoke("setup_essentials"); }
-    catch (e) { needsError = String(e); }
-    finally {
-      checking = false;
-      if (dialog.open && !busy && at("check")) {
-        render();
-        if (document.activeElement === skip || !dialog.contains(document.activeElement)) next.focus();
-      }
-    }
   }
   function needRow(key, item) {
     const [name, use, link] = setupEssentials[key];
@@ -169,58 +235,47 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
     const text = node("span");
     text.append(node("strong", "", name), node("small", "", use));
     if (item?.error) text.append(node("small", "setup-error", item.error));
-    const newer = item?.state === "ready" && updates[key];
+    const newer = setupUpdatable().includes(item) && setupPrograms.updates[key];
     if (newer) row.dataset.update = "true";
-    const label = {ready:newer ? `${item.version || "Установлено"} → ${newer}` : item?.version || "Установлено", old:`${item?.version}, нужна ${item?.minimum} или новее`, missing:"Не установлено", installing:item?.version ? "Обновляется…" : "Устанавливается…"}[item?.state] || "Проверяем…";
-    const side = node("span", "setup-tag", label);
-    row.append(node("i", "setup-mark"), text, side);
-    if (item && !busy && (item.error || !needs.winget && item.state !== "ready")) row.append(action("Скачать", () => openMecodeUrl(link)));
+    const label = !item ? setupPrograms.checking ? "Проверяем…" : "Не проверено"
+      : item.state === "queued" ? "В очереди"
+      : item.state === "installing" ? item.version ? "Обновляется…" : "Устанавливается…"
+      : item.state === "old" ? `${item.version}, нужна ${item.minimum} или новее`
+      : item.state === "missing" ? item.version ? "Нет Git Bash" : "Не установлено"
+      : newer ? `${item.version || "Установлено"} → ${newer}` : item.version || "Установлено";
+    row.append(node("i", "setup-mark"), text, node("span", "setup-tag", label));
+    if (item && !setupPrograms.installing && (item.error || !setupPrograms.winget && item.state !== "ready")) row.append(action("Скачать", () => openMecodeUrl(link)));
     return row;
   }
   function essentials() {
-    if (!needs && !checking && !needsError) void inspect();
-    if (needs?.winget && !checking && !searched) void search();
-    const missing = needs && !checking ? setupMissing(needs) : [], newer = checking ? [] : updatable();
-    body.append(sub(checking ? "Проверяем программы, которые нужны Mecode…"
-      : needsError ? needsError
-      : !missing.length ? `Все нужные программы на месте. ${searching ? "Ищем обновления…" : newer.length ? "Для части из них есть новые версии." : searched && !searchError ? "Обновлений нет." : ""}`.trim()
-      : needs.winget ? "Без этих программ часть функций не работает. Mecode скачает их из каталога WinGet и поставит сам. Windows может попросить разрешение."
+    const {items, winget, checking, searching, searched, installing, problem, searchProblem} = setupPrograms;
+    const missing = setupMissing(items), newer = setupUpdatable();
+    if (missing.length && !installing) setupSave(setupAskedKey, [...setupSaved(setupAskedKey), ...missing.map(item => item.key)]);
+    body.append(sub(installing ? "Mecode ставит программы по очереди. Окно можно скрыть: установка продолжится, а итог появится в уведомлениях."
+      : checking ? "Проверяем программы, которые нужны Mecode…"
+      : !items ? `Не удалось проверить программы. ${problem}`
+      : !missing.length ? `Все нужные программы на месте. ${searching ? "Ищем обновления…" : newer.length ? "Для части из них есть новые версии." : searched && !searchProblem ? "Обновлений нет." : ""}`.trim()
+      : winget ? "Без этих программ часть функций не работает. Mecode скачает их из каталога WinGet и поставит сам. Windows может попросить разрешение."
       : "Без этих программ часть функций не работает. Для установки одной кнопкой нужен WinGet: поставьте App Installer или скачайте программы сами."));
     const list = node("div", "setup-list");
-    for (const key of Object.keys(setupEssentials)) list.append(needRow(key, checking ? null : needs?.items.find(item => item.key === key)));
+    for (const key of Object.keys(setupEssentials)) list.append(needRow(key, items?.find(item => item.key === key)));
     body.append(list);
-    if (checking || busy) return;
     const tools = node("div", "setup-controls");
-    if (missing.length && !needs.winget) tools.append(action("Скачать App Installer", () => openMecodeUrl("https://aka.ms/getwinget")));
-    if (newer.length && !missing.length) tools.append(action(`Обновить · ${newer.length}`, installAll));
-    if (missing.length || newer.length || needsError || searchError) tools.append(action("Проверить заново", () => { needs = null; needsError = ""; forget(); render(); }));
-    if (missing.length && needs.winget && !last()) tools.append(action("Продолжить без них", () => { page++; render(); }));
+    if (!checking && !installing) {
+      if (missing.length && !winget) tools.append(action("Скачать App Installer", () => openMecodeUrl("https://aka.ms/getwinget")));
+      if (newer.length) tools.append(missing.length ? action(`Только недостающее · ${missing.length}`, () => install(missing)) : action(`Обновить · ${newer.length}`, () => install(newer)));
+      if (missing.length || newer.length || !items || searchProblem) tools.append(action("Проверить заново", checkSetupPrograms));
+    }
+    if (!last() && (installing || missing.length && winget)) tools.append(action(installing ? "Продолжить настройку" : "Продолжить без них", () => go(page + 1)));
     if (tools.children.length) body.append(tools);
-    if (notice) body.append(node("p", "setup-note setup-error", notice));
-    if (searchError) body.append(sub(`Не удалось узнать о новых версиях. ${searchError}`));
-    if ((missing.length || newer.length) && needs.winget) body.append(sub("Начиная установку, вы принимаете лицензии этих программ и условия каталога WinGet."));
+    if (searchProblem) body.append(sub(`Не удалось узнать о новых версиях. ${searchProblem}`));
+    if (!installing && winget && (missing.length || newer.length)) body.append(sub("Начиная установку, вы принимаете лицензии этих программ и условия каталога WinGet."));
   }
-  async function installAll() {
-    const work = [...setupMissing(needs), ...updatable()];
-    // Установщики Node.js и Git закрывают запущенные копии, а на них работают агенты и их плагины.
-    if (work.some(item => item.version) && [...rooms.values()].some(room => room.busy?.length)) {
-      notice = "Агенты ещё работают, а обновление может закрыть их программы. Дождитесь конца ответа или нажмите «Стоп», затем повторите.";
-      render(); return;
-    }
-    busy = true; forget(); searched = true;
-    for (const item of work) {
-      const place = needs.items.indexOf(item);
-      needs.items[place] = {...item, state:"installing", error:""};
-      render();
-      try {
-        needs.items[place] = await settingInvoke("setup_essential", {key:item.key, upgrade:item.state === "ready"});
-      } catch (e) { needs.items[place] = {...item, error:String(e)}; }
-    }
-    busy = false; searched = false;
-    // Список программ на следующих шагах уже другой.
-    inventory = null;
-    render();
-    next.focus();
+  async function install(work) {
+    const replaced = work.filter(item => item.version && item.key !== "webview2").map(item => setupEssentials[item.key][0]);
+    const users = replaced.length ? setupUsers() : "";
+    if (users && !await confirmChatAction("Обновить сейчас?", `${users} Установщик может закрыть программы, которые обновляет: ${replaced.join(", ")}. Ответ агента или команда в терминале тогда прервётся.`, "Обновить")) return;
+    void installSetupPrograms(work);
   }
   async function scan() {
     if (loading) return;
@@ -261,7 +316,7 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
     const refresh = action("Проверить заново", () => { inventory = null; scanError = ""; render(); });
     if (!inventory) { body.append(sub(scanError), refresh); return; }
     if (!inventory.winget) body.append(sub("WinGet не найден. После установки App Installer перезапустите Mecode."), action("Скачать App Installer", () => openMecodeUrl("https://aka.ms/getwinget")));
-    if (inventory.error) body.append(sub(inventory.error));
+    if (inventory.error) body.append(sub(`${inventory.error} Пока показаны только программы из PATH.`));
     const available = inventory.tools.filter(t => t.update);
     const tools = node("div", "setup-controls");
     const mark = keys => {
@@ -290,19 +345,20 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
   }
   function extensions() {
     body.append(sub("Необязательно. Это внешние MCP-серверы для совместимых ACP-агентов, не расширения самого Chrome. Для FreeHand выдайте отдельное разрешение в «Экспериментальных функциях»."));
-    if (!serversReady) {body.append(sub("Проверяем подключённые серверы…"));return;}
+    if (!serversReady || setupPrograms.checking) {body.append(sub("Проверяем подключённые серверы и программы…"));return;}
     if (mcpError) {body.append(sub(mcpError)); return;}
     const list = node("div", "setup-list");
     for (const p of setupPlugins) {
       const existing = registered.find(t => t.id === p.id || t.name.toLowerCase() === p.name.toLowerCase());
-      const ready = tool(p.dep)?.installed || picked.has(p.dep);
+      // Прямо на этот шаг приходят из настроек FreeHand, тогда шаг «Программы» ещё не открывали.
+      const ready = setupPrograms.items?.some(item => item.key === p.dep && item.state !== "missing") || tool(p.dep)?.installed || picked.has(p.dep);
       const state = existing ? (existing.disabled ? "Отключено в ACP" : "Подключено") : ready ? "Подключить" : `Нужен ${setupTools[p.dep][0]}`;
       if (!ready || existing) plugins.delete(p.id);
       const item = setupCheckbox(p.name, p.desc, state, !!existing && !existing.disabled || plugins.has(p.id), !!existing || !ready,
         checked => { toggle(plugins, p.id, checked); summary(); });
       list.append(item);
     }
-    body.append(list,sub("Если не хватает uv или Node.js, выберите их на шаге «Программы». При первом запуске агент скачает выбранный пакет. Подключайте только доверенные инструменты: они могут открывать сайты и работать с данными браузера."));
+    body.append(list,sub("Если не хватает uv или Node.js, вернитесь на шаг «Основа». При первом запуске агент скачает выбранный пакет. Подключайте только доверенные инструменты: они могут открывать сайты и работать с данными браузера."));
   }
   function review() {
     body.append(sub(`Оформление: ${workDesigns[design][0]}`));
@@ -311,6 +367,8 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
     if (selected().length) body.append(sub("Подтверждая установку, вы соглашаетесь с условиями источника WinGet и лицензиями выбранных пакетов. Windows может запросить права администратора."));
     if (plugins.size) body.append(sub("Выбранные MCP будут доступны совместимым ACP-агентам в новых сессиях. Управление: Настройки → Плагины для ИИ."));
     if (!plugins.size && !selected().length) body.append(sub("Никакие программы и расширения устанавливаться не будут."));
+    const missing = setupMissing(setupPrograms.items).filter(item => item.state === "missing" || item.state === "old");
+    if (missing.length && !setupPrograms.installing) body.append(sub(`Не хватает: ${missing.map(item => setupEssentials[item.key][0]).join(", ")}. Поставить их можно на шаге «Основа».`));
   }
   function render() {
     const [name, heading, draw] = pages[flow[page]];
@@ -327,21 +385,21 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
     }));
     body.replaceChildren(); body.scrollTop = 0;
     draw();
-    skip.textContent = only ? "Закрыть" : "Пропустить";
+    skip.textContent = at("check") && setupPrograms.installing ? "Скрыть" : only ? "Закрыть" : "Пропустить";
     back.hidden = page === 0;
-    skip.hidden = busy;
     if (at("mcp") && !serversReady && !mcpError) void loadServers();
-    next.disabled = busy || (at("check") && checking) || (at("tools") && loading) || (at("mcp") && !serversReady);
+    // Каталог WinGet бывает медленным, а программы на этом шаге необязательные: ждать его, чтобы идти дальше, не нужно.
+    next.disabled = (at("check") && !!(setupPrograms.checking || setupPrograms.installing)) || (at("mcp") && (!serversReady || setupPrograms.checking));
     summary();
   }
   async function advance() {
     if (busy) return;
     if (done) {close();return;}
-    if (at("check") && needs?.winget && setupMissing(needs).length) return installAll();
+    if (installs()) {await install([...setupMissing(setupPrograms.items), ...setupUpdatable()]);return;}
     if (only) {close();return;}
-    if (!last()) {page++;render();return;}
+    if (!last()) {go(page + 1);return;}
     busy = true;
-    back.hidden = skip.hidden = true;
+    back.hidden = true; skip.textContent = "Скрыть";
     next.disabled = true; next.textContent="Применяем…"; count.textContent="";
     title.textContent="Настраиваем Mecode";
     body.replaceChildren();
@@ -352,6 +410,8 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
       catch(e) {failed.add(label);line.textContent=`${label} · ${String(e)}`;line.classList.add("setup-error");}
     };
     await run(`Дизайн: ${workDesigns[design][0]}`, () => chooseDesign(design));
+    // Два установщика сразу Windows не запустит.
+    if (selected().length && setupPrograms.installing) await run("Обязательные программы", () => setupPrograms.installing);
     for(const t of selected()) await run(setupTools[t.key][0], () => settingInvoke("setup_tool", {key:t.key, upgrade:!!t.update}));
     for(const p of selectedPlugins()) await run(p.name, async () => {
       if (!tool(p.dep)?.installed && failed.has(setupTools[p.dep][0])) throw new Error("Не установлена зависимость");
@@ -359,12 +419,15 @@ function openSetupWizard(start = "check", {only = false, found = null} = {}) {
       if (servers.some(s=>s.id===p.id || s.name.toLowerCase()===p.name.toLowerCase())) throw new Error("Сервер уже есть, настройки оставлены без изменений");
       await request(`/api/mcp/servers/${p.id}`, "PUT", {name:p.name,command:p.command,args:p.args,env:{}});
     });
+    if (!dialog.open) setupNotice([...failed], ["настройка Mecode"]);
     title.textContent = failed.size ? "Не всё удалось применить" : "Можно начинать работу";
     if(selected().length) body.append(sub("Агенты увидят новые программы сразу, а уже открытые терминалы нужно открыть заново. Если инструмент не установился, повторите проверку в настройках."));
     body.append(sub("В терминале нажмите «GitHub», чтобы подготовить команду для скачивания проекта."));
-    busy=false;done=true;next.disabled=false;next.textContent="Готово";next.focus();
+    busy=false;done=true;skip.hidden=true;next.disabled=false;next.textContent="Готово";next.focus();
   }
-  render(); dialog.showModal();next.focus();
+  render(); dialog.showModal(); title.focus();
+  if (checked || setupPrograms.installing) programsChanged();
+  else void checkSetupPrograms();
 }
 
 function githubTerminalCommand(source, method) {

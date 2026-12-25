@@ -104,7 +104,7 @@ function openTeam(room,pilot=false) {
   }
   head.append(title,btn('Закрыть',()=>dialog.close()));
   dialog.append(head,node('p','brain-scope',room.workspace),error,body,actions);document.body.append(dialog);
-  let boardId='',poll,busy=false,refreshing=false,revision=0,providers=[],last='',journal=false;
+  let boardId='',poll,busy=false,refreshing=false,revision=0,providers=[],last='',finished=false,journal=false;
   function fail(e){error.textContent=e.message||String(e);}
   async function act(fn){
     if(busy)return;
@@ -356,7 +356,7 @@ function openTeam(room,pilot=false) {
     trackWorkflow(run);
     const t=run.team,active=isActiveWorkflow(run),editable=run.status!=='completed'&&providers.length;
     const scroll=boardId===run.id?body.scrollTop:0;
-    boardId=run.id;last=JSON.stringify(run);workflowRunsByRoom.set(run.room_id,run);
+    boardId=run.id;last=JSON.stringify(run);finished=run.status==='completed';workflowRunsByRoom.set(run.room_id,run);
     title.textContent=(t.autopilot?"Автопилот · ":"Команда · ")+(t.pause&&active?'Пауза после текущих шагов':workflowLabels[run.status]);
     const meter=node('progress');meter.value=run.completed_steps;meter.max=run.total_steps;meter.setAttribute('aria-label','Готово');
     body.replaceChildren(node('h3','team-goal',t.goal),node('p','brain-scope',teamSummary(run)),meter);
@@ -447,7 +447,8 @@ function openTeam(room,pilot=false) {
   void act(init);
   poll=setInterval(async()=>{
     const id=boardId,epoch=revision;
-    if(!id||busy||refreshing||!dialog.open||workflowRunsByRoom.get(id)?.status==='completed')return;
+    // Общий список обновляет и чат: завершение там не значит, что доска его уже показала.
+    if(!id||busy||refreshing||!dialog.open||finished)return;
     showActivity();refreshing=true;
     try{
       const runs=await settingInvoke('list_workflow_runs');

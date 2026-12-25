@@ -123,4 +123,30 @@ mod tests {
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Тело запроса приходит позже заголовков, а то и вовсе не приходит. Причину отказа программа узнаёт всё равно.
+    #[tokio::test]
+    async fn a_refusal_reaches_a_client_that_is_still_sending() {
+        use std::time::{Duration, Instant};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("mecode-refuse-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir).unwrap();
+        let (address, server) = crate::serve(hub, 0, ApiKeys::random()).await.unwrap();
+        for body in [Some("{\"permission\":\"full\"}"), None] {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            let head = format!("PUT /api/rooms/x/agents/claude HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n");
+            stream.write_all(head.as_bytes()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Some(body) = body {
+                stream.write_all(body.as_bytes()).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let (start, mut reply) = (Instant::now(), String::new());
+            stream.read_to_string(&mut reply).await.unwrap_or_else(|error| panic!("обрыв вместо ответа, тело {body:?}: {error}"));
+            assert!(reply.starts_with("HTTP/1.1 401") && reply.contains("Нужен ключ доступа"), "{reply}");
+            assert!(start.elapsed() < Duration::from_secs(10), "отказ не ждёт бесконечно");
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

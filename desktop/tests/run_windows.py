@@ -78,8 +78,10 @@ def main():
     for _ in range(options.retries):
         # Установку не повторяем: во второй раз программы уже на месте, и поломка осталась бы незамеченной.
         again, failed = [r for r in failed if r[0] != INSTALL], [r for r in failed if r[0] == INSTALL]
-        for name, *_ in again:
-            print(f"повтор {name}")
+        for name, _, _, log in again:
+            # Повтор перепишет журнал, а причина редкого падения видна только в первом.
+            first = log.replace(log.with_name(f"{name}-first.log"))
+            print(f"повтор {name}, в первый раз:\n" + first.read_text("utf-8", "replace")[-3000:], flush=True)
             report(run(name))
     for name, _, _, log in failed:
         print(f"\n==== {name}\n" + log.read_text("utf-8", "replace")[-3000:])

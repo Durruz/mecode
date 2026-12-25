@@ -64,6 +64,11 @@ function scheduleInboxScan(){
     finally {inboxBusy=false;}
   },2400);
 }
+// Уведомления без чата открывают свой раздел.
+const noticePlaces={
+  "Аккаунты":["Выбор профиля",()=>cliAccounts.open()],
+  "Программы":["Обязательные программы",()=>openSetupWizard("check",{only:true})]
+};
 function openInbox(){
   const dialog=node("dialog","brain inbox-dialog");
   dialog.id="inbox-dialog";
@@ -83,12 +88,12 @@ function openInbox(){
     for(const n of notices){
       if(filter.value && !(filter.value==="unread"?!n.read:filter.value===n.kind))continue;
       const room=rooms.get(n.room);
-      const title=room?.title||(n.source==="Аккаунты"?"Выбор профиля":"Чат недоступен");
+      const title=room?.title||noticePlaces[n.source]?.[0]||"Чат недоступен";
       const item=settingsButton("",async()=>{
         n.read=true;
         const dest=rooms.get(n.room);
         saveInbox();
-        if(!dest){if(n.source==="Аккаунты"){dialog.close();cliAccounts.open();}return;}
+        if(!dest){if(noticePlaces[n.source]){dialog.close();noticePlaces[n.source][1]();}return;}
         dialog.close();
         await selectRoom(n.room);
         if(n.board)openTeam(dest);
