@@ -195,7 +195,7 @@
     }
 
     pub(crate) fn msg(seq: u64, author: Author, text: &str) -> Message {
-        Message { seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false }
+        Message { seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() }
     }
 
     #[test]
@@ -845,11 +845,11 @@ for raw in sys.stdin:
         {
             let mut rooms = hub.rooms.lock().unwrap();
             let st = rooms.get_mut(&room.id).unwrap();
-            hub.push_message(st, Message { seq: 1, author: Author::User, kind: MessageKind::Chat, text: "привет".into(), ts: chat_at, attachments: Vec::new(), plan: false });
-            hub.push_message(st, Message { seq: 2, author: Author::Claude, kind: MessageKind::Activity, text: "Bash: cargo build".into(), ts: activity_at, attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 1, author: Author::User, kind: MessageKind::Chat, text: "привет".into(), ts: chat_at, attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
+            hub.push_message(st, Message { seq: 2, author: Author::Claude, kind: MessageKind::Activity, text: "Bash: cargo build".into(), ts: activity_at, attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
             // Границы очистки и сжатия свежее разговора, но активностью не считаются.
-            hub.push_message(st, Message { seq: 3, author: Author::System, kind: MessageKind::Clear, text: String::new(), ts: Utc::now(), attachments: Vec::new(), plan: false });
-            hub.push_message(st, Message { seq: 4, author: Author::System, kind: MessageKind::Compact, text: "сводка".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 3, author: Author::System, kind: MessageKind::Clear, text: String::new(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
+            hub.push_message(st, Message { seq: 4, author: Author::System, kind: MessageKind::Compact, text: "сводка".into(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
         }
         assert_eq!(hub.room(&room.id)?.last_activity, Some(activity_at));
         assert_eq!(hub.list_rooms()[0].last_activity, Some(activity_at), "список комнат отдаёт активность");
@@ -971,7 +971,7 @@ for raw in sys.stdin:
             text: text.into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1017,10 +1017,10 @@ for raw in sys.stdin:
                 let user = format!(
                     "Шаг {index}: доработай crates/mecode-core/src/hub.rs, решение — хранить версии в папке данных"
                 );
-                hub.push_message(st, Message { seq: index * 2 + 1, author: Author::User, kind: MessageKind::Chat, text: user, ts: Utc::now(), attachments: Vec::new(), plan: false });
-                hub.push_message(st, Message { seq: index * 2 + 2, author: Author::Claude, kind: MessageKind::Chat, text: filler.clone(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+                hub.push_message(st, Message { seq: index * 2 + 1, author: Author::User, kind: MessageKind::Chat, text: user, ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
+                hub.push_message(st, Message { seq: index * 2 + 2, author: Author::Claude, kind: MessageKind::Chat, text: filler.clone(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
             }
-            hub.push_message(st, Message { seq: 61, author: Author::User, kind: MessageKind::Chat, text: "Незавершённая задача: проверь desktop/ui/app.js перед релизом".into(), ts: Utc::now(), attachments: Vec::new(), plan: false });
+            hub.push_message(st, Message { seq: 61, author: Author::User, kind: MessageKind::Chat, text: "Незавершённая задача: проверь desktop/ui/app.js перед релизом".into(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() });
             st.room.sessions.insert(AgentId::Claude, "old-session".into());
             st.room.cursors.insert(AgentId::Claude, 61);
         }
@@ -1058,7 +1058,7 @@ for raw in sys.stdin:
             text: text.into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1126,7 +1126,7 @@ for raw in sys.stdin:
             text: text.into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         let filler = "история разговора про сборку и деплой ".repeat(30);
         {
@@ -1158,7 +1158,7 @@ for raw in sys.stdin:
         let room = hub.create_room("Очередь", &dir.to_string_lossy())?;
         hub.patch_preferences(serde_json::json!({"context_compaction": {"safety_gate": true, "auto_percent": 10, "assume_window": 1000}}))?;
         let message = |seq, author, text: String| Message {
-            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1196,7 +1196,7 @@ for raw in sys.stdin:
         // auto_percent задан, но safety_gate выключен — авто-сжатие не должно сработать.
         hub.patch_preferences(serde_json::json!({"context_compaction": {"auto_percent": 10, "assume_window": 1000}}))?;
         let message = |seq, author, text: String| Message {
-            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1267,7 +1267,7 @@ for raw in sys.stdin:
             "max_concurrent_agents": 1
         }))?;
         let message = |seq, author, text: String| Message {
-            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false,
+            seq, author, kind: MessageKind::Chat, text, ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1326,7 +1326,7 @@ for raw in sys.stdin:
             text: text.into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1362,7 +1362,7 @@ for raw in sys.stdin:
             text: text.into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         {
             let mut rooms = hub.rooms.lock().unwrap();
@@ -1408,7 +1408,7 @@ for raw in sys.stdin:
             text: "новая задача".into(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         }];
         let prompt = format_turn_prompt(
             AgentId::Claude,
@@ -1435,7 +1435,7 @@ for raw in sys.stdin:
                 text: "Перенеси логику в src/lib.rs".into(),
                 ts: Utc::now(),
                 attachments: Vec::new(),
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             },
             Message {
                 seq: 2,
@@ -1444,7 +1444,7 @@ for raw in sys.stdin:
                 text: "Готово: изменил src/lib.rs и tests/smoke.rs".into(),
                 ts: Utc::now(),
                 attachments: Vec::new(),
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             },
             Message {
                 seq: 3,
@@ -1453,7 +1453,7 @@ for raw in sys.stdin:
                 text: "А что с README.md?".into(),
                 ts: Utc::now(),
                 attachments: Vec::new(),
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             },
         ];
         let refs: Vec<&Message> = messages.iter().collect();
@@ -1710,7 +1710,7 @@ for raw in sys.stdin:
             let mut rooms = hub.rooms.lock().unwrap();
             let st = rooms.get_mut(&room.id).unwrap();
             let message = |seq, author, text: &str| Message {
-                seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false,
+                seq, author, kind: MessageKind::Chat, text: text.into(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new(),
             };
             hub.push_message(st, message(1, Author::User, "первый шаг"));
             hub.push_message(st, message(2, Author::Claude, "ответ"));
@@ -2334,13 +2334,23 @@ def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def say(t, used, **more): send({"type":"assistant","message":{"content":[{"type":"text","text":t}],"usage":{"input_tokens":used}},**more})
 def turn(text):
     with open(os.path.join(HERE, "claude.log"), "a", encoding="utf8") as f:
-        f.write(json.dumps({"args": args, "text": text, "pid": os.getpid()}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"args": args, "text": text, "pid": os.getpid(), "base": os.environ.get("ANTHROPIC_BASE_URL")}, ensure_ascii=False) + "\n")
     send({"type":"system","subtype":"init","session_id":"side" if "--fork-session" in args else "claude-1"})
     if text.startswith("/compact"):
         if "НЕЧЕГО" in text: say("Not enough messages to compact.", 0)
         else: send({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":456000,"post_tokens":8212}})
         send({"type":"result","subtype":"success","result":"","modelUsage":{}})
         return
+    if "ПАРА" in text or "<mecode_fix" in text:
+        fixing = "<mecode_fix" in text
+        with open("result.txt", "w", encoding="utf8") as f: f.write("исправлено" if fixing else "черновик")
+        send({"type":"assistant","message":{"content":[{"type":"tool_use","id":"w","name":"Write","input":{"file_path":os.path.abspath("result.txt"),"content":"x"}}]}})
+        send({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w","content":"ok"}]}})
+        say('Исправил. @codex глянь\n```mecode-fixes\n{"items":[{"n":1,"status":"fixed"},{"n":2,"status":"disputed","note":"так просили"}]}\n```' if fixing else "Сделал, @codex проверь", 1000)
+        send({"type":"result","subtype":"success","usage":{"input_tokens":1000,"output_tokens":50},"modelUsage":{"m":{"contextWindow":1000000}}})
+        return
+    if "ОТКАЗ" in text:
+        send({"type":"result","subtype":"success","is_error":True,"result":"Not logged in"}); sys.exit(1)
     if "УПАДИ" in text: sys.stderr.write("нет такой сессии\n"); sys.exit(1)
     if "ДОЛГО" in text:
         # Сообщение посреди работы: Claude Code сам решает, когда его прочитать.
@@ -2455,6 +2465,13 @@ else: turn(sys.stdin.read())
         assert!(hub.messages(id)?.iter().any(|m| m.text == "Фон закончен"));
         let after = ask("четвёртое").await?;
         assert!(after["pid"] != background["pid"] && resumed(&after));
+
+        // Причина названа один раз: код выхода под ней ничего не объясняет и заслонил бы её.
+        let count = hub.messages(id)?.len();
+        ask("ОТКАЗ").await?;
+        let errors: Vec<_> = hub.messages(id)?.into_iter().skip(count).filter(|m| m.kind == MessageKind::Error).map(|m| m.text).collect();
+        assert_eq!(errors, ["Not logged in"]);
+        assert_eq!(hub.runs(Some(id), 1)[0].status, crate::runs::RunStatus::Failed);
 
         // После отказа провайдера следующий ход начинает с чистого процесса.
         let refused = ask("ЛИМИТ").await?;
@@ -2612,10 +2629,159 @@ for raw in sys.stdin:
         note("turn/completed", {"turn":{"id":"t","status":"completed"}})
     elif method == "turn/start":
         send({"id":i,"result":{"turn":{"id":"t"}}})
-        note("item/completed", {"item":{"type":"agentMessage","id":"m","text":"Копия" if thread == "copy" else "Готово"}})
+        said = p["input"][-1]["text"]
+        answer = "Копия" if thread == "copy" else "Готово"
+        if "<mecode_review" in said:
+            found = [{"file":"result.txt:1","text":"остался черновик"},{"text":"слишком коротко"}] if 'round="1"' in said else []
+            answer = "Посмотрел.\n```mecode-review\n" + json.dumps({"opened":True,"findings":found}, ensure_ascii=False) + "\n```"
+        note("item/completed", {"item":{"type":"agentMessage","id":"m","text":answer}})
         note("thread/tokenUsage/updated", {"tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":90000,"inputTokens":89000,"cachedInputTokens":0,"outputTokens":1000},"modelContextWindow":258400}})
         note("turn/completed", {"turn":{"id":"t","status":"completed"}})
 "#;
+
+    /// Один агент делает, второй проверяет только на чтение, первый исправляет. Итог приходит карточкой.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn pair_makes_reviews_and_fixes_until_approved() -> anyhow::Result<()> {
+        use crate::pair::{FindingState, PairStage, PairStart};
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        std::fs::write(cli.join("codex.py"), SESSION_CODEX)?;
+        std::fs::write(cli.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0codex.py\" %*\r\n")?;
+        config.codex.bin = cli.join("codex.cmd").to_string_lossy().into_owned();
+        // Чужая правка была до задачи: в итог она не попадает.
+        crate::process::quiet(std::process::Command::new("git").arg("-C").arg(&workspace).args(["init", "-q"])).output()?;
+        std::fs::write(workspace.join("чужое.txt"), "до задачи")?;
+
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Пара", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        let start = |doer, reviewer| PairStart { task: "ПАРА: подготовь файл, @codex не отвечай".into(), doer, reviewer, max_rounds: 2, attachments: vec![] };
+        hub.set_agent(id, AgentId::Claude, AgentSettings { permission: Permission::Read, ..Default::default() })?;
+        assert!(hub.start_pair(id, start(AgentId::Claude, AgentId::Codex)).await.unwrap_err().to_string().contains("Только чтение"));
+        assert!(hub.messages(id)?.is_empty(), "отказ не оставляет следов в чате");
+        hub.set_agent(id, AgentId::Claude, AgentSettings { permission: Permission::Edits, ..Default::default() })?;
+        hub.set_agent(id, AgentId::Codex, AgentSettings { permission: Permission::Full, ..Default::default() })?;
+
+        hub.start_pair(id, start(AgentId::Claude, AgentId::Codex)).await?;
+        assert!(hub.start_pair(id, start(AgentId::Claude, AgentId::Codex)).await.is_err(), "второй запуск ждёт первого");
+        let done = async {
+            loop {
+                let last = hub.messages(id)?.pop().unwrap();
+                if last.kind == MessageKind::Pair && last.text.contains("```mecode-pair") { return anyhow::Ok(last); }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        let last = tokio::time::timeout(std::time::Duration::from_secs(20), done).await??;
+        settle(&hub, id).await;
+        let run = hub.room(id)?.room.pair.unwrap();
+        assert_eq!((run.stage, run.round, run.approved), (PairStage::Done, 2, true));
+        assert_eq!(run.findings.iter().map(|f| f.state).collect::<Vec<_>>(), [FindingState::Fixed, FindingState::Dropped]);
+        assert!(run.spent >= 2 * 1050, "расход всех ответов в сумме: {}", run.spent);
+        assert!(last.text.starts_with("Codex проверил работу Claude. Исправлено замечаний: 1."), "{}", last.text);
+        assert!(last.text.contains("result.txt") && !last.text.contains("чужое.txt"), "{}", last.text);
+        assert_eq!(std::fs::read_to_string(workspace.join("result.txt"))?, "исправлено");
+        // Ровно четыре ответа: упоминания внутри пары лишних ходов не запускают.
+        let answers: Vec<_> = hub.messages(id)?.into_iter().filter(|m| m.kind == MessageKind::Chat && m.author != Author::User).map(|m| m.author).collect();
+        assert_eq!(answers, [Author::Claude, Author::Codex, Author::Claude, Author::Codex]);
+        let calls: Vec<serde_json::Value> = std::fs::read_to_string(cli.join("codex.log"))?.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let sandboxes: Vec<_> = calls.iter().filter(|m| matches!(m["method"].as_str(), Some("thread/start" | "thread/resume"))).map(|m| m["params"]["sandbox"].clone()).collect();
+        assert!(!sandboxes.is_empty() && sandboxes.iter().all(|s| s == "read-only"), "проверяющий не получает права записи: {sandboxes:?}");
+        // После проверки доступ чата прежний, а «Стоп» заканчивает новый запуск.
+        assert_eq!(hub.room(id)?.room.agents[&AgentId::Codex].permission, Permission::Full);
+        hub.start_pair(id, start(AgentId::Claude, AgentId::Codex)).await?;
+        hub.stop(id)?;
+        settle(&hub, id).await;
+        let run = hub.room(id)?.room.pair.unwrap();
+        assert!(run.stage == PairStage::Stopped && run.reason.as_deref() == Some("Остановлено пользователем"));
+
+        // Просьба «только читать» касается того, кому она отправлена. Второй агент прочтёт её позже, но работает со своим доступом.
+        let sandbox = || -> anyhow::Result<serde_json::Value> {
+            Ok(std::fs::read_to_string(cli.join("codex.log"))?.lines().map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+                .rfind(|m| matches!(m["method"].as_str(), Some("thread/start" | "thread/resume"))).unwrap()["params"]["sandbox"].clone())
+        };
+        for (options, text) in [(SendOptions { read_only: true, ..Default::default() }, "@claude только посмотри"), (SendOptions { plan: true, ..Default::default() }, "@claude составь план")] {
+            hub.send(id, text, options.clone())?;
+            settle(&hub, id).await;
+            hub.send(id, "@codex сделай", SendOptions::default())?;
+            settle(&hub, id).await;
+            assert_eq!(sandbox()?, "danger-full-access", "{text}");
+            hub.send(id, "@codex посмотри", options)?;
+            settle(&hub, id).await;
+            assert_eq!(sandbox()?, "read-only", "{text}");
+        }
+
+        // «Отправить сразу» дополняет идущий ход, и проверка идёт дальше. Обычное сообщение её заканчивает.
+        for steer in [true, false] {
+            let from = hub.messages(id)?.last().unwrap().seq;
+            hub.start_pair(id, PairStart { task: "ДОЛГО".into(), ..start(AgentId::Claude, AgentId::Codex) }).await?;
+            let started = async { while !hub.messages(id)?.iter().any(|m| m.seq > from && m.text == "Начал") { tokio::time::sleep(std::time::Duration::from_millis(10)).await; } anyhow::Ok(()) };
+            tokio::time::timeout(std::time::Duration::from_secs(20), started).await??;
+            hub.send(id, "и ещё вот это", SendOptions { steer, ..Default::default() })?;
+            if !steer {
+                // Имитация ждёт сообщение посреди работы, а оно теперь в очереди.
+                let run = hub.room(id)?.room.pair.unwrap();
+                assert!(run.stage == PairStage::Stopped && run.reason.as_deref() == Some("Получено новое сообщение пользователя"), "{run:?}");
+                hub.stop(id)?;
+            }
+            settle(&hub, id).await;
+            if steer {
+                let run = hub.room(id)?.room.pair.unwrap();
+                assert!(run.stage == PairStage::Done && run.reason.is_none() && run.round == 2, "{run:?}");
+            }
+        }
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
+    /// Подключение по ключу тоже держит процесс открытым, и его адрес не попадает в подписку.
+    #[cfg(windows)]
+    #[tokio::test]
+    // Весь тест идёт в одном потоке, а хранилище ключей Windows тесты занимают по очереди.
+    #[allow(clippy::await_holding_lock)]
+    async fn key_connection_stays_open_next_to_the_subscription() -> anyhow::Result<()> {
+        let _guard = agents::claude_api::tests::credential_guard();
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Ключ", &workspace.to_string_lossy())?;
+        let api = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let gateway = agents::claude_api::ClaudeApi { base_url: "http://127.0.0.1:9".into(), model: "m".into(), ..Default::default() };
+        gateway.store_key(api, "test-credential")?;
+        hub.patch_preferences(serde_json::json!({ "acp_profiles": { "entries": { api.name(): {
+            "name": "Свой", "alias": "own", "launch": { "bin": "", "args": [] }, "claude_api": gateway } } } }))?;
+        hub.set_agent_access(&room.id, api, AgentSettings { model: "m".into(), permission: Permission::Full, ..Default::default() }, true)?;
+        for text in ["@own первое", "@claude своё", "@own второе", "@claude ещё"] {
+            hub.send(&room.id, text, SendOptions::default())?;
+            settle(&hub, &room.id).await;
+        }
+        gateway.discard_new_key(api);
+        let calls: Vec<serde_json::Value> = std::fs::read_to_string(cli.join("claude.log")).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(calls.len(), 4, "{:?}", hub.messages(&room.id)?.iter().map(|m| &m.text).collect::<Vec<_>>());
+        assert_eq!((&calls[0]["pid"], &calls[1]["pid"]), (&calls[2]["pid"], &calls[3]["pid"]));
+        assert_ne!(calls[0]["pid"], calls[1]["pid"]);
+        assert!(calls[0]["base"] == "http://127.0.0.1:9" && calls[1]["base"] != calls[0]["base"], "{:?} {:?}", calls[0]["base"], calls[1]["base"]);
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
 
     #[cfg(windows)]
     #[tokio::test]
@@ -2712,7 +2878,7 @@ for raw in sys.stdin:
     #[test]
     fn forgotten_talk_stays_out_of_api_history() {
         let message = |seq, author, kind, text: &str| Message {
-            seq, author, kind, text: text.into(), ts: Utc::now(), attachments: vec![], plan: false,
+            seq, author, kind, text: text.into(), ts: Utc::now(), attachments: vec![], plan: false, read_only: false, to: Vec::new(),
         };
         let messages = [
             message(1, Author::User, MessageKind::Chat, "старое"),

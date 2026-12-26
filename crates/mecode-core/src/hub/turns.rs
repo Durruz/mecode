@@ -1,5 +1,5 @@
 use super::*;
-use crate::agents::claude_live::Passed;
+use crate::agents::door::Passed;
 
 // Snapshot the provider at dispatch, not at completion after a possible rename.
 #[derive(Default)]
@@ -15,7 +15,7 @@ pub(super) struct TurnProvider {
     /// Claude Code остаётся открытым между сообщениями.
     keep_open: bool,
     /// Сообщения, которые Claude читает посреди хода.
-    inbox: Option<agents::claude_live::Inbox>,
+    inbox: Option<agents::door::Inbox>,
 }
 
 impl TurnProvider {
@@ -46,6 +46,11 @@ pub(super) struct PromptMetrics {
 impl Hub {
     /// Сообщение пользователя в чат.
     pub fn send(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions) -> anyhow::Result<Message> {
+        self.deliver(room_id, text, opts, None)
+    }
+
+    /// `only` — единственный адресат, что бы ни было написано в тексте.
+    pub(super) fn deliver(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions, only: Option<AgentId>) -> anyhow::Result<Message> {
         let text = text.trim();
         if text.is_empty() && opts.attachments.is_empty() {
             bail!("пустое сообщение");
@@ -58,7 +63,10 @@ impl Hub {
                 "Подключение удалено. Выберите получателя сообщения.");
         }
         let preferences = self.preferences();
-        let mut targets = router::user_targets(text, st.room.default_target, &preferences.acp_profiles);
+        // «Отправить сразу» во время проверки получает тот, чей сейчас ход.
+        let in_pair = st.room.pair.as_ref().filter(|run| opts.steer && run.inflight).and_then(crate::pair::PairRun::owner)
+            .filter(|_| only.is_none() && router::mentions(text, &preferences.acp_profiles).is_empty());
+        let mut targets = only.or(in_pair).map_or_else(|| router::user_targets(text, st.room.default_target, &preferences.acp_profiles), |agent| vec![agent]);
         targets.retain(|&agent| self.agent_enabled(&preferences, agent));
         for &agent in &targets {
             if let Some(reason)=self.cli_block_reason(agent,&st.room.id) {
@@ -82,6 +90,8 @@ impl Hub {
             ts: Utc::now(),
             attachments,
             plan: opts.plan,
+            read_only: opts.read_only,
+            to: if opts.plan || opts.read_only { targets.clone() } else { Vec::new() },
         };
         self.store
             .append_message(&st.room.id, &msg)
@@ -94,6 +104,9 @@ impl Hub {
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
         self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Получено новое сообщение пользователя");
+        if only.or(in_pair).is_none() {
+            self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
+        }
         if targets.is_empty() {
             // Сообщение уже в истории; ход никто не получит, пока агента не включат.
             self.push(st, Author::System, MessageKind::Chat, "Адресованный агент отключён в настройках. Включите его или выберите другого.".into());
@@ -101,6 +114,9 @@ impl Hub {
         if opts.steer {
             targets.retain(|&agent| {
                 let passed = self.pass_to_running(st, agent, &preferences);
+                if passed != Passed::Taken {
+                    self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
+                }
                 self.drop_waiting(st, &mut turns, agent);
                 // Кому сообщение уже передано, тому новый ход не нужен.
                 passed != Passed::Taken
@@ -133,10 +149,11 @@ impl Hub {
         let Some(last) = fresh.last().map(|m| m.seq) else { return Passed::Closed };
         let reachable = fresh.iter().flat_map(|m| &m.attachments).filter(|a| a.local.is_none())
             .all(|a| a.path.parent().is_some_and(|folder| open.folders.iter().any(|known| known == folder)));
-        if settings != open.settings || !reachable || (!open.plan && fresh.iter().any(|m| m.plan)) {
+        if settings != open.settings || !reachable || (!open.plan && fresh.iter().any(|m| m.restricts(agent))) {
             return Passed::Closed;
         }
-        let passed = open.door.pass(last, format_passed(agent, &fresh));
+        let images = fresh.iter().flat_map(|m| &m.attachments).filter(|a| a.is_image).map(|a| a.path.clone()).collect();
+        let passed = open.door.pass(last, format_passed(agent, &fresh), images);
         if passed == Passed::Taken {
             open.passed = last;
             self.emit(Event::MessagePassed { room_id: st.room.id.clone(), agent, seq: last, read: false });
@@ -144,7 +161,7 @@ impl Hub {
         passed
     }
 
-    fn drop_waiting(&self, st: &mut RoomState, turns: &mut TurnQueue, agent: AgentId) {
+    pub(super) fn drop_waiting(&self, st: &mut RoomState, turns: &mut TurnQueue, agent: AgentId) {
         let before = turns.waiting.len();
         turns.waiting.retain(|(id, waiting)| !(id == &st.room.id && *waiting == agent));
         if turns.waiting.len() != before {
@@ -154,7 +171,7 @@ impl Hub {
     }
 
     /// Модель и доступ агента с учётом ограничения проекта.
-    fn turn_settings(st: &RoomState, agent: AgentId, preferences: &Preferences) -> AgentSettings {
+    pub(super) fn turn_settings(st: &RoomState, agent: AgentId, preferences: &Preferences) -> AgentSettings {
         let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.room_agent_defaults(agent));
         if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent)
             && maximum.strictness() < settings.permission.strictness() {
@@ -184,7 +201,7 @@ impl Hub {
             text: text.to_owned(),
             ts: Utc::now(),
             attachments: Vec::new(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         self.store.append_message(&st.room.id, &message)?;
         self.record_message(st, message);
@@ -212,6 +229,7 @@ impl Hub {
         {
             let mut turns = self.turns.lock().unwrap();
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Остановлено пользователем");
+            self.stop_pair(st, &mut turns, "Остановлено пользователем");
         }
         let cancelled = self.cancel_waiting(room_id);
         if cancelled > 0 {
@@ -239,6 +257,9 @@ impl Hub {
         let mut turns = self.turns.lock().unwrap();
         if st.room.persistent.as_ref().is_some_and(|r| r.agent == agent) {
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Агент остановлен пользователем");
+        }
+        if st.room.pair.as_ref().is_some_and(|run| run.owner() == Some(agent) && run.pending_seq.is_some()) {
+            self.stop_pair(st, &mut turns, "Остановлено пользователем");
         }
         let before = turns.waiting.len();
         turns.waiting.retain(|(id, queued)| !(id == room_id && *queued == agent));
@@ -528,6 +549,10 @@ impl Hub {
             run.spent=run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
             run.estimated |= !entry.exact;
         }
+        if let Some(run) = self.rooms.lock().unwrap().get_mut(room_id)
+            .and_then(|st| st.room.pair.as_mut()).filter(|run| run.inflight && run.owner() == Some(agent)) {
+            run.spent = run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
+        }
         self.account_usage(&entry);
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }
@@ -546,13 +571,14 @@ impl Hub {
         }
         self.prepare_cli_session(&mut st.room, agent);
         if !self.begin_persistent_turn(st, agent, preferences) { return false; }
+        self.begin_pair_turn(st, agent);
         self.maybe_auto_compact(st, agent, preferences, pending);
         let last = st.messages.last().map_or(0, |m| m.seq);
         let api = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
-        let plan = fresh.iter().any(|m| m.plan);
+        let plan = fresh.iter().any(|m| m.plans(agent));
         let chosen = Self::turn_settings(st, agent, preferences);
         let mut settings = chosen.clone();
-        if plan {
+        if fresh.iter().any(|m| m.restricts(agent)) {
             settings.permission = Permission::Read;
         }
         let opted_in = api.is_some() && st.room.chat_tools.contains(&agent);
@@ -640,7 +666,13 @@ impl Hub {
         }
         // Чаты команды работают в своих копиях проекта: их папки удаляют сразу после задания.
         let keep_open = preferences.provider_options.claude_keep_open && !st.room.workflow;
-        let inbox = (agent == AgentId::Claude && keep_open).then(|| {
+        let listens = match agent {
+            AgentId::Claude => keep_open,
+            // Codex принимает сообщения посреди хода только через app-server.
+            AgentId::Codex => cfg!(windows) && !st.room.workflow,
+            _ => keep_open && claude_mode == ClaudeMode::Full,
+        };
+        let inbox = listens.then(|| {
             // Снимок экрана, присланный посреди работы, должен открыться без нового запуска.
             let uploads = self.store.attachments_dir(&st.room.id);
             if let Ok(uploads) = std::fs::create_dir_all(&uploads).and_then(|()| std::path::absolute(&uploads))
@@ -648,7 +680,7 @@ impl Hub {
             {
                 extra_dirs.push(uploads);
             }
-            let (door, inbox) = agents::claude_live::door();
+            let (door, inbox) = agents::door::door();
             st.open.insert(agent, OpenTurn { door, settings: chosen, plan, folders: extra_dirs.clone(), passed: 0 });
             inbox
         });
@@ -708,7 +740,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, keep_open, inbox } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, keep_open, mut inbox } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let wish_ignored = compacting && agent == AgentId::Codex && !spec.prompt.is_empty();
@@ -766,7 +798,10 @@ impl Hub {
                 return match claude_mode {
                     ClaudeMode::Text => api.text_turn(&spec, &key, &etx, tok).await,
                     ClaudeMode::Files => api.project_turn(&spec, &key, &etx, tok).await,
-                    ClaudeMode::Full => agents::run_claude_api_turn(&cfg, spec, &api, &key, etx, tok).await,
+                    ClaudeMode::Full => {
+                        let live = keep_open.then_some(agents::ApiSeat { pool: &hub.claude_live, room: &room, inbox });
+                        agents::run_claude_api_turn(&cfg, spec, &api, &key, live, etx, tok).await
+                    }
                 };
             }
             if is_freehand {
@@ -783,7 +818,7 @@ impl Hub {
             }
             let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
             if cfg!(windows) && spec.agent == AgentId::Codex
-                && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, &etx, &tok).await
+                && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, inbox.take(), &etx, &tok).await
             {
                 return result;
             }
@@ -791,7 +826,7 @@ impl Hub {
             if spec.agent == AgentId::Claude {
                 if !keep_open {
                     hub.claude_live.forget_room(&room);
-                } else if let Some(result) = hub.claude_live.run(&room, &cfg.claude, &spec, inbox, &etx, &tok).await {
+                } else if let Some(result) = hub.claude_live.run(agents::claude_live::Seat::new(&room), &cfg.claude, &spec, inbox, &etx, &tok).await {
                     return result;
                 }
             }
@@ -825,6 +860,7 @@ impl Hub {
         let mut context_changed = false;
         // Последняя ошибка провайдера: если текста нет, ход считается сбойным.
         let mut provider_error: Option<String> = None;
+        let mut sandbox_broken = false;
         let mut model_unavailable = false;
         // Точный usage финального события; промежуточные usage не суммируются.
         let mut exact_usage: Option<crate::tokens::TurnUsage> = None;
@@ -1029,6 +1065,8 @@ impl Hub {
                         self.push(st, author, MessageKind::Activity, text);
                     }
                 }
+                // Codex продолжает отвечать и без команд. Объяснение нужно одно и под ответом, рядом с кнопкой.
+                AgentEvent::Error(e) if e == agents::codex::SANDBOX_BROKEN => sandbox_broken = true,
                 AgentEvent::Error(e) => {
                     let e = redact(e);
                     if claude_cli && e.starts_with("API Error:") {
@@ -1057,6 +1095,8 @@ impl Hub {
                 let detail = redact(format!("{e:#}"));
                 Some(match claude_error {
                     Some(diagnostic) if e.is::<agents::CliExit>() => diagnostic,
+                    // Причину агент уже назвал, код выхода ничего не добавит.
+                    None if e.is::<agents::CliExit>() && provider_error.is_some() => provider_error.clone().unwrap_or(detail),
                     Some(diagnostic) if !detail.contains(&diagnostic) => format!("{diagnostic}\n{detail}"),
                     _ => detail,
                 })
@@ -1083,6 +1123,9 @@ impl Hub {
             const READY: &str = "Картинка готова.";
             if said.trim().is_empty() { said.push_str(READY); }
             self.push_with(st, agent.into(), MessageKind::Chat, READY.into(), pictures);
+        }
+        if sandbox_broken && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id) {
+            self.push(st, agent.into(), MessageKind::Error, agents::codex::SANDBOX_BROKEN.into());
         }
         self.console.lock().unwrap().finish_turn(&room_id, agent, token.is_cancelled(), &redact);
         // CLI не запустился или упал до ответа: возвращаем курсор, чтобы сообщение вошло в повторный ход.
@@ -1153,7 +1196,7 @@ impl Hub {
     }
 
     pub(crate) fn finish_room_turn(
-        &self,
+        self: &Arc<Self>,
         st: &mut RoomState,
         turns: &mut TurnQueue,
         agent: AgentId,
@@ -1162,6 +1205,7 @@ impl Hub {
         let TurnOutcome { said, failure, provider_error, first_text_ms, cancelled, context_changed } = outcome;
         st.running.remove(&agent);
         st.room.in_flight.retain(|a| *a != agent);
+        let shown = provider_error.is_some() && provider_error == failure;
         // Ход без текста, закончившийся ошибкой провайдера (401, лимит), — сбойный:
         // иначе журнал запусков показывает «ok», и повтор из журнала недоступен.
         let error_only = provider_error.filter(|_| said.trim().is_empty());
@@ -1170,7 +1214,7 @@ impl Hub {
         if context_changed {
             self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
         }
-        if let Some(f) = &failure {
+        if let Some(f) = failure.as_ref().filter(|_| !shown) {
             self.push(st, agent.into(), MessageKind::Error, f.clone());
         }
         self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: false });
@@ -1191,6 +1235,7 @@ impl Hub {
             let _ = signals.outcome.send(outcome);
         }
         if self.finish_persistent_turn(st, turns, agent, status, &said) { return; }
+        if self.finish_pair_turn(st, turns, agent, status, &said) { return; }
         if cancelled || st.room.workflow || status == crate::runs::RunStatus::Failed {
             if let Err(e) = self.store.save_room(&st.room) {
                 tracing::error!("не удалось сохранить комнату: {e}");

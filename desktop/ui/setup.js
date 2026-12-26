@@ -2,6 +2,8 @@
 
 // Package IDs and the commands that change Windows are restricted in setup.rs.
 const setupTools = {
+  claude: ["Claude Code", "Агент Anthropic · работает с подпиской Claude"],
+  codex: ["Codex", "Агент OpenAI · работает с подпиской ChatGPT"],
   git: ["Git", "Версии файлов, git clone и Git Bash для FreeHand"],
   gh: ["GitHub CLI", "Скачивание репозиториев и релизов из терминала"],
   pwsh: ["PowerShell 7", "Современная оболочка Windows · запуск командой pwsh"],
@@ -29,6 +31,7 @@ const setupEssentials = {
   uv: ["uv", "Browser Use и плагины на Python", "https://docs.astral.sh/uv/getting-started/installation/"]
 };
 const setupDoneKey = "mecode.setup.completed";
+const setupAgentLinks = {claude: "https://claude.com/product/claude-code", codex: "https://developers.openai.com/codex/cli"};
 // О чём окно уже спрашивало. О том же самом оно второй раз само не откроется.
 const setupAskedKey = "mecode.setup.asked";
 // Что человек ставил из этого окна. Для таких программ Mecode берёт подходящую копию, даже если старая стоит в PATH раньше.
@@ -124,7 +127,8 @@ async function checkEssentials() {
 }
 function renderSetupSettings(page) {
   page.append(bbCard("Первоначальная настройка",
-    bbRow("Мастер Mecode", "Дизайн, языки, GitHub, программы Windows и MCP для браузера.", settingsButton("Открыть", () => openSetupWizard(), "bb-button")),
+    bbRow("Мастер Mecode", "Агенты, дизайн, языки, GitHub, программы Windows и MCP для браузера.", settingsButton("Открыть", () => openSetupWizard(), "bb-button")),
+    bbRow("Агенты", "Claude Code и Codex: установка и вход в аккаунт.", settingsButton("Проверить", () => openSetupWizard("agents", {only:true}), "bb-button")),
     bbRow("Обязательные программы", "WebView2, Git Bash, Node.js, Python и uv. Установка и обновление одной кнопкой.", settingsButton("Проверить", () => openSetupWizard("check", {only:true}), "bb-button")),
     bbRow("Другие программы", "Узнать версии и выбрать обновления через WinGet.", settingsButton("Проверить", () => openSetupWizard("tools"), "bb-button"))));
 }
@@ -155,6 +159,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
   const foot = node("footer", "setup-footer");
   const pages = {
     check: ["Основа", "Всё ли готово к работе?", essentials],
+    agents: ["Агенты", "Кто будет работать?", agentsPage],
     design: ["Дизайн", "Как будет выглядеть Mecode?", appearance],
     tools: ["Программы", "Инструменты для работы", programs],
     mcp: ["Расширения", "Браузер для агента", extensions],
@@ -175,9 +180,11 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
   // Окно закрывается в любой момент, в том числе по Escape: всё, что уже началось, доделается без него.
   const close = () => dialog.close();
   document.addEventListener("setup-programs", programsChanged);
+  document.addEventListener("agents-ready", agentsChanged);
   dialog.addEventListener("close", () => {
     localStorage.setItem(setupDoneKey, "1");
     document.removeEventListener("setup-programs", programsChanged);
+    document.removeEventListener("agents-ready", agentsChanged);
     dialog.remove();
   }, {once:true});
   const skip = action("Пропустить", close);
@@ -199,6 +206,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     page = index;
     render();
     if (at("check")) programsChanged();
+    if (at("agents") && !agentSetup.checking) void checkAgents();
     focusMain();
   }
   function programsChanged() {
@@ -207,10 +215,15 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     if (at("check") && items && winget && !searched && !installing) { void searchSetupUpdates(); return; }
     if (installing) outdated = true;
     else if (outdated) { outdated = false; inventory = null; }
-    if (busy || done || !at("check") && !at("mcp") && (!at("tools") || inventory)) return;
+    if (busy || done || !at("check") && !at("agents") && !at("mcp") && (!at("tools") || inventory)) return;
     const top = body.scrollTop;
     render();
     body.scrollTop = top;
+    focusMain();
+  }
+  function agentsChanged() {
+    if (busy || done || !at("agents")) return;
+    render();
     focusMain();
   }
   function summary() {
@@ -221,6 +234,12 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
       // «Далее» не меняет смысл под курсором: обновление без недостающих программ запускает отдельная кнопка.
       next.textContent = checking ? "Проверяем…" : installing ? "Устанавливаем…" : !installs() ? last() ? "Готово" : "Далее →"
         : newer ? `Установить и обновить · ${missing + newer}` : `Установить недостающее · ${missing}`;
+      return;
+    }
+    if (at("agents")) {
+      const ready = Object.keys(cliNames).filter(id => agentState(id) === "ready").length;
+      count.textContent = agentSetup.items ? `Готово ${ready} из ${Object.keys(cliNames).length}` : "";
+      next.textContent = last() ? "Готово" : "Далее →";
       return;
     }
     const n = selected().length + plugins.size;
@@ -270,6 +289,50 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     if (tools.children.length) body.append(tools);
     if (searchProblem) body.append(sub(`Не удалось узнать о новых версиях. ${searchProblem}`));
     if (!installing && winget && (missing.length || newer.length)) body.append(sub("Начиная установку, вы принимаете лицензии этих программ и условия каталога WinGet."));
+  }
+  // Достаточно одного агента, поэтому «Далее» здесь никогда не заблокировано.
+  function agentsPage() {
+    const states = Object.keys(cliNames).map(agentState);
+    const ready = states.filter(state => state === "ready").length;
+    body.append(sub(agentSetup.problem ? `Не удалось проверить агентов. ${agentSetup.problem}`
+      : !agentSetup.items ? "Проверяем Claude Code и Codex…"
+      : ready === states.length ? "Оба агента готовы. Можно работать с одним или дать им задачу вместе."
+      : ready ? "Одного агента достаточно. Второй пригодится, чтобы проверять работу первого."
+      : "Mecode работает через Claude Code и Codex. Начать можно с одного: установите его и войдите в свой аккаунт."));
+    const list = node("div", "setup-list");
+    for (const id of Object.keys(cliNames)) list.append(agentRow(id));
+    body.append(list);
+    if (states.includes("signing")) body.append(sub("Завершите вход в браузере. Ссылка скопирована на случай, если он не открылся."));
+    if (!agentSetup.checking && !agentSetup.work.size && (agentSetup.problem || ready < states.length)) {
+      const tools = node("div", "setup-controls");
+      tools.append(action("Проверить заново", checkAgents));
+      body.append(tools);
+    }
+    if (states.includes("missing") && setupPrograms.winget) body.append(sub("Начиная установку, вы принимаете лицензию программы и условия каталога WinGet."));
+  }
+  function agentRow(id) {
+    const state = agentState(id), version = agentSetup.items?.[id]?.version;
+    const row = node("div", "setup-need");
+    row.dataset.agent = id;
+    row.dataset.state = {ready:"ready", missing:"missing", "signed-out":"old", installing:"installing", signing:"installing"}[state] || "checking";
+    const text = node("span");
+    text.append(node("strong", "", cliNames[id]), node("small", "", setupTools[id][1]));
+    const problem = agentSetup.errors.get(id);
+    if (problem) text.append(node("small", "setup-error", problem));
+    row.append(node("i", "setup-mark"), text, node("span", "setup-tag", {
+      checking:"Проверяем…", unknown:"Не проверено", missing:"Не установлен", installing:"Устанавливается…", signing:"Ждём вход…",
+      "signed-out":"Нужен вход", ready:/\d+(?:\.\d+)+/.exec(version)?.[0] || "Готов"
+    }[state]));
+    const work = (label, run) => action(label, async () => {
+      let failed = [];
+      try { if (await run() === false) return; }
+      catch { failed = [cliNames[id]]; }
+      if (!dialog.open) setupNotice(failed, [cliNames[id]]);
+    });
+    if (agentSetup.work.size) return row;
+    if (state === "missing") row.append(setupPrograms.winget ? work("Установить", () => installAgent(id)) : action("Скачать", () => openMecodeUrl(setupAgentLinks[id])));
+    if (state === "signed-out") row.append(work("Войти", () => signInAgent(id)));
+    return row;
   }
   async function install(work) {
     const replaced = work.filter(item => item.version && item.key !== "webview2").map(item => setupEssentials[item.key][0]);
@@ -329,7 +392,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     }
     tools.append(refresh);
     body.append(tools, sub("Отметьте только нужное. Версии из PATH без данных WinGet не обновляются автоматически."));
-    for (const [label,keys] of [["Языки и среды",["python","node","rust","go","java","dotnet"]],["GitHub и терминал",["git","gh","uv","pwsh","terminal","rg","zip"]]]) {
+    for (const [label,keys] of [["Агенты",["claude","codex"]],["Языки и среды",["python","node","rust","go","java","dotnet"]],["GitHub и терминал",["git","gh","uv","pwsh","terminal","rg","zip"]]]) {
       body.append(node("h3", "", label));
       const list = node("div", "setup-list");
       for (const key of keys) {
@@ -426,6 +489,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     busy=false;done=true;skip.hidden=true;next.disabled=false;next.textContent="Готово";next.focus();
   }
   render(); dialog.showModal(); title.focus();
+  if (at("agents")) void checkAgents();
   if (checked || setupPrograms.installing) programsChanged();
   else void checkSetupPrograms();
 }

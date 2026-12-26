@@ -1,10 +1,13 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--plain] [--full]
 
 Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
 Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
 --picture просит Codex нарисовать одну картинку: она тратит лимит изображений.
+--pair проверяет «Сделать и проверить»: Claude делает, Codex проверяет.
+--plain включает обычную песочницу Codex: нужно, если его песочница с правами администратора не запускается.
+--full даёт Codex полный доступ, совсем без песочницы.
 
 Нужен вход в оба CLI. Расходует немного лимита: берёт самые лёгкие модели и короткие запросы.
 Профиль Mecode временный, рабочая папка тоже.
@@ -19,7 +22,7 @@ import time
 import browser_smoke
 
 LIGHT = {"claude": "haiku", "codex": "luna"}
-PERMISSION = {"claude": "full", "codex": "auto"}
+PERMISSION = {"claude": "full", "codex": "full" if "--full" in sys.argv else "auto"}
 # На низком рассуждении Luna иногда выдумывает ответ, не открывая файл.
 EFFORT = {"claude": "low", "codex": "medium"}
 
@@ -64,12 +67,32 @@ def check(page, folder, _url):
     wait("typeof connected !== 'undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
     agents = [name for name in LIGHT if name in sys.argv[1:]] or list(LIGHT)
-    for agent in agents:
-        page.evaluate("folder=>createQuickChat(folder)", str(folder))
+    if "--plain" in sys.argv:
+        page.evaluate("saveCoreSettings({provider_options:{codex_plain_sandbox:true}})")
+
+    def light(agent, permission):
         models = wait("async a=>{await loadModelCatalog?.();return modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)}"
                       if page.evaluate("typeof loadModelCatalog==='function'") else "a=>modelCatalog?.[a]?.length&&modelCatalog[a].map(m=>m.id)", agent, what="список моделей")
         model = next((m for m in models if LIGHT[agent] in m), models[-1])
-        page.evaluate("([a,model,permission,effort])=>persistAgent(activeId,a,{...rooms.get(activeId).agents[a],model,effort,fast:false,permission})", [agent, model, PERMISSION[agent], EFFORT[agent]])
+        page.evaluate("([a,model,permission,effort])=>persistAgent(activeId,a,{...rooms.get(activeId).agents[a],model,effort,fast:false,permission})", [agent, model, permission, EFFORT[agent]])
+        return model
+
+    if "--pair" in sys.argv:
+        page.evaluate("folder=>createQuickChat(folder)", str(folder))
+        light("claude", "edits")
+        light("codex", PERMISSION["codex"])
+        page.evaluate("localStorage.setItem(pairChoiceKey,JSON.stringify({doer:'claude',reviewer:'codex',max_rounds:2}));setPairMode(activeId,true);renderControls()")
+        started = time.monotonic()
+        send("Создай файл total.js с функцией total(list): она складывает числа из списка. Больше ничего не добавляй.")
+        text = wait("()=>[...messagesFor(activeId).values()].find(m=>m.kind==='pair'&&m.text.includes('mecode-pair'))?.text", seconds=300, what="итог проверки")
+        page.wait_for_timeout(500)
+        page.screenshot(path="target/window-tests/live-pair.png")
+        assert (folder / "total.js").exists() and '"approved":true' in text, (text, replies("codex")[-1:])
+        print(f"PASS «Сделать и проверить» за {time.monotonic() - started:.0f} с: {text.splitlines()[0]}", flush=True)
+        agents = [name for name in LIGHT if name in sys.argv[1:]]
+    for agent in agents:
+        page.evaluate("folder=>createQuickChat(folder)", str(folder))
+        model = light(agent, PERMISSION[agent])
 
         started = time.monotonic()
         send(f"@{agent} Прочитай note.txt и ответь одним числом: какой порт?")
@@ -109,18 +132,18 @@ def check(page, folder, _url):
         card.get_by_role("button", name="Закрыть").click()
         print(f"PASS {agent} /btw не попал в историю", flush=True)
 
-        if agent == "claude":
-            turns = page.evaluate("[...messagesFor(activeId).values()].length")
-            send("@claude Выполни в терминале ping -n 9 127.0.0.1, дождись конца и ответь одним коротким предложением.")
-            page.locator(".turn-phase", has_text="ping").or_(page.locator(".turn-detail", has_text="ping")).first.wait_for(timeout=60000)
-            page.locator("#draft").fill("@claude Добавь в ответ слово АНАНАС.")
-            page.locator("#send-now").click()
+        turns = page.evaluate("[...messagesFor(activeId).values()].length")
+        send(f"@{agent} Выполни в терминале ping -n 12 127.0.0.1, дождись конца и ответь одним коротким предложением.")
+        page.locator(".turn-phase", has_text="ping").or_(page.locator(".turn-detail", has_text="ping")).first.wait_for(timeout=60000)
+        page.locator("#draft").fill(f"@{agent} Добавь в ответ слово АНАНАС.")
+        page.locator("#send-now").click()
+        if agent == "claude":  # Codex подтверждает приём сразу, надпись не успевает появиться
             wait("$('queue-status').textContent.includes('прочтёт')", what="сообщение передано")
-            idle(agent)
-            after = page.evaluate("n=>[...messagesFor(activeId).values()].slice(n).map(m=>[m.author,m.kind,m.text])", turns)
-            assert "АНАНАС" in replies(agent)[-1].upper(), after
-            assert not any("Остановлено" in text or "Неполный" in text for _, _, text in after), after
-            print(f"PASS {agent} учёл сообщение посреди работы: {replies(agent)[-1][:120]}", flush=True)
+        idle(agent)
+        after = page.evaluate("n=>[...messagesFor(activeId).values()].slice(n).map(m=>[m.author,m.kind,m.text])", turns)
+        assert "АНАНАС" in replies(agent)[-1].upper(), after
+        assert not any("Остановлено" in text or "Неполный" in text for _, _, text in after), after
+        print(f"PASS {agent} учёл сообщение посреди работы: {replies(agent)[-1][:120]}", flush=True)
 
         send(f"/compact @{agent}")
         text = wait("([a,n])=>[...messagesFor(activeId).values()].slice(n).find(m=>['compact','error'].includes(m.kind))?.text", [agent, count], what="сжатие")

@@ -506,7 +506,8 @@ function appendReplyPart(article, group, message) {
     updateStepPreview(group, message.text);
     if (thought) group.previewEl.hidden = true;
   } else {
-    const answer = splitAgentQuestion(message.text);
+    const checked = splitPairBlock(message.text);
+    const answer = splitAgentQuestion(checked.text);
     const part = node("div", "reply-part");
     part.dataset.seq = message.seq;
     let inText = new Set();
@@ -517,9 +518,10 @@ function appendReplyPart(article, group, message) {
       inText = decorateMessageMedia(body, message.room_id, message.attachments);
       part.append(body);
     }
+    if (checked.kind) part.append(pairBlockNode(checked, message.room_id || activeId));
     if (answer.question) part.append(showAgentQuestion(answer, message.author, message.room_id));
     appendMessageFiles(part, message, inText);
-    part.append(messageTools(message));
+    part.append(messageTools(checked.kind ? { ...message, text: checked.text } : message));
     content.append(part);
     group.answer = part;
     // Следующий шаг откроет новый блок под этой репликой.
@@ -549,48 +551,6 @@ function appendMessageFiles(parent, message, inText = new Set()) {
   if (files.childElementCount) parent.append(files);
 }
 
-function providerIssue(text) {
-  const t = String(text || "").toLowerCase();
-  if (t.includes("request blocked before it reached anthropic") && /\b403\b/.test(t)) {
-    return { id: "network", label: "Anthropic отклонил запрос из этой сети", code: "HTTP 403",
-      hint: "Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет." };
-  }
-  if (/\b403\b/.test(t)) {
-    return { id: "forbidden", label: "Провайдер отклонил запрос", code: "HTTP 403",
-      hint: "Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера." };
-  }
-  if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк/.test(t)) {
-    return { id: "auth", label: "Вход истёк", hint: "войдите в провайдера заново и повторите ход." };
-  }
-  if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|insufficient_quota|лимит/.test(t)) {
-    return { id: "limit", label: "Лимит исчерпан", hint: "дождитесь сброса окна или переключите провайдера." };
-  }
-  if (/interrupted|aborted|cancell?ed|прерван|оборван/.test(t)) {
-    return { id: "interrupted", label: "Ход прерван", hint: "повторите запуск из журнала чата." };
-  }
-  return null;
-}
-
-function providerDiagnostic(issue, text) {
-  const card = node("div", "provider-diagnostic");
-  card.dataset.issue = issue.id;
-  const heading = node("div", "diagnostic-heading");
-  heading.append(node("strong", "", issue.label));
-  if (issue.code) heading.append(node("span", "diagnostic-code", issue.code));
-  const details = node("details");
-  details.append(node("summary", "", "Технические подробности"), node("pre", "", text));
-  details.addEventListener("toggle", () => {
-    const scroll = card.closest(".feed-scroll");
-    if (!details.open || !scroll) return;
-    const bounds = scroll.getBoundingClientRect();
-    const overflow = card.getBoundingClientRect().bottom - bounds.bottom + 8;
-    const room = details.getBoundingClientRect().top - bounds.top - 8;
-    scroll.scrollTop += Math.max(0, Math.min(overflow, room));
-  });
-  card.append(heading, node("p", "", issue.hint), details);
-  return card;
-}
-
 function messageNode(message, day) {
   const agentReply = (message.kind === "chat" || message.kind === "activity")
     && (messageAgents.includes(message.author) || message.author.startsWith("acp-"));
@@ -614,6 +574,7 @@ function messageNode(message, day) {
   if (message.kind === "persistent" && typeof persistentRoundNode === "function") {
     return persistentRoundNode(message);
   }
+  if (message.kind === "pair") return pairMessageNode(message);
   if (agentReply) {
     const group = {author:message.author, day};
     replyGroups.set(article, group);
@@ -621,8 +582,10 @@ function messageNode(message, day) {
     return article;
   }
   if (message.text) {
-    const issue = message.kind === "error" && providerIssue(message.text);
-    content.append(issue ? providerDiagnostic(issue, message.text) : node("p", "message-body", message.text));
+    const issue = message.kind === "error" && providerIssue(message.text, message.author);
+    const body = issue ? providerDiagnostic(issue, message.text, message) : node("p", "message-body", message.text);
+    content.append(body);
+    if (message.kind === "error" && !issue && message.author !== "system") appendIssueActions(content, {id: "other"}, message);
   }
   appendMessageFiles(content, message);
   if (message.kind === "error" || (message.kind === "chat" && message.author === "user")) meta.append(messageTools(message));
@@ -1071,6 +1034,7 @@ function mergeClaudeDiagnostic(last, message) {
 function appendMessage(message, destination = feed) {
   if (destination === feed) renderedMessages++;
   const day = date.format(new Date(message.ts));
+  retireIssueActions(destination, message);
   const last = destination.lastElementChild;
   if (mergeClaudeDiagnostic(last, message)) return;
   const diagnostic = (message.author === "claude" || message.author.startsWith("acp-"))
@@ -1095,7 +1059,7 @@ const renderedStreams = new WeakMap();
 
 function renderStreamBody(body, output) {
   if (renderedStreams.get(body) === output) return;
-  body.innerHTML = markdown.render(output);
+  body.innerHTML = markdown.render(hidePairBlock(output));
   renderedStreams.set(body, output);
 }
 
@@ -1152,6 +1116,8 @@ function paintChatStreams(roomId, live, lastMessage) {
 
 let showArchive = false;
 async function notifyTurnFinished(roomId, agent, last) {
+  // Пока идёт проверка, важен только её итог.
+  if (last?.kind !== "pair" && pairRunning(rooms.get(roomId))) return;
   if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
   if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;
@@ -1161,7 +1127,8 @@ async function notifyTurnFinished(roomId, agent, last) {
   if (level === "input" && !needsInput) return;
   try {
     const title = rooms.get(roomId)?.title || "Mecode";
-    const body = `${names[agent]}: ${last.text.replace(/\s+/g, " ").trim().slice(0, 140)}`;
+    const said = last.kind === "pair" ? pairResult(last.text)?.head || "" : `${names[agent]}: ${splitPairBlock(last.text).text}`;
+    const body = said.replace(/\s+/g, " ").trim().slice(0, 140);
     if (/Windows/.test(navigator.userAgent)
         && await settingInvoke("show_windows_notification", { title, body, roomId })) return;
     const popup = new Notification(title, { body, tag: `mecode-${roomId}-${agent}` });
@@ -2025,7 +1992,8 @@ function renderControls() {
   }
   renderProfileTargets(target, targetDisabled);
   if (!room && !activeId) renderOrbitWidgets();
-  renderChatMode(workflow?.team?.autopilot?"autopilot":workflow?.team?"team":target==="all"?"all":"single",targetDisabled);
+  renderChatMode(workflow?.team?.autopilot?"autopilot":workflow?.team?"team":pairMode(activeId)?"pair":target==="all"?"all":"single",targetDisabled);
+  renderPairControls(room);
   const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
   $("missing-target").hidden = !missingTarget;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
@@ -2039,15 +2007,16 @@ function renderControls() {
     ? `${names[passedMessages.get(activeId)] || "Агент"} прочтёт сообщение сразу после текущего действия` : "";
   renderSendNow($("send-now"), room, $("send").disabled);
   renderAgentStops(room);
+  renderStarters(room);
   renderComposerControls(room);
 }
 
 // Пока агент работает, Enter ставит сообщение в очередь, а эта кнопка отправляет его сразу.
 function renderSendNow(button, room, disabled) {
-  button.hidden = !room?.busy?.length || Boolean(room.workflow) || settingsPreferences.followup === "steer";
+  button.hidden = !room?.busy?.length || Boolean(room.workflow) || pairRunning(room) || settingsPreferences.followup === "steer";
   button.disabled = disabled;
   button.title = "Отправить сразу" + (settingsPreferences.sendKey === "enter" ? " · Ctrl+Enter" : "")
-    + "\nClaude прочтёт сообщение, не прерывая работу. Другой агент остановится и начнёт с него.";
+    + "\nClaude и Codex прочтут сообщение, не прерывая работу. Другой агент остановится и начнёт с него.";
 }
 
 function contextSummary(context) {
@@ -2610,6 +2579,7 @@ function forgetRoom(id) {
   forgetReviewNotes(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
+  setPairMode(id, false);
   if (pinnedRooms.delete(id)) savePinnedRooms();
   if (activeId === id) selectRoom([...rooms.values()].find((item) => isListedRoom(item) && Boolean(item.archived) === showArchive)?.id || null);
   else renderRooms();
@@ -2757,6 +2727,7 @@ function applyEvent(event) {
         turnEntry(id, message.author, true).reply = message;
       }
     }
+    if (message.kind === "pair" && pairResult(message.text)) void notifyTurnFinished(id, room.pair?.reviewer || "claude", message);
     paneFor(id)?.receive(message);
     if (activeId !== id) { if(room.workflow && message.kind==="activity")refreshLiveTurns(); return; }
     if (historyRequest?.id === id) historyRequest.updates.push(message);
@@ -2997,6 +2968,14 @@ composer.addEventListener("change", async (event) => {
 async function changeChatMode(mode) {
   if(mode==="autopilot"){renderControls();return openTeam(rooms.get(activeId),true);}
   if(mode==='team'||workflowRunsByRoom.get(activeId)?.team){renderControls();return openTeam(rooms.get(activeId));}
+  if(mode==='pair'){
+    setPairMode(activeId,true);
+    renderControls();
+    // Первый раз показываем, кто что делает и сколько ответов это займёт.
+    if(!localStorage.getItem(pairChoiceKey))showComposerPopover("pair-setup");
+    return;
+  }
+  setPairMode(activeId,false);
   const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
   if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}
   await changeComposerTarget(mode==='all'?'all':single);
@@ -3069,7 +3048,9 @@ async function sendChatMessage(id, raw, now, text = raw) {
   const files = pendingFiles.get(id) || [];
   const plan = plannedRooms.has(id);
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
-  const steer = busy && now;
+  // Во время проверки сообщение дополняет текущий ход: иначе оно бы её закончило.
+  const steer = busy && (now || pairRunning(rooms.get(id)));
+  const pair = !steer && !plan && id === activeId && pairMode(id) ? pairChoice() : null;
   sending.add(id);
   if (activeId === id) renderDraftFiles();
   showChatError(id, null);
@@ -3083,7 +3064,8 @@ async function sendChatMessage(id, raw, now, text = raw) {
     if (plan) payload.plan = true;
     if (steer) payload.steer = true;
     await window.mecodeDesk?.before(id,busy);
-    await request(roomPath(id, "/messages"), "POST", payload);
+    if (pair) await request(roomPath(id, "/pair"), "POST", { ...pair, task: payload.text, attachments: payload.attachments || [] });
+    else await request(roomPath(id, "/messages"), "POST", payload);
     pendingFiles.delete(id);
     if (plan) plannedRooms.delete(id);
     if (activeId === id) renderDraftFiles();
@@ -3142,6 +3124,7 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         pendingFiles.delete(null);
       }
       if (plannedRooms.delete(null)) plannedRooms.add(room.id);
+      if (pairRooms.has(null)) { setPairMode(null, false); setPairMode(room.id, true); }
       newChatWorkspace = null;
     }
     applyEvent({ type: "room_updated", room });

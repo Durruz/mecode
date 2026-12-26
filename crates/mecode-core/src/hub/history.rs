@@ -130,7 +130,7 @@ mod tests {
                 text: "Пример".into(),
                 ts: Utc::now(),
                 attachments: vec![],
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             })
             .collect();
         assert!(page(&[], None, false).rows.is_empty());

@@ -106,6 +106,7 @@
   & main.conversation:has(.home-idle) .orbit-welcome::before { display: none; }
   & main.conversation:has(.home-idle) .orbit-welcome h2 { margin: 0; color: var(--text); font: 400 clamp(28px, 4.2cqw, 40px)/1.2 var(--clay-serif); letter-spacing: -.012em; text-align: center; text-wrap: balance; }
   & main.conversation:has(.home-idle) .home-links { justify-content: center; }
+  & .home-links [data-quick] { margin-left: 0; }
 }
 [data-design-choice=clay] .design-preview { background: linear-gradient(90deg, #1f1e1d 24%, #262624 24%); color: #e8957a; }
 [data-design-choice=clay] .design-preview:before { inset: 26% 24% auto 40%; height: 5px; box-shadow: none; opacity: 1; background: #dedcd1; }

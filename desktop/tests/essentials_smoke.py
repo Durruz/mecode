@@ -125,6 +125,19 @@ def check(page, folder, _url):
             assert states() == ["ready"] * 5, states()
             chosen = page.evaluate("setupSaved(setupChosenKey)")
             assert sorted(chosen) == sorted(missing), (chosen, missing)
+        # Агенты ставятся со следующего шага. Входа на одноразовой машине нет, и мастер должен об этом сказать.
+        send.click()
+        for agent in ["claude", "codex"]:
+            line = wizard.locator(f"[data-agent={agent}]")
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline and "Нужен вход" not in line.inner_text():
+                install = line.get_by_role("button", name="Установить")
+                if install.count() and not line.locator(".setup-error").count():
+                    install.click()
+                page.wait_for_timeout(500)
+            print("агент:", line.inner_text().replace("\n", " · "), flush=True)
+            assert "Нужен вход" in line.inner_text(), wizard.inner_text()
+        shot("agents")
     else:
         assert states() == ["ready"] * 5, "PATH не дополнен из записей Windows"
     # FreeHand берёт первый python.exe из PATH. Им не должен стать ярлык Microsoft Store.
@@ -340,7 +353,7 @@ def check(page, folder, _url):
     setup(missing=["uv"], tools=[], slow=True)
     page.evaluate("openSetupWizard()")
     button("Продолжить без них").click()
-    for name in ["Дизайн", "Программы", "Расширения", "Подтверждение"]:
+    for name in ["Агенты", "Дизайн", "Программы", "Расширения", "Подтверждение"]:
         until(lambda: wizard.locator("[aria-current=step]").inner_text().endswith(name), name)
         if name != "Подтверждение":
             until(send.is_enabled, name)
@@ -365,4 +378,4 @@ if __name__ == "__main__":
     os.environ["PATH"] = os.pathsep.join([
         os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps"), rf"{root}\System32", root, rf"{root}\System32\WindowsPowerShell\v1.0"])
     browser_smoke.check = check
-    browser_smoke.run(executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))
+    browser_smoke.run(real_agents=bool(os.getenv("MECODE_TEST_INSTALL")), executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))

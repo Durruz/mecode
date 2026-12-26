@@ -153,7 +153,7 @@ mod tests {
                 text: format!("тест {seq}"),
                 ts: Utc::now(),
                 attachments: vec![],
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             });
         }
         let ts = h.activity();

@@ -69,6 +69,7 @@ fn essential(key: &str) -> Option<(&'static str, &'static str, &'static Tool)> {
 pub async fn setup_essentials(chosen: Vec<String>) -> Result<Essentials, String> {
     tauri::async_runtime::spawn_blocking(move || {
         refresh_path();
+        find_agents();
         let choices = std::thread::scope(|scope| {
             ESSENTIALS
                 .map(|(key, _)| {
@@ -317,6 +318,50 @@ fn pythons(root: &Path) -> Vec<PathBuf> {
 /// New folders go to the end: the order may be set on purpose, for example by a virtual environment.
 pub(super) fn refresh_path() {
     set_path(|current| joined(current, saved_path()));
+}
+
+/// Claude Code and Codex may be installed outside PATH. The Codex app brings its own CLI: it signs in and answers
+/// like a separate one. Such a folder goes to the end of PATH, so a copy chosen by the user always wins.
+pub(super) fn find_agents() {
+    let on_path = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|folder| ["exe", "cmd"].iter().any(|kind| folder.join(name).with_extension(kind).is_file()))
+    };
+    let links = || under("LOCALAPPDATA", r"Microsoft\WinGet\Links\");
+    let npm = || under("APPDATA", "npm");
+    let places = [
+        ("claude", vec![under("USERPROFILE", r".local\bin"), links(), npm()]),
+        ("codex", vec![links(), npm(), codex_app()]),
+    ];
+    for (name, folders) in places.into_iter().filter(|(name, _)| !on_path(name)) {
+        let found = folders.into_iter().flatten().find(|folder| {
+            // npm leaves a script instead of a program: there is nothing to start directly.
+            folder.join(name).with_extension("cmd").is_file() || asked_version(&folder.join(name).with_extension("exe")).is_ok()
+        });
+        if let Some(folder) = found {
+            set_path(|current| joined(current, vec![folder]));
+        }
+    }
+}
+
+/// The folder with codex.exe inside the Codex app from the Microsoft Store.
+fn codex_app() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+        let packages = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
+            .ok()?;
+        let newest = packages
+            .enum_keys()
+            .flatten()
+            .filter(|name| name.starts_with("OpenAI.Codex_"))
+            .max_by_key(|name| numbers(name.split('_').nth(1).unwrap_or_default()))?;
+        let root: String = packages.open_subkey(newest).ok()?.get_value("PackageRootFolder").ok()?;
+        Some(PathBuf::from(root).join(r"app\resources"))
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 fn take(detour: Detour) {

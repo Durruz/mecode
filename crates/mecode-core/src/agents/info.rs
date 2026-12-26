@@ -176,6 +176,16 @@ fn parse_codex_catalog(r:&Value,config:Option<&Value>)->Vec<ModelInfo> {
 
 #[cfg(test)]
 #[test]
+fn codex_without_account_is_signed_out_unless_provider_is_custom() {
+    let signed = |reply: serde_json::Value| codex_signed_in(&reply);
+    assert_eq!(signed(serde_json::json!({"account":null,"requiresOpenaiAuth":true})), Some(false));
+    assert_eq!(signed(serde_json::json!({"account":null,"requiresOpenaiAuth":false})), Some(true));
+    assert_eq!(signed(serde_json::json!({"account":{"type":"apiKey"},"requiresOpenaiAuth":true})), Some(true));
+    assert_eq!(signed(serde_json::Value::Null), None);
+}
+
+#[cfg(test)]
+#[test]
 fn codex_catalog_only_offers_confirmed_controls() {
     let result = json!({"data":[
         {"id":"gpt-6.3-astra","isDefault":true,
@@ -223,6 +233,49 @@ pub async fn claude_auth(cfg: &AgentConfig) -> Option<(Option<String>, Option<St
     let plan = v["subscriptionType"].as_str().or(v["planTier"].as_str()).map(String::from);
     let email = v["email"].as_str().map(String::from);
     Some((plan, email))
+}
+
+/// Установлен ли агент и выполнен ли вход. Модель не вызывается.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Readiness {
+    /// `None` — программа не найдена.
+    pub version: Option<String>,
+    /// `None` — CLI не ответил или не сообщает о входе.
+    pub signed_in: Option<bool>,
+}
+
+pub async fn readiness(agent: crate::AgentId, cfg: &AgentConfig) -> Readiness {
+    let mut cmd = Command::new(&cfg.bin);
+    cmd.arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    hidden(&mut cmd);
+    let version = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await.ok().and_then(Result::ok)
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    if version.is_none() {
+        return Readiness::default();
+    }
+    let signed_in = if agent == crate::AgentId::Codex {
+        let reply = tokio::time::timeout(Duration::from_secs(20), codex_rpc(cfg, "account/read", serde_json::json!({}))).await;
+        reply.ok().and_then(Result::ok).and_then(|reply| codex_signed_in(&reply))
+    } else {
+        claude_signed_in(cfg).await
+    };
+    Readiness { version, signed_in }
+}
+
+/// Свой провайдер моделей может работать без входа в ChatGPT.
+fn codex_signed_in(reply: &Value) -> Option<bool> {
+    reply.as_object()?;
+    Some(!reply["account"].is_null() || reply["requiresOpenaiAuth"] == false)
+}
+
+async fn claude_signed_in(cfg: &AgentConfig) -> Option<bool> {
+    let mut cmd = Command::new(&cfg.bin);
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
+    cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    hidden(&mut cmd);
+    let out = tokio::time::timeout(Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
+    serde_json::from_slice::<Value>(&out.stdout).ok()?["loggedIn"].as_bool()
 }
 
 /// Лимиты Claude приходят только вместе с ответом модели, поэтому делаем минимальный запрос

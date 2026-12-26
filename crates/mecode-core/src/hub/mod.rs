@@ -68,7 +68,7 @@ pub(crate) struct RoomState {
 }
 
 struct OpenTurn {
-    door: agents::claude_live::Door,
+    door: agents::door::Door,
     /// Другая модель или доступ требуют нового хода.
     settings: AgentSettings,
     plan: bool,
@@ -233,6 +233,8 @@ pub struct Hub {
     codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_servers: agents::codex_server::Pool,
     claude_live: agents::claude_live::Pool,
+    /// Папка проекта перед каждым запуском «Сделать и проверить».
+    pair_files: Mutex<HashMap<String, pair::Baseline>>,
     models: [ModelCache; 2],
     /// Один подсчёт заполнения окна Claude за раз.
     context_probe: tokio::sync::Mutex<()>,
@@ -279,6 +281,9 @@ impl Hub {
                 }
                 run.inflight = false;
                 room.in_flight.retain(|id| *id != agent);
+                store.save_room(&room)?;
+            }
+            if pair::interrupted(&mut room) {
                 store.save_room(&room)?;
             }
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
@@ -344,6 +349,7 @@ impl Hub {
             codex_refresh: tokio::sync::Mutex::new(None),
             codex_servers: agents::codex_server::Pool::default(),
             claude_live: agents::claude_live::Pool::default(),
+            pair_files: Mutex::default(),
             models: Default::default(),
             context_probe: tokio::sync::Mutex::default(),
             prompts_lock: Mutex::new(()),
@@ -706,6 +712,20 @@ impl Hub {
         }
         self.emit(Event::ProjectPermissionsChanged);
         Ok(())
+    }
+
+    /// Что мешает агентам ответить: нет программы или нет входа в выбранный аккаунт.
+    pub async fn agents_ready(&self) -> HashMap<AgentId, agents::info::Readiness> {
+        let check = async |agent| (agent, agents::info::readiness(agent, self.cli_snapshot(agent).0.agent(agent)).await);
+        let (claude, codex) = tokio::join!(check(AgentId::Claude), check(AgentId::Codex));
+        [claude, codex].into()
+    }
+
+    /// Программа появилась или сменился вход: прежний список моделей больше не годится.
+    pub async fn forget_models(&self) {
+        for cache in &self.models {
+            *cache.lock().await = None;
+        }
     }
 
     /// Cache each provider independently. Never reuse capabilities across CLI profiles.
@@ -1123,6 +1143,7 @@ mod codex_prompt;
 mod commands;
 mod compaction;
 mod context;
+mod pair;
 mod persistent;
 pub mod console;
 mod prompts;

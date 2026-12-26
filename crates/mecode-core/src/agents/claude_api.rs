@@ -1246,7 +1246,7 @@ impl ClaudeApi {
     }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1296,7 +1296,7 @@ mod tests {
     /// Диспетчер учётных данных Windows иногда не отдаёт запись, только что
     /// созданную другим потоком, поэтому тесты хранилища ключей идут по одному.
     #[cfg(windows)]
-    fn credential_guard() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn credential_guard() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|error| error.into_inner())
     }

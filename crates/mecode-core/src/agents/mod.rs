@@ -6,6 +6,7 @@ pub mod claude;
 mod claude_catalog;
 pub(crate) mod claude_context;
 pub(crate) mod claude_live;
+pub(crate) mod door;
 pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
@@ -362,11 +363,19 @@ pub async fn run_turn(
     Adapter::from(spec.agent).run_turn(cfg, spec, tx, cancel).await
 }
 
+/// Где держать процесс подключения по ключу открытым между сообщениями.
+pub(crate) struct ApiSeat<'a> {
+    pub(crate) pool: &'a claude_live::Pool,
+    pub(crate) room: &'a str,
+    pub(crate) inbox: Option<door::Inbox>,
+}
+
 pub(crate) async fn run_claude_api_turn(
     cfg: &Config,
     spec: TurnSpec,
     api: &claude_api::ClaudeApi,
     key: &str,
+    live: Option<ApiSeat<'_>>,
     tx: Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> anyhow::Result<()> {
@@ -385,27 +394,27 @@ pub(crate) async fn run_claude_api_turn(
         );
         return api.agent_turn(&spec, key, &tx, cancel).await;
     }
+    let base = api.gateway_base()?;
+    let (pool, room, mut inbox) = live.map_or((None, "", None), |seat| (Some(seat.pool), seat.room, seat.inbox));
     let mut attempt = 0;
     loop {
-        let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
-        for name in [
-            "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
-            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-        ] {
-            cmd.env_remove(name);
-        }
-        cmd.env("ANTHROPIC_BASE_URL", api.gateway_base()?)
-            .env("ANTHROPIC_AUTH_TOKEN", key);
         // CCode отвечает 403 plan_required Free-ключу из внешнего инструмента без
         // заголовка x-ccode-client; Claude Code передаёт свои заголовки через
         // ANTHROPIC_CUSTOM_HEADERS. Если ход упёрся в отказ тарифа, Mecode
         // перебирает идентификаторы CCode и повторяет ход.
-        if let Some(list) = clients {
-            cmd.env(
-                "ANTHROPIC_CUSTOM_HEADERS",
-                format!("x-ccode-client: {}", list[claude_api::ccode_index(&host)]),
-            );
-        }
+        let client = clients.map(|list| format!("x-ccode-client: {}", list[claude_api::ccode_index(&host)]));
+        let adjust = |cmd: &mut Command| {
+            for name in [
+                "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+                "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+            ] {
+                cmd.env_remove(name);
+            }
+            cmd.env("ANTHROPIC_BASE_URL", &base).env("ANTHROPIC_AUTH_TOKEN", key);
+            if let Some(client) = &client {
+                cmd.env("ANTHROPIC_CUSTOM_HEADERS", client);
+            }
+        };
         let (watch_tx, mut watch_rx) = tokio::sync::mpsc::channel(256);
         let chat_tx = tx.clone();
         let watcher = tokio::spawn(async move {
@@ -420,7 +429,19 @@ pub(crate) async fn run_claude_api_turn(
             }
             rejected
         });
-        let result = run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &watch_tx, cancel.clone(), spec.launch_retries).await;
+        let seat = claude_live::Seat::with(room, &adjust);
+        let live = match pool {
+            Some(pool) => pool.run(seat, &cfg.claude, &spec, inbox.take(), &watch_tx, &cancel).await,
+            None => None,
+        };
+        let result = match live {
+            Some(result) => result,
+            None => {
+                let (mut cmd, stdin) = claude::command(&cfg.claude, &spec);
+                adjust(&mut cmd);
+                run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &watch_tx, cancel.clone(), spec.launch_retries).await
+            }
+        };
         drop(watch_tx);
         let plan_rejected = watcher.await.unwrap_or(false);
         if result.is_ok() || !plan_rejected || clients.is_none_or(|list| attempt + 1 >= list.len()) {

@@ -3,6 +3,7 @@
 // Keep references and statuses only. Message bodies, paths and questions stay in chat.
 function turnKind(message) {
   if(message.kind==="error")return "error";
+  if(message.kind==="pair")return pairTitle(pairResult(message.text))[0]==="ok"?"done":"input";
   return splitAgentQuestion(message.text).question || /\?\s*$/.test(message.text) ? "input" : "done";
 }
 function workflowNotice(run) {
@@ -44,7 +45,7 @@ function pushNotice(item) {
 function noteTurn(room,agent,message) {
   const kind=turnKind(message);
   pushNotice({id:room+"/"+agent+"/"+message.seq,room,kind,at:Date.now(),agent,
-    label:{input:"Нужен ответ",error:"Ошибка",done:"Ответ готов"}[kind]});
+    label:message.kind==="pair"?pairTitle(pairResult(message.text))[1]:{input:"Нужен ответ",error:"Ошибка",done:"Ответ готов"}[kind]});
 }
 function trackWorkflow(run){
   const item=workflowNotice(run);

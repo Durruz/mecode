@@ -69,6 +69,7 @@ fn router_with_origin(
         .route("/mecode.webmanifest", get(web_manifest))
         .route("/mecode.png", get(web_icon))
         .route("/api/health", get(health))
+        .route("/api/agents/ready", get(agents_ready))
         .route("/api/search/messages", get(search_messages))
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/{id}", get(get_room).patch(rename_room).delete(delete_room))
@@ -96,6 +97,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/checkpoints/{checkpoint}/preview", get(preview_checkpoint))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
+        .route("/api/rooms/{id}/pair", post(start_pair))
         .route("/api/automations", get(list_automations).put(save_automation))
         .route("/api/automations/{id}", axum::routing::delete(delete_automation))
         .route("/api/automations/{id}/run", post(run_automation))
@@ -319,6 +321,12 @@ async fn health(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
     let cfg = hub.config();
     let (claude, codex) = tokio::join!(version(&cfg.claude.bin), version(&cfg.codex.bin));
     Json(json!({ "ok": true, "claude": claude, "codex": codex }))
+}
+
+/// Заодно забывает список моделей: сюда приходят после установки и входа.
+async fn agents_ready(State(hub): State<Arc<Hub>>) -> impl axum::response::IntoResponse {
+    hub.forget_models().await;
+    Json(hub.agents_ready().await)
 }
 
 async fn list_rooms(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::hub::RoomView>> {
@@ -688,6 +696,10 @@ struct Send {
     text: String,
     #[serde(flatten)]
     opts: mecode_core::hub::SendOptions,
+}
+
+async fn start_pair(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<mecode_core::pair::PairStart>) -> ApiResult<mecode_core::pair::PairRun> {
+    Ok(Json(hub.start_pair(&id, body).await?))
 }
 
 async fn send(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<Send>) -> ApiResult<mecode_core::Message> {

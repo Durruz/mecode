@@ -128,6 +128,8 @@ impl From<AgentId> for Author {
 pub enum MessageKind {
     /// Синтетический раунд; только назначенному агенту, пока запуск активен.
     Persistent,
+    /// «Сделать и проверить»: просьба Mecode агенту, чей сейчас ход, и итог проверки.
+    Pair,
     /// Обычная реплика в чате.
     Chat,
     /// Действие агента: команда, правка файла, вызов инструмента.
@@ -155,6 +157,28 @@ pub struct Message {
     /// Режим плана: агенты только читают и предлагают план.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
+    /// Ответить без права менять файлы, какой бы доступ ни был у чата: пример задачи, проверка чужой работы.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// Кому сказано планировать или только читать. Пусто — всем, кто прочтёт.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<AgentId>,
+}
+
+impl Message {
+    /// Просьба к одному агенту не должна ограничивать другого, который прочтёт её позже.
+    fn concerns(&self, agent: AgentId) -> bool {
+        self.to.is_empty() || self.to.contains(&agent)
+    }
+
+    pub fn plans(&self, agent: AgentId) -> bool {
+        self.plan && self.concerns(agent)
+    }
+
+    /// Ход с этим сообщением идёт без права менять файлы.
+    pub fn restricts(&self, agent: AgentId) -> bool {
+        (self.plan || self.read_only) && self.concerns(agent)
+    }
 }
 
 /// Копии ограничены по размеру. Для больших файлов и папок десктоп передаёт только путь.
@@ -456,6 +480,8 @@ pub struct ProviderOptions {
     pub codex_disable_subagents: bool,
     /// Не включать быстрый тариф Codex, даже если он сохранён в чате.
     pub codex_disable_fast: bool,
+    /// Запускать Codex в обычной песочнице Windows, даже если в его настройках выбрана песочница с правами администратора.
+    pub codex_plain_sandbox: bool,
     pub codex_prompt_mode: CodexPromptMode,
 }
 
@@ -474,6 +500,7 @@ impl Default for ProviderOptions {
             codex_memories: false,
             codex_disable_subagents: false,
             codex_disable_fast: false,
+            codex_plain_sandbox: false,
             codex_prompt_mode: CodexPromptMode::default(),
         }
     }
@@ -785,6 +812,9 @@ pub struct Room {
     /// Экспериментальный цикл; после перезапуска всегда на паузе.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<crate::persistent::PersistentRun>,
+    /// Последний запуск «Сделать и проверить».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<crate::pair::PairRun>,
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

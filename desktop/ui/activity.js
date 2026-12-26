@@ -1,10 +1,13 @@
 "use strict";
 
 // Only provider events are shown. No guess about completion time or hidden reasoning.
+// Match a single shell invocation without interpreting or evaluating its arguments.
+function bareCommand(cmd) {
+  return cmd.replace(/^(?:"[^"]*[\\/](?:powershell|pwsh|bash)(?:\.exe)?"|(?:[^\s]*[\\/])?(?:powershell|pwsh|bash|sh|zsh)(?:\.exe)?)\s+(?:(?:-NoProfile|-NonInteractive|-NoLogo|-ExecutionPolicy\s+\S+)\s+)*-(?:command|lc|c)\s+/i,"")
+    .replace(/^(["'])([^]*)\1$/,"$2").trim();
+}
 function commandPurpose(cmd, neutral=false) {
-  // Match a single shell invocation without interpreting or evaluating its arguments.
-  const body=cmd.replace(/^(?:"[^"]*[\\/](?:powershell|pwsh|bash)(?:\.exe)?"|(?:[^\s]*[\\/])?(?:powershell|pwsh|bash|sh|zsh)(?:\.exe)?)\s+(?:(?:-NoProfile|-NonInteractive|-NoLogo)\s+)*-(?:command|lc|c)\s+/i,"")
-    .replace(/^(["'])(.*)\1$/,"$2").trim();
+  const body=bareCommand(cmd);
   for (const [pattern,live,history] of [
     [/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i,"Запускает тесты","Запуск тестов"],
     [/^(?:rg|grep|findstr|Select-String)\s/i,"Ищет по проекту","Поиск по проекту"],
@@ -52,7 +55,7 @@ function describeActivity(raw, starting=false) {
     const shell=/^(Bash|PowerShell):/i.test(first);
     const cmd=(shell?first:value).replace(/^(?:Bash:|PowerShell:|\$ )\s*/i,"");
     const result=cmd.match(/ → (-?\d+)$/);
-    const detail=cmd.replace(/ → -?\d+$/,"");
+    const detail=bareCommand(cmd.replace(/ → -?\d+$/,""));
     if (result) {
       const exitCode=Number(result[1]);
       return {label:exitCode===0?"Команда завершена · код 0":"Команда завершилась с кодом "+exitCode,detail,exitCode,failed:exitCode!==0,kind:"command"};

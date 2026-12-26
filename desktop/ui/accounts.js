@@ -525,10 +525,7 @@ window.cliAccounts = (() => {
     }
     async function systemLogin(trigger) {
       const revision=books.get(agent).revision;
-      const ok=await confirmChatAction("Сменить основной вход Codex?",
-        "Откроется браузер. Системный вход может измениться и в других программах, использующих Codex CLI. Следующий запрос основного профиля начнёт новый сеанс. Дополнительные аккаунты сохранятся.",
-        "Продолжить");
-      if(!ok)return;
+      if(!await confirmSystemLogin(agent))return;
       trigger.disabled=add.disabled=true;
       report("Завершите вход в браузере. Затем проверьте аккаунт в ChatGPT Desktop.");
       try{
@@ -665,6 +662,19 @@ window.cliAccounts = (() => {
     document.addEventListener("close", schedule, true);
     setInterval(schedule, 15000);
   }, {once:true});
-  return {render,open,button:profileButton,schedule,sync,managed,quota,catalog,
+  // Вход из чата и мастера: только основной аккаунт, дополнительный создают заново в настройках.
+  async function signIn(agent, ask=true) {
+    const book=await run(agent,"list");
+    if(book.active!=="main"){open(agent);return false;}
+    if(ask && !await confirmSystemLogin(agent))return false;
+    await run(agent,"system-login",{id:"main",confirm:true,revision:book.revision});
+    return true;
+  }
+  function confirmSystemLogin(agent) {
+    return confirmChatAction("Сменить основной вход "+labels[agent]+"?",
+      "Откроется браузер. Системный вход может измениться и в других программах, использующих "+labels[agent]+". Следующий запрос основного профиля начнёт новый сеанс. Дополнительные аккаунты сохранятся.",
+      "Продолжить");
+  }
+  return {render,open,signIn,button:profileButton,schedule,sync,managed,quota,catalog,
     outdated:(agent,owner)=>books.has(agent)&&books.get(agent).active!==owner};
 })();

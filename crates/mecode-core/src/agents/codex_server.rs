@@ -14,6 +14,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
+use super::door::{Inbox, Note};
 use super::running::Running;
 use super::{AgentEvent, Task, TurnSpec, codex};
 use crate::config::AgentConfig;
@@ -74,7 +75,7 @@ impl Launch {
             memories: spec.options.codex_memories,
             disable_subagents: spec.options.codex_disable_subagents,
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
-            windows_sandbox: codex::windows_sandbox(spec.settings.permission, cfg.account_home.as_deref(), &spec.workspace),
+            windows_sandbox: codex::windows_sandbox(spec.settings.permission, cfg.account_home.as_deref(), &spec.workspace, spec.options.codex_plain_sandbox),
         })
     }
 
@@ -142,6 +143,7 @@ impl Pool {
         &self,
         cfg: &AgentConfig,
         spec: &TurnSpec,
+        inbox: Option<Inbox>,
         tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> Option<anyhow::Result<()>> {
@@ -190,7 +192,7 @@ impl Pool {
         let result = if spec.task == Task::Compact {
             server.protocol.compact(&session, tx, cancel).await
         } else {
-            server.protocol.run(&session, &prompt, &spec.images, tx, cancel).await
+            server.protocol.run(&session, input(&prompt, &spec.images), inbox, tx, cancel).await
         };
         if aside || cancel.is_cancelled() || !server.protocol.finished {
             server.tree.kill();
@@ -375,8 +377,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
     async fn run(
         &mut self,
         session: &str,
-        prompt: &str,
-        images: &[PathBuf],
+        input: Value,
+        inbox: Option<Inbox>,
         tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> anyhow::Result<()> {
@@ -385,7 +387,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
-            result = self.run_active(session, prompt, images, tx, &mut turn) => Some(result),
+            result = self.run_active(session, input, inbox, tx, &mut turn) => Some(result),
         };
         if let Some(result) = result {
             return result;
@@ -454,17 +456,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
     async fn run_active(
         &mut self,
         session: &str,
-        prompt: &str,
-        images: &[PathBuf],
+        input: Value,
+        mut inbox: Option<Inbox>,
         tx: &Sender<AgentEvent>,
         turn: &mut Option<String>,
     ) -> anyhow::Result<()> {
         let mut pending = VecDeque::new();
         let start = tokio::time::timeout(ACK_TIMEOUT, async {
-            let mut input: Vec<_> = images.iter()
-                .map(|path| json!({"type":"localImage", "path":path}))
-                .collect();
-            input.push(json!({"type":"text", "text":prompt, "text_elements":[]}));
             let mut params = json!({
                 "threadId":session, "turnTrigger":"exec",
                 "serviceTier": if self.priority {"priority"} else {"default"},
@@ -494,14 +492,43 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
         let mut usage = crate::tokens::TurnUsage { model: self.model.clone(), ..Default::default() };
         let mut resting_until = Instant::now();
         let mut running = Running::default();
+        // Переданы в Codex, но ещё не подтверждены: номер запроса и сообщение чата.
+        let mut passed: Vec<(u64, u64)> = Vec::new();
 
         loop {
             let v = match pending.pop_front() {
                 Some(message) => message,
-                // Команда может долго ничего не печатать. «Стоп» и закрытие соединения действуют и здесь.
-                None if !running.is_empty() => self.read().await?,
-                None => self.read_within(TURN_IDLE_TIMEOUT + resting_until.saturating_duration_since(Instant::now())).await?,
+                None => {
+                    let next = async {
+                        // Команда может долго ничего не печатать. «Стоп» и закрытие соединения действуют и здесь.
+                        if !running.is_empty() { return self.read().await; }
+                        self.read_within(TURN_IDLE_TIMEOUT + resting_until.saturating_duration_since(Instant::now())).await
+                    };
+                    tokio::select! {
+                        biased;
+                        note = Inbox::next(&mut inbox) => {
+                            match note {
+                                Some(Note { seq, text, images }) => {
+                                    let request = self.request("turn/steer",
+                                        json!({"threadId":session, "expectedTurnId":id, "input":self::input(&text, &images)})).await?;
+                                    passed.push((request, seq));
+                                }
+                                None => inbox = None,
+                            }
+                            continue;
+                        }
+                        message = next => message?,
+                    }
+                }
             };
+            if let Some(index) = passed.iter().position(|(request, _)| v["id"].as_u64() == Some(*request)) {
+                let (_, seq) = passed.remove(index);
+                // Отказ значит, что ход уже закрывается или Codex старый. Сообщение останется непрочитанным и получит свой ход.
+                if v.get("error").is_none() {
+                    let _ = tx.send(AgentEvent::Delivered(seq)).await;
+                }
+                continue;
+            }
             if let Some(count) = Some(self.take_rejected()).filter(|count| *count > 0) {
                 let _ = tx.send(AgentEvent::Activity(format!(
                     "Отклонён интерактивный запрос Codex: {count}; для подтверждений нужен запуск через CLI"
@@ -528,6 +555,10 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             }
             if v["method"] == "turn/completed" && p["turn"]["id"] == id {
                 self.finished = true;
+                // Что пришло в последний момент, прочитает следующий ход.
+                if let Some(inbox) = &mut inbox {
+                    while inbox.last_call(true).is_some() {}
+                }
                 let t = &p["turn"];
                 return match t["status"].as_str() {
                     Some("completed") => Ok(()),
@@ -558,6 +589,13 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             }
         }
     }
+}
+
+/// Картинки отдельно, текст последним.
+fn input(prompt: &str, images: &[PathBuf]) -> Value {
+    images.iter().map(|path| json!({"type":"localImage", "path":path}))
+        .chain([json!({"type":"text", "text":prompt, "text_elements":[]})])
+        .collect()
 }
 
 fn response(mut message: Value, id: u64) -> anyhow::Result<Option<Value>> {
@@ -830,8 +868,8 @@ mod tests {
             }
         };
         let turns = async {
-            client.run("session", "first", &[], &tx, &cancel).await.unwrap();
-            client.run("session", "second", &["тест.png".into()], &tx, &cancel).await.unwrap();
+            client.run("session", input("first", &[]), None, &tx, &cancel).await.unwrap();
+            client.run("session", input("second", &["тест.png".into()]), None, &tx, &cancel).await.unwrap();
         };
         tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(mock, turns);
@@ -864,7 +902,7 @@ mod tests {
                     "threadId":"session","turn":{"id":"t","status":"completed"}
                 }})).await;
             };
-            let ((), result) = tokio::join!(mock, client.run("session", "build", &[], &tx, &cancel));
+            let ((), result) = tokio::join!(mock, client.run("session", input("build", &[]), None, &tx, &cancel));
             assert_eq!(client.finished, !hangs);
             match result {
                 Ok(()) => assert!(!hangs),
@@ -925,7 +963,7 @@ for raw in sys.stdin:
         let (tx, _rx) = mpsc::channel(256);
 
         let pool = Pool::default();
-        let Some(result) = pool.run(&cfg, &spec("DONE"), &tx, &CancellationToken::new()).await else {
+        let Some(result) = pool.run(&cfg, &spec("DONE"), None, &tx, &CancellationToken::new()).await else {
             // Python не установлен: тест нельзя выполнить на этой машине.
             return;
         };
@@ -942,10 +980,43 @@ for raw in sys.stdin:
             cancel.cancel();
         };
         let hanging = spec("HANG");
-        let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, &tx, &cancel), stop);
+        let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, None, &tx, &cancel), stop);
         result.unwrap().unwrap();
         assert!(!ticker::alive(&dir.join("hang")).await, "команда Codex пережила «Стоп»");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn message_reaches_the_running_turn() {
+        use crate::agents::door::{Passed, door};
+        let (mut client, mut peer) = pair();
+        let (tx, mut rx) = mpsc::channel(256);
+        let cancel = CancellationToken::new();
+        let (entry, inbox) = door();
+        let mock = async {
+            let request = receive(&mut peer, "turn/start").await;
+            peer.write(json!({"id":request["id"],"result":{"turn":{"id":"t"}}})).await.unwrap();
+            assert_eq!(rx.recv().await, Some(AgentEvent::Session("session".into())));
+            assert_eq!(entry.pass(7, "ещё и тесты".into(), vec!["экран.png".into()]), Passed::Taken);
+            let steer = receive(&mut peer, "turn/steer").await;
+            assert_eq!(steer["params"], json!({"threadId":"session","expectedTurnId":"t","input":[
+                {"type":"localImage","path":"экран.png"},{"type":"text","text":"ещё и тесты","text_elements":[]}]}));
+            peer.write(json!({"id":steer["id"],"result":{"turnId":"t"}})).await.unwrap();
+            assert_eq!(rx.recv().await, Some(AgentEvent::Delivered(7)));
+            // Отказ Codex не обрывает ход: сообщение останется непрочитанным и получит следующий.
+            assert_eq!(entry.pass(8, "поздно".into(), vec![]), Passed::Taken);
+            let late = receive(&mut peer, "turn/steer").await;
+            peer.write(json!({"id":late["id"],"error":{"code":-32600,"message":"no active turn"}})).await.unwrap();
+            peer.write(json!({"method":"item/completed","params":{
+                "threadId":"session","turnId":"t","item":{"type":"agentMessage","text":"готово"}}})).await.unwrap();
+            assert_eq!(rx.recv().await, Some(AgentEvent::Text("готово".into())));
+            peer.write(json!({"method":"turn/completed","params":{
+                "threadId":"session","turn":{"id":"t","status":"completed"}}})).await.unwrap();
+        };
+        let run = client.run("session", input("работай", &[]), Some(inbox), &tx, &cancel);
+        let ((), result) = tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(mock, run) }).await.unwrap();
+        result.unwrap();
+        assert_eq!(entry.pass(9, "после конца".into(), vec![]), Passed::Answered);
     }
 
     #[tokio::test]
@@ -971,7 +1042,7 @@ for raw in sys.stdin:
             .await
             .unwrap();
         };
-        let run = client.run("session", "stop", &[], &tx, &cancel);
+        let run = client.run("session", input("stop", &[]), None, &tx, &cancel);
         let ((), result) =
             tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(mock, run) })
                 .await

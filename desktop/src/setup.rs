@@ -14,6 +14,16 @@ struct Tool {
 }
 const TOOLS: &[Tool] = &[
     Tool {
+        key: "claude",
+        package: "Anthropic.ClaudeCode",
+        binary: "claude.exe",
+    },
+    Tool {
+        key: "codex",
+        package: "OpenAI.Codex",
+        binary: "codex.exe",
+    },
+    Tool {
         key: "git",
         package: "Git.Git",
         binary: "git.exe",
@@ -255,6 +265,7 @@ pub async fn setup_tool(key: String, upgrade: bool) -> Result<(), String> {
             winget(&["install", "--id", tool.package, "--no-upgrade"])?
         };
         essentials::settle(tool.key);
+        essentials::find_agents();
         if code == 0 {
             Ok(())
         } else {

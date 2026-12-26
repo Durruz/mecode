@@ -4,7 +4,7 @@ use crate::model::{AgentId, Target};
 use crate::preferences::AcpProfiles;
 
 /// Агенты, упомянутые в тексте. `@all` / `@все` упоминают всех.
-fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
+pub fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
     let lower = text.to_lowercase();
     let mut out = Vec::new();
     let has = |names: &[&str]| names.iter().any(|n| has_mention(&lower, n));

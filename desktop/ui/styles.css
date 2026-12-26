@@ -1515,3 +1515,19 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .shell.effective-sidebar-drawer .panel-resizer-sidebar,
 .shell.effective-inspector-drawer .panel-resizer-inspector { display:none; }
 .shell.effective-inspector-drawer .panel-close { display:block; }
+.issue-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 10px 0 6px; }
+.issue-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.issue-button { min-height: 32px; padding: 5px 13px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.issue-button:hover:enabled { background: var(--hover); }
+.issue-button:disabled { opacity: .6; cursor: default; }
+.issue-main { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.issue-main:hover:enabled { background: var(--accent-hover); }
+.issue-status { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.issue-status:empty { display: none; }
+.issue-status.is-error { color: light-dark(#a3271a, #ff9c8f); }
+.starters { display: grid; justify-items: center; gap: 9px; margin: 18px 0 6px; color: var(--muted); font-size: 13px; text-align: center; }
+.starters[hidden] { display: none; }
+#starter-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+#starter-list button { min-height: 34px; padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: 17px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+#starter-list button:hover:enabled { border-color: var(--accent); background: var(--hover); }
+.starters small { font-size: 12.5px; }

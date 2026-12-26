@@ -280,6 +280,7 @@ impl Hub {
         let preferences = self.preferences();
         Ok(Room {
             persistent: None,
+            pair: None,
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,
@@ -361,6 +362,7 @@ impl Hub {
         if archived {
             let mut turns = self.turns.lock().unwrap();
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Чат отправлен в архив");
+            self.stop_pair(st, &mut turns, "Чат отправлен в архив");
             self.claude_live.forget_room(room_id);
         }
         st.room.archived = archived;
@@ -520,7 +522,7 @@ impl Hub {
             text,
             ts: Utc::now(),
             attachments,
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
         };
         self.push_message(st, msg.clone());
         msg

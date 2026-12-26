@@ -30,10 +30,50 @@ pub fn permission_args(p: Permission) -> Vec<String> {
     }
 }
 
+/// Причина для человека: сам Codex пишет только «setup helper exited with status Some(1)».
+pub const SANDBOX_BROKEN: &str = "Песочница Codex не запустилась, поэтому его команды не выполняются.";
+
+/// Песочница с правами администратора не подготовилась. Без неё Codex не запускает ни одной команды.
+fn sandbox_broken(output: &str) -> bool {
+    output.contains("orchestrator_helper_") || output.contains("setup helper exited")
+}
+
+/// Команда без обёртки вида `"C:\\…\\powershell.exe" -Command '…'`: по ней человек следит за работой.
+fn bare_command(full: &str) -> String {
+    let full = full.trim();
+    let Some((program, mut rest)) = full.strip_prefix('"').map_or_else(|| full.split_once(' '), |tail| tail.split_once('"')) else {
+        return full.into();
+    };
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    if !matches!(name.trim_end_matches(".exe"), "powershell" | "pwsh" | "bash" | "sh" | "zsh" | "cmd") {
+        return full.into();
+    }
+    loop {
+        let Some((flag, tail)) = rest.trim_start().split_once(' ') else { return full.into() };
+        rest = tail.trim_start();
+        match flag.to_ascii_lowercase().as_str() {
+            "-command" | "-c" | "-lc" | "/c" => break,
+            "-noprofile" | "-nologo" | "-noninteractive" | "/d" | "/s" | "/q" => {}
+            "-executionpolicy" => rest = rest.split_once(' ').map_or("", |(_, tail)| tail),
+            _ => return full.into(),
+        }
+    }
+    let inner = |quote: char| rest.strip_prefix(quote)?.strip_suffix(quote);
+    match (inner('\''), inner('"')) {
+        (Some(text), _) => text.replace(r"'\''", "'"),
+        (_, Some(text)) => text.replace(r#"\""#, "\""),
+        _ => rest.into(),
+    }
+}
+
 /// Без выбранной песочницы Windows Codex молча понижает «запись в папку» до «только чтение».
 /// Выбор он предлагает только в терминале, поэтому Mecode берёт ту, что не требует прав администратора.
 /// Собственный выбор пользователя в `config.toml` не меняется.
-pub(super) fn windows_sandbox(permission: Permission, home: Option<&Path>, workspace: &Path) -> Option<&'static str> {
+/// `plain` — пользователь разрешил обычную песочницу в Mecode: она действует и там, где Codex настроен иначе.
+pub(super) fn windows_sandbox(permission: Permission, home: Option<&Path>, workspace: &Path, plain: bool) -> Option<&'static str> {
+    if cfg!(windows) && plain && permission != Permission::Full {
+        return Some("unelevated");
+    }
     if !cfg!(windows) || !matches!(permission, Permission::Edits | Permission::Auto) {
         return None;
     }
@@ -118,7 +158,7 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     }
     cmd.args(["--json", "--skip-git-repo-check"]);
     cmd.args(permission_args(s.permission));
-    if let Some(sandbox) = windows_sandbox(s.permission, cfg.account_home.as_deref(), &spec.workspace) {
+    if let Some(sandbox) = windows_sandbox(s.permission, cfg.account_home.as_deref(), &spec.workspace, spec.options.codex_plain_sandbox) {
         cmd.args(["-c", &format!("windows.sandbox=\"{sandbox}\"")]);
     }
     for (name, server) in super::cli_servers(spec) {
@@ -267,7 +307,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             let item=&v["item"];
             if item["type"] == "command_execution"
                 && let (Some(id), Some(cmd)) = (item["id"].as_str(), item["command"].as_str()) {
-                out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
+                out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: bare_command(cmd) }));
             }
             if item["type"] == "image_generation" {
                 out.push(AgentEvent::Progress("картинка: рисует…".into()));
@@ -292,7 +332,8 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                     }
                 }
                 Some("command_execution") => {
-                    let cmd = item["command"].as_str().unwrap_or("");
+                    let cmd = &bare_command(item["command"].as_str().unwrap_or(""));
+                    let output = item["aggregated_output"].as_str().or_else(|| item["aggregatedOutput"].as_str());
                     let code = item["exit_code"].as_i64().map(|c| format!(" → {c}")).unwrap_or_default();
                     out.push(AgentEvent::Activity(format!("$ {}{code}", clip(cmd, 160))));
                     if let Some(id) = item["id"].as_str() {
@@ -300,10 +341,13 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                         out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
                         out.push(AgentEvent::Terminal(ShellEvent::End {
                             id: id.into(),
-                            output: item["aggregated_output"].as_str().or_else(|| item["aggregatedOutput"].as_str()).map(str::to_owned),
+                            output: output.map(str::to_owned),
                             code: item["exit_code"].as_i64(),
                             failed: matches!(item["status"].as_str(), Some("failed" | "declined" | "cancelled")),
                         }));
+                    }
+                    if item["status"] == "failed" && output.is_some_and(sandbox_broken) {
+                        out.push(AgentEvent::Error(SANDBOX_BROKEN.into()));
                     }
                 }
                 Some("file_change") => {
@@ -484,6 +528,38 @@ mod tests {
     }
 
     #[test]
+    fn commands_lose_the_shell_wrapper() {
+        for (full, bare) in [
+            (r#""C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'Get-Content -Raw note.txt'"#, "Get-Content -Raw note.txt"),
+            (r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -Command "ping -n 5 \"127.0.0.1\"""#, r#"ping -n 5 "127.0.0.1""#),
+            (r"/bin/bash -lc 'echo '\''привет'\'' всем'", "echo 'привет' всем"),
+            ("cmd.exe /d /c dir", "dir"),
+            ("cargo test --workspace", "cargo test --workspace"),
+            ("powershell -File build.ps1", "powershell -File build.ps1"),
+            ("ls", "ls"),
+        ] {
+            assert_eq!(bare_command(full), bare);
+        }
+    }
+
+    #[test]
+    fn broken_sandbox_is_explained() {
+        let command = |status: &str, output: &str| parse_line(&json!({"type":"item.completed","item":{
+            "type":"command_execution","id":"i","command":"dir","exit_code":-1,"status":status,"aggregated_output":output}}));
+        let broken = "Failed to create unified exec process: orchestrator_helper_exit_nonzero: setup helper exited with status Some(1)";
+        assert!(command("failed", broken).contains(&AgentEvent::Error(SANDBOX_BROKEN.into())));
+        for events in [command("failed", "файл не найден"), command("completed", broken)] {
+            assert!(!events.iter().any(|event| matches!(event, AgentEvent::Error(_))), "текст в выводе команды — ещё не сбой");
+        }
+        // Согласие пользователя действует во всех режимах с песочницей, но не там, где её нет.
+        let home = std::env::temp_dir();
+        for permission in [Permission::Read, Permission::Edits, Permission::Auto] {
+            assert_eq!(windows_sandbox(permission, Some(&home), &home, true), cfg!(windows).then_some("unelevated"));
+        }
+        assert_eq!(windows_sandbox(Permission::Full, Some(&home), &home, true), None);
+    }
+
+    #[test]
     fn windows_sandbox_is_chosen_only_when_the_user_has_not() -> anyhow::Result<()> {
         for text in ["[windows]\nsandbox = \"elevated\"", "\u{feff}[ windows ] # выбор\r\n sandbox=\"unelevated\"",
             "windows.sandbox = \"elevated\"", "windows = { sandbox = \"elevated\" }"] {
@@ -497,7 +573,7 @@ mod tests {
         let (home, project) = (dir.join("home"), dir.join("project"));
         std::fs::create_dir_all(&home)?;
         std::fs::create_dir_all(project.join(".codex"))?;
-        let pick = |permission| windows_sandbox(permission, Some(&home), &project);
+        let pick = |permission| windows_sandbox(permission, Some(&home), &project, false);
         let ours = cfg!(windows).then_some("unelevated");
         assert_eq!([Permission::Read, Permission::Edits, Permission::Auto, Permission::Full].map(pick), [None, ours, ours, None]);
         for config in [home.join("config.toml"), project.join(".codex/config.toml")] {

@@ -22,7 +22,7 @@ INSTALL = "essentials" if os.environ.get("MECODE_TEST_INSTALL") else None  # м�
 ALONE = ["codex_context"] + ([INSTALL] if INSTALL else [])
 NEEDS = {"runtime": "MECODE_TEST_LLAMA"}  # сценарий -> переменная с внешней программой
 LIMIT = 150
-INSTALL_LIMIT = 900  # сам сценарий ждёт WinGet до 600 с
+INSTALL_LIMIT = 1500  # сам сценарий ждёт программы до 600 с и каждого агента до 300 с
 # На сервере GitHub нет ни пользователя, ни его оконной станции: отдельный стол не нужен и не работает.
 LAUNCHER = [] if os.environ.get("GITHUB_ACTIONS") == "true" else [str(TESTS / "separate_desktop.py")]
 PROGRAM = Path(os.environ.get("MECODE_TEST_EXE") or ROOT / "desktop/target/release/mecode.exe").resolve()

@@ -205,7 +205,7 @@ mod tests {
         assert!(!dir.join("rooms").join(&room.id).join("attachments").exists());
         let message = Message {
             seq: 1, text: "test".into(), kind: MessageKind::Chat, author: Author::User,
-            ts: Utc::now(), attachments: vec![a, d], plan: false,
+            ts: Utc::now(), attachments: vec![a, d], plan: false, read_only: false, to: Vec::new(),
         };
         assert!(format_prompt(AgentId::Codex, &[&message]).contains(&*file.to_string_lossy()));
         hub.rooms.lock().unwrap().get_mut(&room.id).unwrap().messages.push(message);
@@ -240,7 +240,7 @@ mod tests {
                 author: Author::User,
                 ts: Utc::now(),
                 attachments: vec![a.clone()],
-                plan: false,
+                plan: false, read_only: false, to: Vec::new(),
             });
         let mut bytes = hub.transcript(&r.id)?;
         Hub::verify_transcript(&bytes)?;

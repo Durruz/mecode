@@ -13,6 +13,7 @@ const composerPanels = {
   "tools-toggle": "composer-tools-panel",
   "model-toggle": "composer-model-panel",
   "permission-toggle": "composer-permission-panel",
+  "pair-setup": "composer-pair-panel",
   "context-toggle": "composer-context-panel"
 };
 let composerAgent = "claude";
@@ -583,11 +584,12 @@ function initializeChatMode() {
     void changeChatMode(item.dataset.mode);
   });
   menu.addEventListener("keydown", event => {
-    const index = options.indexOf(event.target);
-    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
+    const open = options.filter(option => !option.disabled);
+    const index = open.indexOf(event.target);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: open.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    options[(next + options.length) % options.length].focus();
+    open[(next + open.length) % open.length].focus();
   });
   trigger.parentElement.addEventListener("focusout", event => {
     if (composerPanel === "chat-mode" && !trigger.parentElement.contains(event.relatedTarget)) closeComposerPopover();
@@ -623,6 +625,9 @@ function showComposerPopover(key) {
     void loadContextReport();
     void loadContextCompactAt();
     $("composer-context-panel").focus({ preventScroll: true });
+  } else if (key === "pair-setup") {
+    renderPairPanel();
+    $("pair-fields").querySelector("select")?.focus({ preventScroll: true });
   } else {
     $("attach-files").focus({preventScroll:true});
   }

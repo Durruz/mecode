@@ -69,6 +69,14 @@ test('Цель команды видна и при запуске через Pow
   assert.equal(purpose('echo cargo test'),'');
 });
 
+test('В шаге видна сама команда, а не обёртка PowerShell',()=>{
+  const {describeActivity}=fixture();
+  const wrapped=String.raw`$ "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'ping -n 12 127.0.0.1'`;
+  assert.equal(describeActivity(wrapped).detail,'ping -n 12 127.0.0.1');
+  const done=describeActivity(wrapped+' → 0');
+  assert.deepEqual([done.detail,done.exitCode],['ping -n 12 127.0.0.1',0]);
+});
+
 test('Многострочная команда Codex сохраняет код завершения и все строки',()=>{
   const ctx=fixture(),entry={};
   const command='$ pwsh -Command "cd src\ncargo test"';
@@ -77,7 +85,7 @@ test('Многострочная команда Codex сохраняет код 
   ctx.rememberAction(entry,command+' → 101',false);
   assert.equal(entry.recent.length,1);
   assert.equal(entry.action.failed,true);
-  assert.ok(entry.action.detail.endsWith('cargo test"'));
+  assert.equal(entry.action.detail,'cd src\ncargo test');
 });
 test('Краткая сводка использует имена файлов, заметки Bash, цель команды и код выхода',()=>{
   const {activityPreview:p,describeActivity:d}=fixture();

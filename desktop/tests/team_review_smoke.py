@@ -91,6 +91,7 @@ def check(page, repo, ids):
                 return result
             page.wait_for_timeout(400)
         raise AssertionError(expression)
+    page.locator("#chat-mode").wait_for(state="attached")
     wait("typeof connected !== 'undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
     assert page.evaluate("folder=>createQuickChat(folder)", str(repo))

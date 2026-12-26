@@ -56,6 +56,10 @@ pub(super) fn fresh_messages(st: &RoomState, agent: AgentId) -> (u64, Vec<Messag
                     || (m.kind == MessageKind::Persistent
                         && st.room.persistent.as_ref().is_some_and(|r| {
                             r.active() && r.agent == agent && r.pending_seq == Some(m.seq)
+                        }))
+                    || (m.kind == MessageKind::Pair
+                        && st.room.pair.as_ref().is_some_and(|r| {
+                            r.owner() == Some(agent) && r.pending_seq == Some(m.seq)
                         })))
         })
         .cloned()
@@ -151,7 +155,7 @@ impl Hub {
         let resumed = session.is_some();
         let mode = prefs.provider_options.codex_prompt_mode;
         let global = prefs.custom_instructions.trim();
-        let plan = if fresh.iter().any(|m| m.plan) {
+        let plan = if fresh.iter().any(|m| m.plans(CODEX)) {
             PLAN
         } else {
             ""
@@ -193,7 +197,7 @@ impl Hub {
                             .any(|&a| a != CODEX && self.agent_enabled(prefs, a)))
             });
         let structured =
-            shared || room.workflow || fresh.iter().any(|m| m.kind == MessageKind::Persistent);
+            shared || room.workflow || fresh.iter().any(|m| matches!(m.kind, MessageKind::Persistent | MessageKind::Pair));
         let mut base = if shared {
             format!(
                 "{}{}",
@@ -415,6 +419,7 @@ impl Hub {
             ts: Utc::now(),
             attachments,
             plan: op["plan"].as_bool().unwrap_or_default(),
+            read_only: false, to: Vec::new(),
         };
         self.prepare_cli_session(&mut room, CODEX);
         let mut fresh = st.map(|s| fresh_messages(s, CODEX).1).unwrap_or_default();
@@ -487,7 +492,7 @@ mod tests {
             kind: MessageKind::Chat,
             text: "привет".into(),
             ts: Utc::now(),
-            plan: false,
+            plan: false, read_only: false, to: Vec::new(),
             attachments: vec![],
         }
     }

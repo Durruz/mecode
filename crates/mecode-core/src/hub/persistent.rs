@@ -97,7 +97,7 @@ impl Hub {
         }
         let agent = run.agent;
         let message = Message { seq: st.next_seq(), author: Author::System, kind: MessageKind::Persistent,
-            text: run.prompt(), ts: Utc::now(), attachments: Vec::new(), plan: false };
+            text: run.prompt(), ts: Utc::now(), attachments: Vec::new(), plan: false, read_only: false, to: Vec::new() };
         // Ошибка диска не должна запустить ход с несохранённой целью.
         if let Err(error) = self.store.append_message(&st.room.id, &message) {
             self.pause_persistent(st, turns, PersistentStatus::Paused, "Не удалось сохранить раунд на диск");

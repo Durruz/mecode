@@ -180,7 +180,7 @@ impl Hub {
         let hub = Arc::clone(self);
         let work = tokio::spawn(async move {
             if agent == AgentId::Codex {
-                return hub.codex_servers.run(&cfg.codex, &spec, &tx, &token).await
+                return hub.codex_servers.run(&cfg.codex, &spec, None, &tx, &token).await
                     .unwrap_or_else(|| Err(anyhow::anyhow!(CODEX_SERVER_NEEDED)));
             }
             agents::run_turn(&cfg, spec, tx, token).await

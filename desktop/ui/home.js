@@ -271,3 +271,51 @@ companionConversation.addEventListener("pointerleave", () => {
   scheduleRipplePaint();
   companionComposer.classList.remove("reflection-active");
 });
+
+// Первые задачи для новичка: один клик, без права менять файлы.
+const starterTasks = [
+  ["Расскажи, что в этой папке", "Расскажи простыми словами, что лежит в этой папке: что это за проект, из чего он состоит и как его запустить. Файлы не меняй."],
+  ["Найди, что исправить", "Посмотри проект и назови три места, которые важнее всего исправить. Объясни почему. Файлы не меняй."],
+  ["Предложи первую задачу", "Предложи три небольшие задачи, с которых удобно начать работу над этим проектом. Файлы не меняй."]
+];
+// Кто уже работал в Mecode, тому подсказки не нужны.
+function showsStarters(room, all) {
+  return !room?.workflow && !room?.last_activity && all.filter(item => item.last_activity && !item.workflow).length < 3;
+}
+function starterAgent(room) {
+  const enabled = id => providerInfo.get(id)?.enabled && !disabledAgentMap[id];
+  return [room ? room.default_target : homeTarget, composerAgent, ...messageAgents].find(id => messageAgents.includes(id) && enabled(id));
+}
+function renderStarters(room) {
+  const box = $("starters"), agent = starterAgent(room);
+  const folder = room?.workspace || newChatWorkspace || defaultWorkspace;
+  box.hidden = !connected || !agent || !folder || Boolean(draft.value.trim()) || Boolean(activeId && history.get(activeId)?.size)
+    || Boolean(pendingFiles.get(activeId)?.length) || !showsStarters(room, [...rooms.values()]);
+  const list = $("starter-list");
+  if (!box.hidden && !list.children.length) for (const [label, task] of starterTasks) {
+    const button = node("button", "", label);
+    button.type = "button";
+    button.addEventListener("click", () => void runStarter(task));
+    list.append(button);
+  }
+  for (const button of list.children) button.disabled = creatingRoom || sending.has(activeId);
+}
+async function runStarter(text) {
+  const agent = starterAgent(rooms.get(activeId));
+  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
+  if (!id || !agent) return;
+  sending.add(id);
+  renderControls();
+  try {
+    if (rooms.get(id)?.default_target !== agent) {
+      sending.delete(id);
+      if (!await changeComposerTarget(agent, id)) return;
+      sending.add(id);
+    }
+    await request(roomPath(id, "/messages"), "POST", { text, read_only: true });
+  } catch (error) { showChatError(id, error); }
+  finally {
+    sending.delete(id);
+    renderControls();
+  }
+}

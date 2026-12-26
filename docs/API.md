@@ -66,12 +66,12 @@ interface Limits { plan: string | null; account: string | null;
 
 | permission | Claude Code | Codex |
 |---|---|---|
-| `read` | `dontAsk`: читает, всё остальное молча отклоняется | песочница `read-only` |
+| `read` | `dontAsk` и запрет `Edit`, `Write`, `NotebookEdit`: читает и выполняет команды, разрешённые в настройках Claude Code, остальное молча отклоняется | песочница `read-only` |
 | `edits` | `acceptEdits`: правки файлов в папке проекта принимаются, команды и файлы вне папки отклоняются. Песочницы ОС нет | песочница ОС `workspace-write`: запись только в папку проекта |
 | `auto` | `auto`: решения принимает классификатор Claude Code, может выйти за папку | `workspace-write` + автопроверка запросов (`approvals_reviewer=auto_review`) |
 | `full` | `bypassPermissions`: без ограничений | без песочницы и подтверждений |
 
-Параметр сообщения `plan: true` устанавливает разрешение `read` на один ход. Для Claude настройка `claude_sandbox` дополнительно включает песочницу Bash в режимах `edits` и `auto` на поддерживаемых платформах. ACP запускается с правами пользователя ОС. В режиме `read` клиент выбирает отказ, в остальных режимах предпочитает разовое разрешение, затем постоянное. Без подходящего варианта запрос отменяется.
+Параметры сообщения `plan: true` и `read_only: true` устанавливают разрешение `read` на один ход: первый просит план, второй ничего не добавляет к тексту. Для Claude настройка `claude_sandbox` дополнительно включает песочницу Bash в режимах `edits` и `auto` на поддерживаемых платформах. ACP запускается с правами пользователя ОС. В режиме `read` клиент выбирает отказ, в остальных режимах предпочитает разовое разрешение, затем постоянное. Без подходящего варианта запрос отменяется.
 
 ## REST (JSON, `Content-Type: application/json`)
 
@@ -85,7 +85,7 @@ interface Limits { plan: string | null; account: string | null;
 | DELETE | `/api/rooms/{id}` | — | `{ok}` — удаляет чат и историю безвозвратно, агенты останавливаются. В UI спрашивать подтверждение |
 | GET | `/api/rooms/{id}/messages` | — | `Message[]` |
 | GET | `/api/search/messages?q=…` | — | До 50 совпадений в репликах всех чатов, включая архивные, новые сверху. Поиск построчный, без учёта регистра. Запрос от 2 до 200 символов без пробелов по краям. Поля результата — `room_id, room_title, seq, author, ts, excerpt` |
-| POST | `/api/rooms/{id}/messages` | `{text?, attachments?: string[], plan?: boolean, steer?: boolean}` | `Message`. Передайте текст или ID загруженных файлов. При `steer: true` работающий Claude получает сообщение в том же ходе. Если это невозможно, ядро прерывает ход адресата и начинает новый с этого сообщения. Ожидающие ходы адресатов заменяются |
+| POST | `/api/rooms/{id}/messages` | `{text?, attachments?: string[], plan?: boolean, read_only?: boolean, steer?: boolean}` | `Message`. Передайте текст или ID загруженных файлов. При `steer: true` работающий Claude или Codex получает сообщение в том же ходе. Если это невозможно, ядро прерывает ход адресата и начинает новый с этого сообщения. Ожидающие ходы адресатов заменяются |
 | PUT | `/api/rooms/{id}/archive` | `{archived: boolean}` | `Room`. Значение `false` возвращает чат из архива |
 | PUT | `/api/rooms/{id}/parent` | `{parent_id: string или null}` | `Room`. ID связывает чат с родительским, `null` снимает связь. Циклическую ссылку сервер отклоняет |
 | POST | `/api/rooms/{id}/clear-context` | — | `Room`. Сохраняет историю, добавляет сообщение `clear` и сбрасывает сессии. Доступно в обычном чате после завершения или остановки всех ходов, включая очередь |
@@ -126,6 +126,8 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/rooms/{id}/checkpoints/{checkpoint}/restore` | `{paths: string[]}` | `{restored, unchanged, skipped[{path, reason}], failed[{path, reason}], backup?}` — сравнение по sha256: совпавшие файлы попадают в `unchanged`; изменённые без хода агента после снимка и во время хода пропускаются; сбой одного файла не останавливает остальные и попадает в `failed`; перед перезаписью текущие версии копируются в `backup/` с уникальным именем, запись идёт через временный файл, восстановленным файлам возвращается время снимка |
 | POST | `/api/rooms/{id}/branch` (при `before: true` — до выбранной пользовательской реплики, не включая её) | `{seq, title?}` | `Room` — новый чат с копией истории до сообщения `seq`, без сессий агентов и курсоров. Ссылка на исходный чат — `parent_id`, происхождение — `branch: {room, seq}` |
 | POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
+| POST | `/api/rooms/{id}/pair` | `{task, doer, reviewer, max_rounds?: 1–3, attachments?: string[]}` | `PairRun` — «Сделать и проверить». `doer` выполняет задачу, `reviewer` (`claude` или `codex`) проверяет в режиме `read`, `doer` исправляет. По умолчанию не больше двух проверок. Состояние лежит в `Room.pair`, итог приходит сообщением `kind: "pair"` с блоком `mecode-pair` |
+| GET | `/api/agents/ready` | — | `{claude: {version, signed_in}, codex: {…}}`. `version: null` — программа не найдена, `signed_in: null` — CLI не сообщил о входе. Запускает оба CLI |
 | POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |
 | POST | `/api/rooms/{id}/code/cancel` | — | `{canceled: bool}` — отмена действующего вызова; завершается дерево процессов |
 | GET | `/api/rooms/{id}/code-runs?limit=…` | — | `CodeRunRecord[]` — журнал вызовов чата, новые первыми, `limit` 1…200 |

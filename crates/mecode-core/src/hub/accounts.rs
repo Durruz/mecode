@@ -636,8 +636,7 @@ impl Hub {
         Ok((switched, !cleaned))
     }
 
-    fn begin_system_login(&self, revision: u64) -> Result<()> {
-        let agent = AgentId::Codex;
+    fn begin_system_login(&self, agent: AgentId, revision: u64) -> Result<()> {
         self.edit_idle_profile(agent, MAIN, revision, |data| {
             let mut next = data.clone();
             let book = next.book_mut(agent);
@@ -655,7 +654,10 @@ impl Hub {
                 *slot(&mut all, agent) = None;
                 self.save_limits(&all);
             }
-            self.codex_servers.forget_home(None);
+            match agent {
+                AgentId::Codex => self.codex_servers.forget_home(None),
+                _ => self.claude_live.forget_home(None),
+            }
             Ok(())
         })
     }
@@ -669,10 +671,10 @@ impl Hub {
     ) -> Result<()> {
         if let Some(revision) = system {
             ensure!(
-                agent == AgentId::Codex && id == MAIN,
+                id == MAIN,
                 "Недоступный системный профиль."
             );
-            self.begin_system_login(revision)?;
+            self.begin_system_login(agent, revision)?;
         } else {
             let mut data = self.accounts.lock().unwrap();
             let book = data.book_mut(agent);
@@ -1113,9 +1115,9 @@ mod tests {
             .unwrap()
             .waiting
             .push_back((room.id.clone(), CODEX));
-        assert!(hub.begin_system_login(0).is_err());
+        assert!(hub.begin_system_login(CODEX, 0).is_err());
         hub.turns.lock().unwrap().waiting.clear();
-        hub.begin_system_login(0)?;
+        hub.begin_system_login(CODEX, 0)?;
         assert!(hub.cli_blocked(CODEX, &room.id));
         assert!(hub.account_view(CODEX)["limits"].is_null());
         hub.accounts.lock().unwrap().codex.login = None;

@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -18,6 +17,7 @@ use tokio::process::{Child, ChildStdin};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use super::door::Inbox;
 use super::running::Running;
 use super::{AgentEvent, CliExit, Task, TurnSpec, claude, claude_context, spawn_with_retry};
 use crate::config::AgentConfig;
@@ -37,61 +37,6 @@ const FOLLOWUP_TIMEOUT: Duration = Duration::from_secs(3);
 type Shared = Arc<AsyncMutex<Process>>;
 type Held = OwnedMutexGuard<Process>;
 
-/// Сообщения чата, которые пришли, пока Claude работает.
-struct Note {
-    seq: u64,
-    text: String,
-}
-
-/// Вход в идущий ход: остаётся у чата, пока агент занят.
-pub(crate) struct Door {
-    notes: mpsc::UnboundedSender<Note>,
-    answered: Arc<AtomicBool>,
-}
-
-/// Другая сторона `Door`, живёт вместе с ходом.
-pub(crate) struct Inbox {
-    notes: mpsc::UnboundedReceiver<Note>,
-    answered: Arc<AtomicBool>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Passed {
-    /// Claude прочитает сообщение в этом же ходе.
-    Taken,
-    /// Ход уже закончен: сообщению нужен следующий.
-    Answered,
-    /// Этот ход сообщений не принимает.
-    Closed,
-}
-
-pub(crate) fn door() -> (Door, Inbox) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    let answered = Arc::new(AtomicBool::new(false));
-    (Door { notes: tx, answered: answered.clone() }, Inbox { notes: rx, answered })
-}
-
-impl Door {
-    pub(crate) fn pass(&self, seq: u64, text: String) -> Passed {
-        match self.notes.send(Note { seq, text }) {
-            Ok(()) => Passed::Taken,
-            Err(_) if self.answered.load(Ordering::SeqCst) => Passed::Answered,
-            Err(_) => Passed::Closed,
-        }
-    }
-}
-
-impl Inbox {
-    /// Последнее сообщение перед концом хода. После `None` вход закрыт.
-    fn last_call(&mut self, answered: bool) -> Option<Note> {
-        if let Ok(note) = self.notes.try_recv() { return Some(note); }
-        self.answered.store(answered, Ordering::SeqCst);
-        self.notes.close();
-        // Сообщение могло прийти между проверкой и закрытием.
-        self.notes.try_recv().ok()
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct Pool {
     idle: Arc<Mutex<Vec<Idle>>>,
@@ -99,12 +44,33 @@ pub(crate) struct Pool {
 
 struct Idle {
     room: String,
+    agent: crate::AgentId,
     session: Option<String>,
     launch: Launch,
     process: Shared,
     since: Instant,
     /// Ход важнее подсчёта контекста: он прерывает ожидание ответа.
     taken: CancellationToken,
+}
+
+/// Дополняет запуск адресом и ключом подключения.
+type Adjust<'a> = &'a (dyn Fn(&mut tokio::process::Command) + Send + Sync);
+
+/// Чей это процесс: в одном чате могут отвечать и подписка, и подключения по ключу.
+#[derive(Clone, Copy)]
+pub(crate) struct Seat<'a> {
+    pub(crate) room: &'a str,
+    adjust: Adjust<'a>,
+}
+
+impl<'a> Seat<'a> {
+    pub(crate) fn new(room: &'a str) -> Self {
+        Self { room, adjust: &|_| {} }
+    }
+
+    pub(super) fn with(room: &'a str, adjust: Adjust<'a>) -> Self {
+        Self { room, adjust }
+    }
 }
 
 /// Всё, с чем запущен процесс. Другая модель, доступ или правила проекта требуют нового.
@@ -120,10 +86,11 @@ struct Launch {
 }
 
 impl Launch {
-    fn new(cfg: &AgentConfig, spec: &TurnSpec) -> Self {
+    fn new(cfg: &AgentConfig, spec: &TurnSpec, adjust: Adjust<'_>) -> Self {
         // Сжатие идёт в том же процессе, а сессия и папки сравниваются отдельно.
         let plain = TurnSpec { task: Task::Reply, session: None, prompt: String::new(), extra_dirs: Vec::new(), ..spec.clone() };
-        let (cmd, _) = claude::command(cfg, &plain);
+        let (mut cmd, _) = claude::command(cfg, &plain);
+        adjust(&mut cmd);
         let cmd = cmd.as_std();
         Self {
             home: cfg.account_home.clone(),
@@ -157,7 +124,7 @@ impl Pool {
     /// `None` — ход нужно выполнить отдельным процессом.
     pub(crate) async fn run(
         &self,
-        room: &str,
+        Seat { room, adjust }: Seat<'_>,
         cfg: &AgentConfig,
         spec: &TurnSpec,
         inbox: Option<Inbox>,
@@ -168,9 +135,9 @@ impl Pool {
         if spec.task == Task::Aside || !cfg.extra_args.is_empty() {
             return None;
         }
-        let mut launch = Launch::new(cfg, spec);
+        let mut launch = Launch::new(cfg, spec, adjust);
         let mut ready = None;
-        if let Some(idle) = self.take(room) {
+        if let Some(idle) = self.take(room, spec.agent) {
             let fits = idle.session == spec.session && idle.launch.serves(&launch);
             let mut process = idle.process.clone().lock_owned().await;
             if fits && process.is_ready() {
@@ -183,7 +150,7 @@ impl Pool {
         let mut process = match ready {
             Some(process) => process,
             None => {
-                let started = spawn_with_retry(|| Process::spawn(cfg, spec), cancel, spec.launch_retries, |attempt| {
+                let started = spawn_with_retry(|| Process::spawn(cfg, spec, adjust), cancel, spec.launch_retries, |attempt| {
                     let _ = tx.try_send(AgentEvent::Activity(format!(
                         "Временная ошибка запуска. Повтор {attempt} из {}.", spec.launch_retries
                     )));
@@ -201,7 +168,7 @@ impl Pool {
         Some(match process.turn(spec, inbox, tx, cancel).await {
             Ok(End::Answered(session)) => {
                 process.tree.release();
-                self.park(room, session.or_else(|| spec.session.clone()), launch, process);
+                self.park(room, spec.agent, session.or_else(|| spec.session.clone()), launch, process);
                 Ok(())
             }
             Ok(End::Closing) => {
@@ -246,9 +213,9 @@ impl Pool {
         self.idle.lock().unwrap().retain(|idle| idle.launch.home.as_deref() != home);
     }
 
-    fn take(&self, room: &str) -> Option<Idle> {
+    fn take(&self, room: &str, agent: crate::AgentId) -> Option<Idle> {
         let mut idle = self.idle.lock().unwrap();
-        let index = idle.iter().position(|entry| entry.room == room)?;
+        let index = idle.iter().position(|entry| entry.room == room && entry.agent == agent)?;
         let entry = idle.remove(index);
         entry.taken.cancel();
         Some(entry)
@@ -260,13 +227,13 @@ impl Pool {
         }
     }
 
-    fn park(&self, room: &str, session: Option<String>, launch: Launch, process: Held) {
+    fn park(&self, room: &str, agent: crate::AgentId, session: Option<String>, launch: Launch, process: Held) {
         let process = OwnedMutexGuard::mutex(&process).clone();
         let taken = CancellationToken::new();
-        self.remove(|idle| idle.room == room);
+        self.remove(|idle| idle.room == room && idle.agent == agent);
         let excess = {
             let mut idle = self.idle.lock().unwrap();
-            idle.push(Idle { room: room.into(), session, launch, process, since: Instant::now(), taken: taken.clone() });
+            idle.push(Idle { room: room.into(), agent, session, launch, process, since: Instant::now(), taken: taken.clone() });
             (idle.len() > CAPACITY).then(|| idle.remove(0))
         };
         if let Some(oldest) = excess {
@@ -334,8 +301,9 @@ struct Process {
 }
 
 impl Process {
-    fn spawn(cfg: &AgentConfig, spec: &TurnSpec) -> std::io::Result<Self> {
+    fn spawn(cfg: &AgentConfig, spec: &TurnSpec, adjust: Adjust<'_>) -> std::io::Result<Self> {
         let (mut cmd, _) = claude::command(cfg, spec);
+        adjust(&mut cmd);
         cmd.args(["--input-format", "stream-json"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -427,12 +395,7 @@ impl Process {
                 if open { return self.lines.recv().await; }
                 tokio::time::timeout(Duration::from_millis(200), self.lines.recv()).await.ok().flatten()
             };
-            let note = async {
-                match &mut inbox {
-                    Some(inbox) => inbox.notes.recv().await,
-                    None => std::future::pending().await,
-                }
-            };
+            let note = Inbox::next(&mut inbox);
             let value = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(End::Cancelled),

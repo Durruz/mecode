@@ -156,6 +156,9 @@ pub struct SendOptions {
     /// `id` вложений, загруженных через `add_attachment`.
     pub attachments: Vec<String>,
     pub plan: bool,
+    /// Агент ответит без права менять файлы.
+    #[serde(default)]
+    pub read_only: bool,
     /// Отправить сразу. Claude читает сообщение посреди работы. Кто так не умеет, останавливается
     /// и начинает с этого сообщения. Другие агенты и их очередь не затрагиваются.
     #[serde(default)]

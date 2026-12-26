@@ -36,6 +36,9 @@
   <link rel="stylesheet" href="agent-terminal.css">
   <script src="settings-bb.js" defer></script>
   <script src="persistent.js" defer></script>
+  <link rel="stylesheet" href="pair.css">
+  <script src="pair.js" defer></script>
+  <script src="issues.js" defer></script>
   <script src="automations.js" defer></script>
   <link rel="stylesheet" href="preferences.css">
   <script src="preferences.js" defer></script>
@@ -266,6 +269,7 @@
         <div class="orbit-welcome">
           <h2>Над чем работаем?</h2>
         </div>
+        <div id="pair-progress" class="pair-progress" role="group" aria-label="Сделать и проверить" hidden></div>
         <div id="turn-activity" class="turn-activity" aria-label="Сейчас работают" hidden></div>
         <div class="custom-actions" id="custom-actions" aria-label="Пользовательские действия" hidden></div>
         <form class="composer" id="composer">
@@ -281,6 +285,7 @@
               <div id="chat-mode-menu" class="composer-popover" role="menu" aria-label="Режим чата" hidden>
                 <button type="button" role="menuitemradio" data-mode="single" tabindex="-1">Обычный</button>
                 <button type="button" role="menuitemradio" data-mode="all" tabindex="-1" data-short="Все">Все агенты</button>
+                <button type="button" role="menuitemradio" data-mode="pair" tabindex="-1">С проверкой</button>
                 <button type="button" role="menuitemradio" data-mode="team" tabindex="-1">Команда</button>
                 <button type="button" role="menuitemradio" data-mode="autopilot" tabindex="-1">Автопилот</button>
               </div>
@@ -296,6 +301,7 @@
                 <div id="profile-overflow-options" class="profile-overflow-options"></div>
               </details>
             </fieldset>
+            <button type="button" class="pair-setup" id="pair-setup" aria-controls="composer-pair-panel" aria-expanded="false" hidden><span id="pair-setup-text"></span><span class="menu-chevron" aria-hidden="true"></span></button>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
           <div id="missing-target" class="inline-error" role="status" hidden>Подключение удалено. Выберите получателя сообщения.</div>
@@ -385,6 +391,12 @@
             <button type="button" id="handoff" class="picker-handoff"><span aria-hidden="true">↗</span> Продолжить в новом чате</button>
             <button type="button" id="confirm-handoff" class="picker-handoff" hidden>Создать чат <span aria-hidden="true">↗</span></button>
           </section>
+          <section class="composer-popover pair-popover" id="composer-pair-panel" aria-labelledby="pair-panel-title" hidden>
+            <h2 class="section-label" id="pair-panel-title">Сделать и проверить</h2>
+            <p>Первый агент делает. Второй проверяет, менять файлы он не может. Первый исправляет замечания.</p>
+            <div id="pair-fields"></div>
+            <p class="pair-cost" id="pair-cost"></p>
+          </section>
           <section class="composer-popover permission-popover" id="composer-permission-panel" aria-labelledby="permission-title" hidden>
             <h2 class="section-label" id="permission-title">Разрешения</h2>
             <p class="settings-status" id="permission-project-limit" hidden></p>
@@ -408,6 +420,11 @@
         </form>
         <div id="voice-note" hidden role="status"><div id="voice-meter" class="mic-level" hidden aria-hidden="true"></div><span></span><button type="button" id="voice-switch" hidden>Записывать в Mecode</button><button type="button" id="voice-cancel">Отменить</button></div>
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
+        <div class="starters" id="starters" role="group" aria-labelledby="starters-title" hidden>
+          <span id="starters-title">Попробуйте</span>
+          <div id="starter-list"></div>
+          <small>Агент только прочитает файлы и ничего не изменит.</small>
+        </div>
         <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
           <section class="orbit-only" id="orbit-dashboard" aria-label="Обзор">

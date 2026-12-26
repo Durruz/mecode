@@ -73,6 +73,11 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
         .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
         .args(["--append-system-prompt", &spec.system])
         .args(["--permission-mode", permission_mode(s.permission)]);
+    // `dontAsk` пропускает правки, разрешённые в настройках пользователя или проекта, а запрет сильнее разрешения.
+    // Копию сессии он лишил бы кэша: список инструментов стоит в начале запроса.
+    if s.permission == Permission::Read && (spec.task != super::Task::Aside || spec.session.is_none()) {
+        cmd.args(["--disallowedTools", "Edit,Write,NotebookEdit"]);
+    }
     if !s.model.is_empty() {
         cmd.args(["--model", &s.model]);
     }
@@ -415,6 +420,7 @@ mod tests {
         let (turn, prompt) = command(&cfg, &spec);
         let args: Vec<_> = turn.as_std().get_args().collect();
         assert!(!args.iter().any(|a| *a == "--strict-mcp-config"), "серверы из настроек Claude Code по умолчанию остаются");
+        assert!(!args.iter().any(|a| *a == "--disallowedTools"));
         spec.options.claude_mecode_servers_only = true;
         let (only, _) = command(&cfg, &spec);
         for flag in ["--strict-mcp-config", "--mcp-config"] {
@@ -427,6 +433,9 @@ mod tests {
         assert!(!mcp.to_string().contains("private-value"));
         assert_eq!(prompt, "привет");
         assert_eq!(settings(turn), json!({"fastMode":true,"autoCompactWindow":633000}), "в обычном ходе хуки пользователя работают");
+        let reader = TurnSpec { settings: crate::AgentSettings { permission: Permission::Read, ..spec.settings.clone() }, ..spec.clone() };
+        let (reader, _) = command(&cfg, &reader);
+        assert!(reader.as_std().get_args().any(|a| a == "Edit,Write,NotebookEdit"), "разрешения из настроек Claude Code не открывают запись");
         assert_eq!(settings(launch(&cfg, &spec, json!({"disableAllHooks":true}))),
             json!({"disableAllHooks":true,"fastMode":true,"autoCompactWindow":633000}));
         spec.task = super::super::Task::Aside;
@@ -435,7 +444,7 @@ mod tests {
         let (aside, _) = command(&cfg, &spec);
         let args: Vec<_> = aside.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "dontAsk"]));
-        assert!(!args.contains(&"--tools") && !args.contains(&"--strict-mcp-config"));
+        assert!(!args.contains(&"--tools") && !args.contains(&"--strict-mcp-config") && !args.contains(&"--disallowedTools"));
         for flag in ["--resume", "--fork-session", "--no-session-persistence", "--chrome"] {
             assert!(args.contains(&flag), "{flag}");
         }
