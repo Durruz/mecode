@@ -154,7 +154,8 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
-def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable="desktop/target/release/mecode.exe"):
+def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable=None):
+    executable = executable or os.environ.get("MECODE_TEST_EXE", "desktop/target/release/mecode.exe")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]

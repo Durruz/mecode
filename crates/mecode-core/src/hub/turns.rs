@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::claude_live::Passed;
 
 // Snapshot the provider at dispatch, not at completion after a possible rename.
 #[derive(Default)]
@@ -11,12 +12,16 @@ pub(super) struct TurnProvider {
     /// Режим Anthropic-профиля: текст, файловые инструменты проекта или полный доступ.
     claude_mode: ClaudeMode,
     name: String,
+    /// Claude Code остаётся открытым между сообщениями.
+    keep_open: bool,
+    /// Сообщения, которые Claude читает посреди хода.
+    inbox: Option<agents::claude_live::Inbox>,
 }
 
 impl TurnProvider {
     /// Обычный CLI без профиля API.
-    pub(super) fn cli(agent: AgentId) -> Self {
-        Self { name: agent.display().to_string(), ..Default::default() }
+    pub(super) fn cli(agent: AgentId, keep_open: bool) -> Self {
+        Self { name: agent.display().to_string(), keep_open, ..Default::default() }
     }
 }
 
@@ -94,16 +99,12 @@ impl Hub {
             self.push(st, Author::System, MessageKind::Chat, "Адресованный агент отключён в настройках. Включите его или выберите другого.".into());
         }
         if opts.steer {
-            for agent in &targets {
-                if let Some(token) = st.running.get(agent) {
-                    token.cancel();
-                }
-                let before = turns.waiting.len();
-                turns.waiting.retain(|(id, waiting)| !(id == room_id && waiting == agent));
-                if turns.waiting.len() != before {
-                    self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent: *agent, queued: false });
-                }
-            }
+            targets.retain(|&agent| {
+                let passed = self.pass_to_running(st, agent, &preferences);
+                self.drop_waiting(st, &mut turns, agent);
+                // Кому сообщение уже передано, тому новый ход не нужен.
+                passed != Passed::Taken
+            });
         }
         for agent in targets {
             self.queue_turn(&mut turns, room_id, agent);
@@ -114,6 +115,52 @@ impl Hub {
         let _ = self.store.save_room(&st.room);
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(msg)
+    }
+
+    /// Передаёт непрочитанные сообщения в идущий ход. Если это невозможно, останавливает его.
+    fn pass_to_running(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> Passed {
+        let Some(token) = st.running.get(&agent).cloned() else { return Passed::Answered };
+        let passed = if token.is_cancelled() { Passed::Closed } else { self.pass_through_door(st, agent, preferences) };
+        if passed == Passed::Closed { token.cancel(); }
+        passed
+    }
+
+    fn pass_through_door(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> Passed {
+        let settings = Self::turn_settings(st, agent, preferences);
+        let (_, fresh) = codex_prompt::fresh_messages(st, agent);
+        let Some(open) = st.open.get_mut(&agent) else { return Passed::Closed };
+        let fresh: Vec<&Message> = fresh.iter().filter(|m| m.seq > open.passed).collect();
+        let Some(last) = fresh.last().map(|m| m.seq) else { return Passed::Closed };
+        let reachable = fresh.iter().flat_map(|m| &m.attachments).filter(|a| a.local.is_none())
+            .all(|a| a.path.parent().is_some_and(|folder| open.folders.iter().any(|known| known == folder)));
+        if settings != open.settings || !reachable || (!open.plan && fresh.iter().any(|m| m.plan)) {
+            return Passed::Closed;
+        }
+        let passed = open.door.pass(last, format_passed(agent, &fresh));
+        if passed == Passed::Taken {
+            open.passed = last;
+            self.emit(Event::MessagePassed { room_id: st.room.id.clone(), agent, seq: last, read: false });
+        }
+        passed
+    }
+
+    fn drop_waiting(&self, st: &mut RoomState, turns: &mut TurnQueue, agent: AgentId) {
+        let before = turns.waiting.len();
+        turns.waiting.retain(|(id, waiting)| !(id == &st.room.id && *waiting == agent));
+        if turns.waiting.len() != before {
+            st.room.queued.retain(|a| *a != agent);
+            self.emit(Event::AgentQueued { room_id: st.room.id.clone(), agent, queued: false });
+        }
+    }
+
+    /// Модель и доступ агента с учётом ограничения проекта.
+    fn turn_settings(st: &RoomState, agent: AgentId, preferences: &Preferences) -> AgentSettings {
+        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.room_agent_defaults(agent));
+        if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent)
+            && maximum.strictness() < settings.permission.strictness() {
+                settings.permission = maximum;
+        }
+        settings
     }
 
     /// Отправляет один сохранённый шаг без маршрутизации по упоминаниям.
@@ -503,11 +550,8 @@ impl Hub {
         let last = st.messages.last().map_or(0, |m| m.seq);
         let api = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
         let plan = fresh.iter().any(|m| m.plan);
-        let mut settings = st.room.agents.get(&agent).cloned().unwrap_or_else(|| preferences.room_agent_defaults(agent));
-        if let Some(maximum) = preferences.project_permission(&st.room.workspace, agent)
-            && maximum.strictness() < settings.permission.strictness() {
-                settings.permission = maximum;
-        }
+        let chosen = Self::turn_settings(st, agent, preferences);
+        let mut settings = chosen.clone();
         if plan {
             settings.permission = Permission::Read;
         }
@@ -594,6 +638,20 @@ impl Hub {
                 extra_dirs.push(path);
             }
         }
+        // Чаты команды работают в своих копиях проекта: их папки удаляют сразу после задания.
+        let keep_open = preferences.provider_options.claude_keep_open && !st.room.workflow;
+        let inbox = (agent == AgentId::Claude && keep_open).then(|| {
+            // Снимок экрана, присланный посреди работы, должен открыться без нового запуска.
+            let uploads = self.store.attachments_dir(&st.room.id);
+            if let Ok(uploads) = std::fs::create_dir_all(&uploads).and_then(|()| std::path::absolute(&uploads))
+                && !extra_dirs.contains(&uploads)
+            {
+                extra_dirs.push(uploads);
+            }
+            let (door, inbox) = agents::claude_live::door();
+            st.open.insert(agent, OpenTurn { door, settings: chosen, plan, folders: extra_dirs.clone(), passed: 0 });
+            inbox
+        });
         let claude_api = preferences.acp_profiles.get(agent).and_then(|profile| profile.claude_api.clone());
         // Профиль и имя провайдера фиксируем на момент хода: переименование в настройках
         // не должно переписывать историю расхода.
@@ -636,7 +694,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, keep_open, inbox };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -650,7 +708,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, keep_open, inbox } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let wish_ignored = compacting && agent == AgentId::Codex && !spec.prompt.is_empty();
@@ -676,6 +734,7 @@ impl Hub {
         let (etx, mut erx) = mpsc::channel(256);
         let tok = token.clone();
         let hub = Arc::clone(&self);
+        let room = room_id.clone();
         let is_freehand = chat_tools.is_some()
             || (matches!(agent, AgentId::AcpProfile(_)) && cfg.acp.bin == agents::freehand::PROFILE);
         let task = tokio::spawn(async move {
@@ -729,6 +788,13 @@ impl Hub {
                 return result;
             }
             anyhow::ensure!(!own_session, commands::CODEX_SERVER_NEEDED);
+            if spec.agent == AgentId::Claude {
+                if !keep_open {
+                    hub.claude_live.forget_room(&room);
+                } else if let Some(result) = hub.claude_live.run(&room, &cfg.claude, &spec, inbox, &etx, &tok).await {
+                    return result;
+                }
+            }
             agents::run_turn(&cfg, spec, etx, tok).await
         });
 
@@ -766,6 +832,8 @@ impl Hub {
         let mut accepted = false;
         let mut confirmed_session = None;
         let mut compacted = false;
+        // После сжатия размер контекста неизвестен, пока его не назовёт следующий запрос к модели.
+        let mut unmeasured = false;
         let mut refusal: Option<String> = None;
         // Время до первого видимого текста: метрика P0 для App Server и CLI.
         let started = std::time::Instant::now();
@@ -846,6 +914,15 @@ impl Hub {
                         let _ = self.store.save_room(&st.room);
                     }
                 }
+                AgentEvent::Delivered(seq) => {
+                    accepted = true;
+                    let cursor = st.room.cursors.entry(agent).or_default();
+                    if *cursor < seq {
+                        *cursor = seq;
+                        let _ = self.store.save_room(&st.room);
+                    }
+                    self.emit(Event::MessagePassed { room_id: room_id.clone(), agent, seq, read: true });
+                }
                 AgentEvent::ContextCompacted { before, after } => {
                     compacted = true;
                     // Об одном сжатии Codex может сообщить двумя событиями подряд.
@@ -854,15 +931,19 @@ impl Hub {
                     if !repeated {
                         let before = before.unwrap_or(usage.used);
                         let mut text = format!("{provider_name}: контекст сжат");
-                        if let Some(after) = after.filter(|_| before > 0) {
-                            text.push_str(&format!(", {} → {} токенов", commands::thousands(before), commands::thousands(after)));
+                        match after {
+                            Some(after) if before > 0 => text.push_str(&format!(", {} → {} токенов", commands::thousands(before), commands::thousands(after))),
+                            None if before > 0 => text.push_str(&format!(", было {} токенов", commands::thousands(before))),
+                            _ => {}
                         }
                         if wish_ignored { text.push_str(". Пожелания к сжатию Codex не принимает"); }
                         self.push(st, agent.into(), MessageKind::Compact, text);
                     }
+                    unmeasured = after.is_none();
                     if let Some(used) = after {
                         st.room.context.insert(agent, ContextUsage { used, window: usage.window, ..Default::default() });
                         context_changed = true;
+                        self.emit_context(st, agent, None);
                     }
                 }
                 AgentEvent::CodexContext(mut usage) => {
@@ -872,18 +953,30 @@ impl Hub {
                     usage.prompt_chars = codex_receipt.as_ref().map(|r| r.prompt_chars);
                     st.room.context.insert(agent, usage);
                     context_changed = true;
+                    self.emit_context(st, agent, None);
+                }
+                AgentEvent::ContextReport(report) => {
+                    unmeasured = false;
+                    self.apply_context_report(st, agent, *report);
+                    context_changed = true;
                 }
                 AgentEvent::Delta(_) | AgentEvent::Limits(_) | AgentEvent::Usage(_) | AgentEvent::Terminal(_)
                 | AgentEvent::Image(_) => {}
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
+                    let before = *c;
                     if let Some(u) = used {
                         c.used = u;
+                        unmeasured = false;
                     }
                     if window.is_some() || is_freehand {
                         c.window = window;
                     }
                     context_changed = true;
+                    // Ход бывает долгим: шкала в окне идёт за ним, а не ждёт его конца.
+                    if *c != before {
+                        self.emit_context(st, agent, None);
+                    }
                 }
                 // Отказ от сжатия CLI пишет обычным текстом: это причина, а не реплика.
                 AgentEvent::Text(t) if compacting => refusal = Some(redact(t)),
@@ -1031,6 +1124,9 @@ impl Hub {
                 context_changed,
             },
         );
+        if compacted && unmeasured && agent == AgentId::Claude {
+            self.remeasure_claude(&room_id).await;
+        }
     }
 }
 
@@ -1078,6 +1174,14 @@ impl Hub {
             self.push(st, agent.into(), MessageKind::Error, f.clone());
         }
         self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: false });
+        // Переданное, но не прочитанное сообщение не теряется: ему достаётся следующий ход.
+        let read = st.room.cursors.get(&agent).copied().unwrap_or(0);
+        if st.open.remove(&agent).is_some_and(|open| open.passed > read) && !cancelled {
+            self.queue_turn(turns, &st.room.id, agent);
+            if !st.room.queued.contains(&agent) {
+                st.room.queued.push(agent);
+            }
+        }
         if let Some(signals) = st.workflow_turn.take() {
             let outcome = match (cancelled, signals.failure.or(failure)) {
                 (true, _) => WorkflowOutcome::Canceled,

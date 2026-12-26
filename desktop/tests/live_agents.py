@@ -1,4 +1,4 @@
-"""Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, /compact и «Стоп» в собранной программе.
+"""Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
 python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture]
 
@@ -108,6 +108,19 @@ def check(page, folder, _url):
         assert page.evaluate("messagesFor(activeId).size") == count
         card.get_by_role("button", name="Закрыть").click()
         print(f"PASS {agent} /btw не попал в историю", flush=True)
+
+        if agent == "claude":
+            turns = page.evaluate("[...messagesFor(activeId).values()].length")
+            send("@claude Выполни в терминале ping -n 9 127.0.0.1, дождись конца и ответь одним коротким предложением.")
+            page.locator(".turn-phase", has_text="ping").or_(page.locator(".turn-detail", has_text="ping")).first.wait_for(timeout=60000)
+            page.locator("#draft").fill("@claude Добавь в ответ слово АНАНАС.")
+            page.locator("#send-now").click()
+            wait("$('queue-status').textContent.includes('прочтёт')", what="сообщение передано")
+            idle(agent)
+            after = page.evaluate("n=>[...messagesFor(activeId).values()].slice(n).map(m=>[m.author,m.kind,m.text])", turns)
+            assert "АНАНАС" in replies(agent)[-1].upper(), after
+            assert not any("Остановлено" in text or "Неполный" in text for _, _, text in after), after
+            print(f"PASS {agent} учёл сообщение посреди работы: {replies(agent)[-1][:120]}", flush=True)
 
         send(f"/compact @{agent}")
         text = wait("([a,n])=>[...messagesFor(activeId).values()].slice(n).find(m=>['compact','error'].includes(m.kind))?.text", [agent, count], what="сжатие")

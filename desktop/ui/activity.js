@@ -17,25 +17,36 @@ function commandPurpose(cmd, neutral=false) {
   return "";
 }
 
+// Прячем только настоящие значения. Само слово token встречается в именах файлов и в обычных командах.
+const secretValue=/(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[=:]\s*\S|--(?:token|password|passwd|secret|api-key|auth)[= ]+\S|\bbearer\s+\S{6}|private key|(?:\bsk-|ghp_|github_pat_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@/i;
+
+// «↳ » в начале ставит ядро: действие выполнил помощник агента.
 function describeActivity(raw, starting=false) {
-  const value=String(raw || "").trim();
+  const full=String(raw || "").trim();
+  if (full.startsWith("↳ ")) return {...describeActivity(full.slice(2),starting),helper:true};
+  const value=full;
   const lines = value.split(/\r?\n/);
   const first = lines[0];
-  const hidden = /(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|private key|--auth|(?:sk-|ghp_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@)/i.test(raw);
-  if (hidden) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты", kind:"hidden"};
   if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:"", kind:"think"};
-  if (starting && ["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели"].includes(value)) {
-    return {label:value,detail:"",kind:"progress"};
-  }
+  if (starting && progressPhases.has(value)) return {label:value,detail:"",kind:"progress"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
     const changes=file[2].replace(/(^|, )(update|add|delete|edit) /g,(_,p,k)=>p+({update:"~ ",add:"+ ",delete:"− ",edit:"~ "})[k]);
-    return {label:read?"Читает файл":file[1]==="файлы"&&!starting?"Изменения файлов":"Редактирует файлы",detail:changes,read,batch:file[1]==="файлы"&&!starting,kind:"file"};
+    const batch=file[1]==="файлы"&&!starting;
+    return {label:read?"Читает файл":batch?"Изменения файлов":/^write$/i.test(file[1])?"Пишет файл":"Редактирует файлы",
+      detail:changes,note:file[1]==="файлы"?"":(lines[1]||"").trim().slice(0,60),read,batch,kind:"file"};
   }
+  if (secretValue.test(value)) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты", kind:"hidden"};
   if (/^(Grep|Glob|ToolSearch|WebSearch|WebFetch|поиск):/i.test(first)) {
-    return {label:/^Web|^поиск/i.test(first)?"Поиск в интернете":"Поиск по проекту",detail:first.slice(first.indexOf(":")+1).trim(),kind:"search"};
+    const web=/^Web|^поиск/i.test(first);
+    return {label:web?"Ищет в интернете":/^ToolSearch/i.test(first)?"Подбирает инструменты":"Ищет по проекту",web,
+      detail:first.slice(first.indexOf(":")+1).trim(),note:(lines[1]||"").trim().slice(0,120),kind:"search"};
   }
+  const helper=first.match(/^(?:Agent|Task):\s*(.*)/);
+  if (helper) return {label:"Поручает помощнику",detail:helper[1],kind:"agent"};
+  const skill=first.match(/^Skill:\s*(.*)/);
+  if (skill) return {label:"Открывает навык",detail:skill[1],kind:"skill"};
   if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
     // В старых записях многострочного скрипта вторая строка может содержать код.
     const shell=/^(Bash|PowerShell):/i.test(first);
@@ -49,8 +60,14 @@ function describeActivity(raw, starting=false) {
     const noteText=shell && lines.length===2 ? lines[1].trim().slice(0,120) : "";
     return {label:noteText||commandPurpose(detail)||"Выполняет команду",detail,note:noteText,kind:"command",shell};
   }
+  const mcp=first.match(/^mcp__(.+?)__([\w-]+)/);
+  if (mcp) return {label:"Вызывает инструмент",detail:mcp[2].replaceAll("_"," ")+" · "+mcp[1].replaceAll("_"," "),kind:"tool"};
   return {label:"Действие агента",detail:first.slice(0,240),kind:"other"};
 }
+
+// Фазы, о которых сообщает ядро, пока действие ещё не началось.
+const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл",
+  "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Сжимает контекст","Сжимает контекст…"]);
 
 function activityBasename(value) {
   return String(value||"").trim().split(/[\\/]+/).filter(Boolean).pop()||"";
@@ -69,19 +86,37 @@ function activityPreview(raw, starting=false) {
   if (info.kind==="think") return {text:"Размышление",think:true,failed:false};
   if (info.kind==="hidden") return {text:"Действие с закрытыми данными",think:false,failed:false};
   if (info.kind==="command") {
-    if (info.exitCode!==undefined) return {text:(commandPurpose(detail,true)||"Команда")+" · код "+info.exitCode,think:false,failed:info.exitCode!==0};
-    return {text:info.note||commandPurpose(detail,true)||"Команда",think:false,failed:false};
+    const name=info.note||commandPurpose(detail,true)||"Команда "+shortCommand(detail);
+    if (info.exitCode!==undefined) return {text:name+(info.exitCode===0?"":" · код "+info.exitCode),think:false,failed:info.exitCode!==0};
+    return {text:name,think:false,failed:false};
   }
   if (info.kind==="file") {
     if (info.read) {
       const name=activityBasename(detail);
-      return {text:name?"Чтение "+name:"Чтение файла",think:false,failed:false};
+      return {text:(name?"Чтение "+name:"Чтение файла")+(info.note?" · "+info.note:""),think:false,failed:false};
     }
     const names=activityFileNames(detail).slice(0,2);
-    return {text:names.length?(info.batch?"Изменения ":"Правка ")+names.join(", "):(info.batch?"Изменения файлов":"Правка файлов"),think:false,failed:false};
+    return {text:(names.length?(info.batch?"Изменения ":"Правка ")+names.join(", "):(info.batch?"Изменения файлов":"Правка файлов"))
+      +(info.note?" · "+info.note:""),think:false,failed:false};
   }
-  if (info.kind==="search") return {text:label,think:false,failed:false};
+  if (info.kind==="search") {
+    const what=detail.replace(/\s+/g," ").slice(0,60);
+    if (label==="Подбирает инструменты") return {text:"Подбор инструментов",think:false,failed:false};
+    return {text:(info.web?"Поиск в интернете":"Поиск")+(what?" «"+what+"»":" по проекту"),think:false,failed:false};
+  }
+  if (info.kind==="agent") return {text:"Помощник"+(detail?": "+detail:""),think:false,failed:false};
+  if (info.kind==="skill") return {text:"Навык "+detail,think:false,failed:false};
+  if (info.kind==="tool") return {text:"Инструмент "+detail,think:false,failed:false};
   return {text:"Действие агента",think:false,failed:false};
+}
+
+// Первая содержательная часть команды: переход в папку и обёртка оболочки только мешают.
+function shortCommand(command) {
+  const line=String(command||"").split(/\r?\n/)[0].replace(/^(?:cd|Set-Location)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i,"").replace(/\s+/g," ").trim();
+  // Скрипт из нескольких строк в подпись не помещается, видно только, чем он запущен.
+  const script=line.replace(/\s+-?\s*<<-?\s*["']?\w+["']?.*$/,"");
+  if (script!==line) return script+" · скрипт";
+  return line.length>70?line.slice(0,69)+"…":line;
 }
 
 // Keeps the last distinct summaries; thinking is dropped as soon as real actions exist.
@@ -103,14 +138,15 @@ function activityContext(action) {
   const detail=String(action.detail||"").trim();
   if (action.kind==="hidden") return "Параметры скрыты";
   if (action.kind==="file") {
-    if (action.read) return activityBasename(detail);
+    if (action.read) return [activityBasename(detail),action.note].filter(Boolean).join(" · ");
     return String(detail).split(/,\s*/).map(part=>{
       const marker=part.match(/^([~+−])\s*(.*)$/);
       return marker?marker[1]+" "+activityBasename(marker[2]):activityBasename(part);
-    }).filter(Boolean).join(", ");
+    }).filter(Boolean).join(", ")+(action.note?" · "+action.note:"");
   }
-  if (action.kind==="search") return detail.replace(/\s+/g," ").slice(0,60);
-  if (action.kind==="command" && action.exitCode!==undefined) return commandPurpose(detail,true);
+  if (action.kind==="search") return detail.replace(/\s+/g," ").slice(0,60)+(action.note?" · "+activityBasename(action.note):"");
+  if (action.kind==="command") return shortCommand(detail);
+  if (["agent","skill","tool"].includes(action.kind)) return detail.slice(0,120);
   return "";
 }
 
@@ -125,18 +161,64 @@ function liveTurn(room, agent, now=Date.now()) {
     warning:waiting?"Ждём результат команды · без обновлений "+formatElapsed(now-entry.last):idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
 }
 
-function rememberAction(entry,text,starting) {
+const RECENT_LIMIT=60;
+function rememberAction(entry,text,starting,now=Date.now()) {
   entry.writing=false;
   if(starting && text==="Выполняет команду" && entry.action?.shell)return;
   entry.lastAction=(entry.lastAction||0)+1;
   entry.action=describeActivity(text,starting);
   const event=entry.action;
-  if (!event.detail) return;
   const recent=entry.recent ||= [];
   const prev=recent.at(-1);
-  if(prev?.starting && !starting && prev.detail===event.detail) recent.pop();
-  recent.push({...event,starting});
-  if(recent.length>5) recent.shift();
+  // Следующее событие означает, что прежний шаг закончен.
+  if (prev && prev.took===undefined) prev.took=Math.max(0,now-prev.at);
+  if (!event.detail) return;
+  const same=prev?.starting && !starting && prev.detail===event.detail;
+  if(same) recent.pop();
+  else entry.steps=(entry.steps||0)+1;
+  const step={...event,starting,text:activityPreview(text,starting).text,at:same?prev.at:now};
+  // Codex сообщает о команде уже после её конца, Claude — перед началом.
+  if(event.exitCode!==undefined) step.took=now-step.at;
+  recent.push(step);
+  if(recent.length>RECENT_LIMIT) recent.shift();
+}
+
+// Соседние чтения и правки одного файла складываются в строку: длинный ход остаётся обозримым.
+function groupSteps(steps) {
+  const rows=[];
+  for (const step of steps) {
+    const last=rows.at(-1);
+    const names=step.kind==="file"?activityFileNames(step.detail):[];
+    const key=step.kind==="file"&&step.read?"read":step.kind==="file"&&names.length===1?"edit:"+step.detail:"";
+    if (key && last?.key===key && !!last.helper===!!step.helper) {
+      last.count++;
+      last.took=last.took===undefined||step.took===undefined?undefined:last.took+step.took;
+      if (key==="read") {
+        for (const name of names) if (!last.names.includes(name)) last.names.push(name);
+        last.text=last.names.length===1?"Чтение "+last.names[0]
+          :"Чтение "+last.names.slice(0,3).join(", ")+(last.names.length>3?" и ещё "+(last.names.length-3):"");
+      } else {
+        const sizes=[last.note,step.note].map(text=>/^\+(\d+)(?: −(\d+))?$/.exec(text||""));
+        last.note=sizes.every(Boolean)?`+${sizes[0][1]*1+sizes[1][1]*1} −${(sizes[0][2]||0)*1+(sizes[1][2]||0)*1}`:"";
+        last.text="Правка "+last.names[0]+(last.note?" · "+last.note:"");
+      }
+      continue;
+    }
+    rows.push({key,names:[...names],count:1,text:step.text,note:step.note,took:step.took,failed:!!step.failed,helper:!!step.helper,kind:step.kind,detail:step.detail});
+  }
+  return rows;
+}
+
+function stepRow(step, full=false) {
+  const row=node("li",step.failed?"is-failed":"");
+  if (step.helper) row.classList.add("is-helper");
+  row.dataset.kind=step.kind;
+  row.append(node("span","turn-step-text",step.text));
+  if (step.detail && step.kind!=="hidden") row.title=step.detail.slice(0,600);
+  if (step.took>=1000) row.append(node("time","",formatElapsed(step.took)));
+  // В полном списке виден и исходный путь или команда, в коротком он в подсказке.
+  if (full && step.count===1 && step.detail && ["file","command","other"].includes(step.kind)) row.append(node("code","turn-step-raw",step.detail.split(/\r?\n/)[0]));
+  return row;
 }
 
 function activeParticipants(source, allRooms) {
@@ -155,6 +237,7 @@ function activeParticipants(source, allRooms) {
   return result;
 }
 
+const VISIBLE_STEPS=4;
 function refreshLiveTurns(){
   const mount=$("turn-activity");
   const source=rooms.get(activeId);
@@ -191,7 +274,8 @@ function refreshLiveTurns(){
       }
       const recent=node("details","turn-recent");
       recent.append(node("summary"),node("ol"));
-      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),recent);
+      const log=node("ol","turn-log");log.setAttribute("aria-label","Последние шаги");
+      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),log,recent);
       mount.append(card);
     }
     const state=liveTurn(room,agent),entry=turnEntry(room.id,agent);
@@ -210,15 +294,19 @@ function refreshLiveTurns(){
     if(ask)ask.hidden=!busy;
     set(".turn-queued",busy && room.queued?.includes(agent)?"Следующее сообщение в очереди до конца текущей задачи":"");
     card.classList.toggle("turn-failed",!!state.failed);
-    const details=card.querySelector("details");
-    const recent=entry?.recent||[];
-    details.hidden=!recent.length;
-    if(!details.hidden&&details.dataset.changes!==String(entry.lastAction)){
-      details.dataset.changes=String(entry.lastAction);
-      details.querySelector("summary").textContent="Последние действия · "+recent.length;
-      details.querySelector("ol").replaceChildren(...recent.map(x=>{
-        const item=node("li");item.append(node("span","",x.label),node("code","",x.detail));return item;
-      }));
+    const details=card.querySelector("details"),log=card.querySelector(".turn-log");
+    // Текущее действие уже стоит в заголовке, в списке только законченные.
+    const steps=(entry?.recent||[]).filter(step=>step.took!==undefined);
+    const mark=(entry?.lastAction||0)+":"+steps.length;
+    if(card.dataset.changes!==mark){
+      card.dataset.changes=mark;
+      const rows=groupSteps(steps),shown=rows.slice(-VISIBLE_STEPS);
+      log.replaceChildren(...shown.map(step=>stepRow(step)));
+      const earlier=rows.slice(0,-VISIBLE_STEPS);
+      details.querySelector("summary").textContent="Все шаги · "+(entry?.steps||steps.length);
+      details.querySelector("ol").replaceChildren(...(earlier.length?rows.map(step=>stepRow(step,true)):[]));
+      details.hidden=!earlier.length;
+      log.hidden=!shown.length;
     }
   }
   for(const card of Array.from(mount.children))if(!ids.has(card.dataset.id))card.remove();

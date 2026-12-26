@@ -69,6 +69,8 @@
   <link rel="stylesheet" href="split-chat.css">
   <link rel="stylesheet" href="orbit.css">
   <link rel="stylesheet" href="design-variants.css">
+  <link rel="stylesheet" href="clay.css">
+  <link rel="stylesheet" href="reasoning.css">
   <link rel="stylesheet" href="accounts.css">
   <link rel="stylesheet" href="desk.css">
   <script src="desk.js" defer></script>
@@ -314,6 +316,7 @@
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
               <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span><span id="context-value" hidden></span></button>
               <button type="button" class="icon-button composer-icon" id="voice-input" title="Диктовка · правой кнопкой — выбрать микрофон" aria-label="Диктовка" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
+              <button class="send-now" type="button" id="send-now" aria-label="Отправить сразу" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 11 6-6 6 6M6 19l6-6 6 6"/></svg><span>Отправить сразу</span></button>
               <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
@@ -396,16 +399,14 @@
             <p class="inline-error" id="permission-error" role="alert" hidden></p>
           </section>
           <section class="composer-popover context-popover" id="composer-context-panel" aria-labelledby="context-title" tabindex="-1" hidden>
-            <h2 id="context-title" class="section-label">Окно контекста</h2>
-            <p class="context-note">Сколько из этого чата агент помнит сейчас.</p>
+            <h2 id="context-title">Контекст</h2>
             <div id="composer-context"></div>
             <div class="context-section context-actions" id="context-actions" hidden>
-              <button type="button" id="context-compact">Сжать контекст…</button>
-              <p class="context-note">Старую переписку заменит краткая сводка. История чата останется.</p>
+              <button type="button" id="context-compact" title="Старую переписку заменит краткая сводка. История чата останется.">Сжать сейчас</button>
             </div>
           </section>
         </form>
-        <div id="voice-note" hidden role="status"><div id="voice-meter" class="mic-level" hidden aria-hidden="true"></div><span></span><button type="button" id="voice-cancel">Отменить</button></div>
+        <div id="voice-note" hidden role="status"><div id="voice-meter" class="mic-level" hidden aria-hidden="true"></div><span></span><button type="button" id="voice-switch" hidden>Записывать в Mecode</button><button type="button" id="voice-cancel">Отменить</button></div>
         <div class="composer-note"><span id="composer-key-hint">Shift + Enter · новая строка</span><span id="queue-status" role="status"></span></div>
         <div class="settings-row" id="agent-stops" aria-label="Остановка отдельных агентов" hidden></div>
         <p class="inline-error" id="inline-error" role="alert" hidden></p>
@@ -466,6 +467,7 @@
             </button>
             <label class="split-model-field"><span class="orbit-only routing-caption" aria-hidden="true">Модель</span><select id="split-model" aria-label="Модель"></select></label>
             <select id="split-permission" aria-label="Разрешения"></select>
+            <button type="button" class="send-now" id="split-now" aria-label="Отправить сразу" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 11 6-6 6 6M6 19l6-6 6 6"/></svg><span>Отправить сразу</span></button>
             <button type="button" class="stop composer-icon" id="split-stop" title="Остановить ответ" aria-label="Остановить ответ" hidden>■</button>
             <button type="submit" class="send composer-icon" id="split-send" aria-label="Отправить во второй чат" title="Отправить" disabled>
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
@@ -665,6 +667,11 @@
       <p>Проверка звука идёт на устройстве. После закрытия окна микрофон отключится. Win + H и Claude Desktop используют собственные настройки микрофона.</p>
     </section>
     <p>Нажмите микрофон, продиктуйте сообщение и нажмите ещё раз. Текст появится в поле ввода.</p>
+    <details id="speech-offline"><summary>На этом компьютере · рекомендуется</summary>
+      <p>Работает без интернета, ключей и других программ. Модель нужно скачать один раз.</p>
+      <div id="speech-models"></div>
+    </details>
+    <div id="speech-progress" hidden><progress id="speech-bar" max="100" value="0" aria-label="Загрузка модели"></progress><button type="button" class="icon-button" id="speech-stop">Остановить</button><span id="speech-progress-text"></span></div>
     <div class="speech-model speech-online">
       <div><strong>Codex Voice · ChatGPT <span class="speech-current" id="speech-codex-state"></span></strong>
       <p>Речь передаётся в OpenAI в реальном времени через аккаунт Codex этого чата. Дождитесь сигнала «Говорите». Язык определяется автоматически. Действуют лимиты голосового режима.</p></div>
@@ -673,7 +680,7 @@
     <div class="speech-model speech-online">
       <div><strong>Claude · Quick Write <span class="speech-current" id="speech-claude-state"></span></strong>
       <p>В Claude Desktop откройте Settings → Desktop app → Quick write и включите Dictate anywhere. Оставьте клавишу Right Ctrl и приложение запущенным.</p>
-      <p>Удерживайте микрофон мышью или правый Ctrl в поле сообщения. Claude передаёт речь в Anthropic и вставляет текст при отпускании. Лимит записи — 2 минуты.</p></div>
+      <p>Удерживайте микрофон мышью или правый Ctrl в поле сообщения. Claude передаёт речь в Anthropic и вставляет текст при отпускании. Лимит записи — 2 минуты. Mecode не может проверить, включена ли диктовка в Claude Desktop.</p></div>
       <div class="speech-actions"><button type="button" class="send" id="speech-claude-use">Выбрать Claude</button><button type="button" class="icon-button" id="speech-claude-open">Открыть Claude Desktop</button><button type="button" class="icon-button" id="speech-claude-off" hidden>Отключить</button></div>
     </div>
     <div class="speech-model speech-online">
@@ -687,10 +694,6 @@
       <input id="speech-key" class="bb-input" type="password" autocomplete="off" aria-label="API-ключ OpenAI" placeholder="API-ключ OpenAI на время работы Mecode">
       <div class="speech-actions"><button type="button" class="send" id="speech-online-use">Включить OpenAI</button><button type="button" class="icon-button" id="speech-offline-use">Отключить и забыть ключ</button></div>
     </div>
-    <details id="speech-offline"><summary>Локальная диктовка без отправки аудио</summary>
-      <div id="speech-models"></div>
-    </details>
-    <div id="speech-progress" hidden><progress id="speech-bar" max="100" value="0" aria-label="Загрузка модели"></progress><button type="button" class="icon-button" id="speech-stop">Остановить</button><span id="speech-progress-text"></span></div>
     <label>Язык речи<select id="speech-language"></select></label>
     <p id="speech-message" role="status" hidden></p>
   </dialog>

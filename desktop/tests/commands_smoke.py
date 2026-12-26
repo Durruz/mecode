@@ -3,17 +3,26 @@ import os
 from pathlib import Path
 
 import browser_smoke
+from claude_fixture import INPUT
 
 CLAUDE = r'''
-use std::{io::{self,Read,Write},fs::OpenOptions,env,thread::sleep,time::Duration};
+use std::{io::Write,fs::OpenOptions,env,thread::sleep,time::Duration};
 fn main(){
-    let home=env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let args=env::args().skip(1).collect::<Vec<_>>();
-    let mut text=String::new();
-    io::stdin().read_to_string(&mut text).unwrap();
-    if text.contains("control_request") || args.iter().any(|a|a=="haiku") || !args.iter().any(|a|a=="-p") {return;}
+    if args.iter().any(|a|a=="haiku") || !args.iter().any(|a|a=="-p") {return;}
+    for ask in asks() {
+        match ask {
+            Ask::Turn(text)=>turn(&args,&text),
+            Ask::Catalog(_)=>{},
+            // После сжатия Claude Code называет полный размер окна: правила и инструменты никуда не делись.
+            Ask::Context(id)=>println!(r#"{{"type":"control_response","response":{{"subtype":"success","request_id":"{id}","response":{{"categories":[{{"id":"system_prompt","name":"p","tokens":20000,"kind":"used"}},{{"id":"messages","name":"m","tokens":8212,"kind":"used"}}],"totalTokens":28212,"rawMaxTokens":633000}}}}}}"#),
+        }
+    }
+}
+fn turn(args:&[String],text:&str){
+    let home=env::current_exe().unwrap().parent().unwrap().to_path_buf();
     let mut f=OpenOptions::new().create(true).append(true).open(home.join("claude.log")).unwrap();
-    writeln!(f,"{} ||| {}",args.join(" ").replace(['\r','\n']," "),text.replace(['\r','\n']," ")).unwrap();
+    writeln!(f,"pid={} {} ||| {}",std::process::id(),args.join(" ").replace(['\r','\n']," "),text.replace(['\r','\n']," ")).unwrap();
     let aside=args.iter().any(|a|a=="--fork-session");
     println!("{}",r#"{"type":"system","subtype":"init","session_id":"11111111-1111-4111-8111-111111111111"}"#);
     if text.starts_with("/compact") {
@@ -46,7 +55,7 @@ fn main(){
     println!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{answer}"}}],"usage":{{"input_tokens":456000,"output_tokens":9}}}}}}"#);
     println!("{}",r#"{"type":"result","is_error":false,"modelUsage":{"m":{"contextWindow":1000000}}}"#);
 }
-'''
+''' + INPUT
 
 
 def check(page, folder, _url):
@@ -138,15 +147,17 @@ def check(page, folder, _url):
     context = page.evaluate("rooms.get(activeId).context.claude")
     assert [context["used"], context["window"]] == [456000, 1000000], context
     page.click("#context-toggle")
-    assert "46% занято" in page.locator("#composer-context-panel").inner_text()
+    assert "Использовано: 46 %" in page.locator("#composer-context-panel").inner_text()
+    first = log()[-1].split()[0]
     page.keyboard.press("Escape")
     type_and_enter("/сжать сохрани порт")
     wait("rooms.get(activeId).busy.includes('claude')")
     assert draft.input_value() == ""
-    page.locator("#feed").get_by_text("456 000 → 8 212 токенов").wait_for()
+    page.locator("#feed").get_by_text("456 000 → 28 212 токенов").wait_for()
     idle()
-    assert log()[-1].endswith("||| /compact сохрани порт") and "--resume 11111111" in log()[-1], log()[-1]
-    assert page.evaluate("rooms.get(activeId).context.claude.used") == 8212
+    assert log()[-1].endswith("||| /compact сохрани порт") and log()[-1].split()[0] == first, "сжатие идёт в том же процессе: " + log()[-1]
+    # Полный размер окна, а не одной переписки: столько же займёт следующий запрос.
+    assert page.evaluate("rooms.get(activeId).context.claude.used") == 28212
     page.screenshot(path=str(out / "compacted.png"), animations="disabled")
     print("PASS compaction keeps the session and the 1M window", flush=True)
 
@@ -211,7 +222,7 @@ def check(page, folder, _url):
     # Уточнение приходит во время команды, пока обычное сообщение остаётся в очереди.
     type_and_enter("@claude долгая сборка")
     page.locator(".turn-phase", has_text="Сборка проекта").wait_for()
-    assert page.locator(".turn-recent li").count() == 1
+    assert "python · скрипт" in page.locator(".turn-detail").inner_text()
     page.set_viewport_size({"width": 390, "height": 640})
     assert page.locator(".turn-card").evaluate("c=>c.scrollWidth<=c.clientWidth+1")
     page.set_viewport_size({"width": 1280, "height": 800})

@@ -55,6 +55,10 @@ impl Store {
         Ok(())
     }
 
+    pub fn attachments_dir(&self, room_id: &str) -> PathBuf {
+        self.dir(room_id).join("attachments")
+    }
+
     /// Сохраняет вложение в `rooms/<id>/attachments/<aid>-<имя>`. Имя очищается от путей и спецсимволов.
     pub fn save_attachment(&self, room_id: &str, att_id: &str, name: &str, bytes: &[u8]) -> anyhow::Result<Attachment> {
         let base = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -66,7 +70,7 @@ impl Store {
         if safe.is_empty() {
             safe = "file".into();
         }
-        let dir = self.dir(room_id).join("attachments");
+        let dir = self.attachments_dir(room_id);
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{att_id}-{safe}"));
         std::fs::write(&path, bytes)?;

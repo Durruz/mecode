@@ -377,7 +377,7 @@ mod windows_impl {
 
     /// Вызов `icacls` для одной папки. Ошибка содержит вывод утилиты.
     fn icacls(path: &Path, flag: &str, argument: &str) -> anyhow::Result<()> {
-        let output = std::process::Command::new("icacls")
+        let output = crate::process::quiet(&mut std::process::Command::new("icacls"))
             .arg(path)
             .arg(flag)
             .arg(argument)

@@ -175,3 +175,35 @@ test("Claude Quick Write holds only from the draft and never submits it",async()
   assert.deepEqual(calls,["speech_claude_hold"]);
   assert.equal(draft.value,"draft");
 });
+test("When Claude Desktop inserts nothing, dictation moves into Mecode with one press",async()=>{
+  const elements={},document={},calls=[],timers=[],store={"mecode.speech.provider":"claude-quick-write"};
+  let now=0,recording=0;
+  const $=id=>elements[id]??={value:"",append(){},replaceChildren(){},getAttribute(){},setAttribute(){},span:{},querySelector(){return this.span;},
+    focus(){document.activeElement=this},dispatchEvent(){}};
+  const draft=$("draft");
+  const env=vm.createContext({
+    $,document,draft,activeId:"room",canAttachFiles:()=>true,window:{addEventListener(){}},node:()=>({append(){},setAttribute(){}}),
+    Option:class{},setInterval(){},setTimeout:fn=>timers.push(fn),clearTimeout(){},Date:{now:()=>now},
+    navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}},
+    MediaRecorder:class{start(){recording++;this.state="recording"}},
+    localStorage:{getItem:key=>store[key]??null,setItem(key,value){store[key]=value;},removeItem(key){delete store[key];}},
+    showError:(_,err)=>{if(err)throw err},
+    settingInvoke:async name=>{calls.push(name);if(name==="speech_claude_hold")now+=3000;if(name==="speech_status")return status(true,false);}
+  });
+  vm.runInContext(ui("speech.js"),env);
+  const mic=$("voice-input"),note=$("voice-note"),change=$("voice-switch");
+  const hold=()=>mic.onpointerdown({button:0,pointerType:"mouse",preventDefault(){}});
+  const wait=ms=>{now+=ms;timers.splice(0).forEach(run=>run());};
+  // The text arrived: nothing to explain.
+  await hold();assert.match(note.span.textContent,/Ждём/);
+  draft.value="Привет";wait(200);
+  assert.equal(note.hidden,true);
+  // Nothing arrived: the reason and a way out.
+  await hold();wait(200);assert.match(note.span.textContent,/Ждём/);
+  wait(9000);
+  assert.match(note.span.textContent,/не вставил/);assert.equal(change.hidden,false);
+  await change.onclick();
+  assert.equal(store["mecode.speech.provider"],undefined);
+  assert.equal(recording,1);
+  assert.equal(draft.value,"Привет");
+});

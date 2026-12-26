@@ -3,7 +3,7 @@
 python desktop/tests/run_windows.py                  все сценарии
 python desktop/tests/run_windows.py commands orbit   только выбранные
 
-Программу берёт из desktop/target/release/mecode.exe. Журналы и снимки остаются в target/window-tests.
+Программу берёт из desktop/target/release/mecode.exe или из MECODE_TEST_EXE. Журналы и снимки остаются в target/window-tests.
 С MECODE_TEST_INSTALL=1 сценарий essentials по-настоящему ставит программы через WinGet: только для одноразовых машин.
 """
 import argparse
@@ -25,7 +25,7 @@ LIMIT = 150
 INSTALL_LIMIT = 900  # сам сценарий ждёт WinGet до 600 с
 # На сервере GitHub нет ни пользователя, ни его оконной станции: отдельный стол не нужен и не работает.
 LAUNCHER = [] if os.environ.get("GITHUB_ACTIONS") == "true" else [str(TESTS / "separate_desktop.py")]
-PROGRAM = ROOT / "desktop/target/release/mecode.exe"
+PROGRAM = Path(os.environ.get("MECODE_TEST_EXE") or ROOT / "desktop/target/release/mecode.exe").resolve()
 
 
 def run(name):
@@ -36,7 +36,7 @@ def run(name):
         try:
             code = subprocess.run([sys.executable, *LAUNCHER, str(TESTS / f"{name}_smoke.py")],
                                   cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, timeout=limit,
-                                  env={"MECODE_TEST_EXE": str(PROGRAM), **os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}).returncode
+                                  env={**os.environ, "MECODE_TEST_EXE": str(PROGRAM), "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}).returncode
         except subprocess.TimeoutExpired:
             code = f"не уложился в {limit} с"
     return name, code, round(time.monotonic() - started), log
@@ -51,7 +51,7 @@ def main():
     options = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     if not PROGRAM.exists():
-        sys.exit("Сначала соберите программу: desktop/target/release/mecode.exe не найден")
+        sys.exit(f"Сначала соберите программу: {PROGRAM} не найден")
     LOGS.mkdir(parents=True, exist_ok=True)
     names = options.names or sorted(path.name.removesuffix("_smoke.py") for path in TESTS.glob("*_smoke.py"))
     for name, variable in NEEDS.items():

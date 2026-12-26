@@ -55,11 +55,14 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if spec.options.claude_mecode_servers_only {
         cmd.arg("--strict-mcp-config").env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
     }
-    let prompt = match spec.task {
+    (cmd, prompt(spec))
+}
+
+pub(super) fn prompt(spec: &TurnSpec) -> String {
+    match spec.task {
         super::Task::Compact => format!("/compact {}", spec.prompt).trim_end().to_owned(),
         _ => spec.prompt.clone(),
-    };
-    (cmd, prompt)
+    }
 }
 
 /// Запуск CLI с параметрами хода; `settings` дополняет его `--settings`.
@@ -128,6 +131,8 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
 
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
+    // Работа помощника идёт в его собственном контексте. Чату нужны только его действия.
+    let helper = v["parent_tool_use_id"].is_string();
     match v["type"].as_str() {
         Some("system") if v["subtype"] == "init" => {
             if let Some(id) = v["session_id"].as_str() {
@@ -135,23 +140,27 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             }
         }
         Some("system") if v["subtype"] == "compact_boundary" => {
-            let size = |key: &str| v["compact_metadata"][key].as_u64();
-            out.push(AgentEvent::ContextCompacted { before: size("pre_tokens"), after: size("post_tokens") });
+            // `post_tokens` — это только переписка без правил и инструментов: 7 370 при настоящих 28 193
+            // (проверено на 2.1.356). Полный размер сообщит следующий запрос или отдельный подсчёт.
+            out.push(AgentEvent::ContextCompacted { before: v["compact_metadata"]["pre_tokens"].as_u64(), after: None });
         }
         Some("system") if v["subtype"] == "status" && v["status"] == "requesting" => {
             out.push(AgentEvent::Progress("Ждёт ответа модели".into()));
+        }
+        Some("system") if v["subtype"] == "status" && v["status"] == "compacting" => {
+            out.push(AgentEvent::Progress("Сжимает контекст".into()));
         }
         Some("system") if v["subtype"] == "task_started" && v["task_type"] == "local_bash"
             && v["is_backgrounded"] == false => {
             out.push(AgentEvent::Progress("Выполняет команду".into()));
         }
-        Some("stream_event") => {
+        Some("stream_event") if !helper => {
             let ev = &v["event"];
             if ev["type"] == "content_block_start" {
                 // Только фаза. В аргументах ещё не готового инструмента могут быть закрытые данные.
                 match ev["content_block"]["type"].as_str() {
                     Some("thinking") => out.push(AgentEvent::Progress(THINKING.into())),
-                    Some("tool_use") => out.push(AgentEvent::Progress("Готовит вызов инструмента".into())),
+                    Some("tool_use") => out.push(AgentEvent::Progress(preparing(ev["content_block"]["name"].as_str()).into())),
                     _ => {}
                 }
             }
@@ -175,7 +184,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
         Some("assistant") => {
             // Размер контекста = всё, что ушло на вход последнего запроса к модели.
             let u = &v["message"]["usage"];
-            if u.is_object() {
+            if u.is_object() && !helper {
                 let used = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
                     .iter()
                     .filter_map(|k| u[*k].as_u64())
@@ -188,19 +197,20 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                 match block["type"].as_str() {
                     Some("text") => {
                         let t = block["text"].as_str().unwrap_or("").trim();
-                        if !t.is_empty() {
+                        if !t.is_empty() && !helper {
                             out.push(AgentEvent::Text(t.to_string()));
                         }
                     }
                     Some("tool_use") => {
-                        out.push(AgentEvent::Activity(tool_summary(block)));
+                        let summary = tool_summary(block);
+                        out.push(AgentEvent::Activity(if helper { format!("{HELPER}{summary}") } else { summary }));
                         if matches!(block["name"].as_str(), Some("Bash" | "PowerShell"))
                             && let (Some(id), Some(cmd)) = (block["id"].as_str(), block["input"]["command"].as_str()) {
                             out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));
                         }
                     }
                     // Содержимое размышления не показываем: только факт и время (по меткам сообщений).
-                    Some("thinking") => out.push(AgentEvent::Activity(THINKING.into())),
+                    Some("thinking") if !helper => out.push(AgentEvent::Activity(THINKING.into())),
                     _ => {}
                 }
             }
@@ -294,16 +304,35 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
 /// Текст действия-размышления; интерфейс узнаёт его по этому значению.
 pub const THINKING: &str = "Размышление";
 
+/// Метка действия, которое выполнил помощник; интерфейс показывает его с отступом.
+pub const HELPER: &str = "↳ ";
+
+/// Имя инструмента известно раньше его параметров: по нему видно, к чему готовится агент.
+fn preparing(tool: Option<&str>) -> &'static str {
+    match tool {
+        Some("Bash" | "PowerShell") => "Готовит команду",
+        Some("Write") => "Пишет файл",
+        Some("Edit" | "MultiEdit" | "NotebookEdit") => "Готовит правку файла",
+        Some("Read" | "NotebookRead") => "Открывает файл",
+        Some("Grep" | "Glob") => "Ищет по проекту",
+        Some("WebSearch" | "WebFetch") => "Ищет в интернете",
+        Some("Agent" | "Task") => "Готовит задание помощнику",
+        _ => "Готовит вызов инструмента",
+    }
+}
+
 fn tool_summary(block: &Value) -> String {
     let name = block["name"].as_str().unwrap_or("tool");
     let input = &block["input"];
-    let key = ["command", "file_path", "path", "pattern", "url", "query", "description"]
+    let key = ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description", "skill"]
         .iter()
+        // У поиска по проекту главное — что ищут, а не где.
+        .filter(|key| **key != "path" || !input["pattern"].is_string())
         .find_map(|k| input[*k].as_str());
+    let line = |text: &str| clip(text, 160).replace(['\r', '\n'], " ");
     match key {
         // Вторая строка зарезервирована для описания. Полный скрипт остаётся в терминале.
         Some(arg) if matches!(name, "Bash" | "PowerShell") && input["command"].is_string() => {
-            let line = |text: &str| clip(text, 160).replace(['\r', '\n'], " ");
             let mut summary = format!("{name}: {}", line(arg));
             if let Some(description) = input["description"].as_str().filter(|d| !d.trim().is_empty()) {
                 summary.push('\n');
@@ -311,8 +340,45 @@ fn tool_summary(block: &Value) -> String {
             }
             summary
         }
-        Some(arg) => format!("{name}: {}", clip(arg, 160)),
+        Some(arg) => {
+            // Путь целиком: по нему открывают файл, а длинные пути Windows не помещаются в 160 символов.
+            let mut summary = format!("{name}: {}", clip(arg, if input["file_path"].is_string() { 400 } else { 160 }));
+            if let Some(note) = tool_note(name, input) {
+                summary.push('\n');
+                summary.push_str(&note);
+            }
+            summary
+        }
         None => format!("{name} {}", clip(&input.to_string(), 160)),
+    }
+}
+
+/// Размер правки, прочитанные строки или место поиска.
+fn tool_note(name: &str, input: &Value) -> Option<String> {
+    let lines = |text: &Value| text.as_str().map_or(0, |text| text.lines().count());
+    match name {
+        "Edit" | "MultiEdit" => {
+            let edits = input["edits"].as_array().map_or_else(|| std::slice::from_ref(input), Vec::as_slice);
+            let (added, removed) = edits.iter().fold((0, 0), |(added, removed), edit| {
+                let (old, new) = (edit["old_string"].as_str().unwrap_or(""), edit["new_string"].as_str().unwrap_or(""));
+                let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+                // Одинаковые строки по краям правки служат только для поиска места.
+                let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+                let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+                (added + new.len() - head - tail, removed + old.len() - head - tail)
+            });
+            (added + removed > 0).then(|| format!("+{added} −{removed}"))
+        }
+        "Write" => Some(format!("+{}", lines(&input["content"]))),
+        "Read" => {
+            let start = input["offset"].as_u64()?.max(1);
+            Some(match input["limit"].as_u64() {
+                Some(limit) if limit > 0 => format!("строки {start}–{}", start + limit - 1),
+                _ => format!("со строки {start}"),
+            })
+        }
+        "Grep" | "Glob" => input["path"].as_str().map(|path| clip(path, 160)),
+        _ => None,
     }
 }
 

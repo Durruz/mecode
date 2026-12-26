@@ -1,0 +1,184 @@
+/* Ползунок уровня рассуждения. Общая геометрия одна, у каждого дизайна свои материал, форма и ручка.
+   Оттенок всегда берётся из --accent: ползунок следует за палитрой, светлым видом и сменой оттенка. */
+@property --effort-position {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.reasoning-options {
+  /* Размеры. Ширина ручки задаёт и ход настоящего ползунка под рисунком. */
+  --effort-knob-size: 24px;
+  --effort-knob-height: 24px;
+  --effort-knob-shape: 50%;
+  --effort-rail: 28px;
+  --effort-shape: 999px;
+  --effort-knob-radius: calc(var(--effort-knob-size) / 2);
+  --effort-end: calc(var(--effort-knob-radius) + (100% - var(--effort-knob-size)) * var(--effort-position));
+  --effort-step: calc((100% - var(--effort-knob-size)) / var(--effort-steps, 1));
+  /* Материал. По умолчанию это вид Mecode: гладкая заливка цветом палитры. */
+  --effort-scale: none;
+  --effort-track: color-mix(in srgb, var(--accent) 12%, var(--raised));
+  --effort-edge: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line));
+  --effort-fill: linear-gradient(90deg, color-mix(in oklab, var(--accent) 42%, var(--panel)), var(--accent) 65%, var(--accent-hover));
+  --effort-detail: none;
+  --effort-shine: linear-gradient(#ffffff3d, transparent 52%);
+  --effort-mask: none;
+  --effort-trim: none;
+  --effort-start: 0px;
+  --effort-knob: #fff;
+  --effort-knob-shadow: 0 0 0 1px #0000001f, 0 1px 5px #00000073;
+  position: relative;
+  height: 28px;
+  border-radius: var(--effort-shape);
+  background: var(--effort-scale);
+  transition: --effort-position 180ms cubic-bezier(.22,.74,.28,1);
+}
+.reasoning-options::before, .reasoning-fill {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--effort-rail)) / 2) 0;
+  border-radius: var(--effort-shape);
+  overflow: clip;
+  pointer-events: none;
+  mask: var(--effort-mask);
+}
+.reasoning-options::before { background: var(--effort-track); box-shadow: var(--effort-edge); clip-path: var(--effort-trim); }
+.reasoning-fill { background: var(--effort-fill); clip-path: inset(0 calc(100% - var(--effort-end)) 0 var(--effort-start)); }
+.reasoning-fill::before, .reasoning-fill::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.reasoning-fill::before { background: var(--effort-detail); }
+.reasoning-fill::after { background: var(--effort-shine); }
+.reasoning-knob {
+  position: absolute;
+  left: var(--effort-end);
+  top: 50%;
+  translate: -50% -50%;
+  width: var(--effort-knob-size);
+  height: var(--effort-knob-height);
+  border-radius: var(--effort-knob-shape);
+  background: var(--effort-knob);
+  box-shadow: var(--effort-knob-shadow);
+  pointer-events: none;
+}
+#reasoning-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; appearance: none; cursor: pointer; }
+#reasoning-slider::-webkit-slider-thumb { appearance: none; width: var(--effort-knob-size); height: 28px; }
+#reasoning-slider::-moz-range-thumb { width: var(--effort-knob-size); height: 28px; border: 0; }
+#reasoning-slider:disabled { cursor: default; }
+.reasoning-options:has(#reasoning-slider:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Clay: тонкая матовая дорожка с точками уровней и кремовая ручка с терракотовой серединой. */
+:root[data-design=clay] .reasoning-options {
+  --effort-knob-size: 20px;
+  --effort-knob-height: 20px;
+  --effort-rail: 8px;
+  --effort-track:
+    radial-gradient(circle at 2px 50%, color-mix(in srgb, var(--muted) 75%, transparent) 0 1.5px, transparent 2px) calc(var(--effort-knob-radius) - 2px) 50% / var(--effort-step) 100% repeat-x,
+    var(--line);
+  --effort-edge: none;
+  --effort-fill: linear-gradient(90deg, color-mix(in srgb, var(--accent) 62%, var(--page)), var(--accent) 80%);
+  --effort-shine: none;
+  --effort-knob: radial-gradient(circle, var(--accent) 0 3.5px, #faf9f5 4.2px);
+  --effort-knob-shadow: 0 0 0 1px #00000024, 0 2px 6px #0000004d;
+}
+
+/* Orbit: ночное небо со звёздами, ручка — луна. Днём то же небо на рассвете, ручка — солнце. */
+:root[data-design=orbit] .reasoning-options {
+  --effort-knob-size: 26px;
+  --effort-knob-height: 26px;
+  --effort-track:
+    radial-gradient(circle at 65% 58%, color-mix(in srgb, var(--accent) 55%, transparent) 0 .8px, transparent 1.4px) left / 47px 18px repeat,
+    color-mix(in srgb, var(--accent) 13%, var(--panel));
+  --effort-edge: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 26%, transparent);
+  --effort-fill: linear-gradient(90deg, color-mix(in oklab, var(--accent) 24%, #17104a), color-mix(in oklab, var(--accent) 58%, #4a22b8) 42%, color-mix(in oklab, var(--accent) 88%, #b45cff) 78%, color-mix(in oklab, var(--accent) 78%, #fff));
+  --effort-detail:
+    radial-gradient(circle at 7px 7px, #fffffff0 0 1px, transparent 1.7px) 0 0 / 61px 24px,
+    radial-gradient(circle at 21px 17px, #ffffffc4 0 .8px, transparent 1.6px) 0 0 / 49px 26px,
+    radial-gradient(circle at 31px 5px, #ffffff9c 0 .6px, transparent 1.35px) 0 0 / 83px 22px;
+  --effort-shine: radial-gradient(ellipse at 45% 110%, #f3c4ff52, transparent 62%);
+  --effort-knob:
+    radial-gradient(circle at 33% 36%, #b9b4d4 0 2.6px, transparent 3.2px),
+    radial-gradient(circle at 64% 60%, #c3bedb 0 3.4px, transparent 4px),
+    radial-gradient(circle at 60% 26%, #cbc6e2 0 1.5px, transparent 2.1px),
+    radial-gradient(circle at 36% 32%, #fff, #e4e0f3 72%);
+  --effort-knob-shadow: 0 0 10px #efe6ff80, 0 1px 5px #0000008c;
+}
+:root[data-design=orbit][data-mode=light] .reasoning-options {
+  --effort-fill: linear-gradient(90deg, #4b3aa0, var(--accent) 34%, #b0689f 72%, #f0a36b);
+  --effort-knob: radial-gradient(circle at 42% 38%, #fffbe6, #ffd98a 58%, #f6b04e);
+  --effort-knob-shadow: 0 0 0 1px #a8641c4d, 0 0 12px #ffb55ca6;
+}
+
+/* Studio: секции индикатора, по одной на уровень, и плоская ручка регулятора. */
+:root[data-design=studio] .reasoning-options {
+  --effort-knob-size: 10px;
+  --effort-knob-height: 26px;
+  --effort-knob-shape: 3px;
+  --effort-rail: 14px;
+  --effort-shape: 3px;
+  --effort-track: color-mix(in srgb, var(--accent) 17%, var(--panel));
+  --effort-edge: none;
+  --effort-fill: linear-gradient(90deg, color-mix(in srgb, var(--accent) 48%, var(--panel)), var(--accent));
+  --effort-shine: linear-gradient(#ffffff2b 50%, transparent 50%);
+  --effort-mask: linear-gradient(90deg, transparent 0 3px, #000 3px) calc(var(--effort-knob-radius) - 1.5px) 0 / var(--effort-step) 100% repeat-x;
+  /* Дорожка начинается на первом уровне и кончается на последнем: обрезков секций по краям нет. */
+  --effort-trim: inset(0 6px);
+  --effort-start: 6px;
+  --effort-knob: linear-gradient(90deg, transparent 4px, var(--accent-ink) 4px 6px, transparent 6px), var(--text);
+  --effort-knob-shadow: 0 0 0 2px var(--panel), 0 2px 6px #0009;
+}
+
+/* Paper: линейка. Деления на уровнях, чернильная линия и перо-кружок. */
+:root[data-design=paper] .reasoning-options {
+  --effort-knob-size: 18px;
+  --effort-knob-height: 18px;
+  --effort-rail: 4px;
+  --effort-shape: 2px;
+  --effort-scale:
+    linear-gradient(90deg, var(--muted) 0 1px, transparent 1px) calc(var(--effort-knob-radius) - .5px) 50% / var(--effort-step) 16px repeat-x,
+    linear-gradient(90deg, var(--line-strong) 0 1px, transparent 1px) calc(var(--effort-knob-radius) - .5px) 50% / calc(var(--effort-step) / 4) 8px repeat-x;
+  --effort-track: var(--line-strong);
+  --effort-edge: none;
+  --effort-fill: var(--accent);
+  --effort-shine: none;
+  --effort-knob: radial-gradient(circle, var(--raised) 0 5.2px, var(--accent) 6px);
+  --effort-knob-shadow: 0 1px 3px #0000003b;
+}
+
+/* Focus: тлеющий уголёк. Жар собирается у ручки. */
+:root[data-design=focus] .reasoning-options {
+  --effort-knob-size: 22px;
+  --effort-knob-height: 22px;
+  --effort-rail: 20px;
+  --effort-track: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  --effort-edge: inset 0 1px 3px #00000040, inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, var(--line));
+  --effort-fill: linear-gradient(90deg, color-mix(in oklab, var(--accent) 30%, #4a1608), color-mix(in oklab, var(--accent) 78%, #a8330a) 60%, var(--accent));
+  --effort-shine: radial-gradient(circle at var(--effort-end) 50%, #ffe9b8d9, #ffc56a5c 26px, transparent 74px);
+  --effort-knob: radial-gradient(circle at 50% 42%, #fffaf0, #ffe5bd 78%);
+  --effort-knob-shadow: 0 0 14px color-mix(in srgb, var(--accent) 62%, transparent), 0 1px 4px #0006;
+}
+
+/* Terminal: полоса из знакомест, ручка — курсор. */
+:root[data-design=terminal] .reasoning-options {
+  --effort-knob-size: 9px;
+  --effort-knob-height: 24px;
+  --effort-knob-shape: 0;
+  --effort-rail: 16px;
+  --effort-shape: 0;
+  --effort-track: color-mix(in srgb, var(--accent) 20%, var(--page));
+  --effort-edge: none;
+  --effort-fill: linear-gradient(90deg, color-mix(in srgb, var(--accent) 58%, var(--page)), var(--accent) 70%);
+  --effort-shine: repeating-linear-gradient(transparent 0 2px, #0000002e 2px 3px);
+  --effort-mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
+  --effort-knob: var(--accent-hover);
+  --effort-knob-shadow: 0 0 0 2px var(--panel), 0 0 12px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* Persistent: уровень закреплён, шкала залита целиком и без ручки. */
+.reasoning-options.is-persistent .reasoning-knob { display: none; }
+.reasoning-options.is-persistent .reasoning-fill { clip-path: var(--effort-trim); }
+
+@media (prefers-reduced-motion: reduce) { .reasoning-options { transition: none; } }
+:root[data-animations=false] .reasoning-options { transition: none; }
+@media (forced-colors: active) {
+  .reasoning-options { border: 1px solid CanvasText; }
+  .reasoning-knob, .reasoning-button[aria-pressed=true] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}

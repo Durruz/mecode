@@ -130,6 +130,17 @@ def check(page, folder, _url):
     page.evaluate("micLab.ctx.close()")
     print("PASS microphone selection, level meter and cleanup")
 
+    # Claude Desktop chosen but silent: the way back to Mecode's own recording is one press away.
+    page.evaluate("localStorage.setItem('mecode.speech.provider','claude-quick-write')")
+    page.locator("#voice-input").click()
+    page.locator("#voice-switch").click()
+    page.locator("#speech-dialog[open] #speech-offline[open]").wait_for()
+    page.locator("#speech-message").filter(has_text="Осталось скачать модель").wait_for()
+    assert page.evaluate("localStorage.getItem('mecode.speech.provider')") is None
+    page.screenshot(path=SHOTS / "speech-switch.png")
+    page.locator("#speech-close").click()
+    print("PASS dictation moves from Claude Desktop into Mecode")
+
     if lab:
         profile = folder.parent / "profile" / "speech"
         shutil.copytree(Path(lab) / "bin", profile / "whisper-b5907")
@@ -179,7 +190,7 @@ def check(page, folder, _url):
         page.locator("#inline-error").filter(has_text="тишина").wait_for()
         page.locator("#tools-toggle").click()
         page.locator("#open-speech").click()
-        assert page.locator(".speech-current").count() == 1
+        wait_for(page, "document.querySelectorAll('.speech-current:not(:empty)').length===1")
         page.screenshot(path=SHOTS / "speech-installed.png")
         page.get_by_label("Удалить · Быстрая").click()
         page.locator("#speech-message").filter(has_text="удалена").wait_for()

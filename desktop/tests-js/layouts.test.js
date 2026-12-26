@@ -10,8 +10,8 @@ function load(design,tabs){
   return state;
 }
 test('Неизвестный дизайн не меняет привычные ключи панелей',()=>{
-  for(const name of [undefined,'unknown','constructor','classic']){
-    const ui=load(name);assert.equal(ui.savedDesign(),'classic');assert.equal(ui.layoutKey('sidebar'),'mecode.panel.sidebar');
+  for(const [name,design] of [[undefined,'clay'],['unknown','clay'],['constructor','clay'],['classic','classic']]){
+    const ui=load(name);assert.equal(ui.savedDesign(),design);assert.equal(ui.layoutKey('sidebar'),'mecode.panel.sidebar');
   }
 });
 test('Каждая раскладка хранит отдельную видимость панелей',()=>{

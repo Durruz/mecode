@@ -29,6 +29,8 @@ FIXTURE = """() => {
       return {winget:f.winget,items:['webview2','git','node','python','uv'].map(item)};
     }
     if(name==='setup_updates'){
+      // Проверка держит поиск столько, сколько ей нужно: иначе под нагрузкой надпись «Ищем обновления» не застать.
+      while(f.holdUpdates)await new Promise(done=>setTimeout(done,20));
       await new Promise(resolve=>setTimeout(resolve,150));
       if(f.updates.error)throw f.updates.error;
       return {...f.updates};
@@ -72,7 +74,7 @@ def check(page, folder, _url):
         return wizard.get_by_role("button", name=name, exact=True)
 
     def setup(**values):
-        page.evaluate("values=>Object.assign(setupFixture,{winget:true,missing:[],old:[],updates:{},fail:{},calls:[],checks:0,checkError:'',delay:0,tools:null,slow:false},values)", values)
+        page.evaluate("values=>Object.assign(setupFixture,{winget:true,missing:[],old:[],updates:{},fail:{},calls:[],checks:0,checkError:'',delay:0,tools:null,slow:false,holdUpdates:false},values)", values)
 
     def open_check():
         page.evaluate("openSetupWizard('check',{only:true})")
@@ -163,9 +165,10 @@ def check(page, folder, _url):
 
     # Обновления приходят позже проверки. «Готово» при этом остаётся «Готово», обновляет отдельная кнопка.
     # У Python версия WinGet старее той, что запускает Mecode: понижать её не предлагаем.
-    setup(updates={"git": "31.0", "node": "32.0", "python": "29.9"}, fail={"node": "WinGet 0x8A15010C: установка отменена."})
+    setup(updates={"git": "31.0", "node": "32.0", "python": "29.9"}, fail={"node": "WinGet 0x8A15010C: установка отменена."}, holdUpdates=True)
     open_check()
     until(lambda: "Ищем обновления" in wizard.inner_text(), "поиск обновлений")
+    page.evaluate("setupFixture.holdUpdates=false")
     button("Обновить · 2").wait_for()
     assert send.inner_text() == "Готово" and "30.0.1 → 31.0" in row("git").inner_text()
     assert row("python").locator(".setup-tag").inner_text() == "30.0.1"

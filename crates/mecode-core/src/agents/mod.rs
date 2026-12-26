@@ -5,6 +5,7 @@ pub mod acp;
 pub mod claude;
 mod claude_catalog;
 pub(crate) mod claude_context;
+pub(crate) mod claude_live;
 pub mod chat_api;
 pub mod claude_api;
 pub mod codex;
@@ -100,11 +101,15 @@ pub enum AgentEvent {
     Error(String),
     /// Заполненность контекста; `None` = это поле не изменилось.
     Context { used: Option<u64>, window: Option<u64> },
+    /// Точная разбивка окна от самого CLI.
+    ContextReport(Box<crate::model::ContextReport>),
     /// Atomic Codex context snapshot, with optional per-call input/output counters.
     CodexContext(crate::model::ContextUsage),
     /// Точный usage хода из финального события провайдера (пишется в журнал один раз).
     Usage(crate::tokens::TurnUsage),
     Limits(Box<Limits>),
+    /// Агент прочитал сообщения чата до этого номера, не прерывая ход.
+    Delivered(u64),
 }
 
 /// Возможности адаптера. Сериализуются в API, чтобы интерфейс не показывал

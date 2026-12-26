@@ -601,10 +601,11 @@ impl Hub {
                 all.owners.insert(agent, MAIN.into());
                 self.save_limits(&all);
             }
-            if agent == AgentId::Codex
-                && let Some(path) = home
-            {
-                self.codex_servers.forget_home(Some(&path));
+            if let Some(path) = home {
+                match agent {
+                    AgentId::Codex => self.codex_servers.forget_home(Some(&path)),
+                    _ => self.claude_live.forget_home(Some(&path)),
+                }
             }
             Ok(switched)
         })

@@ -224,6 +224,7 @@ impl Hub {
         room.sessions.retain(|agent, _| keep(agent));
         room.cursors.retain(|agent, _| keep(agent));
         self.store.save_room(&room)?;
+        self.claude_live.forget_room(room_id);
         state.room = room.clone();
         self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
         Ok(room)
@@ -318,6 +319,7 @@ impl Hub {
             workflow_turn: None,
             run_ids: HashMap::new(),
             retry: HashMap::new(),
+            open: HashMap::new(),
         };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
@@ -359,6 +361,7 @@ impl Hub {
         if archived {
             let mut turns = self.turns.lock().unwrap();
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Чат отправлен в архив");
+            self.claude_live.forget_room(room_id);
         }
         st.room.archived = archived;
         st.room.archived_at = archived.then(Utc::now);
@@ -380,6 +383,7 @@ impl Hub {
             token.cancel();
         }
         drop(rooms);
+        self.claude_live.forget_room(room_id);
         self.store.delete_room(&st.room.id)?;
         crate::artifacts::remove(self, &st.room.id);
         crate::checkpoints::remove(self, &st.room.id);

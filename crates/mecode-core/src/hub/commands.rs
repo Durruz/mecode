@@ -112,7 +112,7 @@ impl Hub {
             self.emit(Event::AgentProgress { room_id: room_id.into(), agent, text: "Сжимает контекст…".into() });
             let cursor = st.room.cursors.get(&agent).copied().unwrap_or(0);
             let cfg = self.room_config(room_id, &preferences, agent);
-            let provider = TurnProvider::cli(agent);
+            let provider = TurnProvider::cli(agent, preferences.provider_options.claude_keep_open);
             let (hub, id) = (Arc::clone(self), room_id.to_owned());
             tokio::spawn(async move { hub.run(id, spec, token, (cursor, cursor), cfg, provider).await });
         }
@@ -134,8 +134,10 @@ impl Hub {
         st.room.context.remove(&agent);
         st.room.cursors.insert(agent, marker.seq);
         st.room.forgot.insert(agent, marker.seq);
-        if agent == AgentId::Codex {
-            st.room.codex_prompt = None;
+        match agent {
+            AgentId::Codex => st.room.codex_prompt = None,
+            AgentId::Claude => self.claude_live.forget_room(room_id),
+            _ => {}
         }
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });

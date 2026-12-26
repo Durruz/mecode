@@ -167,6 +167,8 @@ setInterval(refreshLiveTurns, 1000);
 const sending = new Set();
 const savingTarget = new Map();
 const stopping = new Set();
+// Чат → агент, который ещё не прочитал сообщение, отправленное посреди работы.
+const passedMessages = new Map();
 const drawerTriggers = new Map();
 const narrowInspector = matchMedia("(max-width: 940px)");
 const narrowSidebar = matchMedia("(max-width: 650px)");
@@ -400,7 +402,7 @@ const activityOrder = ["think", "search", "file", "command", "edit", "other"];
 const activityPlural = new Intl.PluralRules("ru");
 
 function activityCategory(text) {
-  const line = text.trim();
+  const line = text.trim().replace(/^↳ /, "");
   if (line === THINKING_TEXT) return "think";
   if (/^(Read|NotebookRead)\b/.test(line)) return "file";
   if (/^(Grep|Glob|WebSearch|WebFetch|ToolSearch)\b|^поиск:/.test(line)) return "search";
@@ -423,8 +425,14 @@ function activityItem(message, previousTs) {
     const row = node("div", "activity-thought", seconds >= 1 ? `${THINKING_TEXT} · ${seconds} с` : THINKING_TEXT);
     return row;
   }
-  const described = settingsPreferences.commandDescriptions && /^Bash:/.test(firstLine) && description?.trim();
-  details.append(node("summary", "", described ? description.trim() : settingsPreferences.summarizeShell ? summarizeCommand(firstLine) : firstLine), node("pre", "", message.text));
+  const described = settingsPreferences.commandDescriptions || !description?.trim() || !/^(?:↳ )?Bash:/.test(firstLine);
+  const step = settingsPreferences.summarizeShell && described ? activityPreview(message.text) : null;
+  // «Действие агента» ничего не объясняет: тогда честнее показать исходную строку.
+  const known = step && step.text !== "Действие агента";
+  const summary = node("summary", "", known ? step.text : summarizeCommand(firstLine));
+  if (firstLine.startsWith("↳ ")) details.classList.add("is-helper");
+  if (step?.failed) details.classList.add("is-failed");
+  details.append(summary, node("pre", "", message.text));
   return details;
 }
 
@@ -458,45 +466,46 @@ function updateStepPreview(group, text) {
   group.previewEl.hidden = !list.length;
 }
 
+// Шаги между двумя репликами агента. Реплики остаются в ленте на своих местах, поэтому блоков в ответе несколько.
+function openStepBlock(group, content, message) {
+  const steps = node("details", "reply-steps");
+  steps.dataset.first = message.seq;
+  steps.open = (message.author === "claude" && !settingsPreferences.collapseClaude)
+    || (message.author === "codex" && !settingsPreferences.collapseCodex);
+  const summary = node("summary");
+  Object.assign(group, {
+    steps, counts: new Map(), previewEntries: [],
+    breakdown: node("span", "step-count"),
+    previewEl: node("span", "step-preview"),
+    items: node("div", "activity-items")
+  });
+  summary.append(group.breakdown, group.previewEl);
+  steps.append(summary, group.items);
+  steps.addEventListener("toggle", () => {
+    if (!steps.open) steps.classList.remove("search-reveal");
+  });
+  content.append(steps);
+}
+
 function appendReplyPart(article, group, message) {
   const content = article.querySelector(".message-content");
   if (message.kind === "activity") {
-    if (!group.steps) {
-      group.steps = node("details", "reply-steps");
-      group.steps.open = (message.author === "claude" && !settingsPreferences.collapseClaude)
-        || (message.author === "codex" && !settingsPreferences.collapseCodex);
-      group.summary = node("summary");
-      group.summaryTitle = node("span", "step-count");
-      group.previewEl = node("span", "step-preview");
-      group.summary.append(group.summaryTitle, group.previewEl);
-      group.breakdown = node("div", "step-breakdown");
-      group.items = node("div", "activity-items");
-      group.steps.append(group.summary, group.breakdown, group.items);
-      group.steps.addEventListener("toggle", () => {
-        if (!group.steps.open) group.steps.classList.remove("search-reveal");
-      });
-      content.querySelector(".message-meta").after(group.steps);
-    }
+    if (!group.steps) openStepBlock(group, content, message);
     const item = activityItem(message, previousMessageTs(message));
     item.title = clock.format(new Date(message.ts));
     item.dataset.seq = message.seq;
     const category = activityCategory(message.text.split("\n")[0]);
     item.dataset.category = category;
     group.items.append(item);
-    if (group.answer && !group.afterAnswer) group.afterAnswer = item;
     group.counts.set(category, (group.counts.get(category) || 0) + 1);
-    const count = ++group.count;
-    const form = activityPlural.select(count);
-    group.summaryTitle.textContent = "Ход работы · " + count + (form === "one" ? " шаг" : form === "few" ? " шага" : " шагов");
-    group.breakdown.textContent = activityOrder.filter(key => group.counts.has(key))
-      .map(key => activityCountText(group.counts.get(key), key)).join(" · ");
+    // Что сделано, а не сколько раз модель задумалась. Размышления считаем, только если больше ничего не было.
+    const done = activityOrder.filter(key => group.counts.has(key) && (key !== "think" || group.counts.size === 1));
+    // Одно размышление между репликами — не список, хватит слова.
+    const thought = done.length === 1 && done[0] === "think";
+    group.breakdown.textContent = thought ? THINKING_TEXT : done.map(key => activityCountText(group.counts.get(key), key)).join(" · ");
     updateStepPreview(group, message.text);
+    if (thought) group.previewEl.hidden = true;
   } else {
-    // Пока нет следующего текста, предыдущий остаётся видимым даже при остановке.
-    if (group.answer) {
-      group.items.insertBefore(group.answer, group.afterAnswer);
-      group.afterAnswer = null;
-    }
     const answer = splitAgentQuestion(message.text);
     const part = node("div", "reply-part");
     part.dataset.seq = message.seq;
@@ -513,6 +522,8 @@ function appendReplyPart(article, group, message) {
     part.append(messageTools(message));
     content.append(part);
     group.answer = part;
+    // Следующий шаг откроет новый блок под этой репликой.
+    group.steps = null;
     group.complete = Boolean(answer.question || message.attachments?.length || message.plan);
     article.classList.add("chat");
     const time = content.querySelector(".message-meta time");
@@ -604,7 +615,7 @@ function messageNode(message, day) {
     return persistentRoundNode(message);
   }
   if (agentReply) {
-    const group = {author:message.author, day, count:0, counts:new Map()};
+    const group = {author:message.author, day};
     replyGroups.set(article, group);
     appendReplyPart(article, group, message);
     return article;
@@ -641,7 +652,7 @@ function nearBottom() {
 function renderFeed(scrollToEnd = false, focus = null) {
   const messages = [...(history.get(activeId)?.values() || [])].sort((a, b) => a.seq - b.seq);
   const expanded = new Map(feed.dataset.room === activeId
-    ? [...feed.querySelectorAll(".reply-steps")].map(el => [el.closest("article").dataset.firstSeq, el.open]) : []);
+    ? [...feed.querySelectorAll(".reply-steps")].map(el => [el.dataset.first, el.open]) : []);
   feed.dataset.room = activeId || "";
   feed.replaceChildren();
   renderedMessages = 0;
@@ -656,7 +667,7 @@ function renderFeed(scrollToEnd = false, focus = null) {
   if(previous!==null)pageControl('← Предыдущие сообщения',previous,true);
   for(const message of rows)appendMessage(message);
   if (expanded.size) for (const steps of feed.querySelectorAll(".reply-steps")) {
-    steps.open = expanded.get(steps.closest("article").dataset.firstSeq) ?? steps.open;
+    steps.open = expanded.get(steps.dataset.first) ?? steps.open;
   }
   if(next!==null){pageControl('Следующие сообщения →',next);pageControl('К последним ↓',null);}
   renderChatTimeline();
@@ -2024,9 +2035,19 @@ function renderControls() {
   $("stop").hidden = !(room?.busy.length || room?.queued?.length || isActiveWorkflow(workflow));
   renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
-  $("queue-status").textContent = workflow ? workflowLabels[workflow.status] : "";
+  $("queue-status").textContent = workflow ? workflowLabels[workflow.status] : passedMessages.has(activeId)
+    ? `${names[passedMessages.get(activeId)] || "Агент"} прочтёт сообщение сразу после текущего действия` : "";
+  renderSendNow($("send-now"), room, $("send").disabled);
   renderAgentStops(room);
   renderComposerControls(room);
+}
+
+// Пока агент работает, Enter ставит сообщение в очередь, а эта кнопка отправляет его сразу.
+function renderSendNow(button, room, disabled) {
+  button.hidden = !room?.busy?.length || Boolean(room.workflow) || settingsPreferences.followup === "steer";
+  button.disabled = disabled;
+  button.title = "Отправить сразу" + (settingsPreferences.sendKey === "enter" ? " · Ctrl+Enter" : "")
+    + "\nClaude прочтёт сообщение, не прерывая работу. Другой агент остановится и начнёт с него.";
 }
 
 function contextSummary(context) {
@@ -2150,9 +2171,14 @@ function renderContext() {
   const timeline = node("ol", "events");
   for (const event of events) {
     const row = node("li", event.kind);
-    const detail = node("small", "", event.text.split("\n")[0]);
-    detail.title = detail.textContent;
-    row.append(node("strong", "", names[event.author]), detail);
+    const step = event.kind === "activity" ? activityPreview(event.text) : null;
+    const known = step && step.text !== "Действие агента";
+    const what = node("strong", "", known ? step.text : event.kind === "error" ? names[event.author] : event.text.split("\n")[0]);
+    if (describeActivity(event.text).kind !== "hidden") what.title = event.text.slice(0, 600);
+    const detail = node("small", "", event.kind === "error" ? event.text.split("\n")[0]
+      : `${names[event.author]} · ${clock.format(new Date(event.ts))}`);
+    if (step?.failed) row.classList.add("is-failed");
+    row.append(what, detail);
     timeline.append(row);
   }
   content.append(timeline);
@@ -2604,6 +2630,11 @@ function applyEvent(event) {
     entry.last=Date.now();
     rememberAction(entry,event.text,true);
     refreshLiveTurns();
+    if (activeId === id) renderContextPopover(room);
+  } else if (event.type === "context_updated" && room) {
+    room.context = { ...room.context, [event.agent]: event.usage };
+    if (event.report) keepContextReport(id, event.usage, event.report);
+    if (activeId === id) renderContext();
   } else if (event.type === "project_permissions_changed") {
     void refreshProjectPermissions().catch((error) => showError("inline-error", error));
   } else if (event.type === "acp_profiles_changed") {
@@ -2652,7 +2683,12 @@ function applyEvent(event) {
       renderStreams();
       renderContext();
     }
+  } else if (event.type === "message_passed" && room) {
+    if (event.read) passedMessages.delete(id);
+    else passedMessages.set(id, event.agent);
+    if (activeId === id) renderControls();
   } else if (event.type === "agent_status" && room) {
+    if (!event.busy && passedMessages.get(id) === event.agent) passedMessages.delete(id);
     const busy = new Set(room.busy);
     if (event.busy) {
       busy.add(event.agent);
@@ -2997,8 +3033,8 @@ composer.addEventListener("submit", async (event) => {
   if ($("send").disabled) return;
   const raw = draft.value;
   const opened = activeId;
-  const invert = composer.dataset.invert === "1";
-  composer.dataset.invert = "";
+  const now = sendsNow(composer.dataset.invert === "1") || composer.dataset.now === "1";
+  composer.dataset.invert = composer.dataset.now = "";
   suggestions.close();
   const text = await commandText(opened, raw, (value) => {
     drafts.set(opened, value);
@@ -3009,8 +3045,19 @@ composer.addEventListener("submit", async (event) => {
   if (text === null) return;
   const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
   if (!id) return;
-  await sendChatMessage(id, raw, invert, text);
+  await sendChatMessage(id, raw, now, text);
 });
+
+$("send-now").addEventListener("click", () => {
+  composer.dataset.now = "1";
+  composer.requestSubmit();
+  composer.dataset.now = "";
+});
+
+// Ctrl+Enter делает обратное выбранному в настройках поведению Enter.
+function sendsNow(invert) {
+  return (settingsPreferences.followup === "steer") !== invert;
+}
 
 function showChatError(id, error) {
   if (id === activeId) showError("inline-error", error);
@@ -3018,11 +3065,11 @@ function showChatError(id, error) {
 }
 
 // `text` уходит агенту; `raw` — то, что набрано в поле и очищается после отправки.
-async function sendChatMessage(id, raw, invert, text = raw) {
+async function sendChatMessage(id, raw, now, text = raw) {
   const files = pendingFiles.get(id) || [];
   const plan = plannedRooms.has(id);
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
-  const steer = busy && ((settingsPreferences.followup === "steer") !== invert);
+  const steer = busy && now;
   sending.add(id);
   if (activeId === id) renderDraftFiles();
   showChatError(id, null);

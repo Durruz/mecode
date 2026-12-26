@@ -424,7 +424,7 @@ async function renderProviderSettings(page) {
   page.append(bbCard("Общие",
     await bbFastToggle(config),
     ...["claude", "codex"].map(agent => bbToggle(agent === "claude" ? "collapseClaude" : "collapseCodex",
-      "Сворачивать ход работы " + names[agent], "Показывать шаги и промежуточные сообщения по нажатию на «Ход работы».",
+      "Сворачивать ход работы " + names[agent], "Показывать только последние шаги, остальные открываются по нажатию. Сообщения агента видны всегда.",
       collapse => {
         for (const steps of feed.querySelectorAll(".agent-reply." + agent + " .reply-steps")) steps.open = !collapse;
       }))));

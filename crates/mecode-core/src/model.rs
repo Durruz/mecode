@@ -370,13 +370,30 @@ pub struct ContextReport {
     /// Порог, после которого CLI сам сожмёт разговор; `None` = автосжатие выключено.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compact_at: Option<u64>,
+    /// Что занимает место сейчас.
     pub parts: Vec<ContextPart>,
+    /// Что загрузится по необходимости и пока места не занимает.
+    pub deferred: Vec<ContextPart>,
+    /// Из чего состоят разделы: `mcp_tools`, `mcp_tools_deferred`, `skills`, `memory_files`, `custom_agents`.
+    pub lists: Vec<ContextList>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ContextPart {
     pub id: String,
     /// Название из CLI для разделов, которых интерфейс ещё не знает.
+    pub name: String,
+    pub tokens: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextList {
+    pub id: String,
+    pub items: Vec<ContextItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextItem {
     pub name: String,
     pub tokens: u64,
 }
@@ -429,6 +446,8 @@ pub struct ProviderOptions {
     pub claude_chrome: bool,
     /// Не подключать серверы и коннекторы из настроек самого Claude Code, только серверы Mecode.
     pub claude_mecode_servers_only: bool,
+    /// Не закрывать Claude Code сразу после ответа: следующее сообщение уходит без нового запуска.
+    pub claude_keep_open: bool,
     /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
     pub claude_sandbox: bool,
     /// Включить память Codex (`features.memories`).
@@ -450,6 +469,7 @@ impl Default for ProviderOptions {
             claude_compact_at: 600_000,
             claude_chrome: false,
             claude_mecode_servers_only: false,
+            claude_keep_open: true,
             claude_sandbox: false,
             codex_memories: false,
             codex_disable_subagents: false,
@@ -850,8 +870,18 @@ pub enum Event {
     AgentProgress { room_id: String, agent: AgentId, text: String },
     AgentStatus { room_id: String, agent: AgentId, busy: bool },
     AgentQueued { room_id: String, agent: AgentId, queued: bool },
+    /// Сообщение передано работающему агенту. `read` — агент его уже прочитал.
+    MessagePassed { room_id: String, agent: AgentId, seq: u64, read: bool },
     RoomUpdated { room: Box<Room> },
     RoomDeleted { room_id: String },
+    /// Заполнение контекста изменилось посреди хода или после подсчёта. `report` — новая разбивка, если она есть.
+    ContextUpdated {
+        room_id: String,
+        agent: AgentId,
+        usage: ContextUsage,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        report: Option<Box<ContextReport>>,
+    },
     /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.
     Delta { room_id: String, agent: AgentId, text: String },
     Limits { agent: AgentId, limits: Limits },

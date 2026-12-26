@@ -44,6 +44,7 @@ impl Hub {
         anyhow::ensure!(st.running.is_empty() && !waiting, "остановите агентов перед очисткой контекста");
         let marker = self.push(st, Author::System, MessageKind::Clear, "Контекст очищен".into());
         self.console.lock().unwrap().forget(room_id);
+        self.claude_live.forget_room(room_id);
         st.room.sessions.clear();
         st.room.codex_prompt = None;
         st.room.context.clear();
@@ -158,6 +159,7 @@ impl Hub {
             conservative,
         });
         // Пересоздание сессий: следующий ход получит сводку вместо полной истории CLI.
+        self.claude_live.forget_room(&st.room.id);
         st.room.sessions.clear();
         st.room.codex_prompt = None;
         st.room.context.clear();

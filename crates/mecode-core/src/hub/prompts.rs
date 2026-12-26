@@ -62,6 +62,13 @@ pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> 
     s
 }
 
+/// Сообщения, которые агент получает посреди своей работы.
+pub(crate) fn format_passed(agent: AgentId, fresh: &[&Message]) -> String {
+    let messages = format_chat(agent, fresh, true);
+    let messages = messages.strip_suffix(&format!("Ответь как {}.", agent.display())).unwrap_or(&messages);
+    format!("{messages}Эти сообщения пришли, пока ты работаешь. Учти их сразу и продолжай начатую задачу, если в них не просят другого.")
+}
+
 /// Имена файлов и относительные пути с расширением, встречающиеся в тексте.
 pub(crate) fn extract_files(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -149,8 +156,8 @@ pub struct SendOptions {
     /// `id` вложений, загруженных через `add_attachment`.
     pub attachments: Vec<String>,
     pub plan: bool,
-    /// Перенаправить: остановить текущие ходы адресованных агентов и сразу начать с этого сообщения.
-    /// Другие агенты и их очередь не затрагиваются.
+    /// Отправить сразу. Claude читает сообщение посреди работы. Кто так не умеет, останавливается
+    /// и начинает с этого сообщения. Другие агенты и их очередь не затрагиваются.
     #[serde(default)]
     pub steer: bool,
 }
@@ -195,7 +202,8 @@ pub(crate) fn system_prompt(agent: AgentId) -> String {
     let timing = if agent == AgentId::Claude {
         "For status and plan questions, answer from the conversation first when possible. \
 Before long builds or checks, briefly tell the user what you are starting. \
-Use background execution when safe to continue independent work. Avoid long blocking polling loops. Verify results before reporting success.\n- "
+Use background execution when safe to continue independent work. Avoid long blocking polling loops. Verify results before reporting success.\n\
+- Write command descriptions and helper task names in the language the user writes in: the user follows your work by them.\n- "
     } else { "" };
     format!(
         "You are {me}, a coding agent inside Mecode — a shared group chat with a human user and another AI coding agent, {other}. \

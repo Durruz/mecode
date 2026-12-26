@@ -63,6 +63,18 @@ pub(crate) struct RoomState {
     run_ids: HashMap<AgentId, String>,
     /// Повтор, ожидающий очереди: агент → запуск, который повторяют.
     retry: HashMap<AgentId, String>,
+    /// Ходы, которые принимают сообщения не останавливаясь.
+    open: HashMap<AgentId, OpenTurn>,
+}
+
+struct OpenTurn {
+    door: agents::claude_live::Door,
+    /// Другая модель или доступ требуют нового хода.
+    settings: AgentSettings,
+    plan: bool,
+    folders: Vec<PathBuf>,
+    /// Последнее переданное сообщение, 0 — их не было. Прочитанное отмечает курсор.
+    passed: u64,
 }
 
 pub struct WorkflowTurn {
@@ -220,6 +232,7 @@ pub struct Hub {
     claude_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_refresh: tokio::sync::Mutex<Option<(Instant, Option<String>)>>,
     codex_servers: agents::codex_server::Pool,
+    claude_live: agents::claude_live::Pool,
     models: [ModelCache; 2],
     /// Один подсчёт заполнения окна Claude за раз.
     context_probe: tokio::sync::Mutex<()>,
@@ -274,7 +287,7 @@ impl Hub {
             }
             rooms.insert(
                 room.id.clone(),
-                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new() },
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new(), open: HashMap::new() },
             );
         }
         let mut limits: AllLimits = std::fs::read_to_string(data_dir.join("limits.json"))
@@ -330,6 +343,7 @@ impl Hub {
             claude_refresh: tokio::sync::Mutex::new(None),
             codex_refresh: tokio::sync::Mutex::new(None),
             codex_servers: agents::codex_server::Pool::default(),
+            claude_live: agents::claude_live::Pool::default(),
             models: Default::default(),
             context_probe: tokio::sync::Mutex::default(),
             prompts_lock: Mutex::new(()),

@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
     (data/'config.json').write_text(json.dumps({'codex':{'bin':'no-codex-test'}, 'claude':{'bin':'no-claude-test'}}))
     env={**os.environ,'MECODE_WEBVIEW2_ARGS':f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1'}
     for key in ['MECODE_FREEHAND_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY']:env.pop(key,None)
-    exe=Path('desktop/target/release/mecode.exe').resolve()
+    exe=Path(os.environ.get('MECODE_TEST_EXE','desktop/target/release/mecode.exe')).resolve()
     proc=subprocess.Popen([str(exe),'--data-dir',str(data)],env=env)
     try:
         with sync_playwright() as pw:
@@ -91,10 +91,11 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
             page.locator('#draft').fill('ACTIVITY_TEST')
             page.locator('#send').click()
             wait("document.querySelector('.turn-phase')?.innerText.includes('Запускает тесты')")
-            mount.locator('summary').click()
+            # Шаги видны без раскрытия: файлы по именам, команда по цели, исходная строка в подсказке.
             wait("document.querySelector('.turn-time')?.innerText !== '0 с'")
-            assert 'src/main.rs' in mount.inner_text() and 'src/lib.rs' in mount.inner_text()
-            assert 'cargo test --workspace' in mount.inner_text()
+            assert 'main.rs' in mount.inner_text() and 'lib.rs' in mount.inner_text(), mount.inner_text()
+            assert 'Запуск тестов' in mount.inner_text() or 'Запускает тесты' in mount.inner_text(), mount.inner_text()
+            assert 'cargo test --workspace' in mount.evaluate('m=>m.innerText+[...m.querySelectorAll("li")].map(e=>e.title).join()')
             wait("document.querySelector('#turn-activity').hidden")
             print('PASS: live activity, recent actions, timer and cleanup',flush=True)
             page.locator('#chat-mode').click()

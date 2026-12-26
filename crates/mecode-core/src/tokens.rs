@@ -54,6 +54,26 @@ impl TurnUsage {
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
     }
+
+    /// Ход из нескольких ответов: провайдер называет расход каждого отдельно.
+    pub fn add(&mut self, other: Self) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+        self.model = other.model.or(self.model.take());
+        for usage in other.models {
+            match self.models.iter_mut().find(|m| m.model == usage.model) {
+                Some(known) => {
+                    known.input_tokens += usage.input_tokens;
+                    known.output_tokens += usage.output_tokens;
+                    known.cache_read_tokens += usage.cache_read_tokens;
+                    known.cache_write_tokens += usage.cache_write_tokens;
+                }
+                None => self.models.push(usage),
+            }
+        }
+    }
 }
 
 /// Запись журнала расхода токенов на один ход агента.

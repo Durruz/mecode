@@ -38,9 +38,10 @@ test('Чувствительные параметры не попадают в �
 });
 test('Таймер хода, отсутствие событий, поток ответа и ограничение списка',()=>{
   const ctx=fixture(),entry=ctx.turnEntry('r','codex',true),room={id:'r',busy:['codex']};
-  for(let i=0;i<9;i++)ctx.turnSignal('r','codex','Read: '+i);
-  assert.equal(entry.recent.length,5);
-  assert.equal(entry.recent[0].detail,'4');
+  for(let i=0;i<70;i++)ctx.turnSignal('r','codex','Read: '+i);
+  assert.equal(entry.recent.length,60);
+  assert.equal(entry.recent[0].detail,'10');
+  assert.equal(entry.steps,70,'счётчик помнит и вытесненные шаги');
   entry.start=0;entry.last=30000;
   assert.equal(ctx.liveTurn(room,'codex',61000).elapsed,'1 мин 1 с');
   assert.equal(ctx.liveTurn(room,'codex',61000).warn,true);
@@ -86,10 +87,10 @@ test('Краткая сводка использует имена файлов, 
   assert.equal(p('Bash: cd /d/work && cargo check\nПроверить сборку проекта').text,'Проверить сборку проекта');
   assert.equal(p('Bash: cd /d/work && grep -n "let mut cmd" tool_loop.rs | head\nПроверить импорты в tool_loop.rs').text,'Проверить импорты в tool_loop.rs');
   assert.equal(p('$ cargo test').text,'Запуск тестов');
-  assert.equal(p('$ cargo test → 0').text,'Запуск тестов · код 0');
+  assert.equal(p('$ cargo test → 0').text,'Запуск тестов','код виден только у сбоя');
   assert.equal(p('$ cargo test → 101').text,'Запуск тестов · код 101');
-  assert.equal(p('$ echo private-output').text,'Команда');
-  assert.ok(!p('$ echo private-output').text.includes('private'));
+  assert.equal(p('$ echo hello').text,'Команда echo hello');
+  assert.equal(p('Bash: cd "D:/work dir" && npx tool --fix src').text,'Команда npx tool --fix src');
   assert.equal(p('$ cmd --token private-demo').text,'Действие с закрытыми данными');
   assert.ok(!p('$ cmd --token private-demo').text.includes('private-demo'));
   assert.equal(p('Произвольный вывод').text,'Действие агента');
@@ -106,7 +107,7 @@ test('Заметка с кодом не считается ошибкой ком
 test('Долгая команда показывает цель и ожидание результата без строк скрипта',()=>{
   const ctx=fixture(),entry=ctx.turnEntry('r','claude',true),room={id:'r',busy:['claude']};
   const old="Bash: python - <<'EOF'\ndef edit(path, pairs):\n    pass\nEOF\nСборка";
-  assert.equal(ctx.activityPreview(old).text,'Команда');
+  assert.equal(ctx.activityPreview(old).text,'Команда python · скрипт');
   for(const tool of ['Bash','PowerShell']){
     ctx.turnSignal('r','claude',tool+': python setup.py\nСборка проекта');
     ctx.rememberAction(entry,'Выполняет команду',true);
@@ -125,7 +126,7 @@ test('Сводка хранит три последних различных д�
   add(list,'Grep: tool_loop');
   add(list,'Размышление');
   add(list,'Grep: tool_loop');
-  assert.deepEqual(list.map(x=>x.text),['Поиск по проекту']);
+  assert.deepEqual(list.map(x=>x.text),['Поиск «tool_loop»']);
   for(const text of ['Read: D:/w/claude_api.rs','Bash: cd /d/work && cargo check\nПроверить сборку проекта','Edit: D:/w/tool_loop.rs','Read: D:/w/claude_api.rs']) add(list,text);
   assert.deepEqual(list.map(x=>x.text),['Проверить сборку проекта','Правка tool_loop.rs','Чтение claude_api.rs']);
   assert.ok(list.every(x=>!x.think));
@@ -133,13 +134,13 @@ test('Сводка хранит три последних различных д�
   assert.deepEqual(list.map(x=>x.text),['Правка tool_loop.rs','Чтение claude_api.rs','Действие с закрытыми данными']);
   assert.ok(!JSON.stringify(list).includes('private-demo'));
 });
-test('Карточка хода показывает компактный контекст, а сырую команду оставляет в последних действиях',()=>{
+test('Карточка хода называет действие и показывает, над чем оно выполняется',()=>{
   const ctx=fixture(),room={id:'r',busy:['codex']},entry=ctx.turnEntry('r','codex',true);
   ctx.rememberAction(entry,'Bash: cd /d/work && grep -n "let mut cmd" tool_loop.rs | head\nПроверить импорты в tool_loop.rs',true);
   let state=ctx.liveTurn(room,'codex');
   assert.equal(state.label,'Проверить импорты в tool_loop.rs');
-  assert.equal(state.context,'');
-  assert.ok(entry.recent[0].detail.includes('grep -n'));
+  assert.equal(state.context,'grep -n "let mut cmd" tool_loop.rs | head');
+  assert.ok(entry.recent[0].detail.includes('cd /d/work'));
   ctx.rememberAction(entry,'Read: D:/work/src/agents/claude_api.rs',true);
   state=ctx.liveTurn(room,'codex');
   assert.equal(state.context,'claude_api.rs');
@@ -147,8 +148,40 @@ test('Карточка хода показывает компактный кон
   state=ctx.liveTurn(room,'codex');
   assert.equal(state.failed,true);
   assert.equal(state.detail,'cargo test');
-  assert.equal(state.context,'Запуск тестов');
-  assert.ok(!ctx.agentStatusText(room,'codex').text.includes('cargo test'));
+  assert.equal(state.context,'cargo test');
+});
+test('Слово token в имени файла или команде не прячет действие, а значение прячет',()=>{
+  const {describeActivity:d,activityPreview:p}=fixture();
+  assert.equal(p('Read: D:/work/src/tokens.rs\nстроки 100–160').text,'Чтение tokens.rs · строки 100–160');
+  assert.equal(p('Edit: D:/work/auth/token.js\n+12 −3').text,'Правка token.js · +12 −3');
+  assert.equal(p('Grep: password_hash\nsrc/auth').text,'Поиск «password_hash»');
+  assert.equal(d('Bash: rg "secret storage" docs').kind,'command');
+  for(const s of ['Bash: curl -H "Authorization: Bearer abcdef123"','$ setx API_KEY=qwerty12','Grep: ghp_abcdefghijklmnop']) assert.equal(d(s).kind,'hidden',s);
+});
+test('Незнакомые прежде инструменты названы по-русски',()=>{
+  const {describeActivity:d,activityPreview:p}=fixture();
+  assert.equal(p('Agent: Проверить тесты').text,'Помощник: Проверить тесты');
+  assert.equal(d('Agent: Проверить тесты').label,'Поручает помощнику');
+  assert.equal(p('Skill: pdf').text,'Навык pdf');
+  assert.equal(p('mcp__claude_ai_Docs__search_files {"q":1}').text,'Инструмент search files · claude ai Docs');
+  assert.equal(p('WebSearch: погода').text,'Поиск в интернете «погода»');
+  const helper=d('↳ Read: D:/w/a.rs');
+  assert.equal(helper.helper,true);
+  assert.equal(helper.label,'Читает файл');
+  assert.equal(d('Пишет файл',true).label,'Пишет файл');
+});
+test('Список шагов складывает соседние чтения и правки одного файла и считает время',()=>{
+  const ctx=fixture(),entry={};
+  let now=0;
+  const step=(text,starting,ms)=>{ctx.rememberAction(entry,text,starting,now);now+=ms;};
+  step('Read: D:/w/a.js',false,400);step('Read: D:/w/b.js',false,600);step('Read: D:/w/a.js',false,1000);
+  step('Edit: D:/w/a.js\n+12 −3',false,500);step('Edit: D:/w/a.js\n+4',false,1500);
+  step('Bash: cargo test\nЗапустить тесты',false,14000);step('Ждёт ответа модели',true,0);
+  const rows=ctx.groupSteps(entry.recent);
+  assert.deepEqual(Array.from(rows,row=>row.text+' '+row.took),[
+    'Чтение a.js, b.js 2000','Правка a.js · +16 −3 2000','Запустить тесты 14000']);
+  assert.equal(entry.steps,6);
+  assert.equal(entry.action.label,'Ждёт ответа модели');
 });
 test('Восстановление хода не перезаписывает новые действия при переподключении',async()=>{
   const ctx=fixture(),room={id:'r',busy:['codex','claude']};

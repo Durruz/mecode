@@ -31,10 +31,22 @@ test("Разделы окна Claude названы понятно и идут �
     {id:"constructor", name:"Новый раздел", tokens:5000}
   ]});
   assert.deepEqual(Array.from(rows, row => Array.from(row)), [
-    ["Переписка, файлы и команды", 60000, "talk"],
-    ["Новый раздел", 5000, "rules"],
-    ["Правила Claude и Mecode", 3000, "rules"]
+    ["Сообщения", 60000, "messages"],
+    ["Новый раздел", 5000, "other"],
+    ["Системный промпт", 3000, "prompt"]
   ]);
+});
+test("Между подсчётами меняется только переписка, правила и инструменты остаются", () => {
+  const report = {used:68000, parts:[{id:"system_prompt",name:"",tokens:3000},{id:"messages",name:"",tokens:60000},{id:"mcp_tools",name:"",tokens:5000}]};
+  const rows = used => Object.fromEntries(Array.from(ui.claudeContextRows(report, used), row => [row[2], row[1]]));
+  assert.deepEqual(rows(108000), {messages:100000, mcp:5000, prompt:3000});
+  assert.deepEqual(rows(8000), {mcp:5000, prompt:3000}, "после сжатия переписки почти нет");
+});
+test("Порог автосжатия не выходит за окно модели", () => {
+  assert.equal(ui.contextLimit(1000000, 0), 967000);
+  assert.equal(ui.contextLimit(1000000, 600000), 600000);
+  assert.equal(ui.contextLimit(200000, 600000), 167000);
+  assert.equal(ui.contextLimit(1000000, 1000), 67000);
 });
 test("Ускорение доступно только подтверждённым моделям", () => {
   vm.runInContext("var settingsPreferences = {allowFast: true};", ui);

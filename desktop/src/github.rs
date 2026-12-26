@@ -25,7 +25,7 @@ pub async fn github_issues(
 }
 
 fn git_remote(workspace: &str) -> Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = mecode_core::process::quiet(&mut std::process::Command::new("git"))
         .arg("-C")
         .arg(workspace)
         .args(["remote", "get-url", "origin"])

@@ -16,7 +16,11 @@
 
 .speech-online {margin:14px 0}
 .speech-online > div:first-child,.speech-online input {flex-basis:100%;width:100%;min-width:0}
-#speech-offline summary {cursor:pointer;font-size:13px;color:var(--body);margin-bottom:12px}
+#speech-offline {margin:14px 0}
+#speech-offline summary {cursor:pointer;font-size:14px;font-weight:600;color:var(--text);margin-bottom:8px}
+/* Окно длиннее экрана: ответ на нажатие виден при любой прокрутке. */
+#speech-message {position:sticky;bottom:0;padding:10px 12px;border:1px solid var(--line-strong);border-radius:9px;background:var(--raised,var(--panel))}
+#speech-message[hidden] {display:none}
 #speech-claude-off[hidden],#speech-codex-off[hidden],#speech-windows-off[hidden],#speech-offline-use[hidden] {display:none}
 
 .mic-preview {display:grid;gap:9px;padding:14px;margin:12px 0;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-size:13px}

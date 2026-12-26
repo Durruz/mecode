@@ -1,5 +1,6 @@
 'use strict';
 const workDesigns = {
+  clay:['Clay','Спокойный графит и терракотовый акцент, в духе Claude'],
   classic:['Mecode','Исходный вид и ваша палитра'],
   orbit:['Orbit','Ночная обсерватория и недавние чаты'],
   studio:['Studio','Инструменты и изменения Git'],
@@ -9,11 +10,20 @@ const workDesigns = {
 };
 function savedDesign() {
   const key=localStorage.getItem('mecode.design');
-  return Object.hasOwn(workDesigns,key) ? key : 'classic';
+  if(Object.hasOwn(workDesigns,key)) return key;
+  // Палитры есть только у исходного вида: кто её настроил, тот продолжает видеть свою.
+  return ownPalette() ? 'classic' : 'clay';
+}
+function ownPalette() {
+  try {
+    const {palette='default',theme='graphite'}=JSON.parse(localStorage.getItem('mecode.desktop.preferences')) || {};
+    return palette!=='default' || theme!=='graphite';
+  } catch { return false; }
 }
 function layoutKey(name) {
   const key=savedDesign();
-  return `mecode.panel.${name}`+(key==='classic'?'':'.'+key);
+  // Clay занял место исходного вида: открытые панели остаются как были.
+  return `mecode.panel.${name}`+(['classic','clay'].includes(key)?'':'.'+key);
 }
 function panelDefault(name) {
   const design=savedDesign();

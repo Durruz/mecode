@@ -1,0 +1,112 @@
+/* Clay — оформление по умолчанию: тёплый нейтральный фон, терракотовый акцент и воздух вокруг текста.
+   Подключается последним, специфичность переменных та же, что у остальных дизайнов. */
+:root[data-design=clay][data-mode][data-palette] {
+  --page: #262624;
+  --panel: #1f1e1d;
+  --raised: #30302e;
+  --hover: #353532;
+  --line: #3a3936;
+  --line-strong: #56544e;
+  --text: #faf9f5;
+  --body: #dedcd1;
+  --muted: #b4b2a7;
+  --accent: #e8957a;
+  --accent-hover: #f2ab94;
+  --accent-ink: #2b1510;
+  --selected: #3b3632;
+  --selected-border: #6b5148;
+  --warning: #f0b765;
+  --claude: #e8957a;
+  --codex: #a9bdf2;
+  --reading-width: 760px;
+  --clay-shadow: 0 2px 12px #0000002e;
+  --clay-serif: "Sitka Display", "Sitka Heading", Georgia, "Times New Roman", serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-design=clay][data-mode=light][data-palette] {
+  --page: #faf9f5;
+  --panel: #f3f1ea;
+  --raised: #ffffff;
+  --hover: #ebe8de;
+  --line: #e2dfd4;
+  --line-strong: #c3bfb0;
+  --text: #1f1e1b;
+  --body: #3b3a35;
+  --muted: #63615a;
+  --accent: #9f4426;
+  --accent-hover: #85371d;
+  --accent-ink: #ffffff;
+  --selected: #ebe5da;
+  --selected-border: #d6b9a8;
+  --warning: #8a4b06;
+  --claude: #9f4426;
+  --codex: #3a55a4;
+  --clay-shadow: 0 2px 14px #3b2f1f14;
+}
+:root[data-design=clay] {
+  /* Рамки окна сливаются с фоном: внимание остаётся на переписке. */
+  & .topbar { background: var(--panel); border-bottom-color: transparent; }
+  & .topbar .icon-button, & .topbar .launch-split { border-color: transparent; background: transparent; color: var(--muted); }
+  & .topbar .icon-button:hover:enabled, & .topbar .launch-split:hover { background: var(--hover); color: var(--text); }
+  & .topbar .icon-button[aria-expanded=true] { background: var(--selected); color: var(--text); }
+  & .statusbar { background: var(--panel); border-top-color: transparent; }
+  & .connection-label.online { color: var(--muted); }
+
+  /* Боковая панель */
+  & #sidebar { border-right: 0; }
+  & #sidebar .new-room { justify-content: flex-start; background: transparent; color: var(--text); border-radius: 9px; box-shadow: none; padding-inline: 8px; font-weight: 550; }
+  & #sidebar .new-room:enabled:hover { background: var(--hover); color: var(--text); }
+  & #sidebar .new-room svg { box-sizing: content-box; padding: 3px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+  & #sidebar .new-room kbd { border-color: transparent; color: var(--muted); }
+  & #sidebar .sidebar-nav { border-color: transparent; background: transparent; padding: 0; }
+  & #sidebar .sidebar-nav-item { border-radius: 9px; color: var(--muted); }
+  & #sidebar .sidebar-nav-item[aria-pressed=true] { box-shadow: none; }
+  & #sidebar .sidebar-section-title { font-weight: 550; font-size: 12.5px; color: var(--muted); letter-spacing: 0; }
+  & #sidebar .sidebar-search { background: transparent; border-color: var(--line); }
+  & #sidebar .room-row { border-radius: 9px; }
+  & #sidebar .room-row:has([aria-current=true]) { background: var(--selected); box-shadow: none; }
+  & #sidebar .room-row:has([aria-current=true])::before { content: none; }
+  & #sidebar .room-row.unread .room-name, & #sidebar .room-button[aria-current=true] .room-name { font-weight: 550; }
+  & #sidebar-limits { border-color: transparent; }
+
+  /* Переписка: ответ агента — текст на странице, сообщение пользователя — мягкая плашка. */
+  & .conversation-header { border-bottom-color: transparent; }
+  & .conversation .agent-reply, & .conversation .live-message { grid-template-columns: minmax(0, 1fr); }
+  & .conversation :is(.agent-reply, .live-message) > .avatar { display: none; }
+  & .conversation :is(.agent-reply, .live-message) > .message-content { grid-column: 1; }
+  & .conversation :is(.agent-reply, .live-message) .message-meta strong { font-size: 13px; font-weight: 600; }
+  & .conversation .message.user.chat .message-body { background: var(--raised); border: 1px solid transparent; border-radius: 16px; color: var(--text); padding: 11px 16px; }
+  & .agent-reply .markdown, & .live-message .markdown { color: var(--text); }
+  & .agent-reply .markdown :is(h1, h2, h3) { font-family: var(--clay-serif); font-weight: 600; letter-spacing: -.005em; }
+  & .markdown pre { background: var(--panel); border-color: var(--line); border-radius: 10px; }
+  & .day-divider { color: var(--muted); }
+  & .turn-card { background: var(--raised); border-color: transparent; border-radius: 14px; box-shadow: var(--clay-shadow); }
+  & .turn-board { border-color: transparent; background: transparent; color: var(--muted); }
+  & .turn-board:hover { background: var(--hover); color: var(--text); border-color: transparent; }
+
+  /* Поле ввода */
+  & .conversation .composer-area .composer { border: 1px solid var(--line); border-radius: 18px; background: var(--raised); box-shadow: var(--clay-shadow); }
+  & .conversation .composer-area .composer:focus-within { border-color: var(--line-strong); }
+  & .composer .composer-routing { border-bottom-color: transparent; }
+  & .composer-workspace, & .composer-workspace #project-name { font-family: inherit; }
+  & .composer :is(#send, [data-part="split-send"], .stop) { border-radius: 10px; }
+  & .stop { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
+  & .stop:hover:enabled { background: var(--selected); }
+  & .composer :is(.model-control, .permission-control, .context-control):hover:enabled { border-color: transparent; }
+  & .composer-popover { border-color: var(--line); border-radius: 14px; box-shadow: 0 10px 34px #0000003d; }
+  & .context-popover { background: var(--page); }
+
+  /* Новый чат: одна строка приветствия и поле ввода по центру. */
+  & main.conversation:has(.home-idle) { background: var(--page); overflow-y: auto; }
+  & main.conversation:has(.home-idle)::after,
+  & main.conversation:has(.home-idle) :is(.home-ripple, .composer-companions),
+  & main.conversation:has(.home-idle) .composer::before { display: none; }
+  & main.conversation:has(.home-idle) .composer-area { flex: none; width: min(100%, 760px); padding-block: 10px clamp(40px, 14vh, 150px); }
+  & main.conversation:has(.home-idle) .orbit-welcome { display: flex; justify-content: center; margin: 0; min-height: 0; padding: 24px 2px 26px; }
+  & main.conversation:has(.home-idle) .orbit-welcome::before { display: none; }
+  & main.conversation:has(.home-idle) .orbit-welcome h2 { margin: 0; color: var(--text); font: 400 clamp(28px, 4.2cqw, 40px)/1.2 var(--clay-serif); letter-spacing: -.012em; text-align: center; text-wrap: balance; }
+  & main.conversation:has(.home-idle) .home-links { justify-content: center; }
+}
+[data-design-choice=clay] .design-preview { background: linear-gradient(90deg, #1f1e1d 24%, #262624 24%); color: #e8957a; }
+[data-design-choice=clay] .design-preview:before { inset: 26% 24% auto 40%; height: 5px; box-shadow: none; opacity: 1; background: #dedcd1; }
+[data-design-choice=clay] .design-preview:after { inset: 52% 14% 16% 34%; background: #30302e; border-radius: 7px; box-shadow: inset -13px 0 0 -4px #e8957a; }

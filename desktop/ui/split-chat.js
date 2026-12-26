@@ -26,19 +26,20 @@ class SplitChat {
       this.updateSend();
     };
     this.suggestions = new SuggestionList({ input: this.input, list: this.el("split-mention-list"), form: this.el("split-form"),
-      changed: () => { drafts.set(this.id, this.input.value); this.updateSend(); }, submit: () => void this.send(false) });
+      changed: () => { drafts.set(this.id, this.input.value); this.updateSend(); }, submit: () => void this.send(sendsNow(false)) });
     this.input.onpaste = event => handleDraftPaste(event, this.id);
     this.input.onkeydown = event => {
       if (this.suggestions.key(event)) return;
       if (event.isComposing || event.key !== "Enter" || event.shiftKey) return;
       if (settingsPreferences.sendKey !== "enter" && !event.ctrlKey) return;
       event.preventDefault();
-      void this.send(settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey));
+      void this.send(sendsNow(settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey)));
     };
     this.el("split-form").onsubmit = event => {
       event.preventDefault();
-      void this.send(false);
+      void this.send(sendsNow(false));
     };
+    this.el("split-now").onclick = () => void this.send(true);
     this.el("split-stop").onclick = () => stopChat(this.id);
     this.el("split-target").onchange = event => changeComposerTarget(event.target.value, this.id);
     this.el("split-model").onchange = event => this.configure("model", event.target.value);
@@ -247,6 +248,7 @@ class SplitChat {
     this.el("split-send").disabled = !connected || !id || sending.has(id) || savingTarget.has(id)
       || this.writing.has(id) || resolvingFiles.has(id) || !this.el("split-target").value
       || (!this.input.value.trim() && !pendingFiles.get(id)?.length);
+    renderSendNow(this.el("split-now"), rooms.get(id), this.el("split-send").disabled);
   }
 
   renderFiles() {
@@ -331,7 +333,7 @@ class SplitChat {
     }
   }
 
-  async send(invert) {
+  async send(now) {
     if (!this.id || this.el("split-send").disabled) return;
     const id = this.id;
     const raw = this.input.value;
@@ -342,7 +344,7 @@ class SplitChat {
       this.input.value = value;
       this.updateSend();
     });
-    if (text !== null) await sendChatMessage(id, raw, invert, text);
+    if (text !== null) await sendChatMessage(id, raw, now, text);
   }
 }
 

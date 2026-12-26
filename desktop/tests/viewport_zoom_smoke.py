@@ -56,6 +56,8 @@ def check(page, folder, _url):
             scale(100)
             if pinned is not None:
                 wait(is_drawer, False)
+                # Ширина уже новая, а панель пересчитывается следом: до этого её состояние ещё прежнее.
+                wait("document.querySelector('#sidebar').inert === ((localStorage.getItem(layoutKey('sidebar')) ?? panelDefault('sidebar')) === 'closed')")
                 if page.evaluate(is_open) != pinned:
                     nav.click()
                 wait(is_open, pinned)

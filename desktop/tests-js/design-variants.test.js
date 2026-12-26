@@ -18,7 +18,7 @@ test('Focus и Terminal доступны как рабочие простран�
   const data = { 'mecode.design': 'focus' };
   const ctx = vm.createContext({ localStorage: { getItem: k => data[k] ?? null, setItem: (k, v) => (data[k] = v) } });
   vm.runInContext(read('layouts.js'), ctx);
-  assert.deepEqual(Object.keys(vm.runInContext('workDesigns', ctx)), ['classic', 'orbit', 'studio', 'paper', 'focus', 'terminal']);
+  assert.deepEqual(Object.keys(vm.runInContext('workDesigns', ctx)), ['clay', 'classic', 'orbit', 'studio', 'paper', 'focus', 'terminal']);
   assert.equal(ctx.savedDesign(), 'focus');
   assert.equal(ctx.layoutKey('sidebar'), 'mecode.panel.sidebar.focus');
   assert.equal(ctx.panelDefault('sidebar'), 'open');
@@ -78,4 +78,48 @@ test('Focus следует системному режиму, Terminal всег�
     assert.equal(root.dataset.mode, expected, design);
     assert.equal(root.dataset.palette, 'default', design);
   }
+});
+
+test('Clay — оформление по умолчанию, но прежний выбор и своя палитра сохраняются', () => {
+  const pick = data => {
+    const ctx = vm.createContext({ localStorage: { getItem: k => data[k] ?? null } });
+    vm.runInContext(read('layouts.js'), ctx);
+    return ctx.savedDesign();
+  };
+  assert.equal(pick({}), 'clay');
+  assert.equal(pick({ 'mecode.design': 'orbit' }), 'orbit');
+  assert.equal(pick({ 'mecode.design': 'classic' }), 'classic');
+  assert.equal(pick({ 'mecode.desktop.preferences': '{"palette":"nord","theme":"graphite"}' }), 'classic');
+  assert.equal(pick({ 'mecode.desktop.preferences': '{"palette":"default","theme":"graphite"}' }), 'clay');
+  assert.equal(pick({ 'mecode.desktop.preferences': 'испорчено' }), 'clay');
+});
+
+test('Clay сохраняет контраст текста в обеих темах', () => {
+  const css = read('clay.css');
+  const heads = css.split(':root[data-design=clay]').slice(1).filter(part => /^\[data-mode[^\]]*\]\[data-palette\]/.test(part));
+  assert.equal(heads.length, 2);
+  for (const part of heads) {
+    const colors = Object.fromEntries([...part.slice(0, part.indexOf('}')).matchAll(/--([\w-]+):\s*#([\da-f]{6})/gi)]
+      .map(([, name, hex]) => [name, luminance(hex)]));
+    const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    for (const bg of ['page', 'panel', 'raised', 'hover', 'selected']) for (const fg of ['text', 'body', 'muted', 'accent', 'warning'])
+      assert.ok(ratio(colors[fg], colors[bg]) >= 4.5, `${fg} on ${bg}: ${ratio(colors[fg], colors[bg]).toFixed(2)}`);
+    assert.ok(ratio(colors['accent-ink'], colors.accent) >= 4.5, 'accent-ink');
+  }
+});
+
+test('У каждого дизайна свой ползунок рассуждения, а цвета меню модели берутся из темы', () => {
+  const ctx = vm.createContext({ localStorage: { getItem: () => null } });
+  vm.runInContext(read('layouts.js'), ctx);
+  const css = read('reasoning.css'), html = read('index.html');
+  assert.ok(html.indexOf('clay.css') < html.indexOf('reasoning.css'));
+  for (const design of Object.keys(vm.runInContext('workDesigns', ctx)).filter(key => key !== 'classic')) {
+    const start = css.indexOf(`:root[data-design=${design}] .reasoning-options {`);
+    assert.ok(start >= 0, design);
+    const block = css.slice(start, css.indexOf('}', start));
+    assert.match(block, /--effort-fill:[^;]*var\(--accent\)/, design + ': оттенок из темы');
+    assert.match(block, /--effort-knob:/, design);
+  }
+  const picker = read('styles.css').match(/^\.(?:model-option|picker-agents|reasoning-)[^{]*\{[^}]*\}/gm).join('\n');
+  assert.doesNotMatch(picker.replace(/#0002\b/g, ''), /(?:background|color):\s*#/, 'цвет зашит мимо темы');
 });

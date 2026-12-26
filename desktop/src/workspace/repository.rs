@@ -774,7 +774,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mecode-wt-base-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let command = |dir: &Path, args: &[&str]| {
-            let result = std::process::Command::new(&executable)
+            let result = mecode_core::process::quiet(&mut std::process::Command::new(&executable))
                 .args(args)
                 .current_dir(dir)
                 .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
@@ -813,7 +813,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mecode-commit-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         let command = |args: &[&str]| {
-            let result = std::process::Command::new(&executable)
+            let result = mecode_core::process::quiet(&mut std::process::Command::new(&executable))
                 .args(args)
                 .current_dir(&root)
                 .env(
@@ -870,7 +870,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mecode-wt-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let command = |dir: &Path, args: &[&str]| {
-            let result = std::process::Command::new(&executable)
+            let result = mecode_core::process::quiet(&mut std::process::Command::new(&executable))
                 .args(args)
                 .current_dir(dir)
                 .env(
@@ -925,10 +925,10 @@ mod tests {
         let Some(executable) = super::super::locate_command("git") else {
             return;
         };
-        let root = std::env::temp_dir().join(format!("mecode-git-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mecode-git-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         let command = |args: &[&str]| {
-            let result = std::process::Command::new(&executable)
+            let result = mecode_core::process::quiet(&mut std::process::Command::new(&executable))
                 .args(args)
                 .current_dir(&root)
                 .env(

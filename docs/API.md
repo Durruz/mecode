@@ -54,7 +54,9 @@ interface ModelInfo { id: string /* "" = по умолчанию */; name: strin
                       fast_speed?: string /* например "1,5×", если CLI сообщил */; persistent: boolean }
 // Чем занято окно Claude. id: messages, system_prompt, system_tools, mcp_tools, memory_files, skills, custom_agents.
 interface ContextReport { used: number; window: number; compact_at?: number /* порог автосжатия CLI */;
-                          parts: { id: string; name: string; tokens: number }[] }
+                          parts: { id: string; name: string; tokens: number }[];
+                          deferred: { id: string; name: string; tokens: number }[] /* загрузится по необходимости, места не занимает */;
+                          lists: { id: string; items: { name: string; tokens: number }[] }[] /* состав mcp_tools, mcp_tools_deferred, skills, memory_files, custom_agents */ }
 interface Limits { plan: string | null; account: string | null;
                    windows: { id: "5h" | "7d"; used_percent: number; resets_at: number | null /* unix сек */ }[];
                    updated_at: string }
@@ -83,7 +85,7 @@ interface Limits { plan: string | null; account: string | null;
 | DELETE | `/api/rooms/{id}` | — | `{ok}` — удаляет чат и историю безвозвратно, агенты останавливаются. В UI спрашивать подтверждение |
 | GET | `/api/rooms/{id}/messages` | — | `Message[]` |
 | GET | `/api/search/messages?q=…` | — | До 50 совпадений в репликах всех чатов, включая архивные, новые сверху. Поиск построчный, без учёта регистра. Запрос от 2 до 200 символов без пробелов по краям. Поля результата — `room_id, room_title, seq, author, ts, excerpt` |
-| POST | `/api/rooms/{id}/messages` | `{text?, attachments?: string[], plan?: boolean, steer?: boolean}` | `Message`. Передайте текст или ID загруженных файлов. При `steer: true` ядро прерывает текущие и заменяет ожидающие ходы адресатов |
+| POST | `/api/rooms/{id}/messages` | `{text?, attachments?: string[], plan?: boolean, steer?: boolean}` | `Message`. Передайте текст или ID загруженных файлов. При `steer: true` работающий Claude получает сообщение в том же ходе. Если это невозможно, ядро прерывает ход адресата и начинает новый с этого сообщения. Ожидающие ходы адресатов заменяются |
 | PUT | `/api/rooms/{id}/archive` | `{archived: boolean}` | `Room`. Значение `false` возвращает чат из архива |
 | PUT | `/api/rooms/{id}/parent` | `{parent_id: string или null}` | `Room`. ID связывает чат с родительским, `null` снимает связь. Циклическую ссылку сервер отклоняет |
 | POST | `/api/rooms/{id}/clear-context` | — | `Room`. Сохраняет историю, добавляет сообщение `clear` и сбрасывает сессии. Доступно в обычном чате после завершения или остановки всех ходов, включая очередь |
@@ -103,7 +105,7 @@ interface Limits { plan: string | null; account: string | null;
 | PUT | `/api/rooms/{id}/target` | `{target}` | `{ok}` |
 | PUT | `/api/rooms/{id}/agents/{agent}` | `AgentSettings` | `Room`. Адресат задаётся значением `AgentId`. Настройки действуют со следующего хода |
 | GET | `/api/models` | — | `{claude: ModelInfo[], codex: ModelInfo[]}`. Оба списка сообщают CLI без запроса к модели. Если Claude Code не ответил, список берётся из ядра без ускорения |
-| GET | `/api/rooms/{id}/context` | — | `ContextReport` для сессии Claude в этом чате. Каждый запрос запускает Claude Code на несколько секунд, без запроса к модели. Ошибка, если Claude ещё не отвечал или его версия не сообщает разбивку |
+| GET | `/api/rooms/{id}/context` | — | `ContextReport` для сессии Claude в этом чате. Отвечает открытый процесс Claude Code, а если его нет или он занят, отдельный запуск на несколько секунд. Модель не вызывается. Ошибка, если Claude ещё не отвечал или его версия не сообщает разбивку |
 | GET | `/api/acp-profiles` | — | `{profiles: {id, name, alias, enabled}[], disabled_agents: AgentId[]}`. Включает данные архивных профилей для подписей в истории |
 | GET | `/api/limits` | — | `{claude: Limits\|null, codex: Limits\|null}` — последние известные, хранятся между запусками |
 | POST | `/api/limits/refresh` | — | `{claude, codex, failed: AgentId[]}`. При сбое возвращает последние известные лимиты, указывает провайдера в `failed` и сохраняет причину в `limits.*.error`, не меняя `updated_at`. `?claude=false` — только Codex, `?codex=false` — только Claude |
@@ -168,7 +170,7 @@ interface Limits { plan: string | null; account: string | null;
 
 Маршруты Web Push доступны при запуске самостоятельного сервера с `--public-origin` и `MECODE_WEB_PUSH_KEY_FILE`. Сервер принимает HTTPS-адреса поддерживаемых служб доставки и посылает пустой сигнал о новом ответе агента. Текст уведомления формирует браузер. [Настройка Web Push](SELF-HOST.md#уведомления-при-закрытой-вкладке)
 
-Ядро отправляет событие `limits` при получении новых данных о лимитах. Десктоп дополнительно запрашивает лимиты каждые 15 минут. Данные об использовании контекста приходят в `room_updated`.
+Ядро отправляет событие `limits` при получении новых данных о лимитах. Десктоп дополнительно запрашивает лимиты каждые 15 минут. Заполнение контекста приходит в `context_updated` посреди хода и в `room_updated` в его конце.
 
 ### Веб-поиск и извлечение источников
 
@@ -200,7 +202,9 @@ interface Limits { plan: string | null; account: string | null;
 { type: "message",      room_id: string, message: Message }
 { type: "agent_status", room_id: string, agent: AgentId, busy: boolean }
 { type: "agent_queued", room_id: string, agent: AgentId, queued: boolean }
+{ type: "message_passed", room_id: string, agent: AgentId, seq: number, read: boolean } // сообщение передано в идущий ход; read — агент его прочитал
 { type: "room_updated", room: Room }
+{ type: "context_updated", room_id: string, agent: AgentId, usage: ContextUsage, report?: ContextReport }
 { type: "room_deleted", room_id: string }
 { type: "delta",        room_id: string, agent: AgentId, text: string }
 { type: "limits",       agent: AgentId, limits: Limits }

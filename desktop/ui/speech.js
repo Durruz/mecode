@@ -59,7 +59,7 @@ function speechMeter(stream,bar,signal){
 }
 
 function installSpeech(){
-  const button=$("voice-input"),note=$("voice-note"),cancel=$("voice-cancel");
+  const button=$("voice-input"),note=$("voice-note"),cancel=$("voice-cancel"),change=$("voice-switch");
   const dialog=$("speech-dialog"),list=$("speech-models"),language=$("speech-language");
   const preferred=()=>localStorage.getItem("mecode.speech.model")||"small";
   const claudeVoice=()=>localStorage.getItem("mecode.speech.provider")==="claude-quick-write";
@@ -114,10 +114,11 @@ function installSpeech(){
   window.addEventListener("pagehide",endPreview);
   if(typeof navigator!=="undefined")navigator.mediaDevices?.addEventListener?.("devicechange",()=>{if(dialog.open)void checkInput();});
 
-  function show(message,canCancel=false){
+  function show(message,canCancel=false,canChange=false){
     note.hidden=!message;
     note.querySelector("span").textContent=message;
     cancel.hidden=!canCancel;
+    change.hidden=!canChange;
   }
   function finish(s){
     clearTimeout(s.timer);
@@ -242,9 +243,31 @@ function installSpeech(){
   let holdingClaude=false,claudeHint;
   function showClaudeHint(){
     clearTimeout(claudeHint);
-    show("Claude Desktop · удерживайте микрофон или правый Ctrl. Если диктовка не запускается, включите Dictate anywhere в Claude Desktop.");
-    claudeHint=setTimeout(()=>{if(!session&&!holdingClaude)show("");},6000);
+    show("Claude Desktop · удерживайте микрофон или правый Ctrl, пока говорите.",false,true);
+    claudeHint=setTimeout(()=>{if(!session&&!holdingClaude)show("");},12000);
   }
+  // Claude Desktop не сообщает, включена ли его диктовка. Единственный признак — текст в поле.
+  function awaitClaude(before,room){
+    show("Ждём текст от Claude Desktop…");
+    const until=Date.now()+8000;
+    const check=()=>{
+      if(session||holdingClaude)return;
+      if(activeId!==room||draft.value!==before){show("");return;}
+      if(Date.now()<until){claudeHint=setTimeout(check,200);return;}
+      show("Claude Desktop не вставил текст: в нём не включена диктовка Dictate anywhere или он закрыт.",false,true);
+    };
+    claudeHint=setTimeout(check,200);
+  }
+  // Запись в самом Mecode не зависит от других программ.
+  change.onclick=async()=>{
+    clearTimeout(claudeHint);show("");
+    try{
+      await disableCloud();
+      if(chooseSpeechModel(status,preferred())){await button.onclick();return;}
+      await openSpeechDialog();
+      message("Осталось скачать модель. После этого диктовка заработает от одного нажатия.");
+    }catch(e){showError("inline-error",Error(e.message||String(e)));}
+  };
   button.onpointerdown=async event=>{
     if(event.button!==0||!claudeVoice()||session||holdingClaude||draft.disabled||!canAttachFiles(activeId))return;
     event.preventDefault();
@@ -252,16 +275,19 @@ function installSpeech(){
     if(document.activeElement!==draft)return;
     if(event.pointerType!=="mouse"){showClaudeHint();return;}
     holdingClaude=true;
-    const start=Date.now();
+    const start=Date.now(),before=draft.value,room=activeId;
+    let failed=false;
     clearTimeout(claudeHint);
     show("Claude · удерживайте до конца фразы, затем отпустите");
     button.setAttribute("aria-pressed","true");
     try{await settingInvoke("speech_claude_hold");}
-    catch(e){showError("inline-error",Error(e.message||String(e)));}
+    catch(e){failed=true;showError("inline-error",Error(e.message||String(e)));}
     finally{
       holdingClaude=false;
       button.setAttribute("aria-pressed","false");
-      if(Date.now()-start<700)showClaudeHint();else show("");
+      if(failed)show("");
+      else if(Date.now()-start<700)showClaudeHint();
+      else awaitClaude(before,room);
     }
   };
   button.onclick=async event=>{
@@ -443,7 +469,7 @@ function installSpeech(){
     if(session)return;
     message("");
     status=await settingInvoke("speech_status");
-    $("speech-offline").open=!online()&&!windowsVoice()&&!codexVoice()&&!claudeVoice()&&!!(status.job||chooseSpeechModel(status,preferred()));
+    $("speech-offline").open=!!status.job||!online()&&!windowsVoice()&&!codexVoice()&&!claudeVoice();
     language.value=spoken();
     draw();
     if(status.job)poll();

@@ -438,15 +438,17 @@
 .step-preview-item::before { content:""; position:absolute; left:-10px; top:.62em; width:3px; height:3px; border-radius:50%; background:currentColor; opacity:.65; }
 .step-preview-item.is-latest { color:var(--text); font-weight:500; }
 .step-preview-item.is-failed { color:var(--warning); }
-.step-breakdown { margin:5px 0 8px; line-height:1.5; font-size:12px; }
+.activity-items .activity-details.is-helper { margin-left:16px; }
+.activity-items .activity-details.is-failed summary { color:var(--warning); }
+.activity-items .activity-thought { font-size:12px; opacity:.75; }
 .reply-steps .activity-items { grid-template-columns:minmax(0,1fr); gap:6px; margin:8px 0 16px 3px; padding:2px 0 2px 15px; border-left:2px solid var(--line-strong); }
 .reply-steps .activity-details { font-size:12.5px; line-height:1.5; }
-.reply-steps .reply-part { margin:5px 0; }
-.reply-steps .reply-part .markdown { font-size:14px; color:var(--body); }
-.reply-steps .chat-tools { margin-top:3px; }
-.reply-steps .chat-tool { width:25px; height:25px; }
+.reply-part { position:relative; }
+.reply-part + .reply-steps { margin-top:12px; }
+/* Под промежуточной репликой кнопок нет: они появляются в её углу и не раздвигают ленту. */
+.reply-part:has(~ .reply-part, ~ .reply-steps) > .chat-tools { position:absolute; top:-5px; right:0; margin:0; padding:1px 3px; border-radius:8px; background:var(--page); opacity:0; pointer-events:none; }
+.reply-part:has(~ .reply-part, ~ .reply-steps):is(:hover,:focus-within) > .chat-tools { opacity:1; pointer-events:auto; }
 @media (hover:hover) {
-  .reply-steps .reply-part:not(:hover,:focus-within) .chat-tools,
   .message.user:not(:hover,:focus-within) .chat-tools { opacity:0; }
 }
 .agent-reply [data-seq]:focus { outline:1px solid var(--accent); outline-offset:3px; border-radius:5px; }

@@ -217,53 +217,79 @@ function contextRows(usage) {
   return rows;
 }
 
-// «Чем занято окно»: цветная полоса и список. `side` стоит справа от заголовка.
-function contextDistribution(rows, note, side = node("span", "", "Токены")) {
-  const section = node("div", "context-section");
-  const title = node("div", "context-caption");
-  title.append(node("strong", "", "Чем занято окно"), side);
-  const bar = node("div", "context-distribution");
-  bar.setAttribute("aria-hidden", "true");
-  const list = node("dl", "context-items");
-  for (const [label, value, kind] of rows) {
-    const segment = node("span", "context-" + kind);
-    segment.style.flexGrow = String(value);
-    bar.append(segment);
-    list.append(node("dt", "context-" + kind, label), node("dd", "", contextCount.format(value)));
-  }
-  section.append(title, bar, list, node("p", "context-note", note));
-  return section;
-}
+const contextShort = new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 });
+const contextShare = new Intl.NumberFormat("ru-RU", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-// Разделы окна Claude из ответа Claude Code: понятное название и цвет.
+// Разделы окна Claude: название и цвет. Незнакомый раздел новой версии CLI остаётся под своим именем.
 const claudeContextParts = {
-  messages: ["Переписка, файлы и команды", "talk"],
-  system_tools: ["Встроенные инструменты", "cache"],
-  mcp_tools: ["Инструменты MCP", "output"],
-  skills: ["Навыки", "reason"],
-  memory_files: ["CLAUDE.md и память", "input"],
-  custom_agents: ["Сабагенты", "helpers"],
-  system_prompt: ["Правила Claude и Mecode", "rules"]
+  messages: ["Сообщения", "messages"],
+  mcp_tools: ["Инструменты MCP", "mcp"],
+  system_tools: ["Системные инструменты", "tools"],
+  system_prompt: ["Системный промпт", "prompt"],
+  skills: ["Skills", "other"],
+  mcp_instructions: ["Инструкции MCP-сервера", "other"],
+  memory_files: ["CLAUDE.md и память", "memory"],
+  custom_agents: ["Помощники", "agents"],
+  mcp_tools_deferred: ["Инструменты MCP (отложенная загрузка)", "later"],
+  system_tools_deferred: ["Системные инструменты (отложенная загрузка)", "later"]
 };
+const contextPart = (id, name) => Object.hasOwn(claudeContextParts, id) ? claudeContextParts[id] : [name, "other"];
 
-function claudeContextRows(report) {
-  return report.parts.map(({ id, name, tokens }) => {
-    const [label, kind] = Object.hasOwn(claudeContextParts, id) ? claudeContextParts[id] : [name, "rules"];
+// Разбивка считается не на каждый запрос. Между подсчётами меняется только переписка,
+// поэтому её размер выводится из точного размера всего контекста.
+function claudeContextRows(report, used = report.used) {
+  const fixed = report.parts.filter(({ id }) => id !== "messages").reduce((sum, part) => sum + part.tokens, 0);
+  const talk = used === report.used ? report.parts.find(({ id }) => id === "messages")?.tokens || 0 : Math.max(0, used - fixed);
+  const parts = report.parts.filter(({ id }) => id !== "messages");
+  if (talk) parts.push({ id: "messages", name: "Messages", tokens: talk });
+  return parts.map(({ id, name, tokens }) => {
+    const [label, kind] = contextPart(id, name);
     return [label, tokens, kind];
   }).sort((a, b) => b[1] - a[1]);
 }
 
+const claudeCompactReserve = 33000;
+// Сколько окна остаётся до автосжатия. Порог 0 означает «решает Claude Code»: он сжимает у самого конца окна.
+function contextLimit(windowSize, chosen) {
+  const automatic = windowSize - claudeCompactReserve;
+  return chosen > 0 ? Math.min(Math.max(chosen, 67000), automatic) : automatic;
+}
+
+function contextSwatchRow(label, tokens, share, kind) {
+  const name = node("dt", "context-" + kind);
+  name.append(node("i"), node("span", "", label));
+  name.title = label;
+  const count = node("dd", "context-count", contextShort.format(tokens));
+  count.title = contextCount.format(tokens) + " токенов";
+  return [name, count, node("dd", "context-share", share)];
+}
+
 // Последний подсчёт для открытого чата: { room, used, loading, data, error }.
 let contextReport = null;
+// Порог автосжатия из настроек; null, пока не прочитан.
+let contextCompactAt = null;
+const openContextLists = new Set();
 
-// Каждый подсчёт запускает Claude Code, поэтому он идёт при открытии панели или по кнопке,
-// но не на каждом шаге работающего агента.
-async function loadContextReport() {
+function keepContextReport(id, usage, data) {
+  if (id === activeId) contextReport = { room: id, used: usage.used, loading: false, data, error: null };
+}
+
+async function loadContextCompactAt() {
+  try {
+    const value = Number((await request("/api/settings")).provider_options?.claude_compact_at) || 0;
+    if (value === contextCompactAt) return;
+    contextCompactAt = value;
+    renderContextPopover(rooms.get(activeId));
+  } catch { /* Без настройки панель покажет порог, который назвал сам Claude Code. */ }
+}
+
+// Подсчёт идёт при открытии панели и после каждого ответа, пока она открыта, но не на каждом шаге агента.
+async function loadContextReport(again = false) {
   const id = activeId;
   const used = rooms.get(id)?.context?.claude?.used;
   if (!used || !connected) return;
   const known = contextReport?.room === id ? contextReport : null;
-  if (known?.used === used && !known.error) return;
+  if (known?.loading || known?.used === used && !again) return;
   const report = contextReport = { room: id, used, loading: true, data: known?.data || null, error: null };
   const show = () => { if (contextReport === report && activeId === id) renderContextPopover(rooms.get(id)); };
   show();
@@ -277,58 +303,155 @@ async function loadContextReport() {
   show();
 }
 
-function claudeContextSection(usage) {
-  const report = contextReport?.room === activeId ? contextReport : null;
-  if (!report) return [];
-  const again = label => {
-    const button = node("button", "context-refresh", label);
-    button.type = "button";
-    button.addEventListener("click", () => { void loadContextReport(); });
-    return button;
-  };
-  if (!report.data) {
-    const section = node("div", "context-section");
-    section.append(node("p", "context-note", report.loading ? "Считаем, чем занято окно…" : report.error));
-    if (!report.loading) section.append(again("Повторить"));
-    return [section];
-  }
-  const side = report.loading ? node("span", "", "Обновляем…") : report.used === usage.used ? undefined : again("Обновить");
-  const limit = report.data.compact_at
-    ? `Claude сам сожмёт старую переписку, когда будет занято около ${contextCount.format(report.data.compact_at)} ток. ` : "";
-  return [contextDistribution(claudeContextRows(report.data), limit + "Инструменты MCP входят в переписку.", side)];
+function contextCompactSelect(windowSize) {
+  const select = node("select", "context-compact-at");
+  select.setAttribute("aria-label", "Автосжатие при");
+  const values = [200000, 300000, 400000, 600000, 800000].filter((value) => value < windowSize);
+  const current = contextCompactAt > 0 && contextCompactAt < windowSize ? contextCompactAt : 0;
+  if (current && !values.includes(current)) values.push(current);
+  for (const value of values.sort((a, b) => a - b)) addOption(select, String(value), contextShort.format(value));
+  addOption(select, "0", contextShort.format(windowSize));
+  select.value = String(current);
+  select.title = "Для всех чатов с Claude, со следующего сообщения";
+  select.disabled = contextCompactAt === null;
+  select.addEventListener("change", async () => {
+    const before = contextCompactAt;
+    contextCompactAt = Number(select.value);
+    renderContextPopover(rooms.get(activeId));
+    try {
+      await saveCoreSettings({ provider_options: { claude_compact_at: contextCompactAt } });
+    } catch (error) {
+      contextCompactAt = before;
+      renderContextPopover(rooms.get(activeId));
+      showError("inline-error", error);
+    }
+  });
+  return select;
 }
 
-function contextAgentPanel(agent, usage) {
-  const block = contextLine(agent, usage);
-  if (usage?.used == null) return block;
-  if (contextPercent(usage) >= CONTEXT_NEARLY_FULL) {
+function contextList(list) {
+  const details = node("details", "context-list");
+  details.open = openContextLists.has(list.id);
+  details.addEventListener("toggle", () => {
+    if (details.open) openContextLists.add(list.id);
+    else openContextLists.delete(list.id);
+  });
+  const summary = node("summary");
+  summary.append(node("span", "", contextPart(list.id, list.id)[0]), node("span", "", contextCount.format(list.items.length)));
+  const items = node("ul");
+  for (const { name, tokens } of list.items) {
+    const item = node("li");
+    const label = node("span", "", name);
+    label.title = name;
+    item.append(label, node("span", "", tokens ? contextShort.format(tokens) : "—"));
+    items.append(item);
+  }
+  details.append(summary, items);
+  return details;
+}
+
+function contextAgentPanel(agent, usage, titled) {
+  const block = node("section", `context-agent ${agent}`);
+  if (titled) block.append(node("h3", "", names[agent]));
+  if (usage?.used == null) {
+    block.append(node("p", "context-note", "Нет данных о токенах. Они появятся после следующего ответа."));
+    return block;
+  }
+  const { used, window: size } = usage;
+  const total = node("div", "context-total");
+  if (!(size > 0)) {
+    total.append(node("span", "", `Использовано: ${contextShort.format(used)}`), node("span", "", "Размер окна неизвестен"));
+    block.append(total);
+    return block;
+  }
+  const share = (value) => contextShare.format(value / size);
+  const report = agent === "claude" && contextReport?.room === activeId ? contextReport : null;
+  const data = report?.data;
+  const limit = agent === "claude" ? contextLimit(size, contextCompactAt ?? data?.compact_at ?? 0) : size;
+  const rows = data ? claudeContextRows(data, used) : agent === "codex" ? contextRows(usage) : [];
+  const reserve = Math.max(0, size - Math.max(limit, used));
+  const free = Math.max(0, limit - used);
+
+  total.append(node("span", "", `Использовано: ${contextPercent(usage)} %`),
+    node("span", "", `${contextShort.format(used)} / ${contextShort.format(size)}`));
+  total.lastChild.title = `${contextCount.format(used)} из ${contextCount.format(size)} токенов`;
+  const bar = node("div", "context-bar");
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", `Занято ${contextPercent(usage)} % окна`);
+  for (const [, value, kind] of rows.length ? rows : [["", used, "messages"]]) {
+    const segment = node("span", "context-" + kind);
+    segment.style.flexGrow = String(value);
+    bar.append(segment);
+  }
+  for (const [value, kind] of [[free, "free"], [reserve, "reserve"]]) {
+    if (!value) continue;
+    const segment = node("span", "context-" + kind);
+    segment.style.flexGrow = String(value);
+    bar.append(segment);
+  }
+  block.append(total, bar);
+
+  if (agent === "claude") {
+    const auto = node("div", "context-auto");
+    auto.append(node("span", "", "Автосжатие при"), contextCompactSelect(size));
+    block.append(auto, node("p", "context-note", "Чем ниже значение, тем меньше расходуется лимит. Claude раньше создаёт сводку старых сообщений."));
+  }
+  if (used >= limit) block.append(node("p", "context-note context-warning", "Порог пройден: Claude сожмёт старую переписку со следующим сообщением."));
+  else if (contextPercent(usage) >= CONTEXT_NEARLY_FULL) {
     block.append(node("p", "context-note context-warning", "Место заканчивается. Сожмите контекст или продолжите в новом чате."));
   }
-  if (agent === "claude") block.append(...claudeContextSection(usage));
-  if (agent !== "codex") return block;
-  const fmt = n => contextCount.format(n);
-  const rows = contextRows(usage);
-  if (rows.length) {
-    block.append(contextDistribution(rows,
-      "Данные последнего вызова Codex. Ввод включает историю, инструкции и результаты инструментов."));
-  } else {
-    block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
+
+  const list = node("dl", "context-rows");
+  for (const [label, value, kind] of rows) list.append(...contextSwatchRow(label, value, share(value), kind));
+  if (rows.length) list.append(node("div", "context-gap"));
+  if (reserve) list.append(...contextSwatchRow("Буфер автосжатия", reserve, share(reserve), "reserve"));
+  list.append(...contextSwatchRow("Свободное место", free, share(free), "free"));
+  if (data?.deferred?.length) {
+    list.append(node("div", "context-gap"));
+    for (const part of [...data.deferred].sort((a, b) => b.tokens - a.tokens)) {
+      list.append(...contextSwatchRow(contextPart(part.id, part.name)[0], part.tokens, "—", "later"));
+    }
+  }
+  block.append(list);
+
+  if (report?.loading && !data) block.append(node("p", "context-note", "Считаем, чем занято окно…"));
+  if (report?.error) {
+    const failed = node("p", "context-note", report.error + " ");
+    const button = node("button", "context-refresh", "Повторить");
+    button.type = "button";
+    button.addEventListener("click", () => { void loadContextReport(true); });
+    failed.append(button);
+    block.append(failed);
+  }
+  if (agent === "codex" && !rows.length) block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
+  const order = ["mcp_tools", "skills", "mcp_tools_deferred", "memory_files", "custom_agents"];
+  const lists = [...(data?.lists || [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  if (lists.length) {
+    const group = node("div", "context-lists");
+    group.append(...lists.map(contextList));
+    block.append(group);
   }
   const parts = usage.prompt_chars;
-  if (Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
-    const detail = node("details", "context-section context-prompt");
-    const summary = node("summary");
-    const estimate = n => "≈ " + fmt(Math.ceil(n / 3));
-    summary.append(node("span", "", "Что отправил Mecode"),
-      node("span", "", estimate(parts.reduce((a,b) => a+b, 0)) + " ток."));
-    const list = node("dl", "context-items");
+  if (agent === "codex" && Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
     const labels = ["Сообщения", "Ваши инструкции", "Проект и память", "Пути вложений", "Правила и разметка", "Сводка и цитаты"];
-    parts.forEach((value,i) => {
-      if (value) list.append(node("dt", "", labels[i]), node("dd", "", estimate(value)));
+    const estimate = n => Math.ceil(n / 3);
+    const details = node("details", "context-list context-prompt");
+    details.open = openContextLists.has("codex-prompt");
+    details.addEventListener("toggle", () => openContextLists[details.open ? "add" : "delete"]("codex-prompt"));
+    const summary = node("summary");
+    summary.append(node("span", "", "Что отправил Mecode"), node("span", "", "≈ " + contextShort.format(estimate(parts.reduce((a, b) => a + b, 0)))));
+    const items = node("ul");
+    parts.forEach((value, i) => {
+      if (!value) return;
+      const item = node("li");
+      item.append(node("span", "", labels[i]), node("span", "", "≈ " + contextCount.format(estimate(value))));
+      items.append(item);
     });
-    detail.append(summary, list, node("p", "context-note",
-      "Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается. Оценки по разделам округлены отдельно."));
-    block.append(detail);
+    details.append(summary, items);
+    details.title = "Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается.";
+    const group = node("div", "context-lists");
+    group.append(details);
+    block.append(group);
   }
   return block;
 }
@@ -356,16 +479,23 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   // Keep the disclosure, focus and scroll position across unrelated room events.
   const busy = Boolean(room?.busy.length || room?.queued?.length);
   const report = contextReport?.room === room?.id ? contextReport : null;
-  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy,
-    report && [report.used, report.loading, report.error]]);
+  // Пока панель открыта, она следит за контекстом сама: после ответа и после сжатия.
+  const stale = room?.context?.claude?.used && report?.used !== room.context.claude.used;
+  if (stale && !report?.loading && !room.busy.includes("claude")) queueMicrotask(() => { if (composerPanel === "context-toggle") void loadContextReport(); });
+  const compacting = busy && room.busy.some((agent) => /^Сжимает контекст/.test(turnEntry(room.id, agent)?.action?.label || ""));
+  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy, compacting, contextCompactAt,
+    report && [report.used, report.loading, report.error, report.data?.used]]);
   if (key === contextPanelKey) return;
   contextPanelKey = key;
   $("context-actions").hidden = !used.length || Boolean(room?.workflow);
   $("context-compact").disabled = busy;
-  $("context-compact").title = busy ? "Сначала дождитесь ответа агентов" : "";
+  $("context-compact").textContent = compacting ? "Сжимаем…" : "Сжать сейчас";
+  $("context-compact").title = busy ? "Сначала дождитесь ответа агентов" : "Старую переписку заменит краткая сводка. История чата останется.";
   const focused = $("composer-context").contains(document.activeElement);
+  // Выбранный агент первым: чаще всего смотрят именно его.
+  const shown = [...used].sort((a, b) => (b === selected) - (a === selected));
   const contents = used.length
-    ? used.map((agent) => contextAgentPanel(agent, room.context?.[agent]))
+    ? shown.map((agent) => contextAgentPanel(agent, room.context?.[agent], used.length > 1))
     : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
   $("composer-context").replaceChildren(...contents);
   if (focused) $("composer-context-panel").focus({ preventScroll: true });
@@ -378,7 +508,7 @@ function fitComposerPopover(key) {
   const button = $(key), menu = $(composerPanels[key]);
   const form = button.closest("form"), pane = button.closest(".conversation");
   // Панель контекста длиннее меню, а главное действие у неё внизу.
-  const limit = key === "context-toggle" ? 620 : 480;
+  const limit = key === "context-toggle" ? 700 : 480;
   const place = () => {
     if (menu.hidden || !menu.isConnected) return;
     const rect = pane.getBoundingClientRect(), trigger = button.getBoundingClientRect();
@@ -491,6 +621,7 @@ function showComposerPopover(key) {
   } else if (key === "context-toggle") {
     renderContextPopover(rooms.get(activeId));
     void loadContextReport();
+    void loadContextCompactAt();
     $("composer-context-panel").focus({ preventScroll: true });
   } else {
     $("attach-files").focus({preventScroll:true});
@@ -788,6 +919,8 @@ function renderModelPicker() {
   slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
   slider.disabled = busy || persistent || allEfforts.length < 2;
   const currentLbl = $("reasoning-current");
+  // Деления шкалы стоят ровно на уровнях выбранной модели.
+  levels.style.setProperty("--effort-steps", String(Math.max(1, allEfforts.length - 1)));
   const updateLevel = () => {
     const index = slider.valueAsNumber;
     const v = persistent ? "persistent" : allEfforts[index];
@@ -1615,9 +1748,15 @@ function initializeComposer() {
     (options[next] || $("model-search")).focus();
   });
   $("fast-toggle").addEventListener("click", () => { void toggleFast(); });
+  // Claude и Codex сжимают свою сессию сами. Панель остаётся открытой: видно, сколько места освободилось.
   $("context-compact").addEventListener("click", () => {
-    closeComposerPopover();
-    void compactRoomContext();
+    const id = activeId;
+    const sessions = Object.keys(rooms.get(id)?.sessions || {});
+    if (!sessions.length || sessions.some((agent) => !compactingAgents.includes(agent))) closeComposerPopover();
+    compactCommand({ id, rest: "" }).catch((error) => {
+      closeComposerPopover();
+      showChatError(id, error);
+    });
   });
   $("fast-mode").addEventListener("click", (event) => {
     if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model))) return;

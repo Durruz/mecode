@@ -1,11 +1,12 @@
 """Check the real settings UI in a fresh Chromium profile, with no server or model calls."""
+import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from playwright.sync_api import sync_playwright
 
 def run(ui):
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", headless=True)
+        browser = pw.chromium.launch(channel=os.environ.get("MECODE_TEST_BROWSER", "chrome"), headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         def assets(route):
             url = urlsplit(route.request.url)
@@ -17,7 +18,8 @@ def run(ui):
         page.goto("http://mecode.test/", wait_until="domcontentloaded")
         page.evaluate("openSettings('appearance')")
         cards = page.locator("#settings-dialog .design-choice")
-        assert cards.count() == 6
+        total = page.evaluate("Object.keys(workDesigns).length")
+        assert cards.count() == total == 7
         for width, ncols in [(1280,3),(1024,3),(900,2),(520,2),(390,1),(320,1)]:
             page.set_viewport_size({"width":width,"height":800})
             dims=cards.evaluate_all("""cards => cards.map(c=>{
@@ -27,7 +29,7 @@ def run(ui):
             cols = len({round(d["c"]["x"]) for d in dims})
             rows = len({round(d["c"]["y"]) for d in dims})
             print(f"{width}: {cols}x{rows}, max card height {max(d['c']['h'] for d in dims):.1f}",flush=True)
-            assert cols == ncols and rows == (6//cols), dims
+            assert cols == ncols and rows == -(-total//cols), dims
             for d in dims:
                 assert d["p"]["w"] > 0 and d["p"]["right"] <= d["n"]["x"]
                 assert d["d"]["bottom"] <= d["c"]["bottom"] and d["overflow"] <= 1

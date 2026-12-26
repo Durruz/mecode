@@ -238,6 +238,7 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
             // Дерево процессов вызова завершается одной командой при отмене и тайм-ауте.
             #[cfg(unix)]
             cmd.process_group(0);
+            crate::process::quiet(cmd.as_std_mut());
             match cmd.spawn() {
                 Ok(started_child) => {
                     proc = Some(Proc::Direct(started_child));
@@ -389,7 +390,9 @@ impl Proc {
                 if let Some(pid) = child.id() {
                     #[cfg(windows)]
                     {
-                        let _ = tokio::process::Command::new("taskkill")
+                        let mut taskkill = tokio::process::Command::new("taskkill");
+                        crate::process::quiet(taskkill.as_std_mut());
+                        let _ = taskkill
                             .args(["/PID", &pid.to_string(), "/T", "/F"])
                             .stdout(Stdio::null())
                             .stderr(Stdio::null())
@@ -424,7 +427,7 @@ fn as_writer<W: tokio::io::AsyncWrite + Send + Unpin + 'static>(stream: W) -> Bo
 /// Путь к настоящему интерпретатору для песочницы: venv-обёртку контейнер открыть не сможет.
 fn sandbox_interpreter() -> Option<std::path::PathBuf> {
     for candidate in python_candidates() {
-        let Ok(out) = std::process::Command::new(&candidate)
+        let Ok(out) = crate::process::quiet(&mut std::process::Command::new(&candidate))
             .args(["-c", "import sys; print(sys.executable)"])
             .output()
         else {

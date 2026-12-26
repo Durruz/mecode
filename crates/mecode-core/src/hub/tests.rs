@@ -220,6 +220,7 @@
             let prompt = format_turn_prompt(agent, &[&message], "", true, None);
             assert!(prompt.starts_with("Глобальные инструкции пользователя не заданы."));
             assert!(system_prompt(agent).contains("mecode-question"));
+            assert_eq!(system_prompt(agent).contains("command descriptions"), agent == AgentId::Claude, "у команд Codex описаний нет");
             if agent == AgentId::Codex {
                 assert!(prompt.contains("mecode-question"));
             }
@@ -2328,20 +2329,267 @@ send({"type":"turn.completed","usage":{}})
     #[cfg(windows)]
     const SESSION_CLAUDE: &str = r#"
 import json, os, sys
-HERE = os.path.dirname(sys.argv[0]); args = sys.argv[1:]; text = sys.stdin.read()
+HERE = os.path.dirname(sys.argv[0]); args = sys.argv[1:]
 def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
-with open(os.path.join(HERE, "claude.log"), "a", encoding="utf8") as f:
-    f.write(json.dumps({"args": args, "text": text}, ensure_ascii=False) + "\n")
-send({"type":"system","subtype":"init","session_id":"side" if "--fork-session" in args else "claude-1"})
-def say(t, used): send({"type":"assistant","message":{"content":[{"type":"text","text":t}],"usage":{"input_tokens":used}}})
-if text.startswith("/compact"):
-    if "НЕЧЕГО" in text: say("Not enough messages to compact.", 0)
-    else: send({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":456000,"post_tokens":8212}})
-    send({"type":"result","subtype":"success","result":"","modelUsage":{}})
-else:
+def say(t, used, **more): send({"type":"assistant","message":{"content":[{"type":"text","text":t}],"usage":{"input_tokens":used}},**more})
+def turn(text):
+    with open(os.path.join(HERE, "claude.log"), "a", encoding="utf8") as f:
+        f.write(json.dumps({"args": args, "text": text, "pid": os.getpid()}, ensure_ascii=False) + "\n")
+    send({"type":"system","subtype":"init","session_id":"side" if "--fork-session" in args else "claude-1"})
+    if text.startswith("/compact"):
+        if "НЕЧЕГО" in text: say("Not enough messages to compact.", 0)
+        else: send({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":456000,"post_tokens":8212}})
+        send({"type":"result","subtype":"success","result":"","modelUsage":{}})
+        return
+    if "УПАДИ" in text: sys.stderr.write("нет такой сессии\n"); sys.exit(1)
+    if "ДОЛГО" in text:
+        # Сообщение посреди работы: Claude Code сам решает, когда его прочитать.
+        say("Начал", 1000)
+        m = json.loads(sys.stdin.readline())
+        if "СБОЙ" in text: sys.stderr.write("процесс упал\n"); sys.exit(1)
+        with open(os.path.join(HERE, "passed.log"), "a", encoding="utf8") as f:
+            f.write(json.dumps({"text": m["message"]["content"], "pid": os.getpid()}, ensure_ascii=False) + "\n")
+        usage = {"usage":{"input_tokens":10,"output_tokens":5}}
+        read = lambda state: send({"type":"command_lifecycle","command_uuid":m["uuid"],"state":state})
+        if "ПОЗДНО" in text:
+            read("queued"); say("Ответ", 1000); send({"type":"result","subtype":"success",**usage}); read("started")
+        elif "СТАРЫЙ" not in text: read("queued"); read("started")
+        say("Учёл", 1000)
+        send({"type":"result","subtype":"success",**usage})
+        return
+    if "ПОМОЩНИК" in text: say("Черновик помощника", 23868, parent_tool_use_id="agent")
+    if "ФОН" in text:
+        send({"type":"system","subtype":"task_started","task_id":"b","task_type":"local_bash","is_backgrounded":True})
     say("В сторону" if "--fork-session" in args else "Ответ", 456000)
-    send({"type":"result","subtype":"success","modelUsage":{"m":{"contextWindow":1000000}}})
+    send({"type":"result","subtype":"success","is_error":"ЛИМИТ" in text,"result":"limit reached","modelUsage":{"m":{"contextWindow":1000000}}})
+    if "ФОН" in text and sys.stdin.read() == "": say("Фон закончен", 456100); send({"type":"result","subtype":"success"}); sys.exit(0)
+def context(i):
+    row = lambda id, n, kind="used": {"id":id,"name":id,"tokens":n,"kind":kind}
+    send({"type":"control_response","response":{"subtype":"success","request_id":i,"response":{
+        "categories":[row("system_prompt",20000),row("messages",8212),row("free_space",1,"free")],
+        "totalTokens":28212,"rawMaxTokens":633000,"autoCompactThreshold":600000,"isAutoCompactEnabled":True}}})
+if "stream-json" in args[args.index("--input-format") + 1:][:1] if "--input-format" in args else False:
+    for line in sys.stdin:
+        m = json.loads(line)
+        if m["type"] == "user": turn(m["message"]["content"])
+        elif m["request"]["subtype"] == "get_context_usage": context(m["request_id"])
+else: turn(sys.stdin.read())
 "#;
+
+    #[cfg(windows)]
+    fn fake_claude(cli: &Path) -> anyhow::Result<String> {
+        std::fs::write(cli.join("claude.py"), SESSION_CLAUDE)?;
+        // Пакетный файл испортил бы кавычки в аргументах Claude Code, поэтому его имитация запускается напрямую.
+        let (launcher, program) = (cli.join("claude.rs"), cli.join("claude.exe"));
+        std::fs::write(&launcher, format!(
+            "fn main(){{let s=std::process::Command::new(\"python\").args([\"-X\",\"utf8\",\"-I\",{:?}]).args(std::env::args_os().skip(1)).status().unwrap();std::process::exit(s.code().unwrap_or(1));}}",
+            cli.join("claude.py").to_string_lossy()))?;
+        anyhow::ensure!(std::process::Command::new("rustc").arg(&launcher).arg("-o").arg(&program).status()?.success());
+        Ok(program.to_string_lossy().into_owned())
+    }
+
+    /// Claude Code остаётся открытым между сообщениями, но не тогда, когда это изменило бы его работу.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn claude_stays_open_between_messages() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        let calls = || -> Vec<serde_json::Value> {
+            std::fs::read_to_string(cli.join("claude.log")).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        };
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Быстрые ответы", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        let ask = async |text: &str| -> anyhow::Result<serde_json::Value> {
+            let seen = calls().len();
+            hub.send(id, &format!("@claude {text}"), SendOptions::default())?;
+            settle(&hub, id).await;
+            anyhow::ensure!(calls().len() == seen + 1, "ход выполнен один раз");
+            Ok(calls().pop().unwrap())
+        };
+        let resumed = |call: &serde_json::Value| call["args"].as_array().unwrap().iter().any(|a| a == "--resume");
+
+        let mut updates = hub.subscribe();
+        let first = ask("первое").await?;
+        let second = ask("второе").await?;
+        assert_eq!(first["pid"], second["pid"], "второе сообщение идёт в тот же процесс");
+        assert!(!resumed(&second) && second["text"].as_str().unwrap().contains("второе"));
+        let live = std::iter::from_fn(|| updates.try_recv().ok()).filter(|event| matches!(event, Event::ContextUpdated { .. })).count();
+        assert!(live >= 1, "шкала обновляется посреди хода");
+
+        // Помощник работает в своём контексте: его размер и текст не относятся к чату.
+        let count = hub.messages(id)?.len();
+        ask("ПОМОЩНИК").await?;
+        assert_eq!(hub.room(id)?.room.context[&AgentId::Claude].used, 456_000);
+        assert!(hub.messages(id)?.iter().skip(count).all(|m| !m.text.contains("Черновик помощника")));
+
+        // Сжатие в том же процессе: полный размер окна, а не одной переписки, и готовая разбивка.
+        let mut updates = hub.subscribe();
+        hub.compact_sessions(id, None, "")?;
+        settle(&hub, id).await;
+        assert_eq!(calls().pop().unwrap()["pid"], first["pid"]);
+        let usage = hub.room(id)?.room.context[&AgentId::Claude];
+        assert_eq!((usage.used, usage.window), (28_212, Some(1_000_000)));
+        assert!(std::iter::from_fn(|| updates.try_recv().ok()).any(|event|
+            matches!(event, Event::ContextUpdated { report: Some(report), .. } if report.used == 28_212)));
+        assert_eq!(hub.claude_context(id).await?.parts.len(), 2);
+
+        // Другой доступ требует нового процесса с той же сессией.
+        hub.set_agent(id, AgentId::Claude, AgentSettings { permission: Permission::Read, ..Default::default() })?;
+        let other = ask("третье").await?;
+        assert!(other["pid"] != first["pid"] && resumed(&other), "{other}");
+
+        // Правила проекта Claude Code читает при запуске: после правки CLAUDE.md старый процесс не подходит.
+        std::fs::write(workspace.join("CLAUDE.md"), "Отвечай кратко")?;
+        let ruled = ask("по новым правилам").await?;
+        assert!(ruled["pid"] != other["pid"] && resumed(&ruled));
+        let other = ruled;
+
+        // Фоновая команда: ввод закрыт, Claude Code доделывает работу и выходит, как при отдельном запуске.
+        let background = ask("ФОН").await?;
+        assert_eq!(background["pid"], other["pid"]);
+        assert!(hub.messages(id)?.iter().any(|m| m.text == "Фон закончен"));
+        let after = ask("четвёртое").await?;
+        assert!(after["pid"] != background["pid"] && resumed(&after));
+
+        // После отказа провайдера следующий ход начинает с чистого процесса.
+        let refused = ask("ЛИМИТ").await?;
+        let again = ask("пятое").await?;
+        assert_ne!(refused["pid"], again["pid"]);
+
+        // Сбой процесса объясняет он сам, а чат остаётся рабочим.
+        ask("УПАДИ").await?;
+        let error = hub.messages(id)?.pop().unwrap();
+        assert!(error.kind == MessageKind::Error && error.text.contains("нет такой сессии"), "{}", error.text);
+        ask("шестое").await?;
+
+        // Настройка возвращает отдельный запуск на каждое сообщение.
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_keep_open": false } }))?;
+        let (a, b) = (ask("седьмое").await?, ask("восьмое").await?);
+        assert!(a["pid"] != b["pid"] && !a["args"].to_string().contains("--input-format"));
+
+        hub.patch_preferences(serde_json::json!({ "provider_options": { "claude_keep_open": true } }))?;
+        ask("девятое").await?;
+        // Удалённый чат сразу отпускает папку проекта.
+        hub.delete(id)?;
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&workspace).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!workspace.exists());
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!dir.exists());
+        Ok(())
+    }
+
+    /// Сообщение посреди работы Claude читает в том же ходе, а если не смог — в следующем.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn claude_reads_messages_while_working() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        let log = |name: &str| -> Vec<serde_json::Value> {
+            std::fs::read_to_string(cli.join(name)).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        };
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Сразу", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        let now = || SendOptions { steer: true, ..Default::default() };
+        // Запускает долгий ход и ждёт, пока Claude возьмётся за работу.
+        let start = async |text: &str| -> anyhow::Result<()> {
+            let seen = hub.messages(id)?.len();
+            hub.send(id, &format!("@claude ДОЛГО {text}"), SendOptions::default())?;
+            for _ in 0..500 {
+                if hub.messages(id)?.iter().skip(seen).any(|m| m.text == "Начал") { return Ok(()); }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            bail!("ход не начался")
+        };
+        let texts = |from: usize| -> Vec<String> {
+            hub.messages(id).unwrap().into_iter().skip(from).map(|m| m.text).collect()
+        };
+
+        // Очередь уходит вместе с новым сообщением, работа не прерывается.
+        let mut updates = hub.subscribe();
+        start("первое").await?;
+        hub.send(id, "@claude из очереди", SendOptions::default())?;
+        let picture = hub.add_attachment(id, "экран.png", b"png")?;
+        let sent = hub.send(id, "@claude добавь тесты", SendOptions { attachments: vec![picture.id], ..now() })?;
+        assert!(hub.room(id)?.queued.is_empty());
+        settle(&hub, id).await;
+        assert_eq!(texts(0), ["@claude ДОЛГО первое", "Начал", "@claude из очереди", "@claude добавь тесты", "Учёл"]);
+        let passed = log("passed.log").pop().unwrap();
+        for part in ["из очереди", "добавь тесты", "экран.png", "пока ты работаешь"] {
+            assert!(passed["text"].as_str().unwrap().contains(part), "{part}: {passed}");
+        }
+        assert_eq!((log("claude.log").len(), &log("claude.log")[0]["pid"]), (1, &passed["pid"]));
+        assert_eq!(hub.room(id)?.room.cursors[&AgentId::Claude], sent.seq);
+        let marks: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok())
+            .filter_map(|event| match event { Event::MessagePassed { seq, read, .. } => Some((seq, read)), _ => None }).collect();
+        assert_eq!(marks, [(sent.seq, false), (sent.seq, true)]);
+
+        // Ответ уже дописан: Claude отвечает на сообщение следом, расход обоих ответов складывается.
+        let from = hub.messages(id)?.len();
+        start("ПОЗДНО").await?;
+        hub.send(id, "@claude ещё одно", now())?;
+        settle(&hub, id).await;
+        assert_eq!(texts(from)[1..], ["Начал", "@claude ещё одно", "Ответ", "Учёл"]);
+        assert_eq!(log("claude.log").len(), 2);
+        let journal = std::fs::read_to_string(dir.join("data").join("tokens.jsonl"))?;
+        let spent: serde_json::Value = serde_json::from_str(journal.lines().last().unwrap())?;
+        assert_eq!((&spent["input_tokens"], &spent["output_tokens"]), (&20.into(), &10.into()), "{spent}");
+
+        // Старый CLI о прочтении не сообщает: второй раз то же сообщение не отправляется.
+        start("СТАРЫЙ").await?;
+        hub.send(id, "@claude без подтверждения", now())?;
+        settle(&hub, id).await;
+        assert_eq!(log("claude.log").len(), 3);
+
+        // Процесс упал, не прочитав сообщение: оно уходит следующим ходом.
+        start("СБОЙ").await?;
+        hub.send(id, "@claude не потеряйся", now())?;
+        settle(&hub, id).await;
+        let calls = log("claude.log");
+        assert_eq!(calls.len(), 5);
+        assert!(calls[4]["text"].as_str().unwrap().contains("не потеряйся"), "{}", calls[4]);
+
+        // Другой доступ в идущий ход не передать: Claude начинает заново с новыми правами.
+        start("ДОСТУП").await?;
+        hub.set_agent(id, AgentId::Claude, AgentSettings { permission: Permission::Read, ..Default::default() })?;
+        hub.send(id, "@claude только смотри", now())?;
+        settle(&hub, id).await;
+        let calls = log("claude.log");
+        assert!(calls.len() == 7 && calls[6]["text"].as_str().unwrap().contains("только смотри"));
+        assert_ne!(calls[5]["pid"], calls[6]["pid"]);
+
+        // После «Стоп» агент сам не продолжает.
+        start("СТОП").await?;
+        hub.stop(id)?;
+        settle(&hub, id).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(hub.room(id)?.busy.is_empty());
+        assert_eq!(log("claude.log").len(), 8);
+        hub.delete(id)?;
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
+
     #[cfg(windows)]
     const SESSION_CODEX: &str = r#"
 import json, os, sys
@@ -2377,18 +2625,10 @@ for raw in sys.stdin:
         std::fs::create_dir_all(&workspace)?;
         std::fs::create_dir_all(&cli)?;
         let mut config = Config::default();
-        for (name, code) in [("claude", SESSION_CLAUDE), ("codex", SESSION_CODEX)] {
-            std::fs::write(cli.join(format!("{name}.py")), code)?;
-            std::fs::write(cli.join(format!("{name}.cmd")), format!("@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0{name}.py\" %*\r\n"))?;
-        }
-        // Пакетный файл испортил бы кавычки в аргументах Claude Code, поэтому его имитация запускается напрямую.
+        std::fs::write(cli.join("codex.py"), SESSION_CODEX)?;
+        std::fs::write(cli.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0codex.py\" %*\r\n")?;
         config.codex.bin = cli.join("codex.cmd").to_string_lossy().into_owned();
-        config.claude.bin = cli.join("claude.exe").to_string_lossy().into_owned();
-        let launcher = cli.join("claude.rs");
-        std::fs::write(&launcher, format!(
-            "fn main(){{let s=std::process::Command::new(\"python\").args([\"-X\",\"utf8\",\"-I\",{:?}]).args(std::env::args_os().skip(1)).status().unwrap();std::process::exit(s.code().unwrap_or(1));}}",
-            cli.join("claude.py").to_string_lossy()))?;
-        anyhow::ensure!(std::process::Command::new("rustc").arg(&launcher).arg("-o").arg(cli.join("claude.exe")).status()?.success());
+        config.claude.bin = fake_claude(&cli)?;
         let log = |name: &str| -> Vec<serde_json::Value> {
             std::fs::read_to_string(cli.join(format!("{name}.log"))).unwrap_or_default().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
         };
@@ -2414,13 +2654,13 @@ for raw in sys.stdin:
         let mut marks: Vec<_> = hub.messages(id)?.into_iter().skip(before).map(|m| (m.author, m.kind, m.text)).collect();
         marks.sort_by_key(|(author, ..)| author.name());
         assert_eq!(marks, [
-            (Author::Claude, MessageKind::Compact, "Claude: контекст сжат, 456\u{a0}000 → 8\u{a0}212 токенов".to_string()),
+            (Author::Claude, MessageKind::Compact, "Claude: контекст сжат, 456\u{a0}000 → 28\u{a0}212 токенов".to_string()),
             (Author::Codex, MessageKind::Compact, "Codex: контекст сжат, 90\u{a0}000 → 7\u{a0}000 токенов. Пожелания к сжатию Codex не принимает".to_string()),
         ]);
         assert_eq!(log("claude").last().unwrap()["text"], "/compact сохрани порт");
         let after = hub.room(id)?.room;
         assert_eq!(after.sessions, state.sessions);
-        assert_eq!((after.context[&AgentId::Claude].used, after.context[&AgentId::Claude].window), (8212, Some(1_000_000)));
+        assert_eq!((after.context[&AgentId::Claude].used, after.context[&AgentId::Claude].window), (28_212, Some(1_000_000)));
         assert_eq!(after.context[&AgentId::Codex].used, 7000);
 
         // Отказ CLI объясняется по-русски и не выглядит ответом агента.

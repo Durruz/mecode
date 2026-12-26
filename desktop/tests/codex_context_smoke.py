@@ -126,8 +126,10 @@ def check(page, folder, _url):
     panel=page.locator("#composer-context-panel")
     page.locator("#context-toggle").click()
     panel.wait_for()
-    assert [int("".join(s.split())) for s in panel.locator(".context-distribution + dl dd").all_text_contents()]==[20900,10600,1500,2700]
-    assert "14% занято" in panel.inner_text()
+    counts=[int("".join(ch for ch in title if ch.isdigit())) for title in panel.locator(".context-count").evaluate_all("items=>items.map(e=>e.title)")]
+    # Последняя строка — свободное место: порога автосжатия у Codex здесь нет.
+    assert counts==[20900,10600,1500,2700,ctx["window"]-35700],counts
+    assert "Использовано: 14 %" in panel.inner_text()
     panel.locator("summary").click()
     assert "Пути вложений" in panel.inner_text()
     page.evaluate("renderContext()")

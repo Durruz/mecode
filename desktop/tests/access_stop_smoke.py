@@ -7,10 +7,11 @@ import urllib.error
 import urllib.request
 import zlib
 import browser_smoke
+from claude_fixture import INPUT
 
 # Запускает «сборку» отдельным процессом и молчит, как настоящий CLI с долгой командой.
 CLI = r'''
-use std::{env,fs,io::{self,Read},process::{Command,Stdio},thread::sleep,time::Duration};
+use std::{env,fs,process::{Command,Stdio},thread::sleep,time::Duration};
 fn main(){
     let args:Vec<_>=env::args().skip(1).collect();
     if args.first().is_some_and(|a|a=="tick") {
@@ -18,8 +19,7 @@ fn main(){
         return;
     }
     if !args.iter().any(|a|a=="-p") {println!("claude-fixture");return;}
-    let mut text=String::new();
-    io::stdin().read_to_string(&mut text).unwrap();
+    if !asks().any(|ask|matches!(ask,Ask::Turn(_))) {return;}
     println!("{}",r#"{"type":"system","subtype":"init","session_id":"s"}"#);
     println!("{}",r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"build"}}]}}"#);
     #[allow(clippy::zombie_processes)]
@@ -27,7 +27,7 @@ fn main(){
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     sleep(Duration::from_secs(60));
 }
-'''
+''' + INPUT
 folders = []
 
 

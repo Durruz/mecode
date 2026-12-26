@@ -88,6 +88,34 @@ impl ProcessTree {
         self.kill_on_close(false);
     }
 
+    /// Остались ли процессы, отвязанные от `root`: например, сервер, запущенный командой, которая уже закончилась.
+    /// Такие процессы нельзя завершать вместе со следующим ходом.
+    pub fn has_detached(&self, root: u32) -> bool {
+        #[cfg(windows)]
+        {
+            let Some(job) = &self.job else { return false };
+            let members = members(job);
+            let parents = parents();
+            members.iter().any(|&id| {
+                let mut at = id;
+                // Число шагов ограничено: номера процессов в Windows используются повторно.
+                for _ in 0..64 {
+                    if at == root { return false; }
+                    match parents.get(&at) {
+                        Some(parent) if members.contains(parent) => at = *parent,
+                        _ => return true,
+                    }
+                }
+                true
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = root;
+            false
+        }
+    }
+
     /// Снова завершать потомков вместе с деревом: процесс взят в новый ход.
     pub fn hold(&self) {
         self.kill_on_close(true);
@@ -174,6 +202,48 @@ fn resume(process: u32) -> std::io::Result<()> {
     Err(std::io::Error::other("у нового процесса не нашёлся поток"))
 }
 
+/// Живые процессы задания.
+#[cfg(windows)]
+fn members(job: &OwnedHandle) -> std::collections::HashSet<u32> {
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList, QueryInformationJobObject,
+    };
+    const HEADER: usize = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+    let mut list = vec![0usize; HEADER + 1024];
+    // SAFETY: буфер выровнен по указателю, его размер передан верно, дескриптор открыт.
+    let done = unsafe {
+        QueryInformationJobObject(job.as_raw_handle(), JobObjectBasicProcessIdList, list.as_mut_ptr().cast(),
+            size_of_val(list.as_slice()) as u32, std::ptr::null_mut())
+    };
+    if done == 0 { return Default::default(); }
+    // SAFETY: заголовок заполнен системой и лежит в начале буфера.
+    let count = unsafe { (*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>()).NumberOfProcessIdsInList };
+    list[HEADER..].iter().take(count as usize).map(|&id| id as u32).collect()
+}
+
+/// Процесс → его родитель.
+#[cfg(windows)]
+fn parents() -> std::collections::HashMap<u32, u32> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut parents = std::collections::HashMap::new();
+    // SAFETY: снимок сразу получает владельца, `entry` живёт до конца обхода и знает свой размер.
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if raw == INVALID_HANDLE_VALUE { return parents; }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot.as_raw_handle(), &raw mut entry);
+        while more != 0 {
+            parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            more = Process32NextW(snapshot.as_raw_handle(), &raw mut entry);
+        }
+    }
+    parents
+}
+
 #[cfg(windows)]
 fn limit(job: &OwnedHandle, kill_on_close: bool) -> std::io::Result<()> {
     use windows_sys::Win32::System::JobObjects::{
@@ -194,6 +264,14 @@ fn limit(job: &OwnedHandle, kill_on_close: bool) -> std::io::Result<()> {
         )
     };
     if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Запуск консольной программы без окна. Mecode — оконное приложение, своей консоли у него нет,
+/// поэтому для `git` или `python` Windows открыла бы на экране терминал.
+pub fn quiet(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    cmd
 }
 
 /// Строка команды в системной оболочке, без окна консоли.
