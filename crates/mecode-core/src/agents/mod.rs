@@ -916,7 +916,7 @@ mod tests {
             stop
         );
         result?;
-        assert!(!ticker::alive(&file).await, "команда агента пережила «Стоп»");
+        assert!(ticker::ended(&file).await, "команда агента пережила «Стоп»");
         std::fs::remove_file(file)?;
         Ok(())
     }

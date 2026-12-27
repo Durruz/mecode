@@ -395,6 +395,14 @@ pub(crate) mod ticker {
         tokio::time::sleep(Duration::from_millis(800)).await;
         value(file) != before
     }
+
+    /// Часы остановились. На загруженной машине завершённый процесс исчезает не сразу, а выживший тикает 20 секунд.
+    pub(crate) async fn ended(file: &Path) -> bool {
+        for _ in 0..8 {
+            if !alive(file).await { return true; }
+        }
+        false
+    }
 }
 
 #[cfg(test)]
@@ -428,7 +436,7 @@ mod tests {
             ticker::started(&file).await;
             act(&tree);
             drop(tree);
-            let alive = ticker::alive(&file).await;
+            let alive = if survives { ticker::alive(&file).await } else { !ticker::ended(&file).await };
             if survives {
                 // Убираем за собой: сам тест не должен оставлять процессы.
                 let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"])

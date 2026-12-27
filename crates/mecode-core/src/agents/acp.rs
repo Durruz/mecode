@@ -586,7 +586,7 @@ for raw in sys.stdin:
             Err(error) if error.to_string().contains("не удалось запустить") => return,
             Err(error) => panic!("{error:#}"),
         }
-        assert!(!ticker::alive(&file).await, "команда агента пережила «Стоп»");
+        assert!(ticker::ended(&file).await, "команда агента пережила «Стоп»");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

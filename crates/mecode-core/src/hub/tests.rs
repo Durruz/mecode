@@ -2165,7 +2165,7 @@ def say(text): item({"type":"agentMessage","id":"m","text":text})
 def draw(**extra): item({"type":"imageGeneration","id":"exec-1","status":"completed","failure":None, **extra})
 for raw in sys.stdin:
     m = json.loads(raw); i = m.get("id"); method = m.get("method")
-    if method == "initialize": send({"id":i,"result":{}})
+    if method in ("initialize", "config/read"): send({"id":i,"result":{}})
     elif method in ("thread/start", "thread/resume"):
         p = m["params"]
         kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
@@ -2261,7 +2261,7 @@ def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def plan(note, *steps): send({"method":"turn/plan/updated","params":{"threadId":"s","turnId":"t","explanation":note,"plan":[{"step":s,"status":k} for s, k in steps]}})
 for raw in sys.stdin:
     m = json.loads(raw); i = m.get("id"); method = m.get("method")
-    if method == "initialize": send({"id":i,"result":{}})
+    if method in ("initialize", "config/read"): send({"id":i,"result":{}})
     elif method in ("thread/start", "thread/resume"):
         p = m["params"]
         kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
@@ -2744,7 +2744,7 @@ thread = "codex-1"
 for raw in sys.stdin:
     m = json.loads(raw); i = m.get("id"); method = m.get("method"); p = m.get("params") or {}
     with open(os.path.join(HERE, "codex.log"), "a", encoding="utf8") as f: f.write(raw)
-    if method == "initialize": send({"id":i,"result":{}})
+    if method in ("initialize", "config/read"): send({"id":i,"result":{}})
     elif method in ("thread/start", "thread/resume", "thread/fork"):
         thread = "copy" if method == "thread/fork" else "codex-1"
         kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]

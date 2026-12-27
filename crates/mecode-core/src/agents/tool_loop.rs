@@ -645,7 +645,7 @@ mod tests {
         let error = shell.execute("bash", &json!({"command": command})).await.unwrap_err();
         assert!(matches!(error, ToolError::Timeout), "{error:?}");
         ticker::started(&file).await;
-        assert!(!ticker::alive(&file).await, "команда пережила тайм-аут");
+        assert!(ticker::ended(&file).await, "команда пережила тайм-аут");
         std::fs::remove_file(file).unwrap();
     }
 

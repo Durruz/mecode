@@ -996,7 +996,7 @@ import json, os, subprocess, sys
 def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 for raw in sys.stdin:
     m = json.loads(raw); method = m.get("method"); i = m.get("id")
-    if method == "initialize": send({"id":i,"result":{}})
+    if method in ("initialize", "config/read"): send({"id":i,"result":{}})
     elif method in ("thread/start", "thread/resume"):
         send({"id":i,"result":{"thread":{"id":"s"},"sandbox":{"type":"readOnly"},"approvalPolicy":"never","approvalsReviewer":"user"}})
     elif method == "turn/start":
@@ -1061,7 +1061,7 @@ for raw in sys.stdin:
         let hanging = spec("HANG");
         let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, None, &tx, &cancel), stop);
         result.unwrap().unwrap();
-        assert!(!ticker::alive(&dir.join("hang")).await, "команда Codex пережила «Стоп»");
+        assert!(ticker::ended(&dir.join("hang")).await, "команда Codex пережила «Стоп»");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
