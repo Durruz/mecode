@@ -1,0 +1,155 @@
+# Mecode for Windows: user guide
+
+[Русский](../USER-GUIDE.md) · **English** · [Settings](SETTINGS.md) · [README](../../README.en.md)
+
+> Button names here come from the English interface, which arrives in Mecode 0.14.0. The current public release, 0.13.0, has a Russian interface. Links marked “RU” lead to pages in Russian.
+
+## Installation and first launch
+
+1. Run the Mecode installer from [Releases](https://github.com/Durruz/mecode/releases/latest) or from a local build. It installs the app for the current user. If WebView2 is missing, the installer may need the internet.
+2. On the first launch a wizard opens. Start by choosing the window language. On the **Basics** step the wizard checks WebView2, Git with Git Bash, Node.js, Python and uv. If something is missing, click **Install missing**. Windows may ask for permission. You do not need to restart Mecode afterwards.
+3. On the next steps choose a design, other programs and browser extensions. You can skip any step. The wizard is always available under **Settings → Setup wizard**.
+4. The **Agents** step installs Claude Code and Codex and opens the sign-in page in your browser. One agent is enough to start. If you already have the Codex app, you do not need to install Codex separately. Instead of these two you can use [FreeHand](../FREEHAND.md) (RU). It is built in but needs Python 3.10+, Git Bash, its own sign-in and full access without a sandbox.
+5. Choose a working folder above the message field. Below the field there are ready-made first tasks, such as **Tell me what is in this folder**: the agent only reads files and changes nothing. Then write your own.
+
+If an agent does not answer, the error message names the reason and offers a next step: install the program, sign in, retry or continue with another agent.
+
+## Updating Mecode
+
+Click the version number at the bottom of the chat panel, then **Check for updates** and **Update**. Mecode verifies the signature, saves your text drafts and restarts. If a task is running, you can postpone the installation. In-app updates work from version 0.10.1. [All update options](SETTINGS.md#mecode-updates)
+
+## Accounts, models and a second chat
+
+1. Press **Ctrl+Shift+U**, choose Codex or Claude Code and add an account. Set the thresholds and, if you like, turn on auto-switching. Each provider switches on its own.
+2. Choose a model and reasoning level below the message field. The lightning button turns on fast mode. The ∞ button for GPT-6.3 Astra turns on Persistent. If your profile has not confirmed support for a mode, its button is hidden.
+3. To preview a request, choose Codex and click **+ → What Codex receives**. You can change how instructions are sent under **Settings → Codex provider → Context optimization**.
+4. Click **Open a second chat** or **Create a chat side by side**. At the top of the second panel you can choose another conversation.
+
+[How thresholds and session changes work](SETTINGS.md#codex-and-claude-code-accounts)
+
+## Finding a setting
+
+In the Clay design, files, tasks, the browser, Git changes, usage and local services open from the **Tools** menu at the top. To bring back separate buttons, turn off **Settings → Appearance → Tools in one menu**.
+
+You change the theme under **Settings → Appearance**: the first click selects it, the next one switches between light and dark. **New Year decorations** are there too, with snow, a snowdrift on the message field and a snowman. You can roll the snow into a ball with the mouse and throw it, or click the pixel Claude on the start screen.
+
+Click **Settings** at the bottom left. **Ctrl+F** jumps to the section search: type `FreeHand` or `MCP` and press Enter. In a narrow window use the drop-down list. **Mecode help** has its own search over 12 answers with links to the settings. [All sections](SETTINGS.md)
+
+## Working with several agents
+
+Click **Remember** below a message and keep only the part you need, without secrets. Under **+ → Memory and project map** you can pin a note, see which notes match the draft and save a map of the working folder. When you hand a task to another agent, send the history or edit the summary.
+
+Data is stored in `%APPDATA%\mecode`. To open a separate profile run `mecode.exe --data-dir D:\Mecode-Test`. One data folder supports one running copy of Mecode. When you investigate a problem, use a separate profile so that tests do not mix with your chats.
+
+## Projects, history and chat
+
+| Feature | How to use it | What is saved |
+| --- | --- | --- |
+| Projects | Add an existing folder from the sidebar or the project settings. In the project editor set instructions, notes and extra folders | Registered projects and their context by folder |
+| History and archive | Open **Archive** or search the list. Chat search filters the list, message search opens the message it found | The archive keeps the chat and its history. Automatic archiving and deletion have separate terms |
+| Start screen | Open an empty chat. **Overview**, **Models** and **Limits** show statistics and provider data for 7, 30 or 90 days | Statistics come from the app's own data. A new profile shows zeros |
+| Recipients | Choose a recipient above the message field, or write `@codex`, `@claude`, `@acp`, an ACP profile's mention or `@all` | Each agent has its own session. The agent you mention gets the new messages with their authors |
+| Attachments | Drag files and folders from File Explorer or click **+**. Files of up to 100 MiB are copied when you send the message. Folders and larger files are attached **by path**, without copying. **×** removes an attachment from the draft | An attachment by path gives the agent the location of the original. Access depends on permissions. If the original is moved or deleted, the link stops working |
+| Controlling a turn | Enter puts a new message in the queue. **Send now** or Ctrl+Enter delivers it right away: Claude and Codex read it without stopping, any other agent stops and starts with it. Use the stop button to end the active turn | After you stop a turn, edits already made stay on disk |
+| Side question | In Claude's card click **Ask on the side**, type a question and press Enter. Your draft is kept. You can also write `/btw what is the plan?` | The main work goes on. The side request uses a copy of the conversation and counts towards the model's limit. The answer appears only in the card and is not saved |
+| Branches and handoff | Create a branch from a message to continue with a copy of the history up to that point. A handoff creates a separate chat with a summary | The new branch has its own sessions. A Git branch and the chat history are independent |
+
+Each agent has its own limit and context. To work in parallel, set how many agents can run at the same time. If agents address each other, **Agents replying to each other** under **Settings → General** stops an endless exchange.
+
+### Do and review
+
+Choose **With review** in the mode list above the message field and send a task. One agent does it, the other checks it, and the first one fixes the findings. The button on the right shows who does what and how many reviews are allowed. The default is two reviews, which means at most four answers.
+
+The reviewer does not change files. It can still run commands you have allowed in Claude Code's own settings. A message sent during the work adds to the current turn, and **Stop** stops both agents. At the end you get a card with the changed files, what was fixed, what is left and where the agents disagreed. If the reviewer could not open the files, the card says the review is incomplete. **Fix the rest** starts another round.
+
+In **Team** mode click **Assemble a team** to appoint a lead, two workers and a reviewer. [Runs, limits, file conflicts and repeated review](../RELEASE-0.9.16.md) (RU)
+
+## Model, reasoning, access and limits
+
+- **Model and reasoning.** Click the model name at the bottom of the message field and choose a provider and model. The scale shows the levels the model offers. **Fast mode** appears only if the model supports it. It uses your limit faster, and for Claude it may be billed separately.
+- **Access.** **Read only** blocks writing with the provider's sandbox, if it has one. **Allow edits** permits writing in the working folder. **Auto-review** and **Full access** depend on the provider. A project can restrict a chat's mode, and **Plan** switches to reading. An external ACP process runs with your Windows user's rights, so connect only agents you trust.
+- **Limits.** In the limits panel you can switch providers and refresh the data. An update error applies only to the provider it names, and the last data received stays on screen. If there is a problem, check the CLI sign-in, the subscription and the restrictions of the model you chose.
+- **ACP.** Under **Settings → ACP agent** set a name, mention, program and arguments. Give two profiles different mentions. If you need tools, add an MCP server and check that the agent supports it.
+- **Streaming Codex answers.** Mecode shows the first words as soon as they arrive. If your settings, extra launch arguments or project variables are not compatible with this mode, Mecode uses `codex exec`, and the text may appear only when the answer is finished.
+
+## Context, memory and diagnostics
+
+Click the percentage or token count next to the message field. The **Context** menu shows how full the window is and lets you compact it.
+
+For Claude you see what takes up space: messages, MCP tools, system tools and prompt, skills and `CLAUDE.md`. Below are the auto-compact buffer, free space and tools loaded on demand, which take space only when needed. Claude Code calculates this without a request to the model. The menu refreshes itself during an answer, after it and after compaction.
+
+You choose the threshold in the same menu, in the **Auto-compact at** row. It applies to all Claude chats from the next message. **Compact now** compacts right away.
+
+For Codex the menu shows the tokens of the last call: cached and new input, reasoning, the answer and commands. Expand **What Mecode sent** for an estimate by section. It covers only text and paths prepared by Mecode. Codex adds its own history, file contents and tools. One request can call the model several times, and the total is in the token usage report. For subscription limits see **Accounts**.
+
+1. **Instructions and notes.** Set shared instructions in settings and project instructions in the project editor. Notes that match the request go into the turn within a budget.
+2. **Compaction.** Open **Compact context (summary)** in the chat menu, check the summary and confirm. The history stays in the chat, and new sessions start from the summary.
+3. **Token usage.** The report in the chat menu has an estimate per turn and compares averages before and after compaction. Estimates differ from the provider's numbers.
+4. **Run log.** It shows the agent, time, status and error of every turn. You can retry a failed, canceled or interrupted turn. If the turn could change files, look at the Git diff first to see what was already done.
+5. **Restart.** Under **Settings → General** you can turn on **Resume interrupted chats after a restart**.
+
+## Workspace views
+
+Choose **Chat**, **Project** or **Review** at the top. In a narrow window click the current view's icon with the arrow. You can change the shortcuts in settings.
+
+| View | What you can do |
+|---|---|
+| **Chat** · Alt+1 | Go back to the conversation and the draft |
+| **Project** · Alt+2 | Click **Files**, find a file in the current folder and view it next to the chat. A file link in the conversation opens here too |
+| **Review** · Alt+3 | Choose the working copy or a commit, open a file's changes and mark it **Viewed**. Type a comment and click **To draft** or press Ctrl+Enter. The text goes into the draft with the file name, and you send it yourself |
+
+In **Project** and **Review** the **Expand** button gives the file the whole width of the window. The cross returns you to the chat. **Focus** collapses the side panels and moves some commands to the **More** menu. Click it again to restore the layout.
+
+Comments are kept separately for each chat and working folder. Choose **My comments** in the list above the files to return to them, even after the agent has made a commit. With **Save drafts** on, comments stay on this device after a restart.
+
+## Files, browser, Git and terminal
+
+- **Files.** In **Project** you can view code, images, PDF, audio, video and HTML. Source files are limited to 256 KiB. Local HTML opens without scripts. To run a web app choose **Site**.
+- **3D models.** WebGL 2 is needed. GLB, glTF, OBJ and STL files of up to 32 MiB are supported. Embed textures and data into GLB and glTF files. Rotate with the mouse or arrow keys, zoom with the wheel or + and −, press Home to reset the view.
+- **Links.** A link can open in the viewer panel. If the site does not allow embedding, click **In browser**.
+- **Git.** Open the changes panel, choose a file and read the diff. You can switch or create a branch, commit selected files and push the branch. The status of a linked PR is available when `gh` is installed and signed in. Remote operations use your own Git credentials.
+- **Worktree.** Creating a worktree links the chat to a separate Git working folder. Check the chat's current folder and unsaved files before switching.
+- **Progress.** All agent messages stay in the feed in order, with blocks of steps between them: what was read, run and changed. Click the counter to open the full list.
+- **Agent plan.** For work with several steps Claude and Codex make a list themselves. It is visible in the turn card and stays in the chat after the answer. To be sure you get one, ask: “make a plan first”.
+- **Agent terminal.** Click `>_` in the card of the current action. You see the commands the agent ran, their output and exit codes. Scroll up to stop automatic scrolling.
+- **My terminal.** Switch to this tab for your own commands in the project folder. The shell runs with the rights of the user who started the app.
+
+## Web search with sources
+
+1. In an open chat click **··· → Web search with sources**, enter a query and start the search.
+2. Tick up to five pages and write a question. You can open the originals.
+3. Click **Insert into message**. Mecode extracts text from the pages and prepares a draft. Check it, choose a recipient and send.
+
+The query goes to an external search service. Pages behind a sign-in, pages that need JavaScript and unavailable addresses may not open.
+
+## Tools and automation
+
+| Tool | Where to find it and how to use it |
+| --- | --- |
+| Prompts | Save a text and insert it into a draft later |
+| Skills | Open the list of skills and choose one. The list comes from the Claude, Codex and project folders |
+| Extensions | Install or turn on a package from the built-in catalog in settings. External JSON catalogs are supported |
+| Workflows | Build a sequence of steps and run it for a project. The run history shows each step and lets you cancel. Every run has its own chat |
+| Automations | Choose a chat, a text and an interval or days and time, and decide what to do with a missed run. The scheduler works while Mecode is running |
+| Code Mode | Open it from the chat menu to read or search the project in bulk with Python. On Windows it runs in an AppContainer with read access to the project folder |
+
+## Appearance, notifications and maintenance
+
+- **Language.** Change it under **Settings → General → Interface language**. The window reloads, and chats and drafts stay. Agents answer in the language you write in.
+- **Appearance.** Set the color mode, theme and text size under **Settings → Appearance**. Shortcuts are under **Keyboard**.
+- **Notifications.** Choose when Mecode should notify you about a turn. Windows focus modes can hide notifications.
+- **Backups.** Close Mecode and copy the data folder to a private place. Your Git working folders and CLI session data are stored separately. The configuration may contain environment variables, so do not attach a profile archive to a public issue.
+- **CLI does not start.** Check its path and sign-in from a Windows terminal, open the run log and repeat the error in a separate profile. For a report give the Mecode version, provider, access mode, steps and error text, without tokens, secrets or paths to personal folders.
+
+### How local links work
+
+- Mecode does not load a folder or a large file when you attach it. The absolute path goes into the chat history and the request. Depending on its permissions, the agent can read and change the original.
+- To see the path before sending, hover over the attachment. For folders there is also **+ → Attach folders by path**.
+- An `.mchat` export includes copies of attachments, and replaces local links with a note that gives the name. The archive is limited to 160 MiB. If the app or an agent wrote a path or contents in a message, that text is saved as usual.
+
+### Choosing models and sending attachments
+
+- Click **☆** in the model menu to move a model to the top of the list. The choice is saved on this device for each agent profile.
+- In the search you can type several words from the name or ID. **↑/↓** move, **Enter** selects.
+- Above the draft you see the number of attachments, the size of copies and the number of local links. **Remove all** clears the attachments and keeps the text.
+- During an upload **Cancel** stops the message from being sent. The text and attachments stay in the draft. This does not take back a message already sent and does not stop an agent.
