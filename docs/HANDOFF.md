@@ -8,8 +8,8 @@
 
 [Доска чатов, английский язык, списки выбора и новая иконка](RELEASE-0.14.0.md) · [Сборка и подпись](WINDOWS-RELEASE.md)
 
-- [Установщик Windows x64](https://github.com/Durruz/mecode/releases/tag/v0.14.0), SHA‑256 `f99c8d2a9aad6964a13d4dbf7a4f74504cd86e966403405eb2ea915a0e962e86`. Пакет обновления подписан прежним ключом Tauri и прошёл `check_signed_release`. Подписи Authenticode нет.
-- Прошли 348 тестов основного рабочего пространства, 90 тестов десктопа, 211 тестов JavaScript и 44 сценария окна на собранном EXE. `runtime_smoke.py` не запускался: ему нужен llama.cpp в `MECODE_TEST_LLAMA`.
+- [Установщик Windows x64](https://github.com/Durruz/mecode/releases/tag/v0.14.0), SHA‑256 `40b131bdbfcb98f26bb1c146a6c0c891fa42dfb22ec644b697f4af73d14f08d5`. Пакет обновления подписан прежним ключом Tauri и прошёл `check_signed_release`. Подписи Authenticode нет.
+- Прошли 359 тестов основного рабочего пространства, 90 тестов десктопа, 211 тестов JavaScript и 44 сценария окна на собранном EXE. `runtime_smoke.py` не запускался: ему нужен llama.cpp в `MECODE_TEST_LLAMA`.
 - **С настоящими агентами** (Haiku и Luna) прошёл `live_agents.py`: доска (`--board`), «Сделать и проверить», список шагов, английское окно (`--english`). Codex проверен с обычной песочницей (`--plain`).
 - **Снимки в README и на сайте** сняты с настоящей программы и подставных агентов. Вместо имён людей и их проектов в них примеры.
 
