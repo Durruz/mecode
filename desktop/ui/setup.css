@@ -86,3 +86,11 @@
   [data-step=design] .setup-footer .setup-count { display:none; }
   [data-step=design] .setup-footer .send { margin-inline-start:auto; }
 }
+
+/* Первый шаг: язык. Сетка рассчитана на десятки языков. */
+.setup-languages { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; padding:6px 1px 14px; }
+.setup-language { display:grid; gap:2px; justify-items:start; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--raised); color:var(--text); text-align:start; cursor:pointer; }
+.setup-language:hover { background:var(--hover); }
+.setup-language[aria-checked=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+.setup-language strong { font-size:15px; font-weight:600; }
+.setup-language small { color:var(--muted); font-size:12px; }

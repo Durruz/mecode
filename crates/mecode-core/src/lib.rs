@@ -25,6 +25,7 @@ pub mod store;
 pub mod tokens;
 pub mod usage_chart;
 pub mod ui_config;
+pub mod words;
 
 pub use config::Config;
 pub use hub::Hub;

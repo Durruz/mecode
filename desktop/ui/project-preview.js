@@ -6,7 +6,7 @@ const projectPreviewPaths = new Map();
 function renderProjectPreview(container, roomId, target) {
   const workspace = rooms.get(roomId)?.workspace;
   const root = node("section", "project-preview");
-  root.setAttribute("aria-label", "Просмотр проекта");
+  root.setAttribute("aria-label", tr("Просмотр проекта"));
   container.replaceChildren(root);
   function status(message) {
     const text = node("p", "pp-status", message);
@@ -14,7 +14,7 @@ function renderProjectPreview(container, roomId, target) {
     return text;
   }
   if (!workspace) {
-    root.append(status("Откройте чат с рабочей папкой для просмотра файлов."));
+    root.append(status(tr("Откройте чат с рабочей папкой для просмотра файлов.")));
     return;
   }
   const key = JSON.stringify([roomId, workspace]);
@@ -34,7 +34,7 @@ function renderProjectPreview(container, roomId, target) {
   let directory = selected && relative(selected) ? parent(selected) : "";
   let generation = 0;
   const bar = node("div", "pp-bar");
-  const files = workspaceButton("Файлы", () => {
+  const files = workspaceButton(tr("Файлы"), () => {
     showFiles(nav.hidden);
     if (!nav.hidden) filter.focus();
   }, "pp-tool pp-files");
@@ -47,7 +47,7 @@ function renderProjectPreview(container, roomId, target) {
     if (selected) preview(selected);
     void load(directory, !selected);
   }, "pp-tool pp-refresh");
-  refresh.title = "Обновить файлы и просмотр";
+  refresh.title = tr("Обновить файлы и просмотр");
   refresh.setAttribute("aria-label", refresh.title);
   refresh.append(inspectorGlyph("reload"));
   bar.append(files, pathLabel, refresh);
@@ -55,23 +55,23 @@ function renderProjectPreview(container, roomId, target) {
   const body = node("div", "pp-content");
   const nav = node("nav", "pp-nav");
   nav.id = "pp-nav";
-  nav.setAttribute("aria-label", "Файлы рабочей папки");
+  nav.setAttribute("aria-label", tr("Файлы рабочей папки"));
   const dirBar = node("div", "pp-location");
   const up = workspaceButton("", () => void load(parent(directory)), "pp-tool pp-up");
-  up.title = "Уровнем выше";
+  up.title = tr("Уровнем выше");
   up.setAttribute("aria-label", up.title);
   up.append(inspectorGlyph("up"));
   const folder = node("strong", "pp-folder");
   dirBar.append(up, folder);
   const filter = node("input", "pp-filter");
   filter.type = "search";
-  filter.placeholder = "Найти в папке";
+  filter.placeholder = tr("Найти в папке");
   filter.setAttribute("aria-label", filter.placeholder);
   const list = node("div", "pp-list");
-  const empty = status("Совпадений нет.");
+  const empty = status(tr("Совпадений нет."));
   nav.append(dirBar, filter, list);
   const stage = node("div", "pp-stage");
-  stage.append(status("Выберите файл для просмотра."));
+  stage.append(status(tr("Выберите файл для просмотра.")));
   body.append(nav, stage);
   root.append(bar, body);
 
@@ -95,7 +95,7 @@ function renderProjectPreview(container, roomId, target) {
     // The desktop reader checks size, encoding and sensitive content before displaying code.
     const view = node("div", "viewer-body viewer-text");
     stage.replaceChildren(view);
-    view.append(status("Читаем файл…"));
+    view.append(status(tr("Читаем файл…")));
     try {
       const { text } = await settingInvoke("workspace_read_text", { roomId, path });
       if (!valid() || !view.isConnected) return;
@@ -105,18 +105,18 @@ function renderProjectPreview(container, roomId, target) {
       const highlighted = codeHighlight(text, path.split(".").at(-1), markdown.utils.escapeHtml);
       if (highlighted) pre.innerHTML = highlighted;
       else pre.textContent = text;
-      view.replaceChildren(text ? pre : status("Файл пуст."));
+      view.replaceChildren(text ? pre : status(tr("Файл пуст.")));
     } catch (error) {
       if (!valid() || !view.isConnected) return;
-      const message = status(error.message || String(error));
-      const reveal = workspaceButton("Показать в Проводнике", async () => {
+      const message = status(errorText(error));
+      const reveal = workspaceButton(tr("Показать в Проводнике"), async () => {
         reveal.disabled = true;
         try {
           await settingInvoke("workspace_reveal_file", {
             roomId, path: workspace.replace(/[\\/]+$/, "") + "/" + path, revealOnly: true
           });
         } catch (reason) {
-          message.textContent = reason.message || String(reason);
+          message.textContent = errorText(reason);
         } finally {
           reveal.disabled = false;
         }
@@ -140,7 +140,7 @@ function renderProjectPreview(container, roomId, target) {
     const view = renderViewerBody({ roomId, target: file, kind, title: viewerTitle(file) });
     if (kind === "page") {
       view.querySelector("iframe").setAttribute("sandbox", "");
-      view.append(node("p", "pp-hint", "HTML без скриптов. Для запуска приложения откройте «Сайт»."));
+      view.append(node("p", "pp-hint", tr("HTML без скриптов. Для запуска приложения откройте «Сайт».")));
     }
     stage.replaceChildren(view);
   }
@@ -187,7 +187,7 @@ function renderProjectPreview(container, roomId, target) {
     up.hidden = !path;
     refresh.disabled = true;
     if (!initial) filter.value = "";
-    list.replaceChildren(status("Читаем папку…"));
+    list.replaceChildren(status(tr("Читаем папку…")));
     try {
       const { entries, truncated } = await settingInvoke("workspace_list", { roomId, directory });
       if (!valid() || id !== generation) return;
@@ -204,12 +204,12 @@ function renderProjectPreview(container, roomId, target) {
         if (entry.path === selected) button.setAttribute("aria-current", "true");
         button.append(preferenceIcon(dir ? "projects" : "configs"), node("span", "", entry.name));
         if (dir) button.append(inspectorGlyph("forward"));
-        else button.append(node("small", "", button.disabled ? "Ссылка" : fileSize(entry.size)));
+        else button.append(node("small", "", button.disabled ? tr("Ссылка") : fileSize(entry.size)));
         fragment.append(button);
       }
       if (entries.length) fragment.append(empty);
-      else fragment.append(status("Папка пуста."));
-      if (truncated) fragment.append(status("Показана только часть файлов в папке."));
+      else fragment.append(status(tr("Папка пуста.")));
+      if (truncated) fragment.append(status(tr("Показана только часть файлов в папке.")));
       list.replaceChildren(fragment);
       list.scrollTop = 0;
       filterEntries();
@@ -224,7 +224,7 @@ function renderProjectPreview(container, roomId, target) {
         }
       }
     } catch (error) {
-      if (valid() && id === generation) list.replaceChildren(status(error.message || String(error)));
+      if (valid() && id === generation) list.replaceChildren(status(errorText(error)));
     } finally {
       if (id === generation) refresh.disabled = false;
     }

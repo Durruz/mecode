@@ -10,26 +10,26 @@ function consoleText(value) {
 }
 
 function shellStatus(row) {
-  if (row.state === "running") return "Выполняется";
-  if (row.state === "stopped") return "Остановлено";
-  if (row.state === "unknown") return "Нет результата";
-  if (row.code != null) return "Код " + row.code;
-  return row.state === "failed" ? "Ошибка" : "Завершено";
+  if (row.state === "running") return tr("Выполняется");
+  if (row.state === "stopped") return tr("Остановлено");
+  if (row.state === "unknown") return tr("Нет результата");
+  if (row.code != null) return tr("Код ") + row.code;
+  return row.state === "failed" ? tr("Ошибка") : tr("Завершено");
 }
 
 function commandBlock(row) {
   const block = node("section", "shell-entry");
   const head = node("div", "shell-head");
-  const copy = node("button", "shell-copy", "Копировать");
+  const copy = node("button", "shell-copy", tr("Копировать"));
   copy.type = "button";
-  copy.title = "Скопировать команду и вывод";
+  copy.title = tr("Скопировать команду и вывод");
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(block.querySelector(".shell-cmd").textContent + "\n"
         + block.querySelector(".shell-output").textContent);
-      copy.textContent = "Скопировано";
-    } catch { copy.textContent = "Нет доступа"; }
-    setTimeout(() => { copy.textContent = "Копировать"; }, 1600);
+      copy.textContent = tr("Скопировано");
+    } catch { copy.textContent = tr("Нет доступа"); }
+    setTimeout(() => { copy.textContent = tr("Копировать"); }, 1600);
   };
   head.append(node("strong", "", names[row.agent] || row.agent), node("span", "shell-status"), copy);
   block.append(head, node("pre", "shell-cmd", consoleText(row.command)), node("pre", "shell-output"),
@@ -47,17 +47,17 @@ function updateCommandBlock(block, row) {
   const output = consoleText(row.output);
   set(".shell-status", shellStatus(row));
   set(".shell-output", output);
-  set(".shell-note", row.truncated ? "Показано начало вывода · лимит 32 КБ"
+  set(".shell-note", row.truncated ? tr("Показано начало вывода · лимит 32 КБ")
     : output || row.state === "running" ? "" : row.state === "unknown"
-      ? "Агент не передал результат команды." : "Без вывода");
+      ? tr("Агент не передал результат команды.") : tr("Без вывода"));
 }
 
 function watchAgentTerminal(host, roomId) {
   const log = node("div", "shell-log");
   log.tabIndex = 0;
-  log.setAttribute("aria-label", "Команды и вывод агентов текущего чата");
+  log.setAttribute("aria-label", tr("Команды и вывод агентов текущего чата"));
   const note = node("div", "shell-empty");
-  const jump = node("button", "shell-jump", "↓ К последней команде");
+  const jump = node("button", "shell-jump", tr("↓ К последней команде"));
   jump.type = "button";
   jump.hidden = true;
   host.append(log, jump);
@@ -93,12 +93,12 @@ function watchAgentTerminal(host, roomId) {
       }
       since = result.revision;
       note.hidden = !!blocks.size;
-      if (!blocks.size) note.textContent = "Здесь появятся команды агента и их вывод за текущий сеанс Mecode.";
+      if (!blocks.size) note.textContent = tr("Здесь появятся команды агента и их вывод за текущий сеанс Mecode.");
       if (follow && result.changes.length) log.scrollTop = log.scrollHeight;
       jump.hidden = atBottom();
     } catch (error) {
       note.hidden = false;
-      note.textContent = "Не удалось получить команды агента. " + String(error);
+      note.textContent = tr("Не удалось получить команды агента. ") + errorText(error);
     }
     if (current()) setTimeout(poll, rooms.get(roomId)?.busy?.length ? 250 : 1000);
   }

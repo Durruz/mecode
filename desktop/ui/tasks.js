@@ -2,13 +2,13 @@
 // P3: обзор параллельных задач, выбор базы и подготовка окружения worktree.
 
 const taskStatusNames = {
-  working: "В работе",
-  queued: "В очереди",
-  done: "Готово",
-  failed: "Ошибка",
-  canceled: "Отменено",
-  interrupted: "Прервано",
-  idle: "Ожидает"
+  working: tr("В работе"),
+  queued: tr("В очереди"),
+  done: tr("Готово"),
+  failed: tr("Ошибка"),
+  canceled: tr("Отменено"),
+  interrupted: tr("Прервано"),
+  idle: tr("Ожидает")
 };
 
 function taskRoom(task) {
@@ -27,34 +27,34 @@ function taskRuns(tasks, source) {
   const card = node('section', 'runs');
   const head = node('div', 'runs-head');
   const local = taskFolderKey(source?.workspace);
-  const scope = settingsSelect([['local','Эта папка'],['all','Все папки']], local ? 'local' : 'all');
+  const scope = settingsSelect([['local',tr('Эта папка')],['all',tr('Все папки')]], local ? 'local' : 'all');
   scope.disabled = !local;
-  scope.setAttribute('aria-label','Показать чаты по папке');
+  scope.setAttribute('aria-label',tr('Показать чаты по папке'));
   const heading = node('h4');
   head.append(heading, scope);
   const list = node('div','run-list');
   function update() {
     const rows = tasks.filter(task => scope.value === 'all' || taskFolderKey(task.workspace) === local);
-    heading.textContent = `Чаты · ${rows.length}`;
+    heading.textContent = tr`Чаты · ${rows.length}`;
     list.replaceChildren();
-    if (!rows.length) list.append(node('p','metric-sub','Чатов пока нет.'));
+    if (!rows.length) list.append(node('p','metric-sub',tr('Чатов пока нет.')));
     for (const task of rows) {
       const entry = node('div','run-entry');
       const open = node('button','run-link');
       open.type = 'button';
       open.onclick = () => selectRoom(task.room_id);
       open.setAttribute('aria-current',String(task.room_id === source?.id));
-      const title = task.title || 'Без названия';
+      const title = task.title || tr('Без названия');
       const status = taskStatusNames[task.status] || task.status;
-      const agent = providerInfo.get(task.agent)?.name || names[task.agent] || (task.agent === 'all' ? 'Все' : 'Агент');
+      const agent = providerInfo.get(task.agent)?.name || names[task.agent] || (task.agent === 'all' ? tr('Все') : tr('Агент'));
       const where = scope.value === 'all' ? shortWorkspace(task.workspace) : '';
       const desc = [agent, where, task.branch].filter(Boolean).join(' · ');
       open.title = [title, task.workspace, task.branch, task.agent].filter(Boolean).join(' · ');
-      open.setAttribute('aria-label', `Открыть чат: ${title}, ${desc}, ${status}`);
+      open.setAttribute('aria-label', tr`Открыть чат: ${title}, ${desc}, ${status}`);
       open.append(node('strong','',title),node('span',`run-state ${task.status}`,status),node('small','',desc));
       entry.append(open);
       if (task.last_error) entry.append(node('p','task-error',task.last_error));
-      if (task.setup) entry.append(node('small','task-setup',`Подготовка: ${task.setup}`));
+      if (task.setup) entry.append(node('small','task-setup',tr`Подготовка: ${task.setup}`));
       list.append(entry);
     }
   }
@@ -66,14 +66,14 @@ function taskRuns(tasks, source) {
 
 async function renderTasksPanel(content) {
   if (panel !== "tasks") return;
-  const loading = node("p", "empty-panel", "Загружаем задачи…");
+  const loading = node("p", "empty-panel", tr("Загружаем задачи…"));
   content.replaceChildren(loading);
   const currentRequest = () => panel === "tasks" && loading.parentNode === content;
   let tasks;
   try {
     tasks = await settingInvoke("tasks_overview");
   } catch (error) {
-    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
+    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", errorText(error)));
     return;
   }
   if (!currentRequest()) return;
@@ -85,13 +85,13 @@ async function renderTasksPanel(content) {
   const createCard = bbCard();
   let canCreate = Boolean(source?.workspace);
   const base = node("select", "bb-select");
-  addOption(base, "", "Текущий HEAD");
+  addOption(base, "", tr("Текущий HEAD"));
   if (source?.workspace) {
     try {
       const overview = await settingInvoke("workspace_git_overview", { roomId: source.id, base: null });
       if (overview.repository === false) {
         canCreate = false;
-        createCard.append(node("p", "settings-note", overview.message || "Исходный чат вне Git: worktree недоступен."));
+        createCard.append(node("p", "settings-note", overview.message || tr("Исходный чат вне Git: worktree недоступен.")));
       } else {
         for (const branch of overview.branches || []) addOption(base, branch.id, branch.label || branch.id);
       }
@@ -104,13 +104,13 @@ async function renderTasksPanel(content) {
   if (source) {
     const entry = node('div', 'team-launch');
     const text = node('div');
-    text.append(node('strong','','Команда'), node('small','','Роли, задания и прогресс'));
-    entry.append(text, settingsButton('Открыть', () => openTeam(source), 'bb-button'));
+    text.append(node('strong','',tr('Команда')), node('small','',tr('Роли, задания и прогресс')));
+    entry.append(text, settingsButton(tr('Открыть'), () => openTeam(source), 'bb-button'));
     page.append(entry, renderTaskBoard(source));
   }
-  const create = settingsButton("Создать рабочую копию", async () => {
+  const create = settingsButton(tr("Создать рабочую копию"), async () => {
     if (!source?.workspace) {
-      status.textContent = "Сначала выберите чат с рабочей папкой.";
+      status.textContent = tr("Сначала выберите чат с рабочей папкой.");
       return;
     }
     create.disabled = true;
@@ -125,19 +125,19 @@ async function renderTasksPanel(content) {
       if (typeof selectRoom === "function") selectRoom(room.id);
       if (panel === "tasks") await renderTasksPanel(content);
     } catch (error) {
-      status.textContent = error?.message || String(error);
+      status.textContent = errorText(error);
       create.disabled = false;
     }
   }, "bb-button");
   if (canCreate) {
-    base.setAttribute('aria-label','Базовая ветка');
-    createCard.append(bbRow('Базовая ветка', '', base), create,
-      node('p','settings-note','Новая ветка откроется в отдельной папке. Незакоммиченные правки останутся в исходной.'));
+    base.setAttribute('aria-label',tr('Базовая ветка'));
+    createCard.append(bbRow(tr('Базовая ветка'), '', base), create,
+      node('p','settings-note',tr('Новая ветка откроется в отдельной папке. Незакоммиченные правки останутся в исходной.')));
   }
   if (source?.workspace) {
-    page.append(foldTaskTools('Отдельная ветка Git',createCard));
+    page.append(foldTaskTools(tr('Отдельная ветка Git'),createCard));
   } else {
-    page.append(node('p','metric-sub','Выберите чат с папкой, чтобы составить план или создать ветку.'));
+    page.append(node('p','metric-sub',tr('Выберите чат с папкой, чтобы составить план или создать ветку.')));
   }
   page.append(taskRuns(tasks, source));
 
@@ -146,42 +146,42 @@ async function renderTasksPanel(content) {
     const current = tasks.find((task) => task.room_id === source.id);
     const command = node("input", "bb-input");
     command.value = current?.setup || "";
-    command.placeholder = "например, npm ci";
+    command.placeholder = tr("например, npm ci");
     const output = node("pre", "preview-logs task-prep-output");
-    output.textContent = "Вывод подготовки появится здесь.";
-    const save = settingsButton("Сохранить команду", async () => {
+    output.textContent = tr("Вывод подготовки появится здесь.");
+    const save = settingsButton(tr("Сохранить команду"), async () => {
       try {
         await settingInvoke("tasks_set_setup", { roomId: source.id, command: command.value });
-        status.textContent = "Команда подготовки сохранена для проекта.";
+        status.textContent = tr("Команда подготовки сохранена для проекта.");
       } catch (error) {
-        status.textContent = error?.message || String(error);
+        status.textContent = errorText(error);
       }
     }, "bb-button");
     let lastPrepare = null;
-    const run = settingsButton("Подготовить / повторить", async () => {
+    const run = settingsButton(tr("Подготовить / повторить"), async () => {
       run.disabled = true;
-      status.textContent = "Подготовка выполняется…";
+      status.textContent = tr("Подготовка выполняется…");
       try {
         lastPrepare = await settingInvoke("tasks_prepare", { roomId: source.id });
-        output.textContent = lastPrepare.output || (lastPrepare.success ? "Готово без вывода." : "Команда завершилась без вывода.");
+        output.textContent = lastPrepare.output || (lastPrepare.success ? tr("Готово без вывода.") : tr("Команда завершилась без вывода."));
         status.textContent = lastPrepare.success
-          ? "Подготовка завершена."
+          ? tr("Подготовка завершена.")
           : lastPrepare.timed_out
-            ? "Подготовка остановлена по тайм-ауту."
-            : `Подготовка завершилась с кодом ${lastPrepare.code ?? "?"}.`;
+            ? tr("Подготовка остановлена по тайм-ауту.")
+            : tr`Подготовка завершилась с кодом ${lastPrepare.code ?? "?"}.`;
       } catch (error) {
-        status.textContent = error?.message || String(error);
+        status.textContent = errorText(error);
       } finally {
         run.disabled = false;
       }
     }, "bb-button");
     prepCard.append(
-      bbRow("Команда проекта", "Запускается в рабочей папке выбранной задачи. Повтор начинает подготовку заново.", command),
+      bbRow(tr("Команда проекта"), tr("Запускается в рабочей папке выбранной задачи. Повтор начинает подготовку заново."), command),
       save,
       run,
       output
     );
-    page.append(foldTaskTools('Подготовка окружения',prepCard));
+    page.append(foldTaskTools(tr('Подготовка окружения'),prepCard));
   }
 
   page.append(status);

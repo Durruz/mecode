@@ -31,7 +31,7 @@ function configsPreviewList(values, makeInput, emptyText) {
     const row = node("label", "configs-map-row");
     row.append(node("code", "", value));
     const input = makeInput(value);
-    input.setAttribute("aria-label", `Локальная замена для ${value}`);
+    input.setAttribute("aria-label", tr`Локальная замена для ${value}`);
     row.append(input);
     list.append(row);
   }
@@ -51,26 +51,26 @@ function configsMappings(kind) {
 function configsScanList(scan) {
   const list = node("ul", "settings-list configs-warnings");
   for (const finding of scan.blocked || []) {
-    list.append(node("li", "configs-blocked", `Заблокировано: ${finding.path} — ${finding.kind} (${finding.detail})`));
+    list.append(node("li", "configs-blocked", tr`Заблокировано: ${finding.path} — ${trCore(finding.kind)} (${trCore(finding.detail)})`));
   }
   for (const finding of scan.warnings || []) {
-    list.append(node("li", "", `Риск: ${finding.path} — ${finding.kind}`));
+    list.append(node("li", "", tr`Риск: ${finding.path} — ${trCore(finding.kind)}`));
   }
-  if (!list.children.length) list.append(node("li", "", "Похожих на секреты значений не найдено."));
+  if (!list.children.length) list.append(node("li", "", tr("Похожих на секреты значений не найдено.")));
   return list;
 }
 
 function configsSectionSummary(scan) {
   const labels = {
-    settings: "Общие настройки",
-    profiles: "Профили",
-    projects: "Проекты",
-    project_permissions: "Правила проектов",
-    mcp_servers: "MCP-серверы",
-    instructions: "Инструкции",
-    shortcuts: "Горячие клавиши",
-    ui: "Интерфейс",
-    ui_config: "Оформление и панели"
+    settings: tr("Общие настройки"),
+    profiles: tr("Профили"),
+    projects: tr("Проекты"),
+    project_permissions: tr("Правила проектов"),
+    mcp_servers: tr("MCP-серверы"),
+    instructions: tr("Инструкции"),
+    shortcuts: tr("Горячие клавиши"),
+    ui: tr("Интерфейс"),
+    ui_config: tr("Оформление и панели")
   };
   return Object.entries(scan.sections || {})
     .filter(([, value]) => value)
@@ -80,18 +80,18 @@ function configsSectionSummary(scan) {
 
 async function renderConfigsSettings(page) {
   if (!window.__TAURI__?.core?.invoke) {
-    page.append(node("p", "settings-note", "Раздел доступен в приложении Mecode."));
+    page.append(node("p", "settings-note", tr("Раздел доступен в приложении Mecode.")));
     return;
   }
   page.classList.add("configs-page");
   recoveryPanel(page);
   let configsImport = null;
   const status = configsStatus();
-  const includeSettings = configsCheck("Общие настройки и профили провайдеров", true);
-  const includeUi = configsCheck("Интерфейс и горячие клавиши", true);
-  const includeUiConfig = configsCheck("Оформление, панели и пользовательские кнопки", true);
+  const includeSettings = configsCheck(tr("Общие настройки и профили провайдеров"), true);
+  const includeUi = configsCheck(tr("Интерфейс и горячие клавиши"), true);
+  const includeUiConfig = configsCheck(tr("Оформление, панели и пользовательские кнопки"), true);
   const exportScanArea = node("div", "configs-scan");
-  const acknowledge = configsCheck("Понимаю риск: проверка не гарантирует 100% для свободного текста", false);
+  const acknowledge = configsCheck(tr("Понимаю риск: проверка не гарантирует 100% для свободного текста"), false);
   acknowledge.wrapper.hidden = true;
 
   const choices = [includeSettings, includeUi, includeUiConfig];
@@ -106,7 +106,7 @@ async function renderConfigsSettings(page) {
     acknowledge.input.disabled = lock;
     exportButton.disabled = lock || !choices.some(choice => choice.input.checked);
   }
-  const exportButton = settingsButton("Проверить и экспортировать…", async () => {
+  const exportButton = settingsButton(tr("Проверить и экспортировать…"), async () => {
     if (configsBusy) return;
     configsBusy = true;
     lockExport(true);
@@ -123,7 +123,7 @@ async function renderConfigsSettings(page) {
       exportScanArea.replaceChildren(configsScanList(scan));
       if (scan.blocked.length) {
         resetApproval();
-        status.textContent = "Экспорт остановлен. Уберите возможные секреты из указанных полей и проверьте снова.";
+        status.textContent = tr("Экспорт остановлен. Уберите возможные секреты из указанных полей и проверьте снова.");
         return;
       }
       const warnings = JSON.stringify(scan.warnings);
@@ -131,13 +131,13 @@ async function renderConfigsSettings(page) {
         warningKey = warnings;
         acknowledge.input.checked = false;
         acknowledge.wrapper.hidden = false;
-        status.textContent = `Проверьте разделы перед сохранением: ${configsSectionSummary(scan)}.`;
+        status.textContent = tr`Проверьте разделы перед сохранением: ${configsSectionSummary(scan)}.`;
         return;
       }
       const stamp = new Date().toISOString().slice(0, 10);
       const path = await window.__TAURI__.dialog.save({
         defaultPath: `mecode-config-${stamp}.json`,
-        filters: [{ name: "Конфиг Mecode", extensions: ["json"] }]
+        filters: [{ name: tr("Конфиг Mecode"), extensions: ["json"] }]
       });
       if (!path) return;
       const result = await settingInvoke("configs_export", {
@@ -146,11 +146,11 @@ async function renderConfigsSettings(page) {
         acknowledgeWarnings: scan.warnings.length > 0 && acknowledge.input.checked
       });
       resetApproval();
-      status.textContent = `Сохранено: ${result.path} · ${Math.ceil(result.bytes / 1024)} КиБ`;
+      status.textContent = tr`Сохранено: ${result.path} · ${Math.ceil(result.bytes / 1024)} КиБ`;
       if (result.omitted_environment_keys.length) {
-        status.append(node("small", "settings-note", `Не перенесены значения переменных: ${result.omitted_environment_keys.join(", ")}.`));
+        status.append(node("small", "settings-note", tr`Не перенесены значения переменных: ${result.omitted_environment_keys.join(", ")}.`));
       }
-      if (result.has_ui_config) status.append(node("small", "settings-note", "Оформление и панели включены в файл."));
+      if (result.has_ui_config) status.append(node("small", "settings-note", tr("Оформление и панели включены в файл.")));
     } catch (error) {
       showError("settings-error", error);
     } finally {
@@ -170,14 +170,14 @@ async function renderConfigsSettings(page) {
     });
   }
   exportButton.classList.add("cfg-primary");
-  const exportRow = bbRow("Разделы для экспорта", "Перед сохранением Mecode проверит выбранные разделы на известные форматы токенов.", exportButton);
-  page.append(bbCard("Экспорт настроек", exportRow, options, exportScanArea, acknowledge.wrapper, status,
-    node("p", "cfg-note", "Ключи профилей и значения переменных среды не переносятся. Проверьте текст и аргументы команд вручную.")));
+  const exportRow = bbRow(tr("Разделы для экспорта"), tr("Перед сохранением Mecode проверит выбранные разделы на известные форматы токенов."), exportButton);
+  page.append(bbCard(tr("Экспорт настроек"), exportRow, options, exportScanArea, acknowledge.wrapper, status,
+    node("p", "cfg-note", tr("Ключи профилей и значения переменных среды не переносятся. Проверьте текст и аргументы команд вручную."))));
 
   // Импорт.
   const importStatus = configsStatus();
   const previewArea = node("div", "configs-preview");
-  const applyButton = settingsButton("Применить проверенный файл", async () => {
+  const applyButton = settingsButton(tr("Применить проверенный файл"), async () => {
     if (!configsImport || configsBusy) return;
     configsBusy = applyButton.disabled = true;
     showError("settings-error", null);
@@ -198,9 +198,9 @@ async function renderConfigsSettings(page) {
         else applyUiConfig(result.ui_config);
       }
       importStatus.textContent = result.backup
-        ? `Импорт применён. Резервная копия: ${result.backup}`
-        : "Импорт применён.";
-      const rollback = settingsButton("Откатить импорт", async () => {
+        ? tr`Импорт применён. Резервная копия: ${result.backup}`
+        : tr("Импорт применён.");
+      const rollback = settingsButton(tr("Откатить импорт"), async () => {
         rollback.disabled = true;
         try {
           let restored = null;
@@ -215,8 +215,8 @@ async function renderConfigsSettings(page) {
           }
           localStorage.removeItem("mecode.desktop.rollback");
           importStatus.textContent = restored
-            ? `Настройки восстановлены из ${restored.backup}`
-            : "Интерфейс восстановлен из резервного снимка";
+            ? tr`Настройки восстановлены из ${restored.backup}`
+            : tr("Интерфейс восстановлен из резервного снимка");
           showError("settings-error", null);
         } catch (error) {
           showError("settings-error", error);
@@ -238,7 +238,7 @@ async function renderConfigsSettings(page) {
   applyButton.classList.add("cfg-primary");
   applyButton.hidden = applyButton.disabled = true;
 
-  const chooseButton = settingsButton("Выбрать файл…", async () => {
+  const chooseButton = settingsButton(tr("Выбрать файл…"), async () => {
     if (configsBusy) return;
     configsBusy = chooseButton.disabled = true;
     configsImport = null;
@@ -249,7 +249,7 @@ async function renderConfigsSettings(page) {
     try {
       const path = await window.__TAURI__.dialog.open({
         multiple: false,
-        filters: [{ name: "Конфиг Mecode", extensions: ["json"] }]
+        filters: [{ name: tr("Конфиг Mecode"), extensions: ["json"] }]
       });
       if (!path) return;
       const preview = await settingInvoke("configs_preview", { path });
@@ -267,21 +267,21 @@ async function renderConfigsSettings(page) {
     const preview = configsImport;
     const meta = node("div", "configs-meta");
     meta.append(
-      node("strong", "", `${preview.format} · версия ${preview.version}`),
-      node("small", "", `Создан ${new Date(preview.created_at).toLocaleString()} · Mecode ${preview.app_version}`),
-      node("small", "", `Источник: ${preview.source.host || "неизвестно"} (${preview.source.os || "?"})`),
-      node("small", "", `Отпечаток файла: ${String(preview.digest || "").slice(0, 16)}…`)
+      node("strong", "", tr`${preview.format} · версия ${preview.version}`),
+      node("small", "", tr`Создан ${new Date(preview.created_at).toLocaleString(uiLocale)} · Mecode ${preview.app_version}`),
+      node("small", "", tr`Источник: ${preview.source.host || tr("неизвестно")} (${preview.source.os || "?"})`),
+      node("small", "", tr`Отпечаток файла: ${String(preview.digest || "").slice(0, 16)}…`)
     );
     const counts = node("ul", "settings-list");
     const labels = {
-      profiles: "Профилей провайдеров",
-      projects: "Проектов",
-      project_permissions: "Правил проектов",
-      mcp_servers: "MCP-серверов",
-      instructions: "Инструкции",
-      shortcuts: "Горячих клавиш",
-      ui: "Интерфейс",
-      ui_config: "Оформление и панели"
+      profiles: tr("Профилей провайдеров"),
+      projects: tr("Проектов"),
+      project_permissions: tr("Правил проектов"),
+      mcp_servers: tr("MCP-серверов"),
+      instructions: tr("Инструкции"),
+      shortcuts: tr("Горячих клавиш"),
+      ui: tr("Интерфейс"),
+      ui_config: tr("Оформление и панели")
     };
     for (const [key, value] of Object.entries(preview.sections)) {
       counts.append(node("li", "", `${labels[key] || key}: ${value}`));
@@ -289,44 +289,44 @@ async function renderConfigsSettings(page) {
     previewArea.append(meta, counts);
     if (preview.warnings.length) {
       const warnings = node("ul", "settings-list configs-warnings");
-      for (const warning of preview.warnings) warnings.append(node("li", "", warning));
+      for (const warning of preview.warnings) warnings.append(node("li", "", trCore(warning)));
       previewArea.append(warnings);
     }
     if (preview.projects.length) {
-      previewArea.append(node("h4", "", "Пути проектов"), configsPreviewList(preview.projects, (value) => {
+      previewArea.append(node("h4", "", tr("Пути проектов")), configsPreviewList(preview.projects, (value) => {
         const input = node("input", "bb-input");
         input.value = value;
         input.dataset.configsPath = value;
         return input;
-      }, "Проектов нет."));
+      }, tr("Проектов нет.")));
     }
     if (preview.commands.length) {
-      previewArea.append(node("h4", "", "Команды запуска"), configsPreviewList(preview.commands, (value) => {
+      previewArea.append(node("h4", "", tr("Команды запуска")), configsPreviewList(preview.commands, (value) => {
         const input = node("input", "bb-input");
         input.value = value;
         input.dataset.configsCommand = value;
         return input;
-      }, "Команд нет."));
+      }, tr("Команд нет.")));
     }
     if (preview.environment_keys.length || preview.mcp_environment_keys.length) {
-      previewArea.append(node("p", "settings-note", "Значения переменных среды не переносятся. Имена перечислены только для справки."));
+      previewArea.append(node("p", "settings-note", tr("Значения переменных среды не переносятся. Имена перечислены только для справки.")));
     }
-    previewArea.append(node("p", "settings-note", "Применение разрешено только для проверенного содержимого. Если файл изменится после предпросмотра, потребуется новая проверка."));
+    previewArea.append(node("p", "settings-note", tr("Применение разрешено только для проверенного содержимого. Если файл изменится после предпросмотра, потребуется новая проверка.")));
     applyButton.hidden = false;
     applyButton.disabled = !preview.digest;
-    importStatus.textContent = "Проверьте переназначение путей и команд, затем нажмите «Применить проверенный файл».";
+    importStatus.textContent = tr("Проверьте переназначение путей и команд, затем нажмите «Применить проверенный файл».");
   }
 
   page.append(
-    bbCard("Импорт настроек",
-      bbRow("Файл конфигурации · JSON", "Сначала проверьте содержимое. Изменения применятся только после подтверждения.", chooseButton),
+    bbCard(tr("Импорт настроек"),
+      bbRow(tr("Файл конфигурации · JSON"), tr("Сначала проверьте содержимое. Изменения применятся только после подтверждения."), chooseButton),
       previewArea,
       applyButton,
       importStatus)
   );
 
   if (hasUiRollback()) {
-    const persistentRollback = settingsButton("Откатить последний импорт", async () => {
+    const persistentRollback = settingsButton(tr("Откатить последний импорт"), async () => {
       persistentRollback.disabled = true;
       try {
         let restored = null;
@@ -341,8 +341,8 @@ async function renderConfigsSettings(page) {
         }
         localStorage.removeItem("mecode.desktop.rollback");
         importStatus.textContent = restored
-          ? `Настройки восстановлены из ${restored.backup}`
-          : "Интерфейс восстановлен из резервного снимка";
+          ? tr`Настройки восстановлены из ${restored.backup}`
+          : tr("Интерфейс восстановлен из резервного снимка");
         persistentRollback.remove();
         showError("settings-error", null);
       } catch (error) {

@@ -655,11 +655,11 @@ impl Hub {
         {
             let history = agents::chat_api::history(&st.messages, fresh[0].seq, st.room.forgot.get(&agent).copied().unwrap_or(0));
             if !history.is_empty() {
-                prompt = format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}");
+                prompt = say_format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}", "Earlier messages for context:\n{history}\n\n{prompt}");
             }
         }
         if plan && agent != AgentId::Codex {
-            prompt.push_str(codex_prompt::PLAN);
+            prompt.push_str(codex_prompt::plan_rules());
         }
         let attachments: Vec<&Attachment> = fresh.iter().flat_map(|m| &m.attachments).collect();
         let images = attachments.iter().filter(|a| a.is_image).map(|a| a.path.clone()).collect();

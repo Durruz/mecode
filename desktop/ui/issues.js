@@ -20,16 +20,16 @@ function updateAgentSetup(values = {}) {
 async function checkAgents() {
   updateAgentSetup({checking: true, problem: ""});
   try { agentSetup.items = await request("/api/agents/ready"); }
-  catch (error) { agentSetup.problem = error.message || String(error); }
+  catch (error) { agentSetup.problem = errorText(error); }
   updateAgentSetup({checking: false});
 }
 async function agentWork(id, stage, run) {
-  if (agentSetup.work.has(id)) throw new Error("Дождитесь окончания предыдущего действия.");
+  if (agentSetup.work.has(id)) throw new Error(tr("Дождитесь окончания предыдущего действия."));
   agentSetup.work.set(id, stage);
   agentSetup.errors.delete(id);
   updateAgentSetup();
   try { return await run(); }
-  catch (error) { agentSetup.errors.set(id, error.message || String(error)); throw error; }
+  catch (error) { agentSetup.errors.set(id, errorText(error)); throw error; }
   finally { agentSetup.work.delete(id); updateAgentSetup(); }
 }
 function installAgent(id) {
@@ -38,7 +38,7 @@ function installAgent(id) {
     if (setupPrograms.installing) await setupPrograms.installing;
     await settingInvoke("setup_tool", {key: id, upgrade: false});
     await checkAgents();
-    if (!agentSetup.items?.[id]?.version) throw new Error(`${cliNames[id]} установлен, но не запускается. Перезапустите Mecode.`);
+    if (!agentSetup.items?.[id]?.version) throw new Error(tr`${cliNames[id]} установлен, но не запускается. Перезапустите Mecode.`);
     refreshModelCatalog();
   });
 }
@@ -59,38 +59,38 @@ function refreshModelCatalog() {
 
 function providerIssue(text, author = "") {
   const t = String(text || "").toLowerCase();
-  if (t.includes("песочница codex не запустилась")) {
-    return { id: "sandbox", label: "Песочница Codex не запустилась",
-      hint: "В настройках Codex выбрана песочница с правами администратора, но Windows её не подготовила. Поэтому Codex не может выполнять команды и читать файлы. Обычной песочнице такие права не нужны: она тоже ограничивает запись, но слабее закрывает сеть." };
+  if (t.includes("песочница codex не запустилась")) { // i18n: текст ядра
+    return { id: "sandbox", label: tr("Песочница Codex не запустилась"),
+      hint: tr("В настройках Codex выбрана песочница с правами администратора, но Windows её не подготовила. Поэтому Codex не может выполнять команды и читать файлы. Обычной песочнице такие права не нужны: она тоже ограничивает запись, но слабее закрывает сеть.") };
   }
   const program = /не удалось запустить `([^`]+)`/.exec(t)?.[1];
   if (program) {
     const agent = /(?:^|[\\/])(claude|codex)(?:\.exe|\.cmd)?(?: app-server)?$/.exec(program)?.[1] || (cliNames[author] ? author : undefined);
-    return { id: "missing", agent, label: agent ? `${cliNames[agent]} не найден` : "Программа агента не найдена",
-      hint: agent ? "Mecode может установить его сам." : "Проверьте команду запуска в настройках подключения." };
+    return { id: "missing", agent, label: agent ? tr`${cliNames[agent]} не найден` : tr("Программа агента не найдена"),
+      hint: agent ? tr("Mecode может установить его сам.") : tr("Проверьте команду запуска в настройках подключения.") };
   }
   if (t.includes("request blocked before it reached anthropic") && /\b403\b/.test(t)) {
-    return { id: "network", label: "Anthropic отклонил запрос из этой сети", code: "HTTP 403",
-      hint: "Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет." };
+    return { id: "network", label: tr("Anthropic отклонил запрос из этой сети"), code: "HTTP 403",
+      hint: tr("Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет.") };
   }
   if (/\b403\b/.test(t)) {
-    return { id: "forbidden", label: "Провайдер отклонил запрос", code: "HTTP 403",
-      hint: "Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера." };
+    return { id: "forbidden", label: tr("Провайдер отклонил запрос"), code: "HTTP 403",
+      hint: tr("Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера.") };
   }
   if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк|api-ключ не найден/.test(t)) {
-    return { id: "auth", label: "Нужен вход", hint: "Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос." };
+    return { id: "auth", label: tr("Нужен вход"), hint: tr("Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос.") };
   }
   if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|hit your limit|insufficient_quota|лимит/.test(t)) {
-    return { id: "limit", label: "Лимит исчерпан", hint: "Дождитесь обновления лимита или продолжите с другим агентом." };
+    return { id: "limit", label: tr("Лимит исчерпан"), hint: tr("Дождитесь обновления лимита или продолжите с другим агентом.") };
   }
   if (/\b529\b|overloaded|service unavailable|internal server error|bad gateway|gateway timeout|high demand|(?:http|status|error)[\s:]*(?:code[\s:]*)?5\d\d\b/.test(t)) {
-    return { id: "overloaded", label: "Сервис перегружен", hint: "Это временно. Подождите минуту и повторите." };
+    return { id: "overloaded", label: tr("Сервис перегружен"), hint: tr("Это временно. Подождите минуту и повторите.") };
   }
   if (/enotfound|econnrefused|econnreset|etimedout|eai_again|fetch failed|getaddrinfo|dns error|connection error|connection refused|connection reset|unable to connect|error sending request|stream disconnected|network error|timed out|превышено время/.test(t)) {
-    return { id: "offline", label: "Нет связи с сервисом", hint: "Проверьте интернет, VPN или прокси и повторите." };
+    return { id: "offline", label: tr("Нет связи с сервисом"), hint: tr("Проверьте интернет, VPN или прокси и повторите.") };
   }
   if (/interrupted|aborted|cancell?ed|прерван|оборван/.test(t)) {
-    return { id: "interrupted", label: "Ход прерван", hint: "Агент не закончил ответ. Его можно запустить заново с того же сообщения." };
+    return { id: "interrupted", label: tr("Ход прерван"), hint: tr("Агент не закончил ответ. Его можно запустить заново с того же сообщения.") };
   }
   return null;
 }
@@ -108,7 +108,7 @@ function providerDiagnostic(issue, text, message = null) {
   heading.append(node("strong", "", issue.label));
   if (issue.code) heading.append(node("span", "diagnostic-code", issue.code));
   const details = node("details");
-  details.append(node("summary", "", "Технические подробности"), node("pre", "", text));
+  details.append(node("summary", "", tr("Технические подробности")), node("pre", "", trCore(text)));
   details.addEventListener("toggle", () => {
     const scroll = card.closest(".feed-scroll");
     if (!details.open || !scroll) return;
@@ -119,7 +119,7 @@ function providerDiagnostic(issue, text, message = null) {
   });
   let hint = issue.hint;
   const reset = issue.id === "limit" && message ? limitReset(quotas?.[message.author]) : 0;
-  if (reset) hint = `Лимит обновится через ${resetText(reset)}. Можно продолжить с другим агентом.`;
+  if (reset) hint = tr`Лимит обновится через ${resetText(reset)}. Можно продолжить с другим агентом.`;
   card.append(heading, node("p", "", hint));
   if (message) appendIssueActions(card, issue, message);
   card.append(details);
@@ -139,7 +139,7 @@ function retireIssueActions(destination, message) {
 async function retryFailedTurn(roomId, agent) {
   const runs = await request(roomPath(roomId, "/runs?limit=50"));
   const run = runs.find(run => run.agent === agent);
-  if (!run || !["failed", "interrupted", "canceled"].includes(run.status)) throw new Error("Повторять нечего: последний ход агента закончился без ошибки.");
+  if (!run || !["failed", "interrupted", "canceled"].includes(run.status)) throw new Error(tr("Повторять нечего: последний ход агента закончился без ошибки."));
   await request(`/api/runs/${encodeURIComponent(run.id)}/retry`, "POST");
 }
 
@@ -159,42 +159,42 @@ function appendIssueActions(card, issue, message) {
       status.classList.remove("is-error");
       status.textContent = busy;
       try { await run(); status.textContent = ""; }
-      catch (error) { status.textContent = error.message || String(error); status.classList.add("is-error"); }
+      catch (error) { status.textContent = errorText(error); status.classList.add("is-error"); }
       finally { for (const item of buttons.children) item.disabled = false; }
     });
     return button;
   }));
   const own = Boolean(cliNames[agent]) && desktopWindow();
-  const retry = ["Повторить", () => retryFailedTurn(roomId, agent)];
-  const proxy = desktopWindow() && ["Настроить прокси", () => openSettingsPage("environment", "Переменные окружения недоступны")];
-  const connection = desktopWindow() && ["Открыть подключение", () => openSettingsPage("connections", "Подключения недоступны")];
-  const signIn = own && ["Войти", async () => {
+  const retry = [tr("Повторить"), () => retryFailedTurn(roomId, agent)];
+  const proxy = desktopWindow() && [tr("Настроить прокси"), () => openSettingsPage("environment", tr("Переменные окружения недоступны"))];
+  const connection = desktopWindow() && [tr("Открыть подключение"), () => openSettingsPage("connections", tr("Подключения недоступны"))];
+  const signIn = own && [tr("Войти"), async () => {
     // Вход мог просто закончиться: тогда спрашивать о смене аккаунта не нужно.
     await checkAgents();
     if (await signInAgent(agent)) await retryFailedTurn(roomId, agent);
-  }, "Завершите вход в браузере."];
-  const install = own && [`Установить ${cliNames[agent]}`, async () => {
+  }, tr("Завершите вход в браузере.")];
+  const install = own && [tr`Установить ${cliNames[agent]}`, async () => {
     await installAgent(agent);
     if (agentState(agent) !== "signed-out") return retryFailedTurn(roomId, agent);
-    card.querySelector("strong").textContent = `${cliNames[agent]} установлен`;
-    card.querySelector("p").textContent = "Осталось войти в аккаунт. После входа Mecode повторит запрос.";
+    card.querySelector("strong").textContent = tr`${cliNames[agent]} установлен`;
+    card.querySelector("p").textContent = tr("Осталось войти в аккаунт. После входа Mecode повторит запрос.");
     offer([signIn]);
-  }, "Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение."];
+  }, tr("Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение.")];
   const other = [...messageAgents].find(id => id !== agent && providerInfo.get(id)?.enabled && !disabledAgentMap[id]);
-  const handoff = other && [`Продолжить с ${names[other]}`, () => {
+  const handoff = other && [tr`Продолжить с ${names[other]}`, () => {
     const alias = providerInfo.get(other)?.alias || other;
-    return request(roomPath(roomId, "/messages"), "POST", {text: `@${alias} продолжи задачу: ${names[agent]} упёрся в лимит.`});
+    return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} продолжи задачу: ${names[agent]} упёрся в лимит.`});
   }];
-  const plain = own && ["Включить обычную", async () => {
+  const plain = own && [tr("Включить обычную"), async () => {
     await saveCoreSettings({provider_options: {codex_plain_sandbox: true}});
-    await request(roomPath(roomId, "/messages"), "POST", {text: `@${providerInfo.get(agent)?.alias || agent} песочница теперь запускается. Повтори команды, которые не выполнились.`});
+    await request(roomPath(roomId, "/messages"), "POST", {text: tr`@${providerInfo.get(agent)?.alias || agent} песочница теперь запускается. Повтори команды, которые не выполнились.`});
   }];
   offer({
     sandbox: [plain || retry],
     missing: issue.agent ? [install || retry] : [connection, retry],
     auth: own ? [signIn, retry] : [connection, retry],
-    limit: [handoff, own && ["Аккаунты", () => cliAccounts.open(agent)], retry],
-    forbidden: [["Выбрать модель", () => { composerAgent = agent; renderControls(); showComposerPopover("model-toggle"); }], retry],
+    limit: [handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], retry],
+    forbidden: [[tr("Выбрать модель"), () => { composerAgent = agent; renderControls(); showComposerPopover("model-toggle"); }], retry],
     network: [retry, proxy],
     offline: [retry, proxy],
   }[issue.id] || [retry]);

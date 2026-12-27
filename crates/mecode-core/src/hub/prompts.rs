@@ -40,17 +40,17 @@ pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
 
 pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> String {
     let mut s = String::new();
-    if wrapped { s.push_str("Новые сообщения в общем чате Mecode:\n\n"); }
+    if wrapped { s.push_str(say("Новые сообщения в общем чате Mecode:\n\n", "New messages in the shared Mecode chat:\n\n")); }
     for m in fresh {
         if wrapped { s.push_str(&format!("[{}]: ", m.author.name())); }
         s.push_str(&m.text);
         if wrapped || !m.attachments.is_empty() { s.push('\n'); }
         if !m.attachments.is_empty() {
-            s.push_str("Вложения (прочитай с диска):\n");
+            s.push_str(say("Вложения (прочитай с диска):\n", "Attachments (read them from disk):\n"));
             for a in &m.attachments {
                 let label = match a.local {
-                    Some(crate::model::LocalReference::Folder) => "локальная папка, оригинал: ",
-                    Some(crate::model::LocalReference::File) => "локальный файл, оригинал: ",
+                    Some(crate::model::LocalReference::Folder) => say("локальная папка, оригинал: ", "local folder, original: "),
+                    Some(crate::model::LocalReference::File) => say("локальный файл, оригинал: ", "local file, original: "),
                     None => "",
                 };
                 s.push_str(&format!("- {label}{}: {}\n", a.name, a.path.display()));
@@ -58,15 +58,20 @@ pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> 
         }
         if wrapped { s.push('\n'); }
     }
-    if wrapped { s.push_str(&format!("Ответь как {}.", agent.display())); }
+    if wrapped { s.push_str(&answer_as(agent)); }
     s
+}
+
+fn answer_as(agent: AgentId) -> String {
+    say_format!("Ответь как {}.", "Reply as {}.", agent.display())
 }
 
 /// Сообщения, которые агент получает посреди своей работы.
 pub(crate) fn format_passed(agent: AgentId, fresh: &[&Message]) -> String {
     let messages = format_chat(agent, fresh, true);
-    let messages = messages.strip_suffix(&format!("Ответь как {}.", agent.display())).unwrap_or(&messages);
-    format!("{messages}Эти сообщения пришли, пока ты работаешь. Учти их сразу и продолжай начатую задачу, если в них не просят другого.")
+    let messages = messages.strip_suffix(&answer_as(agent)).unwrap_or(&messages);
+    say_format!("{messages}Эти сообщения пришли, пока ты работаешь. Учти их сразу и продолжай начатую задачу, если в них не просят другого.",
+        "{messages}These messages arrived while you are working. Take them into account right away and carry on with the current task unless they ask for something else.")
 }
 
 /// Имена файлов и относительные пути с расширением, встречающиеся в тексте.
@@ -103,7 +108,7 @@ pub(crate) fn title_from_message(message: &Message) -> Option<String> {
         let words = line.split_whitespace().skip_while(|word| {
             matches!(
                 word.trim_end_matches([',', ':', ';']).to_lowercase().as_str(),
-                "@claude" | "@клод" | "@codex" | "@кодекс" | "@all" | "@все" | "@both" | "@оба"
+                "@claude" | "@клод" | "@codex" | "@кодекс" | "@all" | "@все" | "@both" | "@оба" // i18n: слова человека
             )
         });
         let title = words.collect::<Vec<_>>().join(" ");
@@ -114,8 +119,9 @@ pub(crate) fn title_from_message(message: &Message) -> Option<String> {
 
 pub(super) fn with_summary(messages: String, summary: Option<&str>) -> String {
     match summary {
-        Some(summary) => format!(
-            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{messages}"
+        Some(summary) => say_format!(
+            "Сводка предыдущего обсуждения (контекст был сжат, детали можно перечитать в истории чата):\n\n{summary}\n\n{messages}",
+            "Summary of the earlier discussion (the context was compacted, details are in the chat history):\n\n{summary}\n\n{messages}"
         ),
         None => messages,
     }
@@ -125,12 +131,14 @@ pub(super) fn with_global(messages: String, instructions: &str, reset: bool) -> 
     let instructions = instructions.trim();
     if instructions.is_empty() {
         if reset {
-            format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}")
+            say_format!("Глобальные инструкции пользователя не заданы. Прежние глобальные инструкции больше не действуют.\n\n{messages}",
+                "The user has no global instructions. Earlier global instructions no longer apply.\n\n{messages}")
         } else {
             messages
         }
     } else {
-        format!("Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}")
+        say_format!("Текущие глобальные инструкции пользователя заменяют ранее заданные глобальные инструкции:\n\n{instructions}\n\n---\n\n{messages}",
+            "The user's current global instructions replace any earlier global instructions:\n\n{instructions}\n\n---\n\n{messages}")
     }
 }
 
@@ -198,6 +206,11 @@ pub(crate) const QUESTION_PROTOCOL: &str =
 Use valid JSON with a question string and an options array of 2 to 4 distinct option strings. \
 Wait for the user's response before carrying out any option.";
 
+/// Язык назван условием, а не словами «на языке пользователя»: увидев их, Codex Luna гадает
+/// по часовому поясу и отвечает по-русски на английскую просьбу.
+pub(crate) const LANGUAGE_RULE: &str =
+    "If the latest [user] message is in English, reply in English. If it is in another language, reply in that language.";
+
 pub(crate) fn system_prompt(agent: AgentId) -> String {
     let me = agent.display();
     let other = agent.other().display();
@@ -206,9 +219,9 @@ pub(crate) fn system_prompt(agent: AgentId) -> String {
         "For status and plan questions, answer from the conversation first when possible. \
 Before long builds or checks, briefly tell the user what you are starting. \
 Use background execution when safe to continue independent work. Avoid long blocking polling loops. Verify results before reporting success.\n\
-- Write command descriptions and helper task names in the language the user writes in: the user follows your work by them.\n\
+- Write command descriptions and helper task names in the same language as your replies: the user follows your work by them.\n\
 - For work of three or more steps keep a task list with TaskCreate and TaskUpdate, or TodoWrite if you have it. \
-Load them with ToolSearch when they are deferred. Write short steps in the user's language, mark a step in_progress when you start it and completed right after. \
+Load them with ToolSearch when they are deferred. Write short steps in the same language as your replies, mark a step in_progress when you start it and completed right after. \
 The user sees this list as a live plan, so do not repeat it in your messages. Skip it for questions and small edits.\n- "
     } else { "" };
     format!(
@@ -220,7 +233,7 @@ Both of you work in the same project folder.\n\
 Do not mention @{other_tag} when you need nothing from {other}, otherwise you two loop forever.\n\
 - Coordinate before editing: say which files you are going to change, and do not edit files {other} said it is working on.\n\
 - The user may address only one of you. If the message was not for you and you have nothing useful to add, reply briefly.\n\
-- Reply in the language the user writes in.\n\
+- {LANGUAGE_RULE}\n\
 - {timing}{PICTURE_RULE}\n\
 - {QUESTION_PROTOCOL}"
     )

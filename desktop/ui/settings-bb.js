@@ -3,7 +3,7 @@
 // Подключается до settings.js: разделы ссылаются на эти функции при загрузке.
 
 const bbPalettes = [
-  ["default", "По умолчанию"], ["nord", "Nord"], ["dracula", "Dracula"], ["solarized", "Solarized"],
+  ["default", tr("По умолчанию")], ["nord", "Nord"], ["dracula", "Dracula"], ["solarized", "Solarized"],
   ["gruvbox", "Gruvbox"], ["catppuccin", "Catppuccin"]
 ];
 const bbFaviconColors = {
@@ -11,8 +11,8 @@ const bbFaviconColors = {
   teal: "#4fd1c5", blue: "#5b9df5", purple: "#a77bf3", pink: "#f27bb5"
 };
 const bbFaviconLabels = [
-  ["default", "По умолчанию"], ["red", "Красный"], ["orange", "Оранжевый"], ["yellow", "Жёлтый"], ["green", "Зелёный"],
-  ["teal", "Бирюзовый"], ["blue", "Синий"], ["purple", "Фиолетовый"], ["pink", "Розовый"]
+  ["default", tr("По умолчанию")], ["red", tr("Красный")], ["orange", tr("Оранжевый")], ["yellow", tr("Жёлтый")], ["green", tr("Зелёный")],
+  ["teal", tr("Бирюзовый")], ["blue", tr("Синий")], ["purple", tr("Фиолетовый")], ["pink", tr("Розовый")]
 ];
 
 let bbControlSequence = 0;
@@ -73,24 +73,34 @@ function bbCard(title, ...rows) {
   return card;
 }
 
+function languageCard() {
+  const select = settingsSelect(Object.entries(uiLanguages).map(([code, {name}]) => [code, name]), uiLanguage);
+  select.className = "bb-select";
+  select.id = "ui-language";
+  select.setAttribute("aria-label", tr("Язык интерфейса"));
+  select.addEventListener("change", () => setLanguage(select.value));
+  return bbCard(tr("Язык"), bbRow(tr("Язык интерфейса"), tr("Окно перезагрузится, черновики и чаты останутся на месте. Агенты отвечают на том языке, на котором вы пишете."), select));
+}
+
 function renderGeneralSettings(page) {
+  page.append(languageCard());
   return renderCoreGeneral(page).then(() => {
     page.append(
-      bbCard("Чаты и редактирование",
+      bbCard(tr("Чаты и редактирование"),
         rememberDraftsRow(),
-        bbToggle("navigateOnCreate", "Переходить в чат при создании", "Открывать новый чат сразу после нажатия «Новый чат»."),
-        bbToggle("showBeforeClear", "Показывать сообщения до очистки контекста", "Прежние сообщения остаются в чате для чтения. Агент их не видит.", () => { if (activeId) void navigateHistory(null,"bottom"); }),
-        bbToggle("archiveConfirm", "Подтверждение архивации", "Спрашивать перед архивацией чата с неархивными дочерними чатами."),
-        bbSelect("followup", "Поведение Enter, пока агент отвечает", "Очередь: сообщение уйдёт, когда агент закончит. Сразу: Claude и Codex прочтут сообщение, не прерывая работу, другой агент остановится и начнёт с него. Ctrl+Enter делает наоборот.", [["queue", "Очередь"], ["steer", "Сразу"]]),
-        bbToggle("summarizeShell", "Сводки команд", "Показывать короткие сводки для команд чтения, списка и поиска. Выключите, чтобы видеть текст команды; вывод раскрывается по щелчку.", () => { if (activeId) renderFeed(false); }),
-        bbToggle("showActivity", "Показывать действия инструментов", "Выключите, чтобы скрыть строки действий агентов в ленте и оставить только ответы."),
-        bbRow("Руководство по настройке", "Краткая справка о подключении агентов, проектов и устройств.",
-          settingsButton("Открыть справку", () => void openSettingsSection("guide"), "bb-button"))),
-      bbCard("Терминал",
-        bbToggle("copyOnSelect", "Копировать при выделении", "Выделенный в терминале текст сразу копируется в буфер обмена. На остальной интерфейс не влияет."),
-        bbSelect("terminalFontSize", "Размер шрифта терминала", "Размер символов во встроенном терминале.", [12, 13, 14, 15, 16, 18].map((size) => [String(size), `${size} px`]))),
-      bbCard("Приватность",
-        bbToggle("streamerMode", "Режим стримера", "Скрывает почту аккаунтов в лимитах, чтобы её не было видно при показе экрана.", applyStreamerMode)));
+        bbToggle("navigateOnCreate", tr("Переходить в чат при создании"), tr("Открывать новый чат сразу после нажатия «Новый чат».")),
+        bbToggle("showBeforeClear", tr("Показывать сообщения до очистки контекста"), tr("Прежние сообщения остаются в чате для чтения. Агент их не видит."), () => { if (activeId) void navigateHistory(null,"bottom"); }),
+        bbToggle("archiveConfirm", tr("Подтверждение архивации"), tr("Спрашивать перед архивацией чата с неархивными дочерними чатами.")),
+        bbSelect("followup", tr("Поведение Enter, пока агент отвечает"), tr("Очередь: сообщение уйдёт, когда агент закончит. Сразу: Claude и Codex прочтут сообщение, не прерывая работу, другой агент остановится и начнёт с него. Ctrl+Enter делает наоборот."), [["queue", tr("Очередь")], ["steer", tr("Сразу")]]),
+        bbToggle("summarizeShell", tr("Сводки команд"), tr("Показывать короткие сводки для команд чтения, списка и поиска. Выключите, чтобы видеть текст команды; вывод раскрывается по щелчку."), () => { if (activeId) renderFeed(false); }),
+        bbToggle("showActivity", tr("Показывать действия инструментов"), tr("Выключите, чтобы скрыть строки действий агентов в ленте и оставить только ответы.")),
+        bbRow(tr("Руководство по настройке"), tr("Краткая справка о подключении агентов, проектов и устройств."),
+          settingsButton(tr("Открыть справку"), () => void openSettingsSection("guide"), "bb-button"))),
+      bbCard(tr("Терминал"),
+        bbToggle("copyOnSelect", tr("Копировать при выделении"), tr("Выделенный в терминале текст сразу копируется в буфер обмена. На остальной интерфейс не влияет.")),
+        bbSelect("terminalFontSize", tr("Размер шрифта терминала"), tr("Размер символов во встроенном терминале."), [12, 13, 14, 15, 16, 18].map((size) => [String(size), `${size} px`]))),
+      bbCard(tr("Приватность"),
+        bbToggle("streamerMode", tr("Режим стримера"), tr("Скрывает почту аккаунтов в лимитах, чтобы её не было видно при показе экрана."), applyStreamerMode)));
   });
 }
 
@@ -99,15 +109,15 @@ async function renderCoreGeneral(page) {
   const targets = settingsTargets.filter(([id])=>!(config.disabled_agents||[]).includes(id));
   for (const [id, profile] of Object.entries(config.acp_profiles?.entries || {})) {
     if (!profile.archived || config.default_target === id) {
-      targets.push([id, profile.archived ? `${profile.name} (отключён)` : profile.name]);
+      targets.push([id, profile.archived ? tr`${profile.name} (отключён)` : profile.name]);
     }
   }
   if (config.default_target === "acp" || config.acp_agent?.bin) targets.push(["acp", "ACP"]);
   const target = settingsSelect(targets, config.default_target);
   target.className = "bb-select";
-  target.setAttribute("aria-label", "Адресат в новом чате");
+  target.setAttribute("aria-label", tr("Адресат в новом чате"));
   const hops = node("input", "bb-input");
-  hops.setAttribute("aria-label", "Ответы агентов друг другу");
+  hops.setAttribute("aria-label", tr("Ответы агентов друг другу"));
   hops.type = "number";
   hops.min = "0";
   hops.max = "256";
@@ -120,7 +130,7 @@ async function renderCoreGeneral(page) {
   resume.type = "checkbox";
   resume.className = "bb-switch";
   resume.setAttribute("role", "switch");
-  resume.setAttribute("aria-label", "Возобновлять прерванные чаты после перезапуска");
+  resume.setAttribute("aria-label", tr("Возобновлять прерванные чаты после перезапуска"));
   resume.checked = Boolean(config.resume_interrupted);
   resume.addEventListener("change", async () => {
     try {
@@ -131,16 +141,16 @@ async function renderCoreGeneral(page) {
       showError("settings-error", error);
     }
   });
-  page.append(preferenceShortcuts(), bbCard("Агенты",
-    bbRow("Адресат в новом чате", "Кто получит первое сообщение, если вы не укажете адресата.", target),
-    bbRow("Ответы агентов друг другу", "Сколько раз агенты могут ответить друг другу, прежде чем остановиться.", hops),
-    bbRow("Возобновлять прерванные чаты после перезапуска", "Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании.", resume)));
+  page.append(preferenceShortcuts(), bbCard(tr("Агенты"),
+    bbRow(tr("Адресат в новом чате"), tr("Кто получит первое сообщение, если вы не укажете адресата."), target),
+    bbRow(tr("Ответы агентов друг другу"), tr("Сколько раз агенты могут ответить друг другу, прежде чем остановиться."), hops),
+    bbRow(tr("Возобновлять прерванные чаты после перезапуска"), tr("Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании."), resume)));
 }
 
 const displayOptions = {
-  font: ["Шрифт интерфейса", [["default","Из темы"],["system","Системный"],["verdana","Verdana"],["arial","Arial"]]],
-  scale: ["Масштаб интерфейса", ["90","100","110","125","150"].map(n=>[n,n+"%"])],
-  density: ["Плотность", [["normal","Обычная"],["compact","Компактная"],["roomy","Свободная"]]]
+  font: [tr("Шрифт интерфейса"), [["default",tr("Из темы")],["system",tr("Системный")],["verdana","Verdana"],["arial","Arial"]]],
+  scale: [tr("Масштаб интерфейса"), ["90","100","110","125","150"].map(n=>[n,n+"%"])],
+  density: [tr("Плотность"), [["normal",tr("Обычная")],["compact",tr("Компактная")],["roomy",tr("Свободная")]]]
 };
 function displayPreference(key) {
   const saved = localStorage.getItem("mecode.display."+key);
@@ -160,7 +170,7 @@ function applyDisplayOptions() {
   root.style.zoom=scale===1 ? "" : String(scale);
 }
 function displayCard() {
-  return bbCard("Чтение и компоновка",...Object.entries(displayOptions).map(([key,[label,items]])=>{
+  return bbCard(tr("Чтение и компоновка"),...Object.entries(displayOptions).map(([key,[label,items]])=>{
     const select=node("select","bb-select");
     select.setAttribute("aria-label",label);
     for (const [value,name] of items) select.add(new Option(name,value));
@@ -176,31 +186,31 @@ applyDisplayOptions();
 
 function renderAppearanceSettings(page) {
   page.append(designPicker());
-  const festive = bbCard("Праздник",
-    bbToggle("holiday", "Новогоднее оформление", "Снег в чате, сугроб на поле ввода и снеговик. Подходит к любому дизайну."));
+  const festive = bbCard(tr("Праздник"),
+    bbToggle("holiday", tr("Новогоднее оформление"), tr("Снег в чате, сугроб на поле ввода и снеговик. Подходит к любому дизайну.")));
   festive.classList.add("holiday-card");
   page.append(festive);
   holiday.dress(festive.querySelector(".bb-card-body"));
   page.append(displayCard());
   page.append(
-    bbCard("Внешний вид",
-      bbSelect("colorMode", "Тема", "Системная, светлая или тёмная.", [["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]]),
-      bbSelect("palette", "Палитра", "Меняет акцент и цвета темы в классическом дизайне Mecode.", bbPalettes),
-      bbSelect("theme", "Фон тёмной темы", "Оттенок поверхностей, когда выбрана палитра «По умолчанию».", [["graphite", "Графит"], ["slate", "Сланец"], ["warm", "Тёплая"]]),
-      bbSelect("faviconColor", "Цвет значка", "Красить значок вкладки, чтобы различать копии.", bbFaviconLabels),
-      bbToggle("toolbarMenu", "Инструменты в одном меню", "Редкие кнопки вверху окна убираются в меню «Инструменты». Для дизайна Clay."),
-      bbToggle("fadeInactive", "Затемнять неактивные панели", "Цвета панелей без фокуса становятся менее насыщенными."),
-      bbSelect("textSize", "Размер текста", "Размер шрифта в ленте чата.", [["normal", "Обычный"], ["large", "Крупный"]])));
+    bbCard(tr("Внешний вид"),
+      bbSelect("colorMode", tr("Тема"), tr("Системная, светлая или тёмная."), [["system", tr("Системная")], ["light", tr("Светлая")], ["dark", tr("Тёмная")]]),
+      bbSelect("palette", tr("Палитра"), tr("Меняет акцент и цвета темы в классическом дизайне Mecode."), bbPalettes),
+      bbSelect("theme", tr("Фон тёмной темы"), tr("Оттенок поверхностей, когда выбрана палитра «По умолчанию»."), [["graphite", tr("Графит")], ["slate", tr("Сланец")], ["warm", tr("Тёплая")]]),
+      bbSelect("faviconColor", tr("Цвет значка"), tr("Красить значок вкладки, чтобы различать копии."), bbFaviconLabels),
+      bbToggle("toolbarMenu", tr("Инструменты в одном меню"), tr("Редкие кнопки вверху окна убираются в меню «Инструменты». Для дизайна Clay.")),
+      bbToggle("fadeInactive", tr("Затемнять неактивные панели"), tr("Цвета панелей без фокуса становятся менее насыщенными.")),
+      bbSelect("textSize", tr("Размер текста"), tr("Размер шрифта в ленте чата."), [["normal", tr("Обычный")], ["large", tr("Крупный")]])));
 }
 
 function renderKeyboardSettings(page) {
   const list = node("div", "bb-shortcuts");
   const filter = node("input", "bb-input bb-key-search");
   filter.type = "search";
-  filter.placeholder = "Поиск сочетаний";
-  filter.setAttribute("aria-label", "Поиск сочетаний");
+  filter.placeholder = tr("Поиск сочетаний");
+  filter.setAttribute("aria-label", tr("Поиск сочетаний"));
   filter.addEventListener("input", () => renderBbShortcutRows(list, filter));
-  const resetAll = settingsButton("Сбросить все", () => {
+  const resetAll = settingsButton(tr("Сбросить все"), () => {
     settingsPreferences.shortcutMap = {};
     setDesktopPreference("shortcutMap", {});
     showError("settings-error", null);
@@ -208,15 +218,15 @@ function renderKeyboardSettings(page) {
   }, "bb-button");
   const header = node("div", "bb-key-header");
   const intro = node("div", "bb-row-text");
-  intro.append(node("strong", "", "Горячие клавиши"), node("small", "", "Нажмите на сочетание, затем введите новые клавиши. Сочетания считаются по физической клавише, раскладка не важна."));
+  intro.append(node("strong", "", tr("Горячие клавиши")), node("small", "", tr("Нажмите на сочетание, затем введите новые клавиши. Сочетания считаются по физической клавише, раскладка не важна.")));
   header.append(intro, resetAll);
   renderBbShortcutRows(list, filter);
   const card = node("section", "bb-card");
   const body = node("div", "bb-card-body bb-key-card");
   body.append(
-    bbToggle("shortcuts", "Горячие клавиши", "Выключите, чтобы отключить все сочетания ниже."),
-    bbToggle("keyHints", "Показывать подсказки при удержании Ctrl", "Показывать бейджи сочетаний, пока удерживается Ctrl."),
-    bbSelect("sendKey", "Отправка сообщения", "Какая клавиша отправляет сообщение.", [["enter", "Enter"], ["ctrl-enter", "Ctrl + Enter"]]));
+    bbToggle("shortcuts", tr("Горячие клавиши"), tr("Выключите, чтобы отключить все сочетания ниже.")),
+    bbToggle("keyHints", tr("Показывать подсказки при удержании Ctrl"), tr("Показывать бейджи сочетаний, пока удерживается Ctrl.")),
+    bbSelect("sendKey", tr("Отправка сообщения"), tr("Какая клавиша отправляет сообщение."), [["enter", "Enter"], ["ctrl-enter", "Ctrl + Enter"]]));
   const inner = node("div", "bb-key-inner");
   inner.append(filter, list);
   body.append(inner);
@@ -295,32 +305,32 @@ window.addEventListener("blur", () => { document.documentElement.dataset.hints =
 
 const providerOptionRows = {
   claude: [
-    ["claude_disable_memory", "Отключить память Claude Code", "Claude Code не читает и не пишет собственную автопамять в чатах Mecode."],
-    ["claude_disable_subagents", "Отключить субагентов провайдера", "Скрыть встроенные субагенты Claude Code. Изменение действует со следующего хода."],
-    ["claude_disable_workflow", "Отключить инструмент Workflow", "Скрыть встроенный инструмент Workflow Claude Code."],
-    ["claude_disable_1m", "Отключить контекст 1M", "Не использовать окно контекста в 1 млн токенов. Действует со следующего хода."],
-    ["claude_sandbox", "Песочница Claude Code", "Выполнять команды Bash в песочнице в режимах «Разрешать правки» и «Авто». Работает на macOS, Linux и WSL2; в обычном Windows параметр может не действовать."],
-    ["claude_chrome", "Claude in Chrome", "Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai."],
-    ["claude_keep_open", "Быстрые ответы", "Claude Code остаётся открытым ещё 5 минут после ответа, поэтому следующее сообщение уходит сразу, без нового запуска. Так же работают подключения по API-ключу с полным доступом. Занимает память, одновременно держит до четырёх чатов."],
-    ["claude_mecode_servers_only", "Только серверы Mecode", "Ускоряет ответы: Claude Code не подключает MCP-серверы и коннекторы из собственных настроек и не ждёт их перед каждым сообщением. Серверы из раздела «Плагины для ИИ» остаются."]
+    ["claude_disable_memory", tr("Отключить память Claude Code"), tr("Claude Code не читает и не пишет собственную автопамять в чатах Mecode.")],
+    ["claude_disable_subagents", tr("Отключить субагентов провайдера"), tr("Скрыть встроенные субагенты Claude Code. Изменение действует со следующего хода.")],
+    ["claude_disable_workflow", tr("Отключить инструмент Workflow"), tr("Скрыть встроенный инструмент Workflow Claude Code.")],
+    ["claude_disable_1m", tr("Отключить контекст 1M"), tr("Не использовать окно контекста в 1 млн токенов. Действует со следующего хода.")],
+    ["claude_sandbox", tr("Песочница Claude Code"), tr("Выполнять команды Bash в песочнице в режимах «Разрешать правки» и «Авто». Работает на macOS, Linux и WSL2; в обычном Windows параметр может не действовать.")],
+    ["claude_chrome", "Claude in Chrome", tr("Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai.")],
+    ["claude_keep_open", tr("Быстрые ответы"), tr("Claude Code остаётся открытым ещё 5 минут после ответа, поэтому следующее сообщение уходит сразу, без нового запуска. Так же работают подключения по API-ключу с полным доступом. Занимает память, одновременно держит до четырёх чатов.")],
+    ["claude_mecode_servers_only", tr("Только серверы Mecode"), tr("Ускоряет ответы: Claude Code не подключает MCP-серверы и коннекторы из собственных настроек и не ждёт их перед каждым сообщением. Серверы из раздела «Плагины для ИИ» остаются.")]
   ],
   codex: [
-    ["codex_memories", "Память Codex", "Разрешить Codex вспоминать память и создавать новые записи из чатов Mecode."],
-    ["codex_disable_subagents", "Отключить субагентов провайдера", "Запретить Codex запускать собственные субагенты."],
-    ["codex_plain_sandbox", "Обычная песочница Windows", "Включите, если команды Codex не запускаются из-за песочницы с правами администратора. Обычная тоже ограничивает запись, но слабее закрывает сеть. Настройки самого Codex не меняются."]
+    ["codex_memories", tr("Память Codex"), tr("Разрешить Codex вспоминать память и создавать новые записи из чатов Mecode.")],
+    ["codex_disable_subagents", tr("Отключить субагентов провайдера"), tr("Запретить Codex запускать собственные субагенты.")],
+    ["codex_plain_sandbox", tr("Обычная песочница Windows"), tr("Включите, если команды Codex не запускаются из-за песочницы с правами администратора. Обычная тоже ограничивает запись, но слабее закрывает сеть. Настройки самого Codex не меняются.")]
   ]
 };
 
-const claudeCompactChoices = [[200000, "200 тыс. токенов"], [300000, "300 тыс. токенов"], [400000, "400 тыс. токенов"],
-  [600000, "600 тыс. токенов"], [800000, "800 тыс. токенов"], [0, "Решает Claude Code (около 967 тыс.)"]];
+const claudeCompactChoices = [[200000, tr("200 тыс. токенов")], [300000, tr("300 тыс. токенов")], [400000, tr("400 тыс. токенов")],
+  [600000, tr("600 тыс. токенов")], [800000, tr("800 тыс. токенов")], [0, tr("Решает Claude Code (около 967 тыс.)")]];
 
 function claudeCompactRow(options) {
   const current = Number(options.claude_compact_at) || 0;
   const choices = claudeCompactChoices.some(([value]) => value === current) ? claudeCompactChoices
-    : [[current, `${contextCount.format(current)} токенов`], ...claudeCompactChoices];
+    : [[current, tr`${contextCount.format(current)} токенов`], ...claudeCompactChoices];
   const select = settingsSelect(choices, String(current));
   select.className = "bb-select";
-  select.setAttribute("aria-label", "Сжимать контекст Claude Code");
+  select.setAttribute("aria-label", tr("Сжимать контекст Claude Code"));
   select.addEventListener("change", async () => {
     const before = options.claude_compact_at;
     select.disabled = true;
@@ -336,7 +346,7 @@ function claudeCompactRow(options) {
       select.disabled = false;
     }
   });
-  return bbRow("Сжимать контекст Claude Code", "Когда переписка дорастёт до этого размера, Claude Code сам сожмёт её и продолжит. Действует со следующего хода. У моделей с окном меньше выбранного сжатие начнётся раньше.", select);
+  return bbRow(tr("Сжимать контекст Claude Code"), tr("Когда переписка дорастёт до этого размера, Claude Code сам сожмёт её и продолжит. Действует со следующего хода. У моделей с окном меньше выбранного сжатие начнётся раньше."), select);
 }
 
 async function renderProviderOptions(page, agent) {
@@ -368,7 +378,7 @@ async function renderProviderOptions(page, agent) {
   });
   if (agent === "claude") rows.unshift(claudeCompactRow(options));
   const extra = agent === "claude"
-    ? [bbToggle("commandDescriptions", "Описания команд", "Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки.", () => { if (activeId) renderFeed(false); })]
+    ? [bbToggle("commandDescriptions", tr("Описания команд"), tr("Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки."), () => { if (activeId) renderFeed(false); })]
     : [];
   page.append(bbCard(agent === "claude" ? "Claude Code" : "Codex", ...rows, ...extra));
 }
@@ -378,14 +388,14 @@ async function renderAcpSettings(page) {
   const launch = config.acp_agent || { bin: "", args: [] };
   const bin = node("input", "bb-input");
   bin.type = "text";
-  bin.placeholder = "например, opencode";
+  bin.placeholder = tr("например, opencode");
   bin.value = launch.bin || "";
-  bin.setAttribute("aria-label", "Программа ACP-агента");
+  bin.setAttribute("aria-label", tr("Программа ACP-агента"));
   const args = node("textarea", "bb-input");
   args.rows = 2;
-  args.placeholder = "например, acp";
+  args.placeholder = tr("например, acp");
   args.value = (launch.args || []).join("\n");
-  args.setAttribute("aria-label", "Аргументы ACP-агента");
+  args.setAttribute("aria-label", tr("Аргументы ACP-агента"));
   const status = node("p", "review-feedback");
   status.setAttribute("role", "status");
   const save = async () => {
@@ -394,15 +404,15 @@ async function renderAcpSettings(page) {
       await saveCoreSettings({ acp_agent: { bin: bin.value.trim(), args: args.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean) } });
       showError("settings-error", null);
       status.textContent = bin.value.trim()
-        ? "Сохранено. Обратитесь к агенту через @acp."
-        : "Сохранено. Агент выключен, если программа не задана и в config.json.";
+        ? tr("Сохранено. Обратитесь к агенту через @acp.")
+        : tr("Сохранено. Агент выключен, если программа не задана и в config.json.");
     } catch (error) {
       throw error;
     }
   };
-  settingsForm(page,[bbCard("Внешний ACP-агент",
-    bbRow("Программа", "Команда, которая запускает ACP-сервер. Пусто: берётся блок acp из config.json, а если и там пусто, агент выключен.", bin),
-    bbRow("Аргументы", "Один аргумент на строку. Пробелы внутри пути сохраняются.", args))],"Сохранить запуск",save);
+  settingsForm(page,[bbCard(tr("Внешний ACP-агент"),
+    bbRow(tr("Программа"), tr("Команда, которая запускает ACP-сервер. Пусто: берётся блок acp из config.json, а если и там пусто, агент выключен."), bin),
+    bbRow(tr("Аргументы"), tr("Один аргумент на строку. Пробелы внутри пути сохраняются."), args))],tr("Сохранить запуск"),save);
   page.append(status);
 
   const profileField = (title, placeholder, value = "") => {
@@ -420,20 +430,20 @@ async function renderAcpSettings(page) {
   };
   const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, profile]) => !profile.claude_api && !profile.chat_api && profile.launch.bin !== freehandProfile);
   for (const [id, profile] of profiles) {
-    const name = profileField("Имя профиля", "OpenCode", profile.name);
-    const alias = profileField("Упоминание профиля", "opencode", profile.alias);
+    const name = profileField(tr("Имя профиля"), "OpenCode", profile.name);
+    const alias = profileField(tr("Упоминание профиля"), "opencode", profile.alias);
     alias.pattern = "[a-z][a-z0-9_]{0,31}";
     const card = bbCard(profile.name,
-      bbRow("Команда", "", node("code", "", [profile.launch.bin, ...profile.launch.args].join(" "))));
+      bbRow(tr("Команда"), "", node("code", "", [profile.launch.bin, ...profile.launch.args].join(" "))));
     if (!profile.archived) {
       settingsForm(card, [
-        bbRow("Имя", "", name),
-        bbRow("Упоминание", `@${profile.alias}`, alias)
-      ], "Сохранить имя и упоминание", () => saveProfile(id, { name: name.value.trim(), alias: alias.value.trim() }));
+        bbRow(tr("Имя"), "", name),
+        bbRow(tr("Упоминание"), `@${profile.alias}`, alias)
+      ], tr("Сохранить имя и упоминание"), () => saveProfile(id, { name: name.value.trim(), alias: alias.value.trim() }));
     } else {
-      card.append(bbRow("Упоминание", `@${profile.alias}`, node("span", "", "В архиве")));
+      card.append(bbRow(tr("Упоминание"), `@${profile.alias}`, node("span", "", tr("В архиве"))));
     }
-    card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+    card.append(settingsButton(profile.archived ? tr("Включить профиль") : tr("Архивировать профиль"), async () => {
       try {
         await saveProfile(id, { archived: !profile.archived });
       } catch (error) {
@@ -442,28 +452,28 @@ async function renderAcpSettings(page) {
     }));
     page.append(card);
   }
-  const name = profileField("Имя нового профиля", "DeepSeek Harness");
-  const alias = profileField("Упоминание нового профиля", "dsh");
+  const name = profileField(tr("Имя нового профиля"), "DeepSeek Harness");
+  const alias = profileField(tr("Упоминание нового профиля"), "dsh");
   alias.pattern = "[a-z][a-z0-9_]{0,31}";
-  const program = profileField("Программа нового профиля", "dsh");
+  const program = profileField(tr("Программа нового профиля"), "dsh");
   const argv = node("textarea", "bb-input");
   argv.rows = 2;
   argv.placeholder = "--profile\nacp";
-  argv.setAttribute("aria-label", "Аргументы нового профиля");
-  const create = bbCard("Новый профиль ACP");
+  argv.setAttribute("aria-label", tr("Аргументы нового профиля"));
+  const create = bbCard(tr("Новый профиль ACP"));
   settingsForm(create, [
-    bbRow("Имя", "", name),
-    bbRow("Упоминание", "Строчные латинские буквы, цифры и подчёркивания. Первый символ — буква.", alias),
-    bbRow("Программа", "Имя команды или полный путь к файлу.", program),
-    bbRow("Аргументы", "Один аргумент на строку.", argv),
-  ], "Добавить профиль", () => saveProfile(`acp-${crypto.randomUUID()}`, {
+    bbRow(tr("Имя"), "", name),
+    bbRow(tr("Упоминание"), tr("Строчные латинские буквы, цифры и подчёркивания. Первый символ — буква."), alias),
+    bbRow(tr("Программа"), tr("Имя команды или полный путь к файлу."), program),
+    bbRow(tr("Аргументы"), tr("Один аргумент на строку."), argv),
+  ], tr("Добавить профиль"), () => saveProfile(`acp-${crypto.randomUUID()}`, {
     name: name.value.trim(),
     alias: alias.value.trim(),
     launch: { bin: program.value.trim(), args: argv.value.split(/\r?\n/).map((arg) => arg.trim()).filter(Boolean) },
   }));
-  page.append(create, node("p", "", "Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента."));
+  page.append(create, node("p", "", tr("Разрешения и песочница зависят от ACP-агента. В режиме «Только чтение» Mecode отклоняет запросы разрешения от агента.")));
 
-  page.append(prefsLink("Плагины для ИИ", "ai-plugins"));
+  page.append(prefsLink(tr("Плагины для ИИ"), "ai-plugins"));
 }
 
 function claudeApiModelList() {
@@ -471,7 +481,7 @@ function claudeApiModelList() {
   const entries = new Map();
   const paint = (models, hidden = []) => {
     entries.clear();
-    list.replaceChildren(node("legend", "", "Модели в чате"));
+    list.replaceChildren(node("legend", "", tr("Модели в чате")));
     for (const item of models) {
       const id = typeof item === "string" ? item : item && item.id;
       if (!id || entries.has(id)) continue;
@@ -481,7 +491,7 @@ function claudeApiModelList() {
       box.checked = !hidden.includes(id);
       const label = node("label", "settings-check");
       label.append(box, node("span", "", id));
-      if (!chat) label.title = "Провайдер помечает модель как несовместимую с чатом";
+      if (!chat) label.title = tr("Провайдер помечает модель как несовместимую с чатом");
       entries.set(id, { box, chat });
       list.append(label);
     }
@@ -501,15 +511,15 @@ function claudeApiModelList() {
 function claudeApiModelControl() {
   const input = node("input", "bb-input");
   input.type = "text";
-  input.placeholder = "ID модели";
-  input.setAttribute("aria-label", "ID модели по умолчанию");
+  input.placeholder = tr("ID модели");
+  input.setAttribute("aria-label", tr("ID модели по умолчанию"));
   const select = node("select", "bb-input");
-  select.setAttribute("aria-label", "Модель по умолчанию из каталога");
+  select.setAttribute("aria-label", tr("Модель по умолчанию из каталога"));
   const wrap = node("div", "claude-api-model-control");
   wrap.append(select, input);
   const options = (ids) => {
     select.replaceChildren();
-    const empty = node("option", "", "Выберите из каталога");
+    const empty = node("option", "", tr("Выберите из каталога"));
     empty.value = "";
     select.append(empty);
     for (const id of ids) {
@@ -546,7 +556,7 @@ function claudeApiDocsHint(url) {
   let host = "";
   try { host = new URL(url).hostname.toLowerCase(); } catch { return ""; }
   if (host === "ccode.si" || host.endsWith(".ccode.si")) {
-    return "CCode · Anthropic Messages · Free-ключ обходится заголовком x-ccode-client: ccode/1.0 (сервер CCode принимает только значения вида ccode/<версия>); при пустом каталоге подставляются бесплатные модели glm-5.3-flash-free, glm-5.3-free, deepseek-v4.1-flash-free и другие. В чате доступны режимы «Только текст», «Только чтение», «Разрешать правки», «Автопроверка» и «Полный доступ».";
+    return tr("CCode · Anthropic Messages · Free-ключ обходится заголовком x-ccode-client: ccode/1.0 (сервер CCode принимает только значения вида ccode/<версия>); при пустом каталоге подставляются бесплатные модели glm-5.3-flash-free, glm-5.3-free, deepseek-v4.1-flash-free и другие. В чате доступны режимы «Только текст», «Только чтение», «Разрешать правки», «Автопроверка» и «Полный доступ».");
   }
   return "";
 }
@@ -575,11 +585,11 @@ function claudeApiAliasHint(name, url) {
 function claudeApiForm(initial, action, submit, embedded = false) {
   const models = claudeApiModelList();
   models.update(initial.catalog || [], initial.hidden || []);
-  const name = claudeApiInput("Имя провайдера", initial.name || "", "Например, CCode");
-  const alias = claudeApiInput("Упоминание агента", initial.alias || "", "ccode");
+  const name = claudeApiInput(tr("Имя провайдера"), initial.name || "", tr("Например, CCode"));
+  const alias = claudeApiInput(tr("Упоминание агента"), initial.alias || "", "ccode");
   alias.pattern = "[a-z][a-z0-9_]{0,31}";
-  const baseUrl = claudeApiInput("Базовый URL", initial.base_url || "", "https://api.ccode.si", "url");
-  const key = claudeApiInput("API-ключ", "", initial.id ? "Оставьте пустым, если ключ не меняется" : "Ключ для заголовка Authorization (Bearer)", "password");
+  const baseUrl = claudeApiInput(tr("Базовый URL"), initial.base_url || "", "https://api.ccode.si", "url");
+  const key = claudeApiInput(tr("API-ключ"), "", initial.id ? tr("Оставьте пустым, если ключ не меняется") : tr("Ключ для заголовка Authorization (Bearer)"), "password");
   key.autocomplete = "off";
   const model = claudeApiModelControl();
   model.input.value = initial.model || "";
@@ -588,7 +598,7 @@ function claudeApiForm(initial, action, submit, embedded = false) {
   const chatStatus = claudeApiStatus();
   const docsHint = node("p", "muted", claudeApiDocsHint(initial.base_url || ""));
   docsHint.hidden = !docsHint.textContent;
-  const urlNote = node("p", "muted", "Адрес изменился: введите ключ для нового адреса. Старый ключ туда не отправляется; ID профиля и история Mecode сохраняются, а сессия Claude Code начнётся с нового адреса.");
+  const urlNote = node("p", "muted", tr("Адрес изменился: введите ключ для нового адреса. Старый ключ туда не отправляется; ID профиля и история Mecode сохраняются, а сессия Claude Code начнётся с нового адреса."));
   urlNote.hidden = true;
 
   const normalized = (url) => String(url || "").trim().replace(/\/+$/, "");
@@ -610,11 +620,11 @@ function claudeApiForm(initial, action, submit, embedded = false) {
     return `${message} ${hint}`;
   };
   const discover = async () => {
-    catalogStatus.textContent = "Загружаем каталог…";
+    catalogStatus.textContent = tr("Загружаем каталог…");
     const url = payload().base_url;
     const credential = key.value.trim();
-    if (!credential && !initial.id) throw new Error("Сначала введите API-ключ: без него провайдер не отдаёт каталог.");
-    if (!credential && urlChanged()) throw new Error("Для нового адреса введите ключ, чтобы загрузить каталог.");
+    if (!credential && !initial.id) throw new Error(tr("Сначала введите API-ключ: без него провайдер не отдаёт каталог."));
+    if (!credential && urlChanged()) throw new Error(tr("Для нового адреса введите ключ, чтобы загрузить каталог."));
     const entries = credential
       ? await settingInvoke("claude_api_models", { baseUrl: url, key: credential })
       : await settingInvoke("claude_api_profile_models", { id: initial.id });
@@ -625,33 +635,33 @@ function claudeApiForm(initial, action, submit, embedded = false) {
     const current = model.input.value.trim();
     if (!current) model.input.value = models.firstSuitable() || ids[0] || "";
     catalogStatus.textContent = ids.length
-      ? `Каталог: ${ids.length} моделей. По умолчанию выбрана первая совместимая — её можно сменить.`
-      : "Каталог пуст. Введите ID модели вручную: сохранение и проверка чата доступны и без каталога.";
+      ? tr`Каталог: ${ids.length} моделей. По умолчанию выбрана первая совместимая — её можно сменить.`
+      : tr("Каталог пуст. Введите ID модели вручную: сохранение и проверка чата доступны и без каталога.");
     if (!ids.length) catalogStatus.textContent = showHelp(catalogStatus.textContent);
   };
-  const loadModels = settingsButton("Загрузить модели", async () => {
+  const loadModels = settingsButton(tr("Загрузить модели"), async () => {
     loadModels.disabled = true;
     catalogStatus.textContent = "";
     chatStatus.textContent = "";
     try {
       await discover();
     } catch (error) {
-      catalogStatus.textContent = showHelp(error.message || String(error));
+      catalogStatus.textContent = showHelp(errorText(error));
     } finally {
       loadModels.disabled = false;
     }
   });
-  const check = settingsButton("Проверить чат", async () => {
+  const check = settingsButton(tr("Проверить чат"), async () => {
     check.disabled = true;
     chatStatus.textContent = "";
     try {
       const data = payload();
-      if (!data.model) throw new Error("Сначала выберите модель или введите её ID.");
-      if (!key.value.trim()) throw new Error("Для проверки чата введите API-ключ.");
-      if (!await confirmChatAction("Проверить чат и инструменты?", "Сервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов.", "Отправить")) return;
+      if (!data.model) throw new Error(tr("Сначала выберите модель или введите её ID."));
+      if (!key.value.trim()) throw new Error(tr("Для проверки чата введите API-ключ."));
+      if (!await confirmChatAction(tr("Проверить чат и инструменты?"), tr("Сервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов."), tr("Отправить"))) return;
       chatStatus.textContent = await settingInvoke("claude_api_check", { api: data, key: key.value.trim() });
     } catch (error) {
-      chatStatus.textContent = showHelp(error.message || String(error));
+      chatStatus.textContent = showHelp(errorText(error));
     } finally {
       check.disabled = false;
     }
@@ -663,13 +673,13 @@ function claudeApiForm(initial, action, submit, embedded = false) {
     urlNote.hidden = !initial.id || !urlChanged();
     docsHint.textContent = claudeApiDocsHint(baseUrl.value);
     docsHint.hidden = !docsHint.textContent;
-    if (!alias.value.trim()) alias.placeholder = `Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
+    if (!alias.value.trim()) alias.placeholder = tr`Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
     if (key.value.trim().length < 8 || !baseUrl.value.trim()) return;
     discoverTimer = setTimeout(async () => {
       try {
         await discover();
       } catch (error) {
-        catalogStatus.textContent = showHelp(error.message || String(error));
+        catalogStatus.textContent = showHelp(errorText(error));
       }
     }, 700);
   };
@@ -678,23 +688,23 @@ function claudeApiForm(initial, action, submit, embedded = false) {
     baseUrl.addEventListener("input", scheduleDiscover);
   }
   name.addEventListener("input", () => {
-    if (!alias.value.trim()) alias.placeholder = `Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
+    if (!alias.value.trim()) alias.placeholder = tr`Например, ${claudeApiAliasHint(name.value, baseUrl.value)}`;
   });
 
-  const card = embedded ? node("div", "cx-anthropic") : bbCard(initial.name || "Claude Code со своим API");
+  const card = embedded ? node("div", "cx-anthropic") : bbCard(initial.name || tr("Claude Code со своим API"));
   if (initial.id) {
-    card.append(bbRow("ID профиля", "История Mecode остаётся привязанной к этому профилю при смене адреса.", node("code", "", initial.id)));
+    card.append(bbRow(tr("ID профиля"), tr("История Mecode остаётся привязанной к этому профилю при смене адреса."), node("code", "", initial.id)));
   }
   settingsForm(card, [
-    ...(!embedded ? [bbRow("Базовый URL", "Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si.", baseUrl)] : []),
-    bbRow(initial.id ? "Новый API-ключ" : "API-ключ", "Хранится в Windows Credential Manager и не показывается.", key),
-    bbRow("Модель по умолчанию", "Список каталога или ручной ID. Первая совместимая выбирается автоматически.", model.wrap),
-    bbRow("Имя провайдера", "Отображается в чате. Можно изменить.", name),
-    bbRow("Упоминание", "Для @упоминания: строчные латинские буквы, цифры и подчёркивания. Пусто — сгенерируем из имени или домена и проверим конфликты.", alias),
+    ...(!embedded ? [bbRow(tr("Базовый URL"), tr("Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si."), baseUrl)] : []),
+    bbRow(initial.id ? tr("Новый API-ключ") : tr("API-ключ"), tr("Хранится в Windows Credential Manager и не показывается."), key),
+    bbRow(tr("Модель по умолчанию"), tr("Список каталога или ручной ID. Первая совместимая выбирается автоматически."), model.wrap),
+    bbRow(tr("Имя провайдера"), tr("Отображается в чате. Можно изменить."), name),
+    bbRow(tr("Упоминание"), tr("Для @упоминания: строчные латинские буквы, цифры и подчёркивания. Пусто — сгенерируем из имени или домена и проверим конфликты."), alias),
     loadModels, models.list, check, docsHint, urlNote, catalogStatus, chatStatus,
   ], action, submit);
   if (initial.catalog && initial.catalog.length) {
-    catalogStatus.textContent = `Сохранённый каталог: ${models.catalog().length} моделей. «Загрузить модели» обновит список.`;
+    catalogStatus.textContent = tr`Сохранённый каталог: ${models.catalog().length} моделей. «Загрузить модели» обновит список.`;
   }
   return { card, models, payload, discover, name, alias, key, baseUrl, catalogStatus, chatStatus, urlNote };
 }
@@ -709,11 +719,11 @@ function editClaudeApiProfile(id, profile, section) {
     model: api.model,
     catalog: [api.model, ...(api.catalog || [])].filter(Boolean),
     hidden: api.hidden || [],
-  }, "Сохранить профиль", async () => {
+  }, tr("Сохранить профиль"), async () => {
     const data = ui.payload();
-    if (!data.model) throw new Error("Выберите модель из каталога или введите ID.");
+    if (!data.model) throw new Error(tr("Выберите модель из каталога или введите ID."));
     if (!ui.urlNote.hidden && !ui.key.value.trim()) {
-      throw new Error("Для нового адреса введите ключ: старый ключ на новый адрес не отправляется.");
+      throw new Error(tr("Для нового адреса введите ключ: старый ключ на новый адрес не отправляется."));
     }
     await settingInvoke("claude_api_profile_update", {
       id,
@@ -725,7 +735,7 @@ function editClaudeApiProfile(id, profile, section) {
     ui.key.value = "";
     await openSettingsSection(section);
   });
-  ui.card.append(settingsButton(profile.archived ? "Включить профиль" : "Архивировать профиль", async () => {
+  ui.card.append(settingsButton(profile.archived ? tr("Включить профиль") : tr("Архивировать профиль"), async () => {
     try {
       await saveCoreSettings({ acp_profiles: { entries: { [id]: { archived: !profile.archived } } } });
       await openSettingsSection(section);
@@ -738,7 +748,7 @@ function editClaudeApiProfile(id, profile, section) {
 
 function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
   let manualBusy = false;
-  const create = claudeApiForm({ base_url: baseUrl, name: preset?.name, alias: preset?.alias }, "Сохранить профиль", async () => {
+  const create = claudeApiForm({ base_url: baseUrl, name: preset?.name, alias: preset?.alias }, tr("Сохранить профиль"), async () => {
     if (manualBusy) return false;
     const key = create.key.value.trim();
     if (!create.payload().catalog.length) {
@@ -751,8 +761,8 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
     if (!create.card.isConnected) return false;
     const data = create.payload();
     if (!data.model) {
-      create.catalogStatus.textContent = "Каталог недоступен. Введите ID модели вручную.";
-      throw new Error("Каталог недоступен. Введите ID модели вручную.");
+      create.catalogStatus.textContent = tr("Каталог недоступен. Введите ID модели вручную.");
+      throw new Error(tr("Каталог недоступен. Введите ID модели вручную."));
     }
     await settingInvoke("claude_api_save", {
       api: data,
@@ -767,7 +777,7 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
   if (auto) {
     // CCode настраивается сама: пользователь вставляет только API-ключ.
     // Адрес, каталог, совместимая модель, профиль и проверка ключа (в claude_api_save) делаются автоматически.
-    create.card.insertBefore(node("p", "cx-note", "Вставьте API-ключ — адрес, каталог, модель и профиль настроятся автоматически."), create.card.firstChild);
+    create.card.insertBefore(node("p", "cx-note", tr("Вставьте API-ключ — адрес, каталог, модель и профиль настроятся автоматически.")), create.card.firstChild);
     let busy = false, timer = 0, wanted = "", tried = "";
     const connect = async () => {
       if (busy || !create.card.isConnected) return;
@@ -775,13 +785,13 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
       if (!key || key === tried || key.length < 4) return;
       busy = manualBusy = true;
       tried = key;
-      create.catalogStatus.textContent = "Проверяю ключ и загружаю каталог…";
+      create.catalogStatus.textContent = tr("Проверяю ключ и загружаю каталог…");
       try {
         await create.discover();
         if (!create.card.isConnected) return;
         const data = create.payload();
-        if (!data.model) throw new Error("Каталог пуст. Введите ID модели вручную и нажмите «Сохранить профиль».");
-        create.catalogStatus.textContent = "Сохраняю профиль…";
+        if (!data.model) throw new Error(tr("Каталог пуст. Введите ID модели вручную и нажмите «Сохранить профиль»."));
+        create.catalogStatus.textContent = tr("Сохраняю профиль…");
         const save = () => settingInvoke("claude_api_save", {
           api: data,
           key,
@@ -791,7 +801,7 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
         try { await save(); }
         catch (error) {
           // Псевдоним @ccode уже занят другим профилем — пусть Mecode подберёт свободный.
-          if (!create.alias.value.trim() || !String(error?.message || error).includes("псевдоним")) throw error;
+          if (!create.alias.value.trim() || !String(error?.message || error).includes("псевдоним")) throw error; // i18n: текст ядра
           create.alias.value = "";
           await save();
         }
@@ -800,7 +810,7 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
         await loadAcpProfiles();
         if (create.card.isConnected) await openSettingsSection(section);
       } catch (error) {
-        if (create.card.isConnected) create.catalogStatus.textContent = error?.message || String(error);
+        if (create.card.isConnected) create.catalogStatus.textContent = errorText(error);
       } finally {
         busy = manualBusy = false;
         // Повтор, только если пока шла проверка ключ заменили на другой.
@@ -823,11 +833,11 @@ function createClaudeApiProfile(section, baseUrl, preset, auto = false) {
 async function renderClaudeApiSettings(page) {
   const config = await request("/api/settings");
   const profiles=config.acp_profiles?.entries || {};
-  const rows=[bbRow("Подключения моделей","OpenAI Chat Completions и Anthropic Messages",prefsLink("Подключить","connections")),
-    bbRow("Codex и Claude Code", "Модели и разрешения для новых чатов.",prefsLink("Провайдеры","providers")),
-    bbRow("FreeHand",Object.values(profiles).some(p=>!p.archived && p.launch?.bin===freehandProfile)?"Включён":"Экспериментальный агент",prefsLink("Настроить","experiments")),
-    bbRow("Внешние агенты",`Профилей ACP: ${Object.values(profiles).filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP","acp-agent"))];
-  page.append(bbCard("Подключения", ...rows));
+  const rows=[bbRow(tr("Подключения моделей"),tr("OpenAI Chat Completions и Anthropic Messages"),prefsLink(tr("Подключить"),"connections")),
+    bbRow(tr("Codex и Claude Code"), tr("Модели и разрешения для новых чатов."),prefsLink(tr("Провайдеры"),"providers")),
+    bbRow("FreeHand",Object.values(profiles).some(p=>!p.archived && p.launch?.bin===freehandProfile)?tr("Включён"):tr("Экспериментальный агент"),prefsLink(tr("Настроить"),"experiments")),
+    bbRow(tr("Внешние агенты"),tr`Профилей ACP: ${Object.values(profiles).filter(p=>!p.archived&&!p.claude_api&&!p.chat_api&&p.launch?.bin!==freehandProfile).length}`,prefsLink("ACP","acp-agent"))];
+  page.append(bbCard(tr("Подключения"), ...rows));
   for (const [id, profile] of Object.entries(profiles)) {
     if (profile.claude_api) page.append(editClaudeApiProfile(id, profile, "agents"));
   }
@@ -839,19 +849,19 @@ async function renderMcpSettings(page) {
   status.setAttribute("role", "status");
   const list = node("div", "settings-list");
   const fail = (error) => showError("settings-error", error);
-  const name = profileFieldMcp("Имя сервера", "Filesystem");
-  const command = profileFieldMcp("Команда", "npx");
+  const name = profileFieldMcp(tr("Имя сервера"), "Filesystem");
+  const command = profileFieldMcp(tr("Команда"), "npx");
   const args = node("textarea", "bb-input");
   args.rows = 3;
   args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n/workspace";
-  args.setAttribute("aria-label", "Аргументы MCP-сервера");
+  args.setAttribute("aria-label", tr("Аргументы MCP-сервера"));
   const env = node("textarea", "bb-input");
   env.rows = 2;
-  env.placeholder = "API_KEY=значение";
-  env.setAttribute("aria-label", "Переменные среды MCP-сервера");
+  env.placeholder = tr("API_KEY=значение");
+  env.setAttribute("aria-label", tr("Переменные среды MCP-сервера"));
   let editing = null;
   let editingDisabled = false;
-  const formCard = bbCard("MCP-сервер");
+  const formCard = bbCard(tr("MCP-сервер"));
   const saveServer = async () => {
     status.textContent = "";
     const id = editing || ("mcp" + crypto.randomUUID().replace(/-/g, "")).slice(0, 24);
@@ -860,7 +870,7 @@ async function renderMcpSettings(page) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       const index = trimmed.indexOf("=");
-      if (index <= 0) throw new Error("Укажите переменные MCP в формате ИМЯ=значение.");
+      if (index <= 0) throw new Error(tr("Укажите переменные MCP в формате ИМЯ=значение."));
       environment[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1);
     }
     const server = {
@@ -870,18 +880,18 @@ async function renderMcpSettings(page) {
       env: environment, disabled: !!editing && editingDisabled, freehand: false,
     };
     if (!server.name || !server.command) {
-      throw new Error("Укажите имя и команду MCP-сервера.");
+      throw new Error(tr("Укажите имя и команду MCP-сервера."));
     }
     try {
       await request(`/api/mcp/servers/${id}`, "PUT", server);
       showError("settings-error", null);
       editing = null;
-      formCard.querySelector('.send').textContent='Добавить сервер';
+      formCard.querySelector('.send').textContent=tr('Добавить сервер');
       name.value = "";
       command.value = "";
       args.value = "";
       env.value = "";
-      status.textContent = "Сохранено. Сервер передаётся ACP-агентам при создании сессии.";
+      status.textContent = tr("Сохранено. Сервер передаётся ACP-агентам при создании сессии.");
       await reload();
     } catch (error) { fail(error); return false; }
   };
@@ -889,37 +899,37 @@ async function renderMcpSettings(page) {
     try {
       const servers = await request("/api/mcp/servers");
       list.replaceChildren();
-      if (!servers.length) list.append(node("p", "settings-empty", "MCP-серверов пока нет. Добавьте сервер, чтобы его инструменты были доступны агентам."));
+      if (!servers.length) list.append(node("p", "settings-empty", tr("MCP-серверов пока нет. Добавьте сервер, чтобы его инструменты были доступны агентам.")));
       for (const server of servers) {
-        const card = bbCard(`${server.name}${server.disabled ? " · выключен" : ""}`,
-          bbRow("Команда", "", node("code", "", [server.command, ...(server.args || [])].join(" "))));
+        const card = bbCard(`${server.name}${server.disabled ? tr(" · выключен") : ""}`,
+          bbRow(tr("Команда"), "", node("code", "", [server.command, ...(server.args || [])].join(" "))));
         const actions = node("div", "settings-row");
-        actions.append(settingsButton(server.disabled ? "Включить" : "Выключить", async () => {
+        actions.append(settingsButton(server.disabled ? tr("Включить") : tr("Выключить"), async () => {
           try {
             await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "PUT", { ...server, disabled: !server.disabled });
             showError("settings-error", null);
             await reload();
           } catch (error) { fail(error); }
         }));
-        actions.append(settingsButton("Изменить", () => {
+        actions.append(settingsButton(tr("Изменить"), () => {
           editing = server.id;
-          formCard.querySelector('.send').textContent='Сохранить сервер';
+          formCard.querySelector('.send').textContent=tr('Сохранить сервер');
           name.focus();
           editingDisabled = !!server.disabled;
           name.value = server.name;
           command.value = server.command;
           args.value = (server.args || []).join("\n");
           env.value = Object.entries(server.env || {}).map(([key, value]) => `${key}=${value}`).join("\n");
-          status.textContent = `Изменяется сервер «${server.name}». После изменения заново разрешите доступ для Claude Code, Codex и FreeHand.`;
+          status.textContent = tr`Изменяется сервер «${server.name}». После изменения заново разрешите доступ для Claude Code, Codex и FreeHand.`;
         }));
-        actions.append(settingsButton("Удалить", async () => {
-          if (!await confirmChatAction("Удалить MCP-сервер?",server.name,"Удалить")) return;
+        actions.append(settingsButton(tr("Удалить"), async () => {
+          if (!await confirmChatAction(tr("Удалить MCP-сервер?"),server.name,tr("Удалить"))) return;
           try {
             await request(`/api/mcp/servers/${encodeURIComponent(server.id)}`, "DELETE");
             if (editing === server.id) {
               editing = null;
               name.value=command.value=args.value=env.value="";
-              formCard.querySelector('.send').textContent='Добавить сервер';
+              formCard.querySelector('.send').textContent=tr('Добавить сервер');
               status.textContent='';
             }
             showError("settings-error", null);
@@ -933,12 +943,12 @@ async function renderMcpSettings(page) {
     } catch (error) { fail(error); }
   };
   settingsForm(formCard, [
-    bbRow("Имя", "Название для интерфейса и журнала.", name),
-    bbRow("Команда", "Имя команды или полный путь к исполняемому файлу.", command),
-    bbRow("Аргументы", "Один аргумент на строку.", args),
-    bbRow("Переменные среды", "Строки вида КЛЮЧ=значение.", env),
-  ], "Добавить сервер", saveServer);
-  page.append(node("p", "", "MCP-серверы — внешние инструменты для ACP-агентов. Для Claude Code (включая Opus), Codex или FreeHand разрешите доступ на карточке сервера и откройте новый чат."), list, status, formCard);
+    bbRow(tr("Имя"), tr("Название для интерфейса и журнала."), name),
+    bbRow(tr("Команда"), tr("Имя команды или полный путь к исполняемому файлу."), command),
+    bbRow(tr("Аргументы"), tr("Один аргумент на строку."), args),
+    bbRow(tr("Переменные среды"), tr("Строки вида КЛЮЧ=значение."), env),
+  ], tr("Добавить сервер"), saveServer);
+  page.append(node("p", "", tr("MCP-серверы — внешние инструменты для ACP-агентов. Для Claude Code (включая Opus), Codex или FreeHand разрешите доступ на карточке сервера и откройте новый чат.")), list, status, formCard);
   await reload();
 }
 
@@ -956,7 +966,7 @@ async function bbFastToggle(config) {
   input.type = "checkbox";
   input.className = "bb-switch";
   input.setAttribute("role", "switch");
-  input.setAttribute("aria-label", "Разрешить ускорение Codex");
+  input.setAttribute("aria-label", tr("Разрешить ускорение Codex"));
   input.checked = !config.provider_options?.codex_disable_fast;
   input.addEventListener("change", async () => {
     input.disabled = true;
@@ -972,11 +982,11 @@ async function bbFastToggle(config) {
     }
   });
   settingsPreferences.allowFast = input.checked;
-  return bbRow("Разрешить ускорение Codex", "Выключите, чтобы все новые ходы Codex шли на стандартном тарифе, включая очередь. Кнопка «Ускорение» скрывается.", input);
+  return bbRow(tr("Разрешить ускорение Codex"), tr("Выключите, чтобы все новые ходы Codex шли на стандартном тарифе, включая очередь. Кнопка «Ускорение» скрывается."), input);
 }
 
 // ---- Горячие клавиши в стиле bb ----
-const bbKeyGroups = ["Чаты", "Окно и панели", "Поле ввода и модели", "Настройки и проверка"];
+const bbKeyGroups = [tr("Чаты"), tr("Окно и панели"), tr("Поле ввода и модели"), tr("Настройки и проверка")];
 
 function bbVisibleRoomButtons() {
   return [...document.querySelectorAll("#room-list .room-button[data-room]:not(.message-match)")];
@@ -1057,60 +1067,60 @@ const bbSettingsPages = [
 ];
 
 const bbShortcutDefs = [
-  { id: "workbench",group:0,label:"Рабочее пространство",desc:"Проекты, агенты и проверки.",combo:"Ctrl+Shift+K",run:()=>window.mecodeDesk?.open() },
-  { id: "workSearch",group:0,label:"Поиск по перепискам",desc:"Найти сообщение во всех чатах.",combo:"Ctrl+Shift+F",run:()=>window.mecodeDesk?.open("search") },
-  { id: "workEvents",group:0,label:"Центр уведомлений",desc:"Открыть последние события.",combo:"Ctrl+Shift+J",run:()=>window.mecodeDesk?.open("events") },
-  { id: "cliAccounts", group: 3, label: "Сменить аккаунт", desc: "Выбрать профиль Codex или Claude Code.", combo: "Ctrl+Shift+U", run: () => cliAccounts.open() },
-  { id: "newChat", group: 0, label: "Новый чат", desc: "Открыть черновик нового чата.", combo: "Ctrl+N", run: () => openNewChatDraft() },
-  { id: "search", group: 0, label: "Поиск чатов", desc: "Перейти к поиску в списке чатов.", combo: "Ctrl+K", run: () => {
+  { id: "workbench",group:0,label:tr("Рабочее пространство"),desc:tr("Проекты, агенты и проверки."),combo:"Ctrl+Shift+K",run:()=>window.mecodeDesk?.open() },
+  { id: "workSearch",group:0,label:tr("Поиск по перепискам"),desc:tr("Найти сообщение во всех чатах."),combo:"Ctrl+Shift+F",run:()=>window.mecodeDesk?.open("search") },
+  { id: "workEvents",group:0,label:tr("Центр уведомлений"),desc:tr("Открыть последние события."),combo:"Ctrl+Shift+J",run:()=>window.mecodeDesk?.open("events") },
+  { id: "cliAccounts", group: 3, label: tr("Сменить аккаунт"), desc: tr("Выбрать профиль Codex или Claude Code."), combo: "Ctrl+Shift+U", run: () => cliAccounts.open() },
+  { id: "newChat", group: 0, label: tr("Новый чат"), desc: tr("Открыть черновик нового чата."), combo: "Ctrl+N", run: () => openNewChatDraft() },
+  { id: "search", group: 0, label: tr("Поиск чатов"), desc: tr("Перейти к поиску в списке чатов."), combo: "Ctrl+K", run: () => {
     setPanelVisibility($("sidebar"), true, $("navigation-toggle"));
     $("room-search").focus();
   } },
-  { id: "renameChat", group: 0, label: "Переименовать чат", desc: "Переименовать текущий чат.", combo: "", run: () => activeId && openRoomDialog("rename") },
-  { id: "archiveChat", group: 0, label: "Архивировать чат", desc: "Отправить текущий чат в архив или вернуть его.", combo: "", run: () => activeId && $("archive-room").click() },
-  { id: "prevChat", group: 0, label: "Предыдущий чат", desc: "Открыть предыдущий чат в списке.", combo: "Ctrl+Shift+[", run: () => bbStepRoom(-1) },
-  { id: "nextChat", group: 0, label: "Следующий чат", desc: "Открыть следующий чат в списке.", combo: "Ctrl+Shift+]", run: () => bbStepRoom(1) },
+  { id: "renameChat", group: 0, label: tr("Переименовать чат"), desc: tr("Переименовать текущий чат."), combo: "", run: () => activeId && openRoomDialog("rename") },
+  { id: "archiveChat", group: 0, label: tr("Архивировать чат"), desc: tr("Отправить текущий чат в архив или вернуть его."), combo: "", run: () => activeId && $("archive-room").click() },
+  { id: "prevChat", group: 0, label: tr("Предыдущий чат"), desc: tr("Открыть предыдущий чат в списке."), combo: "Ctrl+Shift+[", run: () => bbStepRoom(-1) },
+  { id: "nextChat", group: 0, label: tr("Следующий чат"), desc: tr("Открыть следующий чат в списке."), combo: "Ctrl+Shift+]", run: () => bbStepRoom(1) },
   ...Array.from({ length: 9 }, (_, index) => ({
-    id: `openChat${index + 1}`, group: 0, label: `Открыть чат ${index + 1}`, desc: `Открыть чат ${index + 1} в списке.`, combo: `Ctrl+${index + 1}`, run: () => bbOpenRoomAt(index)
+    id: `openChat${index + 1}`, group: 0, label: tr`Открыть чат ${index + 1}`, desc: tr`Открыть чат ${index + 1} в списке.`, combo: `Ctrl+${index + 1}`, run: () => bbOpenRoomAt(index)
   })),
-  { id: "settings", group: 1, label: "Открыть настройки", desc: "Открыть или закрыть настройки Mecode.", combo: "Ctrl+,", run: () => {
+  { id: "settings", group: 1, label: tr("Открыть настройки"), desc: tr("Открыть или закрыть настройки Mecode."), combo: "Ctrl+,", run: () => {
     const dialog = $("settings-dialog");
     if (dialog.open) dialog.close();
     else openSettings();
   }, allowInModal: true },
-  { id: "sidebar", group: 1, label: "Список чатов", desc: "Показать или скрыть список чатов.", combo: "Ctrl+\\", run: () => bbTogglePanel("sidebar") },
-  { id: "inspector", group: 1, label: "Панель контекста", desc: "Показать или скрыть панель контекста.", combo: "Ctrl+J", run: () => bbTogglePanel("inspector") },
-  { id: "clearContext", group: 0, label: "Очистить контекст", desc: "Агенты забудут разговор до этого места, история остаётся в чате.", combo: "", run: () => void clearRoomContext() },
-  { id: "compactContext", group: 0, label: "Сжать контекст", desc: "Сводка заменит агентам прошлый разговор. Проверьте её перед подтверждением.", combo: "", run: () => { document.getElementById("room-action-list")?.setAttribute("hidden", ""); void compactRoomContext(); } },
-  { id: "openTerminal", group: 1, label: "Открыть терминал", desc: "Открыть терминал в папке текущего чата.", combo: "Ctrl+Shift+Enter", run: () => openTerminalPanel() },
-  { id: "stopAgents", group: 1, label: "Остановить агентов", desc: "Остановить работающих агентов в чате.", combo: "", run: () => { if (!$("stop").hidden) $("stop").click(); } },
-  { id: "focusComposer", group: 2, label: "Поле ввода", desc: "Перейти в поле ввода и поставить курсор в конец.", combo: "Ctrl+Shift+C", run: () => {
+  { id: "sidebar", group: 1, label: tr("Список чатов"), desc: tr("Показать или скрыть список чатов."), combo: "Ctrl+\\", run: () => bbTogglePanel("sidebar") },
+  { id: "inspector", group: 1, label: tr("Панель контекста"), desc: tr("Показать или скрыть панель контекста."), combo: "Ctrl+J", run: () => bbTogglePanel("inspector") },
+  { id: "clearContext", group: 0, label: tr("Очистить контекст"), desc: tr("Агенты забудут разговор до этого места, история остаётся в чате."), combo: "", run: () => void clearRoomContext() },
+  { id: "compactContext", group: 0, label: tr("Сжать контекст"), desc: tr("Сводка заменит агентам прошлый разговор. Проверьте её перед подтверждением."), combo: "", run: () => { document.getElementById("room-action-list")?.setAttribute("hidden", ""); void compactRoomContext(); } },
+  { id: "openTerminal", group: 1, label: tr("Открыть терминал"), desc: tr("Открыть терминал в папке текущего чата."), combo: "Ctrl+Shift+Enter", run: () => openTerminalPanel() },
+  { id: "stopAgents", group: 1, label: tr("Остановить агентов"), desc: tr("Остановить работающих агентов в чате."), combo: "", run: () => { if (!$("stop").hidden) $("stop").click(); } },
+  { id: "focusComposer", group: 2, label: tr("Поле ввода"), desc: tr("Перейти в поле ввода и поставить курсор в конец."), combo: "Ctrl+Shift+C", run: () => {
     draft.focus();
     draft.setSelectionRange(draft.value.length, draft.value.length);
   } },
-  { id: "modelPicker", group: 2, label: "Выбор модели", desc: "Открыть или закрыть выбор модели.", combo: "Ctrl+Shift+M", run: () => { if (!$("model-toggle").disabled) $("model-toggle").click(); } },
-  { id: "modelNext", group: 2, label: "Следующая модель", desc: "Выбрать следующую модель провайдера, по кругу.", combo: "Alt+M", run: () => void bbCycleAgentSettings("model", 1) },
-  { id: "modelPrev", group: 2, label: "Предыдущая модель", desc: "Выбрать предыдущую модель провайдера, по кругу.", combo: "Alt+Shift+M", run: () => void bbCycleAgentSettings("model", -1) },
-  { id: "providerNext", group: 2, label: "Следующий провайдер", desc: "Выбрать следующего провайдера в поле ввода.", combo: "Alt+P", run: () => bbCycleProvider(1) },
-  { id: "providerPrev", group: 2, label: "Предыдущий провайдер", desc: "Выбрать предыдущего провайдера в поле ввода.", combo: "Alt+Shift+P", run: () => bbCycleProvider(-1) },
-  { id: "effortNext", group: 2, label: "Больше рассуждения", desc: "Следующий уровень рассуждения, по кругу.", combo: "Alt+T", run: () => void bbCycleAgentSettings("effort", 1) },
-  { id: "effortPrev", group: 2, label: "Меньше рассуждения", desc: "Предыдущий уровень рассуждения, по кругу.", combo: "Alt+Shift+T", run: () => void bbCycleAgentSettings("effort", -1) },
+  { id: "modelPicker", group: 2, label: tr("Выбор модели"), desc: tr("Открыть или закрыть выбор модели."), combo: "Ctrl+Shift+M", run: () => { if (!$("model-toggle").disabled) $("model-toggle").click(); } },
+  { id: "modelNext", group: 2, label: tr("Следующая модель"), desc: tr("Выбрать следующую модель провайдера, по кругу."), combo: "Alt+M", run: () => void bbCycleAgentSettings("model", 1) },
+  { id: "modelPrev", group: 2, label: tr("Предыдущая модель"), desc: tr("Выбрать предыдущую модель провайдера, по кругу."), combo: "Alt+Shift+M", run: () => void bbCycleAgentSettings("model", -1) },
+  { id: "providerNext", group: 2, label: tr("Следующий провайдер"), desc: tr("Выбрать следующего провайдера в поле ввода."), combo: "Alt+P", run: () => bbCycleProvider(1) },
+  { id: "providerPrev", group: 2, label: tr("Предыдущий провайдер"), desc: tr("Выбрать предыдущего провайдера в поле ввода."), combo: "Alt+Shift+P", run: () => bbCycleProvider(-1) },
+  { id: "effortNext", group: 2, label: tr("Больше рассуждения"), desc: tr("Следующий уровень рассуждения, по кругу."), combo: "Alt+T", run: () => void bbCycleAgentSettings("effort", 1) },
+  { id: "effortPrev", group: 2, label: tr("Меньше рассуждения"), desc: tr("Предыдущий уровень рассуждения, по кругу."), combo: "Alt+Shift+T", run: () => void bbCycleAgentSettings("effort", -1) },
   ...bbSettingsPages.map((page, index) => ({
     id: `settingsPage-${page}`,
     group: 3,
-    get label() { return `Настройки: ${settingsSections.find(([id]) => id === page)[1]}`; },
-    get desc() { return `Открыть раздел «${settingsSections.find(([id]) => id === page)[1]}» напрямую.`; },
+    get label() { return tr`Настройки: ${settingsSections.find(([id]) => id === page)[1]}`; },
+    get desc() { return tr`Открыть раздел «${settingsSections.find(([id]) => id === page)[1]}» напрямую.`; },
     combo: `Ctrl+Alt+${index + 1}`,
     run: () => bbOpenSettingsPage(page),
     allowInModal: true,
   })),
-  { id: "settingsNext", group: 3, label: "Следующий раздел настроек", desc: "Перейти к следующему разделу настроек, по кругу.", combo: "Ctrl+Alt+]", run: () => bbStepSettingsPage(1), allowInModal: true },
-  { id: "settingsPrev", group: 3, label: "Предыдущий раздел настроек", desc: "Перейти к предыдущему разделу настроек, по кругу.", combo: "Ctrl+Alt+[", run: () => bbStepSettingsPage(-1), allowInModal: true },
-  { id: "refreshLimits", group: 3, label: "Обновить лимиты", desc: "Обновить лимиты подписок в боковой панели.", combo: "Ctrl+Alt+L", run: () => { if (!$("refresh-limits").disabled) $("refresh-limits").click(); } },
-  { id: "toggleArchive", group: 3, label: "Список или архив чатов", desc: "Переключить список чатов между обычным видом и архивом.", combo: "Ctrl+Alt+A", run: () => $("archive-toggle").click() },
-  { id: "viewChat", group: 1, label: "Диалог", desc: "Вернуться к переписке.", combo: "Alt+1", run: () => window.mecodeViews?.revealChat(true) },
-  { id: "viewProject", group: 1, label: "Проект", desc: "Посмотреть файлы текущего чата.", combo: "Alt+2", run: () => window.mecodeViews?.show("project") },
-  { id: "viewReview", group: 1, label: "Ревью", desc: "Проверить изменения Git.", combo: "Alt+3", run: () => window.mecodeViews?.show("review") }
+  { id: "settingsNext", group: 3, label: tr("Следующий раздел настроек"), desc: tr("Перейти к следующему разделу настроек, по кругу."), combo: "Ctrl+Alt+]", run: () => bbStepSettingsPage(1), allowInModal: true },
+  { id: "settingsPrev", group: 3, label: tr("Предыдущий раздел настроек"), desc: tr("Перейти к предыдущему разделу настроек, по кругу."), combo: "Ctrl+Alt+[", run: () => bbStepSettingsPage(-1), allowInModal: true },
+  { id: "refreshLimits", group: 3, label: tr("Обновить лимиты"), desc: tr("Обновить лимиты подписок в боковой панели."), combo: "Ctrl+Alt+L", run: () => { if (!$("refresh-limits").disabled) $("refresh-limits").click(); } },
+  { id: "toggleArchive", group: 3, label: tr("Список или архив чатов"), desc: tr("Переключить список чатов между обычным видом и архивом."), combo: "Ctrl+Alt+A", run: () => $("archive-toggle").click() },
+  { id: "viewChat", group: 1, label: tr("Диалог"), desc: tr("Вернуться к переписке."), combo: "Alt+1", run: () => window.mecodeViews?.revealChat(true) },
+  { id: "viewProject", group: 1, label: tr("Проект"), desc: tr("Посмотреть файлы текущего чата."), combo: "Alt+2", run: () => window.mecodeViews?.show("project") },
+  { id: "viewReview", group: 1, label: tr("Ревью"), desc: tr("Проверить изменения Git."), combo: "Alt+3", run: () => window.mecodeViews?.show("review") }
 ];
 
 function bbShortcutOf(id) {
@@ -1134,7 +1144,7 @@ function bbNormalizeCombo(event) {
 }
 
 function bbComboLabel(combo) {
-  return combo ? combo.split("+").join(" + ") : "Не назначено";
+  return combo ? combo.split("+").join(" + ") : tr("Не назначено");
 }
 
 const bbReservedCombos = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+Z", "Ctrl+Y", "Ctrl+Enter", "Ctrl+Backspace", "Ctrl+Delete", "Alt+F4", "Ctrl+W", "Ctrl+R", "Ctrl+F5", "Alt+Left", "Alt+Right"]);
@@ -1189,16 +1199,16 @@ function renderBbShortcutRows(list, filter) {
       text.append(node("strong", "", def.label), node("small", "", def.desc));
       if (def.combo) {
         const defaults = node("div", "bb-defaults");
-        defaults.append(node("span", "", "По умолчанию:"), node("kbd", "", bbComboLabel(def.combo)));
+        defaults.append(node("span", "", tr("По умолчанию:")), node("kbd", "", bbComboLabel(def.combo)));
         text.append(defaults);
       }
       const current = bbShortcutOf(def.id);
       const keys = node("button", "bb-keybox", bbComboLabel(current));
       keys.type = "button";
-      keys.title = "Нажмите и введите новое сочетание. Escape отменяет.";
+      keys.title = tr("Нажмите и введите новое сочетание. Escape отменяет.");
       keys.addEventListener("click", () => {
         bbCapture?.();
-        keys.textContent = "Нажмите сочетание…";
+        keys.textContent = tr("Нажмите сочетание…");
         const capture = (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -1206,16 +1216,16 @@ function renderBbShortcutRows(list, filter) {
           const combo = bbNormalizeCombo(event);
           if (!combo) return;
           if (!combo.includes("+")) {
-            showError("settings-error", new Error("Сочетание должно включать Ctrl, Alt или Shift."));
+            showError("settings-error", new Error(tr("Сочетание должно включать Ctrl, Alt или Shift.")));
             return;
           }
           if (bbReservedCombos.has(combo)) {
-            showError("settings-error", new Error(`«${bbComboLabel(combo)}» зарезервировано для редактирования текста или окна.`));
+            showError("settings-error", new Error(tr`«${bbComboLabel(combo)}» зарезервировано для редактирования текста или окна.`));
             return;
           }
           const taken = bbShortcutDefs.find((other) => other.id !== def.id && bbShortcutOf(other.id) === combo);
           if (taken) {
-            showError("settings-error", new Error(`«${bbComboLabel(combo)}» уже занято: ${taken.label}.`));
+            showError("settings-error", new Error(tr`«${bbComboLabel(combo)}» уже занято: ${taken.label}.`));
             return;
           }
           finish(combo);
@@ -1235,15 +1245,15 @@ function renderBbShortcutRows(list, filter) {
           bbCapture = null;
         };
       });
-      const clear = bbIconButton("Снять назначение", '<path d="M6 6l12 12M18 6L6 18"/>', () => {
+      const clear = bbIconButton(tr("Снять назначение"), '<path d="M6 6l12 12M18 6L6 18"/>', () => {
         bbSetCombo(def.id, "");
         showError("settings-error", null);
         renderBbShortcutRows(list, filter);
       }, !current);
-      const reset = bbIconButton("Вернуть значение по умолчанию", '<path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/>', () => {
+      const reset = bbIconButton(tr("Вернуть значение по умолчанию"), '<path d="M20 12a8 8 0 1 1-2.5-5.8"/><path d="M20 4v5h-5"/>', () => {
         const taken = def.combo && bbShortcutDefs.find((other) => other.id !== def.id && bbShortcutOf(other.id) === def.combo);
         if (taken) {
-          showError("settings-error", new Error(`«${bbComboLabel(def.combo)}» уже занято: ${taken.label}.`));
+          showError("settings-error", new Error(tr`«${bbComboLabel(def.combo)}» уже занято: ${taken.label}.`));
           return;
         }
         delete settingsPreferences.shortcutMap[def.id];
@@ -1257,10 +1267,10 @@ function renderBbShortcutRows(list, filter) {
       list.append(row);
     }
   });
-  if (!list.childElementCount) list.append(node("p", "settings-empty", "Сочетания не найдены"));
+  if (!list.childElementCount) list.append(node("p", "settings-empty", tr("Сочетания не найдены")));
 }
 
-const retentionChoices = [[null, "Никогда"], [7, "Через 7 дней"], [14, "Через 14 дней"], [30, "Через 30 дней"], [90, "Через 90 дней"], [180, "Через 180 дней"], [365, "Через год"]];
+const retentionChoices = [[null, tr("Никогда")], [7, tr("Через 7 дней")], [14, tr("Через 14 дней")], [30, tr("Через 30 дней")], [90, tr("Через 90 дней")], [180, tr("Через 180 дней")], [365, tr("Через год")]];
 
 async function renderStorageSettings(page) {
   const config = await request("/api/settings");
@@ -1269,12 +1279,12 @@ async function renderStorageSettings(page) {
     const select = node("select", "bb-select");
     for (const [days, label] of retentionChoices) addOption(select, days === null ? "" : String(days), label);
     const saved = rules[key];
-    if (saved && !retentionChoices.some(([days]) => days === saved)) addOption(select, String(saved), `Через ${saved} дн.`);
+    if (saved && !retentionChoices.some(([days]) => days === saved)) addOption(select, String(saved), tr`Через ${saved} дн.`);
     select.value = saved ? String(saved) : "";
     select.setAttribute("aria-label", title);
     select.addEventListener("change", async () => {
       const days = select.value ? Number(select.value) : null;
-      if (key === "delete_archived_after_days" && days && !await confirmChatAction("Включить автоматическое удаление?", `Архивные чаты будут удаляться безвозвратно через ${days} дн. после архивации.`,"Включить")) {
+      if (key === "delete_archived_after_days" && days && !await confirmChatAction(tr("Включить автоматическое удаление?"), tr`Архивные чаты будут удаляться безвозвратно через ${days} дн. после архивации.`,tr("Включить"))) {
         select.value = rules[key] ? String(rules[key]) : "";
         return;
       }
@@ -1291,10 +1301,10 @@ async function renderStorageSettings(page) {
     return bbRow(title, description, select);
   };
   page.append(
-    node("p", "settings-note", "Автоматическая очистка работает, пока запущено приложение, и проверяется раз в час. Чаты с работающим агентом и чаты сценариев не затрагиваются."),
-    bbCard("Автоматическое хранение",
-      field("archive_after_days", "Архивировать неактивные чаты", "После этого срока без сообщений чат уходит в архив. История сохраняется."),
-      field("delete_archived_after_days", "Удалять архивные чаты", "Безвозвратно, через этот срок после отправки в архив.")));
+    node("p", "settings-note", tr("Автоматическая очистка работает, пока запущено приложение, и проверяется раз в час. Чаты с работающим агентом и чаты сценариев не затрагиваются.")),
+    bbCard(tr("Автоматическое хранение"),
+      field("archive_after_days", tr("Архивировать неактивные чаты"), tr("После этого срока без сообщений чат уходит в архив. История сохраняется.")),
+      field("delete_archived_after_days", tr("Удалять архивные чаты"), tr("Безвозвратно, через этот срок после отправки в архив."))));
 }
 
 async function renderNotificationSettings(page) {
@@ -1303,20 +1313,20 @@ async function renderNotificationSettings(page) {
   const status = node("p", "settings-note");
   const describe = () => {
     status.textContent = !supported
-      ? "Это окно не поддерживает системные уведомления."
-      : Notification.permission === "granted" ? "Разрешение на уведомления получено."
-        : webview2 ? "Выберите уровень уведомлений, чтобы включить их для Mecode."
-          : Notification.permission === "denied" ? "Уведомления запрещены для этого окна. Разрешите их в настройках системы."
-          : "Разрешение появится при включении.";
+      ? tr("Это окно не поддерживает системные уведомления.")
+      : Notification.permission === "granted" ? tr("Разрешение на уведомления получено.")
+        : webview2 ? tr("Выберите уровень уведомлений, чтобы включить их для Mecode.")
+          : Notification.permission === "denied" ? tr("Уведомления запрещены для этого окна. Разрешите их в настройках системы.")
+          : tr("Разрешение появится при включении.");
   };
   describe();
   const select = node("select", "bb-select");
-  addOption(select, "off", "Выключены");
-  addOption(select, "input", "Только когда нужен ответ");
-  addOption(select, "all", "Все завершённые ходы");
+  addOption(select, "off", tr("Выключены"));
+  addOption(select, "input", tr("Только когда нужен ответ"));
+  addOption(select, "all", tr("Все завершённые ходы"));
   select.value = settingsPreferences.notifyLevel;
   select.disabled = !supported;
-  select.setAttribute("aria-label", "Уведомления рабочего стола");
+  select.setAttribute("aria-label", tr("Уведомления рабочего стола"));
   select.addEventListener("change", async () => {
     const level = select.value;
     select.disabled = true;
@@ -1328,39 +1338,39 @@ async function renderNotificationSettings(page) {
         await Notification.requestPermission();
       }
       if (level !== "off" && Notification.permission !== "granted") {
-        throw new Error("Не удалось получить разрешение на уведомления.");
+        throw new Error(tr("Не удалось получить разрешение на уведомления."));
       }
       if (level !== "off") setDesktopPreference("notifyLevel", level);
       describe();
     } catch (error) {
       select.value = settingsPreferences.notifyLevel;
-      status.textContent = error.message || String(error);
+      status.textContent = errorText(error);
     } finally {
       select.disabled = false;
     }
   });
-  const test = settingsButton("Проверить", async () => {
+  const test = settingsButton(tr("Проверить"), async () => {
     if (!supported || Notification.permission !== "granted") {
       describe();
       return;
     }
     try {
-      const body = "Уведомления работают.";
+      const body = tr("Уведомления работают.");
       if (webview2 && await settingInvoke("show_windows_notification", { title: "Mecode", body })) {
-        status.textContent = "Тестовое уведомление отправлено в Windows.";
+        status.textContent = tr("Тестовое уведомление отправлено в Windows.");
         return;
       }
       const notification = new Notification("Mecode", { body });
-      notification.onshow = () => { status.textContent = "Тестовое уведомление показано."; };
-      notification.onerror = () => { status.textContent = "Не удалось показать тестовое уведомление."; };
+      notification.onshow = () => { status.textContent = tr("Тестовое уведомление показано."); };
+      notification.onerror = () => { status.textContent = tr("Не удалось показать тестовое уведомление."); };
     } catch (error) {
-      status.textContent = error.message || String(error);
+      status.textContent = errorText(error);
     }
   }, "bb-button");
   page.append(
-    node("p", "settings-note", "Уведомление приходит, когда агент закончил ход, а окно Mecode не в фокусе. Клик по уведомлению открывает чат."),
-    bbCard("Рабочий стол",
-      bbRow("Уведомления рабочего стола", "«Только когда нужен ответ»: вопрос агента или ошибка. «Все»: каждый завершённый ход.", select),
-      bbRow("Проверка", "Показать тестовое уведомление.", test)),
+    node("p", "settings-note", tr("Уведомление приходит, когда агент закончил ход, а окно Mecode не в фокусе. Клик по уведомлению открывает чат.")),
+    bbCard(tr("Рабочий стол"),
+      bbRow(tr("Уведомления рабочего стола"), tr("«Только когда нужен ответ»: вопрос агента или ошибка. «Все»: каждый завершённый ход."), select),
+      bbRow(tr("Проверка"), tr("Показать тестовое уведомление."), test)),
     status);
 }

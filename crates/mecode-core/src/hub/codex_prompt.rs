@@ -8,9 +8,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const CODEX: AgentId = AgentId::Codex;
-pub(super) const PLAN: &str = "\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.";
+pub(super) fn plan_rules() -> &'static str {
+    say("\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.",
+        "\n\nPlan mode: do not change anything or run commands that change things. Study the project and suggest a step-by-step plan.")
+}
 const IMAGE: &str = "\nDraw pictures with your own image tool. Only if you have none or the user names ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.";
-const WORKFLOW: &str = "\nВ этом чате сценария выполняй только шаг, который прислал пользователь.";
+fn workflow_rules() -> &'static str {
+    say("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.",
+        "\nIn this workflow chat do only the step the user sent.")
+}
 const PROJECT: &str = "Current project context (replaces previous project notes):\n";
 
 fn fingerprint(s: &str) -> String {
@@ -85,11 +91,11 @@ fn image_request(text: &str) -> bool {
     [
         "comfyui",
         "mecode-image",
-        "нарисуй",
-        "сгенерируй изображ",
-        "сгенерируй картин",
-        "создай изображ",
-        "создай картин",
+        "нарисуй", // i18n: слова человека
+        "сгенерируй изображ", // i18n: слова человека
+        "сгенерируй картин", // i18n: слова человека
+        "создай изображ", // i18n: слова человека
+        "создай картин", // i18n: слова человека
         "generate an image",
         "generate image",
         "draw a ",
@@ -137,7 +143,7 @@ impl Hub {
         system.push_str(&self.profile_instructions(agent, prefs));
         system.push_str(project);
         if workflow {
-            system.push_str(WORKFLOW);
+            system.push_str(workflow_rules());
         }
         system
     }
@@ -156,7 +162,7 @@ impl Hub {
         let mode = prefs.provider_options.codex_prompt_mode;
         let global = prefs.custom_instructions.trim();
         let plan = if fresh.iter().any(|m| m.plans(CODEX)) {
-            PLAN
+            plan_rules()
         } else {
             ""
         };
@@ -206,13 +212,13 @@ impl Hub {
             )
         } else if mode == Mode::Smart || structured {
             format!(
-                "Reply in the user's language. In Mecode, mention another agent only for an intentional handoff.\n{PICTURE_RULE}\n{QUESTION_PROTOCOL}"
+                "{LANGUAGE_RULE} In Mecode, mention another agent only for an intentional handoff.\n{PICTURE_RULE}\n{QUESTION_PROTOCOL}"
             )
         } else {
             String::new()
         };
         if room.workflow {
-            base.push_str(WORKFLOW);
+            base.push_str(workflow_rules());
         }
         let mut state = State {
             session: session.cloned().unwrap_or_default(),
@@ -396,7 +402,7 @@ impl Hub {
                 PathBuf::from(p)
             } else {
                 approximate = true;
-                PathBuf::from("<путь после загрузки>").join(&name)
+                PathBuf::from(say("<путь после загрузки>", "<path after upload>")).join(&name)
             };
             attachments.push(Attachment {
                 id: String::new(),
@@ -621,7 +627,7 @@ mod tests {
         assert!(!clean.text.contains("mecode-question"));
         room.workflow = true;
         let workflow = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
-        assert!(workflow.text.contains("mecode-question") && workflow.text.contains(WORKFLOW));
+        assert!(workflow.text.contains("mecode-question") && workflow.text.contains(workflow_rules()));
         Ok(())
     }
 
@@ -642,7 +648,7 @@ mod tests {
         assert_eq!(clean.text, msg.text);
         prefs.provider_options.codex_prompt_mode = Mode::Standard;
         let standard = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
-        assert_eq!(standard.receipt.counts, [1648, 1648]);
+        assert_eq!(standard.receipt.counts, [1722, 1722]);
         // Просьба «нарисуй» достаётся рисующему инструменту агента, а не заготовке для ComfyUI.
         let own = standard.text.find("your own image tool. Only if you have none").expect("свой инструмент первым");
         assert!(own < standard.text.find("mecode-image").unwrap() && standard.text.contains("ComfyUI"));

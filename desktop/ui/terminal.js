@@ -49,7 +49,7 @@ async function terminalStart(session, room) {
     if (id) await invoke("terminal_close", { id }).catch(() => {});
     if (!session.disposed) {
       session.exited = true;
-      term.write("\r\n[Нажмите Enter, чтобы запустить терминал заново]\r\n");
+      term.write(tr("\r\n[Нажмите Enter, чтобы запустить терминал заново]\r\n"));
     }
   }
 }
@@ -79,7 +79,7 @@ function terminalEnsure(room) {
   });
   term.onSelectionChange(() => {
     if (!settingsPreferences.copyOnSelect || !term.hasSelection()) return;
-    navigator.clipboard?.writeText(term.getSelection()).then(() => terminalToast(host, "Скопировано")).catch(() => {});
+    navigator.clipboard?.writeText(term.getSelection()).then(() => terminalToast(host, tr("Скопировано"))).catch(() => {});
   });
   let resizeTimer = 0;
   session.observer = new ResizeObserver(() => {
@@ -100,11 +100,11 @@ function terminalEnsure(room) {
 
 function renderTerminalPanel(content, room) {
   if (!room) {
-    content.replaceChildren(node("p", "empty-panel", "Выберите чат, чтобы открыть терминал в его папке."));
+    content.replaceChildren(node("p", "empty-panel", tr("Выберите чат, чтобы открыть терминал в его папке.")));
     return;
   }
   if (!terminalSupported()) {
-    content.replaceChildren(node("p", "empty-panel", "Терминал доступен в приложении Mecode."));
+    content.replaceChildren(node("p", "empty-panel", tr("Терминал доступен в приложении Mecode.")));
     return;
   }
   const current = content.querySelector(".terminal-modes");
@@ -112,7 +112,7 @@ function renderTerminalPanel(content, room) {
   const modes = node("div", "terminal-modes");
   modes.dataset.room = room.id;
   modes.dataset.mode = terminalMode;
-  for (const [mode, title] of [["agent", "Агент"], ["manual", "Мой терминал"]]) {
+  for (const [mode, title] of [["agent", tr("Агент")], ["manual", tr("Мой терминал")]]) {
     const button = node("button", "", title);
     button.type = "button";
     button.setAttribute("aria-pressed", String(terminalMode === mode));

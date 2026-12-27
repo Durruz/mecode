@@ -35,15 +35,15 @@ document.getElementById("open-services").addEventListener("click",openServiceWin
     }
     if(data?.type!=="insert")return;
     let error="";
-    if(!canAttachFiles(activeId)||draft.disabled)error="Откройте доступный чат в основном окне.";
+    if(!canAttachFiles(activeId)||draft.disabled)error=tr("Откройте доступный чат в основном окне.");
     else if(typeof data.text==="string" && data.text.trim()){
       draft.value+=(draft.value && !/\s$/.test(draft.value)?"\n":"")+data.text.trim();
       draft.dispatchEvent(new Event("input",{bubbles:true}));
     }else if(data.file instanceof File && /^image\/(png|jpeg|webp)$/.test(data.file.type)){
-      if(data.file.size>fileLimit)error="Сохраните изображение на диск и прикрепите его как локальную ссылку.";
-      else if((providerInfo.get(composerAgent)?.chat_api || providerInfo.get(composerAgent)?.claude_api) && effectivePermission(composerAgentSettings(rooms.get(activeId)),rooms.get(activeId))!=="full")error="Для вложений выберите «Полный доступ» в разрешениях модели.";
+      if(data.file.size>fileLimit)error=tr("Сохраните изображение на диск и прикрепите его как локальную ссылку.");
+      else if((providerInfo.get(composerAgent)?.chat_api || providerInfo.get(composerAgent)?.claude_api) && effectivePermission(composerAgentSettings(rooms.get(activeId)),rooms.get(activeId))!=="full")error=tr("Для вложений выберите «Полный доступ» в разрешениях модели.");
       else appendDraftItems(activeId,[data.file]);
-    }else error="Нет данных для черновика.";
+    }else error=tr("Нет данных для черновика.");
     channel.postMessage({type:"receipt",id:data.id,error});
   };
 })();
@@ -51,7 +51,7 @@ document.getElementById("open-services").addEventListener("click",openServiceWin
 async function proposeLocalImage(text){
   const block=/\x60{3}mecode-image[ \t]*\r?\n([\s\S]*?)\r?\n\x60{3}/i.exec(text);
   const prompt=(block?.[1]||text).trim();
-  if(!prompt||prompt.length>8000)throw Error("Попросите агента подготовить описание изображения до 8000 символов в блоке mecode-image.");
+  if(!prompt||prompt.length>8000)throw Error(tr("Попросите агента подготовить описание изображения до 8000 символов в блоке mecode-image."));
   await settingInvoke("open_local_services");
   const bus=new BroadcastChannel("mecode-local-services-v1");
   const id=crypto.randomUUID();
@@ -59,7 +59,7 @@ async function proposeLocalImage(text){
     await new Promise((resolve,reject)=>{
       const offer=()=>bus.postMessage({type:"image-offer",id,prompt});
       const repeat=setInterval(offer,300);
-      const timeout=setTimeout(()=>{clearInterval(repeat);reject(Error("Нет ответа от окна локальных сервисов."));},9000);
+      const timeout=setTimeout(()=>{clearInterval(repeat);reject(Error(tr("Нет ответа от окна локальных сервисов.")));},9000);
       bus.onmessage=({data})=>{
         if(data?.id!==id||data.type!=="image-received")return;
         clearInterval(repeat);clearTimeout(timeout);

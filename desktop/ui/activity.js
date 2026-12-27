@@ -9,13 +9,13 @@ function bareCommand(cmd) {
 function commandPurpose(cmd, neutral=false) {
   const body=bareCommand(cmd);
   for (const [pattern,live,history] of [
-    [/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i,"Запускает тесты","Запуск тестов"],
-    [/^(?:rg|grep|findstr|Select-String)\s/i,"Ищет по проекту","Поиск по проекту"],
-    [/^(?:cat|type|Get-Content|head|tail)\s/i,"Читает файл","Чтение файла"],
-    [/^(?:ls|dir|Get-ChildItem|tree)\b/i,"Изучает структуру проекта","Структура проекта"],
-    [/^git\s+(?:diff|status|show|log)\b/i,"Проверяет изменения Git","Изменения Git"],
-    [/^(?:cargo build|npm run build|pnpm build|yarn build)\b/i,"Собирает проект","Сборка проекта"],
-    [/^(?:cargo (check|clippy)|npm run lint|eslint)\b/i,"Проверяет код","Проверка кода"],
+    [/^(?:cargo (?:\+\S+ )?test|npm (?:run )?test|pytest|node --test|python -m pytest)\b/i,tr("Запускает тесты"),tr("Запуск тестов")],
+    [/^(?:rg|grep|findstr|Select-String)\s/i,tr("Ищет по проекту"),tr("Поиск по проекту")],
+    [/^(?:cat|type|Get-Content|head|tail)\s/i,tr("Читает файл"),tr("Чтение файла")],
+    [/^(?:ls|dir|Get-ChildItem|tree)\b/i,tr("Изучает структуру проекта"),tr("Структура проекта")],
+    [/^git\s+(?:diff|status|show|log)\b/i,tr("Проверяет изменения Git"),tr("Изменения Git")],
+    [/^(?:cargo build|npm run build|pnpm build|yarn build)\b/i,tr("Собирает проект"),tr("Сборка проекта")],
+    [/^(?:cargo (check|clippy)|npm run lint|eslint)\b/i,tr("Проверяет код"),tr("Проверка кода")],
   ]) if (pattern.test(body)) return neutral?history:live;
   return "";
 }
@@ -32,15 +32,15 @@ function parsePlan(text) {
   if (!title || !steps.length || steps.some(step=>!step)) return null;
   return {note:title[1]||"",steps:steps.map(step=>({text:step[2],state:planMarks[step[1]]}))};
 }
-const planCount=steps=>steps.filter(step=>step.state==="completed").length+" из "+steps.length;
+const planCount=steps=>steps.filter(step=>step.state==="completed").length+tr(" из ")+steps.length;
 function planStateName(state,live) {
-  if (state==="completed") return "Готово";
-  if (state==="in_progress") return live?"Выполняется":"Не закончено";
-  return live?"Ожидает":"Не начато";
+  if (state==="completed") return tr("Готово");
+  if (state==="in_progress") return live?tr("Выполняется"):tr("Не закончено");
+  return live?tr("Ожидает"):tr("Не начато");
 }
 function planNode() {
   const box=node("section","agent-plan"),head=node("div","plan-head"),list=node("div","plan-steps");
-  box.setAttribute("aria-label","План агента");
+  box.setAttribute("aria-label",tr("План агента"));
   list.setAttribute("role","list");
   head.append(node("strong","plan-note"),node("span","plan-count"));
   box.append(head,list);
@@ -49,7 +49,7 @@ function planNode() {
 // Строки обновляются на месте: кружок текущего шага крутится без рывков, а прокрутка не прыгает.
 function paintPlan(box,plan,live) {
   const [note,count]=box.querySelectorAll(".plan-head > *"),list=box.querySelector(".plan-steps");
-  note.textContent=plan.note||"План";
+  note.textContent=plan.note||tr("План");
   count.textContent=planCount(plan.steps);
   box.classList.toggle("is-live",live);
   plan.steps.forEach((step,i)=>{
@@ -83,34 +83,36 @@ function followPlan(box,plan) {
 }
 
 // «↳ » в начале ставит ядро: действие выполнил помощник агента.
+// Слова, которыми пишет ядро: по ним узнаём действие, показываем свои.
+const coreThinking="Размышление",coreFiles="файлы",coreCommand="Выполняет команду"; // i18n: слова ядра
 function describeActivity(raw, starting=false) {
   const full=String(raw || "").trim();
   if (full.startsWith("↳ ")) return {...describeActivity(full.slice(2),starting),helper:true};
   const plan=parsePlan(full);
-  if (plan) return {label:"План",detail:planCount(plan.steps),kind:"plan"};
+  if (plan) return {label:tr("План"),detail:planCount(plan.steps),kind:"plan"};
   const value=full;
   const lines = value.split(/\r?\n/);
   const first = lines[0];
-  if (!first || first === "Размышление") return {label:"Обдумывает задачу", detail:"", kind:"think"};
-  if (starting && progressPhases.has(value)) return {label:value,detail:"",kind:"progress"};
+  if (!first || first === coreThinking) return {label:tr("Обдумывает задачу"), detail:"", kind:"think"};
+  if (starting && progressPhases.has(value)) return {label:trCore(value),phase:value,detail:"",kind:"progress"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
     const changes=file[2].replace(/(^|, )(update|add|delete|edit) /g,(_,p,k)=>p+({update:"~ ",add:"+ ",delete:"− ",edit:"~ "})[k]);
-    const batch=file[1]==="файлы"&&!starting;
-    return {label:read?"Читает файл":batch?"Изменения файлов":/^write$/i.test(file[1])?"Пишет файл":"Редактирует файлы",
-      detail:changes,note:file[1]==="файлы"?"":(lines[1]||"").trim().slice(0,60),read,batch,kind:"file"};
+    const batch=file[1]===coreFiles&&!starting;
+    return {label:read?tr("Читает файл"):batch?tr("Изменения файлов"):/^write$/i.test(file[1])?tr("Пишет файл"):tr("Редактирует файлы"),
+      detail:changes,note:file[1]===coreFiles?"":trCore((lines[1]||"").trim().slice(0,60)),read,batch,kind:"file"};
   }
-  if (secretValue.test(value)) return {label:"Действие с закрытыми данными", detail:"Параметры скрыты", kind:"hidden"};
+  if (secretValue.test(value)) return {label:tr("Действие с закрытыми данными"), detail:tr("Параметры скрыты"), kind:"hidden"};
   if (/^(Grep|Glob|ToolSearch|WebSearch|WebFetch|поиск):/i.test(first)) {
     const web=/^Web|^поиск/i.test(first);
-    return {label:web?"Ищет в интернете":/^ToolSearch/i.test(first)?"Подбирает инструменты":"Ищет по проекту",web,
+    return {label:web?tr("Ищет в интернете"):/^ToolSearch/i.test(first)?tr("Подбирает инструменты"):tr("Ищет по проекту"),web,
       detail:first.slice(first.indexOf(":")+1).trim(),note:(lines[1]||"").trim().slice(0,120),kind:"search"};
   }
   const helper=first.match(/^(?:Agent|Task):\s*(.*)/);
-  if (helper) return {label:"Поручает помощнику",detail:helper[1],kind:"agent"};
+  if (helper) return {label:tr("Поручает помощнику"),detail:helper[1],kind:"agent"};
   const skill=first.match(/^Skill:\s*(.*)/);
-  if (skill) return {label:"Открывает навык",detail:skill[1],kind:"skill"};
+  if (skill) return {label:tr("Открывает навык"),detail:skill[1],kind:"skill"};
   if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
     // В старых записях многострочного скрипта вторая строка может содержать код.
     const shell=/^(Bash|PowerShell):/i.test(first);
@@ -119,19 +121,18 @@ function describeActivity(raw, starting=false) {
     const detail=bareCommand(cmd.replace(/ → -?\d+$/,""));
     if (result) {
       const exitCode=Number(result[1]);
-      return {label:exitCode===0?"Команда завершена · код 0":"Команда завершилась с кодом "+exitCode,detail,exitCode,failed:exitCode!==0,kind:"command"};
+      return {label:exitCode===0?tr("Команда завершена · код 0"):tr("Команда завершилась с кодом ")+exitCode,detail,exitCode,failed:exitCode!==0,kind:"command"};
     }
     const noteText=shell && lines.length===2 ? lines[1].trim().slice(0,120) : "";
-    return {label:noteText||commandPurpose(detail)||"Выполняет команду",detail,note:noteText,kind:"command",shell};
+    return {label:noteText||commandPurpose(detail)||tr("Выполняет команду"),detail,note:noteText,kind:"command",shell};
   }
   const mcp=first.match(/^mcp__(.+?)__([\w-]+)/);
-  if (mcp) return {label:"Вызывает инструмент",detail:mcp[2].replaceAll("_"," ")+" · "+mcp[1].replaceAll("_"," "),kind:"tool"};
-  return {label:"Действие агента",detail:first.slice(0,240),kind:"other"};
+  if (mcp) return {label:tr("Вызывает инструмент"),detail:mcp[2].replaceAll("_"," ")+" · "+mcp[1].replaceAll("_"," "),kind:"tool"};
+  return {label:tr("Действие агента"),detail:trCore(first.slice(0,240)),kind:"other"};
 }
 
 // Фазы, о которых сообщает ядро, пока действие ещё не началось.
-const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл",
-  "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Обновляет план","Сжимает контекст","Сжимает контекст…"]);
+const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл", "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Обновляет план","Сжимает контекст","Сжимает контекст…"]); // i18n: слова ядра
 
 function activityBasename(value) {
   return String(value||"").trim().split(/[\\/]+/).filter(Boolean).pop()||"";
@@ -147,32 +148,32 @@ function activityPreview(raw, starting=false) {
   const info=describeActivity(value,starting);
   const label=String(info.label||"");
   const detail=String(info.detail||"").trim();
-  if (info.kind==="think") return {text:"Размышление",think:true,failed:false};
-  if (info.kind==="plan") return {text:"План · "+detail,think:false,failed:false};
-  if (info.kind==="hidden") return {text:"Действие с закрытыми данными",think:false,failed:false};
+  if (info.kind==="think") return {text:tr("Размышление"),think:true,failed:false};
+  if (info.kind==="plan") return {text:tr("План · ")+detail,think:false,failed:false};
+  if (info.kind==="hidden") return {text:tr("Действие с закрытыми данными"),think:false,failed:false};
   if (info.kind==="command") {
-    const name=info.note||commandPurpose(detail,true)||"Команда "+shortCommand(detail);
-    if (info.exitCode!==undefined) return {text:name+(info.exitCode===0?"":" · код "+info.exitCode),think:false,failed:info.exitCode!==0};
+    const name=info.note||commandPurpose(detail,true)||tr("Команда ")+shortCommand(detail);
+    if (info.exitCode!==undefined) return {text:name+(info.exitCode===0?"":tr(" · код ")+info.exitCode),think:false,failed:info.exitCode!==0};
     return {text:name,think:false,failed:false};
   }
   if (info.kind==="file") {
     if (info.read) {
       const name=activityBasename(detail);
-      return {text:(name?"Чтение "+name:"Чтение файла")+(info.note?" · "+info.note:""),think:false,failed:false};
+      return {text:(name?tr("Чтение ")+name:tr("Чтение файла"))+(info.note?" · "+info.note:""),think:false,failed:false};
     }
     const names=activityFileNames(detail).slice(0,2);
-    return {text:(names.length?(info.batch?"Изменения ":"Правка ")+names.join(", "):(info.batch?"Изменения файлов":"Правка файлов"))
+    return {text:(names.length?(info.batch?tr("Изменения "):tr("Правка "))+names.join(", "):(info.batch?tr("Изменения файлов"):tr("Правка файлов")))
       +(info.note?" · "+info.note:""),think:false,failed:false};
   }
   if (info.kind==="search") {
     const what=detail.replace(/\s+/g," ").slice(0,60);
-    if (label==="Подбирает инструменты") return {text:"Подбор инструментов",think:false,failed:false};
-    return {text:(info.web?"Поиск в интернете":"Поиск")+(what?" «"+what+"»":" по проекту"),think:false,failed:false};
+    if (label===tr("Подбирает инструменты")) return {text:tr("Подбор инструментов"),think:false,failed:false};
+    return {text:(info.web?(what?tr`Поиск в интернете «${what}»`:tr("Поиск в интернете")):what?tr`Поиск «${what}»`:tr("Поиск по проекту")),think:false,failed:false};
   }
-  if (info.kind==="agent") return {text:"Помощник"+(detail?": "+detail:""),think:false,failed:false};
-  if (info.kind==="skill") return {text:"Навык "+detail,think:false,failed:false};
-  if (info.kind==="tool") return {text:"Инструмент "+detail,think:false,failed:false};
-  return {text:"Действие агента",think:false,failed:false};
+  if (info.kind==="agent") return {text:tr("Помощник")+(detail?": "+detail:""),think:false,failed:false};
+  if (info.kind==="skill") return {text:tr("Навык ")+detail,think:false,failed:false};
+  if (info.kind==="tool") return {text:tr("Инструмент ")+detail,think:false,failed:false};
+  return {text:tr("Действие агента"),think:false,failed:false};
 }
 
 // Первая содержательная часть команды: переход в папку и обёртка оболочки только мешают.
@@ -180,7 +181,7 @@ function shortCommand(command) {
   const line=String(command||"").split(/\r?\n/)[0].replace(/^(?:cd|Set-Location)\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*/i,"").replace(/\s+/g," ").trim();
   // Скрипт из нескольких строк в подпись не помещается, видно только, чем он запущен.
   const script=line.replace(/\s+-?\s*<<-?\s*["']?\w+["']?.*$/,"");
-  if (script!==line) return script+" · скрипт";
+  if (script!==line) return script+tr(" · скрипт");
   return line.length>70?line.slice(0,69)+"…":line;
 }
 
@@ -201,7 +202,7 @@ function appendActivityPreview(list, raw, limit=3) {
 function activityContext(action) {
   if (!action) return "";
   const detail=String(action.detail||"").trim();
-  if (action.kind==="hidden") return "Параметры скрыты";
+  if (action.kind==="hidden") return tr("Параметры скрыты");
   if (action.kind==="file") {
     if (action.read) return [activityBasename(detail),action.note].filter(Boolean).join(" · ");
     return String(detail).split(/,\s*/).map(part=>{
@@ -217,19 +218,19 @@ function activityContext(action) {
 
 function liveTurn(room, agent, now=Date.now()) {
   const entry=turnEntry(room.id,agent);
-  if(!room.busy?.includes(agent))return {label:"В очереди",detail:"",context:"",elapsed:"",warn:false};
+  if(!room.busy?.includes(agent))return {label:tr("В очереди"),detail:"",context:"",elapsed:"",warn:false};
   const action=entry?.action;
-  const phase=entry?.writing ? {label:"Пишет ответ",detail:""} : action || {label:entry?.reply?"Завершает работу":"Начинает работу",detail:""};
+  const phase=entry?.writing ? {label:tr("Пишет ответ"),detail:""} : action || {label:entry?.reply?tr("Завершает работу"):tr("Начинает работу"),detail:""};
   const idle=entry?Math.max(0,Math.floor((now-entry.last)/1000)):0;
   const waiting=phase.shell && idle>=STALL_SECONDS;
   return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
-    warning:waiting?"Ждём результат команды · без обновлений "+formatElapsed(now-entry.last):idle>=STALL_SECONDS?"Нет новых событий "+idle+" с":""};
+    warning:waiting?tr("Ждём результат команды · без обновлений ")+formatElapsed(now-entry.last):idle>=STALL_SECONDS?tr("Нет новых событий ")+idle+tr(" с"):""};
 }
 
 const RECENT_LIMIT=60;
 function rememberAction(entry,text,starting,now=Date.now()) {
   entry.writing=false;
-  if(starting && text==="Выполняет команду" && entry.action?.shell)return;
+  if(starting && text===coreCommand && entry.action?.shell)return;
   entry.lastAction=(entry.lastAction||0)+1;
   entry.action=describeActivity(text,starting);
   const event=entry.action;
@@ -260,12 +261,12 @@ function groupSteps(steps) {
       last.took=last.took===undefined||step.took===undefined?undefined:last.took+step.took;
       if (key==="read") {
         for (const name of names) if (!last.names.includes(name)) last.names.push(name);
-        last.text=last.names.length===1?"Чтение "+last.names[0]
-          :"Чтение "+last.names.slice(0,3).join(", ")+(last.names.length>3?" и ещё "+(last.names.length-3):"");
+        last.text=last.names.length===1?tr("Чтение ")+last.names[0]
+          :tr("Чтение ")+last.names.slice(0,3).join(", ")+(last.names.length>3?tr(" и ещё ")+(last.names.length-3):"");
       } else {
         const sizes=[last.note,step.note].map(text=>/^\+(\d+)(?: −(\d+))?$/.exec(text||""));
         last.note=sizes.every(Boolean)?`+${sizes[0][1]*1+sizes[1][1]*1} −${(sizes[0][2]||0)*1+(sizes[1][2]||0)*1}`:"";
-        last.text="Правка "+last.names[0]+(last.note?" · "+last.note:"");
+        last.text=tr("Правка ")+last.names[0]+(last.note?" · "+last.note:"");
       }
       continue;
     }
@@ -274,15 +275,20 @@ function groupSteps(steps) {
   return rows;
 }
 
+// Исходная запись действия для подробностей: слова ядра переводим, команду агента оставляем как есть.
+function activityRaw(text) {
+  const own=/^(файлы|поиск|картинка|Размышление|План)(:|$)/; // i18n: слова ядра
+  return String(text).split("\n").map((line,i)=>i||own.test(line)?trCore(line):line).join("\n");
+}
 function stepRow(step, full=false) {
   const row=node("li",step.failed?"is-failed":"");
   if (step.helper) row.classList.add("is-helper");
   row.dataset.kind=step.kind;
   row.append(node("span","turn-step-text",step.text));
-  if (step.detail && step.kind!=="hidden") row.title=step.detail.slice(0,600);
+  if (step.detail && step.kind!=="hidden") row.title=activityRaw(step.detail.slice(0,600));
   if (step.took>=1000) row.append(node("time","",formatElapsed(step.took)));
   // В полном списке виден и исходный путь или команда, в коротком он в подсказке.
-  if (full && step.count===1 && step.detail && ["file","command","other"].includes(step.kind)) row.append(node("code","turn-step-raw",step.detail.split(/\r?\n/)[0]));
+  if (full && step.count===1 && step.detail && ["file","command","other"].includes(step.kind)) row.append(node("code","turn-step-raw",activityRaw(step.detail.split(/\r?\n/)[0])));
   return row;
 }
 
@@ -319,27 +325,27 @@ function refreshLiveTurns(){
       const spinner=node("span","agent-spinner");spinner.setAttribute("aria-hidden","true");
       head.append(spinner,node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("time","turn-time"));
       if(!team && !room.workflow && agent==="claude"){
-        const ask=node("button","turn-board turn-ask","Спросить без очереди");
+        const ask=node("button","turn-board turn-ask",tr("Спросить без очереди"));
         ask.type="button";
-        ask.title="Задать вопрос отдельно, пока идёт работа. Ответ не попадёт в историю.";
+        ask.title=tr("Задать вопрос отдельно, пока идёт работа. Ответ не попадёт в историю.");
         ask.onclick=()=>prepareAside(agent);
         head.append(ask);
       }
       if (!team && terminalSupported()) {
         const terminal = node("button", "turn-board turn-terminal", ">_");
         terminal.type = "button";
-        terminal.title = "Открыть терминал агента";
+        terminal.title = tr("Открыть терминал агента");
         terminal.setAttribute("aria-label", terminal.title);
         terminal.onclick = () => openTerminalPanel("agent");
         head.append(terminal);
       }
       if(team){
-        const link=node("button","turn-board","Доска");link.type="button";link.onclick=()=>openTeam(rooms.get(team.id));
+        const link=node("button","turn-board",tr("Доска"));link.type="button";link.onclick=()=>openTeam(rooms.get(team.id));
         head.append(link);
       }
       const recent=node("details","turn-recent");
       recent.append(node("summary"),node("ol"));
-      const log=node("ol","turn-log");log.setAttribute("aria-label","Последние шаги");
+      const log=node("ol","turn-log");log.setAttribute("aria-label",tr("Последние шаги"));
       card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),planNode(),log,recent);
       mount.append(card);
     }
@@ -357,7 +363,7 @@ function refreshLiveTurns(){
     const busy=room.busy?.includes(agent);
     const ask=card.querySelector(".turn-ask");
     if(ask)ask.hidden=!busy;
-    set(".turn-queued",busy && room.queued?.includes(agent)?"Следующее сообщение в очереди до конца текущей задачи":"");
+    set(".turn-queued",busy && room.queued?.includes(agent)?tr("Следующее сообщение в очереди до конца текущей задачи"):"");
     card.classList.toggle("turn-failed",!!state.failed);
     const plan=entry?.plan?.steps?.length?entry.plan:null,planBox=card.querySelector(".agent-plan");
     planBox.hidden=!plan;
@@ -378,7 +384,7 @@ function refreshLiveTurns(){
       log.replaceChildren(...shown.map(step=>stepRow(step)));
       if(shown.length&&log.lastElementChild.textContent!==known)uiMotion.arrive(log.lastElementChild,4);
       const earlier=plan?rows:rows.slice(0,-VISIBLE_STEPS);
-      details.querySelector("summary").textContent="Все шаги · "+(entry?.steps||steps.length);
+      details.querySelector("summary").textContent=tr("Все шаги · ")+(entry?.steps||steps.length);
       details.querySelector("ol").replaceChildren(...(earlier.length?rows.map(step=>stepRow(step,true)):[]));
       details.hidden=!earlier.length;
       log.hidden=!shown.length;

@@ -1,6 +1,6 @@
 "use strict";
 
-const orbitLabels = {agents:"Агенты", servers:"Серверы", usage:"За сегодня"};
+const orbitLabels = {agents:tr("Агенты"), servers:tr("Серверы"), usage:tr("За сегодня")};
 const orbitWidgetKey = "mecode.orbit.widgets.v1";
 function readOrbitWidgets() {
   let prefs;
@@ -12,13 +12,13 @@ function readOrbitWidgets() {
 }
 function orbitSpend(summary, rates) {
   const [input, output, cache] = rates;
-  if (![input,output].every(rate => Number.isFinite(rate) && rate >= 0)) return "Тариф не задан";
+  if (![input,output].every(rate => Number.isFinite(rate) && rate >= 0)) return tr("Тариф не задан");
   // The aggregate input already contains cached reads and writes. Charge reads
   // at the separate rate, and the remaining input (including cache writes) once.
   const cached = Math.min(summary.input, Math.max(0, Number(summary.cached) || 0));
   const cacheRate = Number.isFinite(cache) && cache >= 0 ? cache : input;
   const amount = ((summary.input-cached)*input + cached*cacheRate + summary.output*output)/1e6;
-  return "≈ " + amount.toLocaleString("ru", {style:"currency",currency:"USD",maximumFractionDigits:4});
+  return "≈ " + amount.toLocaleString(uiLocale, {style:"currency",currency:"USD",maximumFractionDigits:4});
 }
 const orbitWidgets = readOrbitWidgets();
 let orbitMetrics, orbitHealth, lastOrbitFetch = 0, orbitFetching = false;
@@ -47,17 +47,17 @@ function configureOrbitWidgets() {
         panel.querySelectorAll("input")[i+delta].focus();
       });
       button.disabled = !orbitWidgets.order[i+delta];
-      button.setAttribute("aria-label", orbitLabels[key] + (delta<0 ? " выше" : " ниже"));
+      button.setAttribute("aria-label", orbitLabels[key] + (delta<0 ? tr(" выше") : tr(" ниже")));
       row.append(button);
     }
     panel.append(row);
   });
-  panel.append(node("small","","Оценка для всех моделей, USD за 1 млн токенов"));
-  ["Вход","Выход","Кэш (чтение)"].forEach((text,i) => {
+  panel.append(node("small","",tr("Оценка для всех моделей, USD за 1 млн токенов")));
+  [tr("Вход"),tr("Выход"),tr("Кэш (чтение)")].forEach((text,i) => {
     const label = node("label","widget-row",text), input = node("input");
-    input.type="number"; input.min="0"; input.step="any"; input.placeholder="Цена";
+    input.type="number"; input.min="0"; input.step="any"; input.placeholder=tr("Цена");
     input.value=orbitWidgets.rates[i] ?? "";
-    if (i===2) input.title="Если цена не задана, применяется тариф входа. Запись в кэш учитывается как обычный вход.";
+    if (i===2) input.title=tr("Если цена не задана, применяется тариф входа. Запись в кэш учитывается как обычный вход.");
     input.onchange=() => {
       if (!input.reportValidity()) return;
       orbitWidgets.rates[i] = input.value === "" ? null : input.valueAsNumber;
@@ -75,24 +75,24 @@ function renderOrbitWidgets() {
   const signature = JSON.stringify(providers.map(p => [p.id,p.name,p.local]));
   if (signature !== select.dataset.options) {
     select.dataset.options = signature;
-    select.replaceChildren(new Option("Все агенты", "all"));
-    for (const p of providers) select.add(new Option((p.local ? "Локально · " : p.chat_api || p.claude_api ? "API · " : "") + p.name,p.id));
+    select.replaceChildren(new Option(tr("Все агенты"), "all"));
+    for (const p of providers) select.add(new Option((p.local ? tr("Локально · ") : p.chat_api || p.claude_api ? "API · " : "") + p.name,p.id));
   }
   select.value = homeTarget;
   select.disabled = !connected || creatingRoom;
   select.onchange = () => changeComposerTarget(select.value, null);
   const busy = new Set([...rooms.values()].flatMap(r => r.busy || []));
-  $("orbit-agents").textContent = connected ? providers.length + " вкл. · " + busy.size + " работают" : "Нет связи";
+  $("orbit-agents").textContent = connected ? providers.length + tr(" вкл. · ") + busy.size + tr(" работают") : tr("Нет связи");
   $("orbit-dashboard").classList.toggle("is-idle", connected && !busy.size &&
     (!visible.includes("servers") || orbitHealth?.length === 0) &&
     (!visible.includes("usage") || orbitMetrics?.total === 0));
   const server = $("orbit-servers");
-  server.textContent = !connected ? "Нет связи" : orbitHealth === undefined ? "Проверка…" : orbitHealth === null ? "Нет данных" :
-    orbitHealth.length ? orbitHealth.join(" · ") : "Нет активных портов";
-  server.title = server.textContent + " — открыть локальные сервисы";
+  server.textContent = !connected ? tr("Нет связи") : orbitHealth === undefined ? tr("Проверка…") : orbitHealth === null ? tr("Нет данных") :
+    orbitHealth.length ? orbitHealth.join(" · ") : tr("Нет активных портов");
+  server.title = server.textContent + tr(" — открыть локальные сервисы");
   const summary = $("orbit-usage");
-  summary.textContent = !connected ? "Нет связи" : orbitMetrics === undefined ? "Загрузка…" : !orbitMetrics ? "Нет данных" :
-    (orbitMetrics.estimated ? "≈ " : "") + orbitMetrics.total.toLocaleString("ru") + " ток. · " + orbitSpend(orbitMetrics,orbitWidgets.rates);
+  summary.textContent = !connected ? tr("Нет связи") : orbitMetrics === undefined ? tr("Загрузка…") : !orbitMetrics ? tr("Нет данных") :
+    (orbitMetrics.estimated ? "≈ " : "") + orbitMetrics.total.toLocaleString(uiLocale) + tr(" ток. · ") + orbitSpend(orbitMetrics,orbitWidgets.rates);
   for (const [i,key] of orbitWidgets.order.entries()) {
     const item = $("widget-"+key);
     item.hidden = !visible.includes(key);
@@ -135,12 +135,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   // Кнопки, которые спокойная панель убирает целиком: выбор дизайна и шестерёнка из строки состояния.
   const gear = $("sidebar-settings-toggle").querySelector("svg");
-  for (const [action, label] of [[bar.querySelector(".design-switch"), "Дизайн"], [$("settings-toggle"), "Настройки"]]) {
+  for (const [action, label] of [[bar.querySelector(".design-switch"), tr("Дизайн")], [$("settings-toggle"), tr("Настройки")]]) {
     if (!action) continue;
     const entry = document.createElement("button");
     entry.type = "button";
     entry.dataset.calm = "";
-    const icon = label === "Настройки" ? gear?.cloneNode(true) : inspectorGlyph("palette");
+    const icon = label === tr("Настройки") ? gear?.cloneNode(true) : inspectorGlyph("palette");
     if (icon) entry.append(icon);
     entry.append(label);
     entry.onclick = () => { more.hidePopover(); action.click(); };
@@ -179,7 +179,7 @@ document.addEventListener("DOMContentLoaded", () => {
     bar.toggleAttribute("data-compact", compact);
     bar.toggleAttribute("data-calm", calm);
     bar.toggleAttribute("data-mini", width < 400);
-    moreTrigger.textContent = calm && !compact ? "Инструменты" : "Ещё";
+    moreTrigger.textContent = calm && !compact ? tr("Инструменты") : tr("Ещё");
     if (more.matches(":popover-open")) {
       if (!compact && !calm) more.hidePopover();
       else refreshMore();

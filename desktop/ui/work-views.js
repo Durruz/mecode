@@ -6,7 +6,7 @@ window.mecodeViews = (() => {
   const bar = document.querySelector(".topbar");
   const picker = $("work-view-picker"), options = $("work-view-options"), toggle = $("work-view-toggle");
   const area = $("work-view"), tools = $("work-view-tools"), content = $("work-view-content");
-  const views = [["chat", "Диалог", "note"], ["project", "Проект", "project"], ["review", "Ревью", "check"]];
+  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Проект"), "project"], ["review", tr("Ревью"), "check"]];
   const buttons = new Map();
   const minimalKey = "mecode.minimal";
   let minimal = localStorage.getItem(minimalKey) === "true";
@@ -48,7 +48,7 @@ window.mecodeViews = (() => {
     buttons.set(id, b);
     options.append(b);
   }
-  const minimalButton = button("minimal", "Минимализм", () => {
+  const minimalButton = button("minimal", tr("Минимализм"), () => {
     dismissMenu();
     minimal = !minimal;
     localStorage.setItem(minimalKey, String(minimal));
@@ -87,8 +87,8 @@ window.mecodeViews = (() => {
   new ResizeObserver(fit).observe(bar);
   new MutationObserver(fit).observe(document.documentElement, { attributes: true, attributeFilter: ["data-design"] });
 
-  const maximize = button("expand", "Развернуть", () => { expanded = !expanded; layout(); });
-  const close = button("close", "Вернуться к диалогу", () => revealChat(true));
+  const maximize = button("expand", tr("Развернуть"), () => { expanded = !expanded; layout(); });
+  const close = button("close", tr("Вернуться к диалогу"), () => revealChat(true));
   function fitWorkspace() {
     const narrow = shell.clientWidth < 900;
     shell.toggleAttribute("data-work-narrow", narrow);
@@ -100,8 +100,8 @@ window.mecodeViews = (() => {
     selectPanel(section);
   }
   const tabs = [
-    ["project", "eye", "Просмотр"], ["review", "changes", "Изменения"],
-    ["preview", "browser", "Сайт"], ["review-run", "plan", "Проверка"], ["terminal", "terminal", "Терминал"]
+    ["project", "eye", tr("Просмотр")], ["review", "changes", tr("Изменения")],
+    ["preview", "browser", tr("Сайт")], ["review-run", "plan", tr("Проверка")], ["terminal", "terminal", tr("Терминал")]
   ];
   for (const [id, icon, label] of tabs) {
     const b = button(icon, label, () => {
@@ -125,14 +125,14 @@ window.mecodeViews = (() => {
     for (const [id, b] of buttons) b.setAttribute("aria-pressed", String(current === id));
     const selected = views.find(([id]) => id === current);
     toggle.replaceChildren(glyph(selected[2]), node("span", "", selected[1]), glyph("down"));
-    toggle.setAttribute("aria-label", "Вид рабочей области · " + selected[1]);
+    toggle.setAttribute("aria-label", tr("Вид рабочей области · ") + selected[1]);
     toggle.setAttribute("data-active", String(open || minimal));
     for (const b of tools.querySelectorAll("[data-tool]")) {
       if (buttons.has(b.dataset.tool)) b.setAttribute("aria-pressed", String(b.dataset.tool === current));
       else b.disabled = !rooms.has(activeId);
     }
     maximize.replaceChildren(glyph(expanded ? "shrink" : "expand"));
-    maximize.title = expanded ? "Показать чат рядом" : "Развернуть";
+    maximize.title = expanded ? tr("Показать чат рядом") : tr("Развернуть");
     maximize.setAttribute("aria-label", maximize.title);
     maximize.setAttribute("aria-pressed", String(expanded));
     fitWorkspace();
@@ -145,20 +145,20 @@ window.mecodeViews = (() => {
   }
   function noRoom() {
     const empty = node("div", "work-empty");
-    const choose = settingsButton("Выбрать папку", async () => {
+    const choose = settingsButton(tr("Выбрать папку"), async () => {
       try {
         const path = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
         if (!path || !empty.isConnected) return;
         const id = await createQuickChat(path, null, { fromComposer: true });
-        if (!id && empty.isConnected) message.textContent = $("inline-error").textContent || "Не удалось создать чат. Проверьте подключение и повторите попытку.";
+        if (!id && empty.isConnected) message.textContent = $("inline-error").textContent || tr("Не удалось создать чат. Проверьте подключение и повторите попытку.");
         if (id && empty.isConnected && activeId !== id) selectRoom(id);
       } catch (error) {
-        if (empty.isConnected) message.textContent = error?.message || String(error);
+        if (empty.isConnected) message.textContent = errorText(error);
       }
     }, "bb-button");
-    const message = node("p", "", "Выберите папку для нового чата или откройте существующий чат.");
-    empty.append(glyph("project"), node("h3", "", "Рабочая папка"), message, choose,
-      settingsButton("Открыть список чатов", () => setPanelVisibility($("sidebar"), true), "view-action"));
+    const message = node("p", "", tr("Выберите папку для нового чата или откройте существующий чат."));
+    empty.append(glyph("project"), node("h3", "", tr("Рабочая папка")), message, choose,
+      settingsButton(tr("Открыть список чатов"), () => setPanelVisibility($("sidebar"), true), "view-action"));
     content.append(empty);
   }
   function paint(target) {

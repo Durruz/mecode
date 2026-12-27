@@ -62,7 +62,7 @@ function setLabel(element, value) {
   return element;
 }
 // Кнопка закрытия одинакова во всех окнах.
-function closeButton(action, label = "Закрыть") {
+function closeButton(action, label = tr("Закрыть")) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "icon-button dialog-close";

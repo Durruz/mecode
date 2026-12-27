@@ -134,7 +134,7 @@ interface Limits { plan: string | null; account: string | null;
 | GET | `/api/skills?room=…` | — | Массив объектов `{name, description, source}`, где источник — `claude`, `codex` или `project`. ID чата нужен для включения навыков его проекта |
 | GET | `/api/settings` | — | `Preferences`. В словарях переменных среды значения заменены пустыми строками |
 | PUT | `/api/settings` | `Preferences` | Заменяет общие настройки, сохраняя переменные среды. Возвращает `Preferences` |
-| PATCH | `/api/settings` | Изменяемые поля `Preferences` | Объединяет вложенные поля, сохраняет переменные среды и возвращает `Preferences`. Например, `{"acp_agent":{"bin":"opencode","args":["acp"]}}` |
+| PATCH | `/api/settings` | Изменяемые поля `Preferences` | Объединяет вложенные поля, сохраняет переменные среды и возвращает `Preferences`. Например, `{"acp_agent":{"bin":"opencode","args":["acp"]}}`. `language` — код языка окна, от него зависят инструкции агентам. Пустой означает русский |
 | PUT | `/api/settings/environment` | `{project?, name, value?}` | `Preferences`. Без пути `project` меняется общая переменная. Отсутствие `value` или значение `null` удаляет её |
 | GET | `/api/settings/concurrency` | — | `{running: number, queued: number}` — число активных и ожидающих ходов во всех чатах |
 | GET | `/api/push/key` | — | `{public_key: string}`. Открытый ключ VAPID в Base64URL без заполнения |

@@ -2,11 +2,11 @@
 // Dictation for every agent: the text goes to the draft and is never sent on its own.
 
 const speechModels={
-  small:["Быстрая","Подходит большинству компьютеров."],
-  turbo:["Точная","Лучше разбирает имена, термины и шум. Если процессор слабый или занят, ждать дольше."]
+  small:[tr("Быстрая"),tr("Подходит большинству компьютеров.")],
+  turbo:[tr("Точная"),tr("Лучше разбирает имена, термины и шум. Если процессор слабый или занят, ждать дольше.")]
 };
-const speechLanguages={ru:"Русский",en:"Английский",uk:"Украинский",de:"Немецкий",es:"Испанский",fr:"Французский",auto:"Определять автоматически"};
-function speechSize(bytes){return Math.max(1,Math.round(bytes/1e6)).toLocaleString("ru")+" МБ";}
+const speechLanguages={ru:tr("Русский"),en:tr("Английский"),uk:tr("Украинский"),de:tr("Немецкий"),es:tr("Испанский"),fr:tr("Французский"),auto:tr("Определять автоматически")};
+function speechSize(bytes){return Math.max(1,Math.round(bytes/1e6)).toLocaleString(uiLocale)+tr(" МБ");}
 // The preferred model if it is on disk, otherwise any downloaded one.
 function chooseSpeechModel(status,preferred){
   const ready=status.models.filter(m=>m.installed).map(m=>m.id);
@@ -18,7 +18,7 @@ function speechDownloadSize(status,id){
 }
 function speechProgress(job){
   const percent=job.total?Math.min(100,Math.floor(job.done/job.total*100)):0;
-  return {percent,text:percent===100?"Проверка файла…":percent+"% · "+speechSize(job.done)+" из "+speechSize(job.total)};
+  return {percent,text:percent===100?tr("Проверка файла…"):percent+"% · "+speechSize(job.done)+tr(" из ")+speechSize(job.total)};
 }
 
 function speechInput(id){
@@ -84,30 +84,30 @@ function installSpeech(){
     if(!dialog.open)return;
     const token=revision;
     const id=localStorage.getItem(deviceKey)||"";
-    signal.textContent="Проверяем микрофон…";
+    signal.textContent=tr("Проверяем микрофон…");
     try{
       const stream=await navigator.mediaDevices.getUserMedia(speechInput(id));
       if(token!==revision||!dialog.open){stream.getTracks().forEach(t=>t.stop());return;}
       preview={stream};
-      const ready="Говорите, чтобы проверить уровень звука.";
+      const ready=tr("Говорите, чтобы проверить уровень звука.");
       signal.textContent=ready;
       preview.meter=speechMeter(stream,$("speech-meter"),quiet=>{
-        signal.textContent=quiet?"Почти не слышно. Проверьте микрофон и громкость.":ready;
+        signal.textContent=quiet?tr("Почти не слышно. Проверьте микрофон и громкость."):ready;
       });
-      if(!preview.meter)signal.textContent="Микрофон подключён. Индикатор недоступен.";
+      if(!preview.meter)signal.textContent=tr("Микрофон подключён. Индикатор недоступен.");
     }catch(e){
       if(token!==revision)return;
       signal.textContent=["OverconstrainedError","NotFoundError"].includes(e.name)
-        ?"Микрофон недоступен. Выберите другое устройство."
-        :"Не удалось открыть микрофон. Проверьте разрешение в Windows.";
+        ?tr("Микрофон недоступен. Выберите другое устройство.")
+        :tr("Не удалось открыть микрофон. Проверьте разрешение в Windows.");
     }
     const devices=await navigator.mediaDevices?.enumerateDevices().catch(()=>[])||[];
     if(token!==revision||!dialog.open)return;
-    device.replaceChildren(new Option("По умолчанию",""));
+    device.replaceChildren(new Option(tr("По умолчанию"),""));
     for(const input of devices.filter(d=>d.kind==="audioinput"&&d.deviceId&&d.deviceId!=="default")){
-      device.append(new Option(input.label||"Микрофон "+device.length,input.deviceId));
+      device.append(new Option(input.label||tr("Микрофон ")+device.length,input.deviceId));
     }
-    if(id&&![...device.options].some(o=>o.value===id))device.append(new Option("Выбранный микрофон недоступен",id));
+    if(id&&![...device.options].some(o=>o.value===id))device.append(new Option(tr("Выбранный микрофон недоступен"),id));
     device.value=id;
   }
   device.onchange=()=>{localStorage.setItem(deviceKey,device.value);void checkInput();};
@@ -149,7 +149,7 @@ function installSpeech(){
     const channel=pc.createDataChannel("oai-events");
     const seen=new Set();
     s.transcript="";
-    show("Подключаем Codex Voice…",true);
+    show(tr("Подключаем Codex Voice…"),true);
     function done(error){
       if(session!==s)return;
       const text=s.transcript.trim();
@@ -160,7 +160,7 @@ function installSpeech(){
         draft.dispatchEvent(new Event("input",{bubbles:true}));
         draft.focus();
       }
-      if(error||!text)showError("inline-error",Error(error||"Речь не распознана."));
+      if(error||!text)showError("inline-error",Error(error||tr("Речь не распознана.")));
     }
     function stop(){
       if(session!==s||s.stopping)return;
@@ -169,11 +169,11 @@ function installSpeech(){
       track.stop();
       s.meter?.();s.meter=null;
       button.disabled=true;
-      show("Завершаем диктовку…",true);
+      show(tr("Завершаем диктовку…"),true);
       s.flush=setTimeout(()=>done(),2300);
     }
     s.stopVoice=stop;
-    const lost=()=>done("Голосовая связь с Codex прервалась.");
+    const lost=()=>done(tr("Голосовая связь с Codex прервалась."));
     channel.onclose=()=>{if(session===s) s.stopping?done():lost();};
     pc.onconnectionstatechange=()=>{if(pc.connectionState==="failed")lost();};
     channel.onmessage=async event=>{
@@ -189,12 +189,12 @@ function installSpeech(){
         if(session!==s||s.stopping)return;
         if(!available(s)){discard();return;}
         track.enabled=true;
-        const hint="Говорите · нажмите микрофон для завершения";
+        const hint=tr("Говорите · нажмите микрофон для завершения");
         show(hint,true);
-        button.disabled=false;button.title="Остановить диктовку";
+        button.disabled=false;button.title=tr("Остановить диктовку");
         button.setAttribute("aria-pressed","true");
         s.meter=speechMeter(s.stream,$("voice-meter"),quiet=>{
-          if(session===s&&!s.stopping)show(quiet?"Почти не слышно. Проверьте микрофон.":s.transcript.slice(-95)||hint,true);
+          if(session===s&&!s.stopping)show(quiet?tr("Почти не слышно. Проверьте микрофон."):s.transcript.slice(-95)||hint,true);
         });
         s.timer=setTimeout(stop,599000);
       }
@@ -206,7 +206,7 @@ function installSpeech(){
       if(!s.stopping)show(s.transcript.slice(-95),true);
       else{clearTimeout(s.flush);s.flush=setTimeout(()=>done(),1500);}
     };
-    s.timer=setTimeout(()=>done("Codex Voice не подключился. Проверьте вход ChatGPT и сеть."),55000);
+    s.timer=setTimeout(()=>done(tr("Codex Voice не подключился. Проверьте вход ChatGPT и сеть.")),55000);
     const offer=await pc.createOffer();
     await pc.setLocalDescription(offer);
     if(session!==s)return;
@@ -219,22 +219,22 @@ function installSpeech(){
     finish(s);
     button.disabled=true;
     try{
-      if(!available(s))throw Error("Чат изменился. Диктовка отменена.");
-      show("Подготовка записи…",true);
+      if(!available(s))throw Error(tr("Чат изменился. Диктовка отменена."));
+      show(tr("Подготовка записи…"),true);
       const audio=await prepareSpeech(new Blob(s.chunks,{type:s.recorder.mimeType}));
       if(session!==s)return;
-      show(s.model==="openai"?"OpenAI распознаёт запись…":"Распознаём речь…",true);
+      show(s.model==="openai"?tr("OpenAI распознаёт запись…"):tr("Распознаём речь…"),true);
       s.working=true;
       const text=s.model
         ?await settingInvoke("speech_transcribe",{model:s.model,language:s.language,audio})
         :await settingInvoke("whisper_request",{address:s.address,language:s.language,audio});
       if(session!==s)return;
-      if(!available(s))throw Error("Чат изменился. Текст в другой чат не вставлен.");
+      if(!available(s))throw Error(tr("Чат изменился. Текст в другой чат не вставлен."));
       draft.value+=(draft.value && !/\s$/.test(draft.value)?" ":"")+text;
       draft.dispatchEvent(new Event("input",{bubbles:true}));
       draft.focus();show("");
     }catch(e){
-      if(session===s){show("");showError("inline-error",Error(e.message||String(e)));}
+      if(session===s){show("");showError("inline-error",Error(errorText(e)));}
     }finally{
       if(session===s){session=null;button.disabled=false;}
     }
@@ -243,18 +243,18 @@ function installSpeech(){
   let holdingClaude=false,claudeHint;
   function showClaudeHint(){
     clearTimeout(claudeHint);
-    show("Claude Desktop · удерживайте микрофон или правый Ctrl, пока говорите.",false,true);
+    show(tr("Claude Desktop · удерживайте микрофон или правый Ctrl, пока говорите."),false,true);
     claudeHint=setTimeout(()=>{if(!session&&!holdingClaude)show("");},12000);
   }
   // Claude Desktop не сообщает, включена ли его диктовка. Единственный признак — текст в поле.
   function awaitClaude(before,room){
-    show("Ждём текст от Claude Desktop…");
+    show(tr("Ждём текст от Claude Desktop…"));
     const until=Date.now()+8000;
     const check=()=>{
       if(session||holdingClaude)return;
       if(activeId!==room||draft.value!==before){show("");return;}
       if(Date.now()<until){claudeHint=setTimeout(check,200);return;}
-      show("Claude Desktop не вставил текст: в нём не включена диктовка Dictate anywhere или он закрыт.",false,true);
+      show(tr("Claude Desktop не вставил текст: в нём не включена диктовка Dictate anywhere или он закрыт."),false,true);
     };
     claudeHint=setTimeout(check,200);
   }
@@ -265,8 +265,8 @@ function installSpeech(){
       await disableCloud();
       if(chooseSpeechModel(status,preferred())){await button.onclick();return;}
       await openSpeechDialog();
-      message("Осталось скачать модель. После этого диктовка заработает от одного нажатия.");
-    }catch(e){showError("inline-error",Error(e.message||String(e)));}
+      message(tr("Осталось скачать модель. После этого диктовка заработает от одного нажатия."));
+    }catch(e){showError("inline-error",Error(errorText(e)));}
   };
   button.onpointerdown=async event=>{
     if(event.button!==0||!claudeVoice()||session||holdingClaude||draft.disabled||!canAttachFiles(activeId))return;
@@ -278,10 +278,10 @@ function installSpeech(){
     const start=Date.now(),before=draft.value,room=activeId;
     let failed=false;
     clearTimeout(claudeHint);
-    show("Claude · удерживайте до конца фразы, затем отпустите");
+    show(tr("Claude · удерживайте до конца фразы, затем отпустите"));
     button.setAttribute("aria-pressed","true");
     try{await settingInvoke("speech_claude_hold");}
-    catch(e){failed=true;showError("inline-error",Error(e.message||String(e)));}
+    catch(e){failed=true;showError("inline-error",Error(errorText(e)));}
     finally{
       holdingClaude=false;
       button.setAttribute("aria-pressed","false");
@@ -305,7 +305,7 @@ function installSpeech(){
       draft.focus();
       if(document.activeElement!==draft)return;
       try{await settingInvoke("speech_windows");}
-      catch(e){showError("inline-error",Error(e.message||String(e)));}
+      catch(e){showError("inline-error",Error(errorText(e)));}
       return;
     }
     const s=session={room:activeId,chunks:[],language:spoken(),address:localStorage.getItem("mecode.local.whisper-url")||"http://127.0.0.1:8085"};
@@ -323,27 +323,27 @@ function installSpeech(){
       if(!available(s)){if(session===s)discard();return;}
       try{s.stream=await navigator.mediaDevices.getUserMedia(speechInput(localStorage.getItem(deviceKey)));}
       catch(e){
-        throw Error(e.name==="OverconstrainedError"?"Выбранный микрофон недоступен. Нажмите правой кнопкой на микрофон и выберите другой.":e.name==="NotFoundError"?"Микрофон не найден. Подключите его и попробуйте снова."
-          :"Нет доступа к микрофону. Разрешите его в Параметрах Windows: Конфиденциальность → Микрофон.");
+        throw Error(e.name==="OverconstrainedError"?tr("Выбранный микрофон недоступен. Нажмите правой кнопкой на микрофон и выберите другой."):e.name==="NotFoundError"?tr("Микрофон не найден. Подключите его и попробуйте снова.")
+          :tr("Нет доступа к микрофону. Разрешите его в Параметрах Windows: Конфиденциальность → Микрофон."));
       }
       if(!available(s)){s.stream.getTracks().forEach(track=>track.stop());if(session===s)discard();return;}
       if(s.model==="codex-rtc"){await startCodexVoice(s);return;}
       s.recorder=new MediaRecorder(s.stream);
       s.recorder.ondataavailable=event=>s.chunks.push(event.data);
       s.recorder.onstop=()=>recognize(s);
-      s.recorder.onerror=()=>{if(session===s){discard();showError("inline-error",Error("Не удалось записать аудио."));}};
+      s.recorder.onerror=()=>{if(session===s){discard();showError("inline-error",Error(tr("Не удалось записать аудио.")));}};
       s.recorder.start();
-      const recording=(s.model==="openai"?"OpenAI · ":"")+"Идёт запись. Нажмите микрофон ещё раз, чтобы получить текст";
+      const recording=(s.model==="openai"?"OpenAI · ":"")+tr("Идёт запись. Нажмите микрофон ещё раз, чтобы получить текст");
       s.meter=speechMeter(s.stream,$("voice-meter"),quiet=>{
-        if(session===s)show(quiet?"Почти не слышно. Проверьте микрофон. Запись продолжается.":recording,true);
+        if(session===s)show(quiet?tr("Почти не слышно. Проверьте микрофон. Запись продолжается."):recording,true);
       });
       s.timer=setTimeout(()=>{if(session===s)finish(s);},599000);
       button.disabled=false;
-      button.title="Остановить и распознать";
+      button.title=tr("Остановить и распознать");
       button.setAttribute("aria-pressed","true");
       show(recording,true);
     }catch(e){
-      if(session===s){discard();showError("inline-error",Error(e.message||String(e)));}
+      if(session===s){discard();showError("inline-error",Error(errorText(e)));}
     }
   };
   setInterval(()=>{if(session && activeId!==session.room)discard();},400);
@@ -357,22 +357,22 @@ function installSpeech(){
   function draw(){
     const job=status.job;
     const current=online()||windowsVoice()||codexVoice()||claudeVoice()?null:chooseSpeechModel(status,preferred());
-    $("speech-windows-state").textContent=windowsVoice()?"Выбрано":"";
+    $("speech-windows-state").textContent=windowsVoice()?tr("Выбрано"):"";
     $("speech-windows-off").hidden=!windowsVoice();
-    $("speech-codex-state").textContent=codexVoice()?"Выбрано":"";
+    $("speech-codex-state").textContent=codexVoice()?tr("Выбрано"):"";
     $("speech-codex-off").hidden=!codexVoice();
-    $("speech-claude-state").textContent=claudeVoice()?"Выбрано":"";
+    $("speech-claude-state").textContent=claudeVoice()?tr("Выбрано"):"";
     $("speech-claude-off").hidden=!claudeVoice();
     language.disabled=windowsVoice()||codexVoice()||claudeVoice();
-    $("speech-online-state").textContent=online()?(status.cloudReady?"Выбрано":"Нужен ключ"):"";
+    $("speech-online-state").textContent=online()?(status.cloudReady?tr("Выбрано"):tr("Нужен ключ")):"";
     $("speech-offline-use").hidden=!online();
-    $("speech-key").placeholder=status.cloudReady?"Ключ задан · введите новый для замены":"API-ключ OpenAI на время работы Mecode";
+    $("speech-key").placeholder=status.cloudReady?tr("Ключ задан · введите новый для замены"):tr("API-ключ OpenAI на время работы Mecode");
     list.replaceChildren();
     for(const model of status.models){
       const [name,about]=speechModels[model.id];
       const row=node("div","speech-model"),text=node("div");
       const head=node("strong","",name);
-      if(model.id===current)head.append(node("span","speech-current","Используется"));
+      if(model.id===current)head.append(node("span","speech-current",tr("Используется")));
       text.append(head,node("p","",about+" "+speechSize(model.bytes)+"."));
       const actions=node("div","speech-actions");
       const act=(title,run,primary)=>{
@@ -381,9 +381,9 @@ function installSpeech(){
         actions.append(b);
       };
       if(model.installed){
-        if(model.id!==current)act("Выбрать",async()=>{await disableCloud();localStorage.setItem("mecode.speech.model",model.id);draw();});
-        act("Удалить",()=>remove(model.id));
-      }else act((model.partial?"Продолжить · ":"Скачать · ")+speechSize(speechDownloadSize(status,model.id)),()=>install(model.id),model.id==="small"&&!current);
+        if(model.id!==current)act(tr("Выбрать"),async()=>{await disableCloud();localStorage.setItem("mecode.speech.model",model.id);draw();});
+        act(tr("Удалить"),()=>remove(model.id));
+      }else act((model.partial?tr("Продолжить · "):tr("Скачать · "))+speechSize(speechDownloadSize(status,model.id)),()=>install(model.id),model.id==="small"&&!current);
       row.append(text,actions);list.append(row);
     }
     $("speech-progress").hidden=!job;
@@ -395,7 +395,7 @@ function installSpeech(){
   }
   async function refresh(){
     try{status=await settingInvoke("speech_status");draw();}
-    catch(e){message(e.message||String(e),true);}
+    catch(e){message(errorText(e),true);}
   }
   function poll(){
     clearInterval(polling);
@@ -412,18 +412,18 @@ function installSpeech(){
     try{
       await started;
       localStorage.setItem("mecode.speech.model",id);
-      message(online()||windowsVoice()||codexVoice()||claudeVoice()?"Модель скачана. Нажмите «Выбрать» для перехода на неё.":"Готово. Нажмите микрофон у поля ввода и говорите.");
+      message(online()||windowsVoice()||codexVoice()||claudeVoice()?tr("Модель скачана. Нажмите «Выбрать» для перехода на неё."):tr("Готово. Нажмите микрофон у поля ввода и говорите."));
     }catch(e){
-      const text=e.message||String(e);
-      message(text==="Отменено"?"Загрузка остановлена. Её можно продолжить позже.":text,text!=="Отменено");
-      if(!dialog.open && text!=="Отменено")showError("inline-error",Error(text));
+      const canceled=(e?.message||String(e))==="Отменено",text=errorText(e); // i18n: текст ядра
+      message(canceled?tr("Загрузка остановлена. Её можно продолжить позже."):text,!canceled);
+      if(!dialog.open && !canceled)showError("inline-error",Error(text));
     }finally{
       installing=false;await refresh();
     }
   }
   async function remove(id){
-    try{await settingInvoke("speech_remove",{model:id});message("Модель удалена.");}
-    catch(e){message(e.message||String(e),true);}
+    try{await settingInvoke("speech_remove",{model:id});message(tr("Модель удалена."));}
+    catch(e){message(errorText(e),true);}
     await refresh();
   }
   async function disableCloud(){
@@ -433,12 +433,12 @@ function installSpeech(){
     await refresh();
   }
   $("speech-offline-use").onclick=async()=>{
-    try{await disableCloud();$("speech-offline").open=true;message("Облачная диктовка отключена.");}
-    catch(e){message(e.message||String(e),true);}
+    try{await disableCloud();$("speech-offline").open=true;message(tr("Облачная диктовка отключена."));}
+    catch(e){message(errorText(e),true);}
   };
   $("speech-claude-open").onclick=async()=>{
     try{await settingInvoke("speech_claude_open");}
-    catch(e){message(e.message||String(e),true);}
+    catch(e){message(errorText(e),true);}
   };
   $("speech-claude-off").onclick=$("speech-offline-use").onclick;
   $("speech-claude-use").onclick=()=>{
@@ -458,12 +458,12 @@ function installSpeech(){
   };
   $("speech-online-use").onclick=async()=>{
     const key=$("speech-key").value.trim();
-    if(!key&&!status.cloudReady){message("Введите API-ключ OpenAI. Он хранится в памяти до выхода из Mecode.",true);return;}
+    if(!key&&!status.cloudReady){message(tr("Введите API-ключ OpenAI. Он хранится в памяти до выхода из Mecode."),true);return;}
     try{
       if(key)await settingInvoke("speech_cloud_key",{key});
       localStorage.setItem("mecode.speech.provider","openai");
       dialog.close();
-    }catch(e){message(e.message||String(e),true);}
+    }catch(e){message(errorText(e),true);}
   };
   async function openSpeechDialog(){
     if(session)return;
@@ -481,7 +481,7 @@ function installSpeech(){
   $("speech-stop").onclick=()=>settingInvoke("speech_cancel",{download:true}).catch(()=>{});
   $("speech-close").onclick=()=>dialog.close();
   // The download continues in the background, only its display stops.
-  dialog.onclose=()=>{button.title=claudeVoice()?"Claude · удерживайте микрофон или правый Ctrl":label;endPreview();$("speech-key").value="";if(!installing)clearInterval(polling);};
+  dialog.onclose=()=>{button.title=claudeVoice()?tr("Claude · удерживайте микрофон или правый Ctrl"):label;endPreview();$("speech-key").value="";if(!installing)clearInterval(polling);};
   button.oncontextmenu=e=>{e.preventDefault();if(!session)$("open-speech").onclick();};
   button.onkeydown=e=>{if(e.shiftKey&&e.key==="F10")button.oncontextmenu(e);};
   $("open-speech").onclick=()=>openSpeechDialog().catch(e=>showError("inline-error",e));

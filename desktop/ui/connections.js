@@ -10,7 +10,7 @@ const modelServices = [
   ["OpenRouter", "https://openrouter.ai/api/v1", "openrouter"],
   ["CCode", "https://api.ccode.si", "ccode"],
   ["OpenAI", "https://api.openai.com/v1", "openai"],
-  ["Свой сервер", "", "model"]
+  [tr("Свой сервер"), "", "model"]
 ];
 
 function connectionAlias(base, entries) {
@@ -22,7 +22,7 @@ function connectionAlias(base, entries) {
 
 function connectionModels(first, available) {
   const model=first.trim();
-  if(!model) throw Error("Выберите модель из каталога или введите ID вручную.");
+  if(!model) throw Error(tr("Выберите модель из каталога или введите ID вручную."));
   return [...new Set([model,...available])].slice(0,2048);
 }
 
@@ -59,8 +59,8 @@ async function renderConnections(page,localOnly=false) {
   const hint=text=>el("p","cx-note",text);
   const list=el("div","cx-list"),editor=el("div","cx-editor");
   const heading=el("div","cx-line");
-  heading.append(el("strong","","Мои подключения · "+saved.length),button("Добавить",()=>show()));
-  if(!localOnly) page.append(button("Открыть локальные сервисы",openServiceWindow));
+  heading.append(el("strong","",tr("Мои подключения · ")+saved.length),button(tr("Добавить"),()=>show()));
+  if(!localOnly) page.append(button(tr("Открыть локальные сервисы"),openServiceWindow));
   page.append(heading,list,editor);
   for (const [id,p] of saved) {
     const row=el("div","cx-line cx-saved");
@@ -68,9 +68,9 @@ async function renderConnections(page,localOnly=false) {
     const api=p.chat_api || p.claude_api;
     const protocol=p.chat_api?"OpenAI Chat Completions":"Anthropic Messages";
     info.append(el("strong","",p.name+" · @"+p.alias),hint(protocol+" · "+(api.model || api.models?.[0] || "")+" · "+api.base_url));
-    const state=el("span","cx-state",p.archived?"Отключён":"Включён");
+    const state=el("span","cx-state",p.archived?tr("Отключён"):tr("Включён"));
     state.classList.toggle("enabled",!p.archived);
-    const toggle=button(p.archived?"Включить":"Отключить",async()=>{
+    const toggle=button(p.archived?tr("Включить"):tr("Отключить"),async()=>{
       toggle.disabled=true;
       try {
         await saveCoreSettings({acp_profiles:{entries:{[id]:{archived:!p.archived}}}});
@@ -78,9 +78,9 @@ async function renderConnections(page,localOnly=false) {
         if (page.isConnected) await openSettingsSection("connections");
       } catch(e) {showError("settings-error",e);toggle.disabled=false;}
     });
-    const removeProfile=button("Удалить",async()=>{
-      const description="Будут удалены настройки подключения и сохранённый ключ. История чатов останется. В чатах с этим получателем нужно будет выбрать другого агента.";
-      if(!await confirmChatAction("Удалить подключение «"+p.name+"»?",description,"Удалить"))return;
+    const removeProfile=button(tr("Удалить"),async()=>{
+      const description=tr("Будут удалены настройки подключения и сохранённый ключ. История чатов останется. В чатах с этим получателем нужно будет выбрать другого агента.");
+      if(!await confirmChatAction(tr`Удалить подключение «${p.name}»?`,description,tr("Удалить")))return;
       removeProfile.disabled=toggle.disabled=true;
       try {
         await settingInvoke("delete_connection",{id});
@@ -92,20 +92,20 @@ async function renderConnections(page,localOnly=false) {
       }
     });
     removeProfile.classList.add("cx-delete");
-    removeProfile.setAttribute("aria-label","Удалить подключение "+p.name);
+    removeProfile.setAttribute("aria-label",tr("Удалить подключение ")+p.name);
     const actions=el("div","cx-actions");
-    actions.append(button("Настроить",()=>show(id)),toggle,removeProfile);
+    actions.append(button(tr("Настроить"),()=>show(id)),toggle,removeProfile);
     row.append(info,state,actions);
     list.append(row);
   }
   if(localOnly)page.configureServer=(index,url,modelId)=>{show();page.onpreset({index,url,modelId});};
   if (!saved.length) show();
-  page.append(hint("Режим работы подключения выбирается в разрешениях модели в чате. Для работы инструментов нужны Python 3.10+ и Git Bash. При выборе локального профиля упоминания @агентов в чате не переключают получателя."));
+  page.append(hint(tr("Режим работы подключения выбирается в разрешениях модели в чате. Для работы инструментов нужны Python 3.10+ и Git Bash. При выборе локального профиля упоминания @агентов в чате не переключают получателя.")));
   if(localOnly)return;
-  page.append(bbCard("Другие подключения",
-    bbRow("Codex и Claude Code","Штатные модели и разрешения",prefsLink("Провайдеры","providers")),
-    bbRow("FreeHand","Встроенный агент",prefsLink("Настроить","experiments")),
-    bbRow("ACP","Внешние агенты и инструменты",prefsLink("ACP и MCP","acp-agent"))));
+  page.append(bbCard(tr("Другие подключения"),
+    bbRow(tr("Codex и Claude Code"),tr("Штатные модели и разрешения"),prefsLink(tr("Провайдеры"),"providers")),
+    bbRow("FreeHand",tr("Встроенный агент"),prefsLink(tr("Настроить"),"experiments")),
+    bbRow("ACP",tr("Внешние агенты и инструменты"),prefsLink(tr("ACP и MCP"),"acp-agent"))));
 
   function show(id=null) {
     const prior=profiles[id], api=prior?.chat_api;
@@ -117,8 +117,8 @@ async function renderConnections(page,localOnly=false) {
     const unified=!localOnly && !prior;
     const card=el("section","cx-card");
     const title=el("div","cx-line");
-    title.append(el("strong","",prior?"Настройка · "+prior.name:"Новое подключение"));
-    if(saved.length) title.append(button("Закрыть",()=>editor.replaceChildren()));
+    title.append(el("strong","",prior?tr("Настройка · ")+prior.name:tr("Новое подключение")));
+    if(saved.length) title.append(button(tr("Закрыть"),()=>editor.replaceChildren()));
     const presets=el("div","cx-presets");
     const form=el("fieldset","cx-fields");
     const input=(label,placeholder,type="text")=>{
@@ -129,19 +129,19 @@ async function renderConnections(page,localOnly=false) {
       control.setAttribute("aria-label",label);
       return control;
     };
-    const name=input("Название","Имя в чате"), alias=input("Упоминание","Без @");
+    const name=input(tr("Название"),tr("Имя в чате")), alias=input(tr("Упоминание"),tr("Без @"));
     name.maxLength=100;
     alias.maxLength=32;
     alias.pattern="[a-z][a-z0-9_]{0,31}";
-    const base=input("Базовый URL","https://example.org/v1","url");
+    const base=input(tr("Базовый URL"),"https://example.org/v1","url");
     base.readOnly=!!prior;
-    const key=input("API-ключ",api?.keyed?"Ключ сохранён. Введите новый для замены":"Для локального сервера обычно не нужен","password");
+    const key=input(tr("API-ключ"),api?.keyed?tr("Ключ сохранён. Введите новый для замены"):tr("Для локального сервера обычно не нужен"),"password");
     key.autocomplete="new-password";
     const generation=el("details","cx-generation");
     const enabled=el("input");enabled.type="checkbox";
     enabled.checked=!!api?.generation;
     const generationLabel=el("label","cx-forget");
-    generationLabel.append(enabled,document.createTextNode("Передавать параметры серверу"));
+    generationLabel.append(enabled,document.createTextNode(tr("Передавать параметры серверу")));
     const options=el("div","cx-pair");
     function number(label,min,max,value,step=1){
       const field=input(label,"","number");
@@ -149,16 +149,16 @@ async function renderConnections(page,localOnly=false) {
       options.append(settingsField(label,field));
       return field;
     }
-    const temp=number("Температура",0,2,(api?.generation?.temperature_percent??70)/100,0.01);
+    const temp=number(tr("Температура"),0,2,(api?.generation?.temperature_percent??70)/100,0.01);
     const top=number("Top P",0.01,1,(api?.generation?.top_p_percent??95)/100,0.01);
-    const limit=number("Лимит токенов ответа",1,131072,api?.generation?.max_tokens??2048);
+    const limit=number(tr("Лимит токенов ответа"),1,131072,api?.generation?.max_tokens??2048);
     enabled.onchange=()=>{for(const f of [temp,top,limit])f.disabled=!enabled.checked;};
-    generation.append(el("summary","","Параметры генерации"),generationLabel,options,hint("Если выключено, используются настройки сервера. Проверочный запрос выполняется без этих параметров."));
+    generation.append(el("summary","",tr("Параметры генерации")),generationLabel,options,hint(tr("Если выключено, используются настройки сервера. Проверочный запрос выполняется без этих параметров.")));
     const remove=el("input");remove.type="checkbox";
     const forget=el("label","cx-forget");
-    forget.append(remove,document.createTextNode("Удалить сохранённый ключ при сохранении"));
+    forget.append(remove,document.createTextNode(tr("Удалить сохранённый ключ при сохранении")));
     remove.onchange=()=>{key.value="";key.disabled=remove.checked;};
-    const model=input("Модель по умолчанию","Введите ID модели или загрузите каталог");
+    const model=input(tr("Модель по умолчанию"),tr("Введите ID модели или загрузите каталог"));
     const result=el("div","cx-catalog");
     let available=api?.models.slice() || [];
     const badge=el("span","cx-note");
@@ -172,14 +172,14 @@ async function renderConnections(page,localOnly=false) {
       const q=model.value.trim().toLowerCase();
       const items=!q || available.includes(model.value) ? available : available.filter(m=>m.toLowerCase().includes(q));
       result.replaceChildren();
-      badge.textContent=available.length?"В каталоге · "+available.length:"";
+      badge.textContent=available.length?tr("В каталоге · ")+available.length:"";
       for(const value of items.slice(0,100)){
         const option=button(value,()=>{model.value=value;drawCatalog();report("");});
         option.title=value;
         option.setAttribute("aria-pressed",String(model.value===value));
         result.append(option);
       }
-      if(items.length>100) result.append(hint("Уточните поиск в поле модели. Показаны первые 100."));
+      if(items.length>100) result.append(hint(tr("Уточните поиск в поле модели. Показаны первые 100.")));
     }
     function resetCatalog(){
       available=[];model.value="";drawCatalog();report("");
@@ -213,7 +213,7 @@ async function renderConnections(page,localOnly=false) {
       }
     }
     const format=el("select","bb-input");
-    const formats={auto:"Автоматически",openai:"OpenAI Chat Completions",anthropic:"Anthropic Messages"};
+    const formats={auto:tr("Автоматически"),openai:"OpenAI Chat Completions",anthropic:"Anthropic Messages"};
     for(const [value,label] of Object.entries(formats)){
       const option=el("option","",label);
       option.value=value;
@@ -231,8 +231,8 @@ async function renderConnections(page,localOnly=false) {
       form.hidden=effective!=="openai";
       anthropic.hidden=effective!=="anthropic";
       formatStatus.textContent=effective
-        ? (effective==="openai"?"OpenAI Chat Completions":"Anthropic Messages · агент Claude Code с инструментами")
-        : "Вставьте URL. Если формат по адресу не определяется, выберите его вручную.";
+        ? (effective==="openai"?"OpenAI Chat Completions":tr("Anthropic Messages · агент Claude Code с инструментами"))
+        : tr("Вставьте URL. Если формат по адресу не определяется, выберите его вручную.");
       const nextAnthropicBase=effective==="anthropic"?endpoint.base:undefined;
       if(anthropicBase!==nextAnthropicBase){
         anthropicBase=nextAnthropicBase;
@@ -279,8 +279,8 @@ async function renderConnections(page,localOnly=false) {
     model.oninput=()=>{drawCatalog();report("");};
     key.oninput=()=>report("");
     function args(){
-      if(!base.value.trim()||!base.reportValidity())throw Error("Укажите базовый URL API.");
-      if(localOnly && !["localhost","127.0.0.1","[::1]"].includes(new URL(base.value.trim()).hostname))throw Error("Здесь доступны только локальные адреса. Для удалённого сервера используйте настройки подключений.");
+      if(!base.value.trim()||!base.reportValidity())throw Error(tr("Укажите базовый URL API."));
+      if(localOnly && !["localhost","127.0.0.1","[::1]"].includes(new URL(base.value.trim()).hostname))throw Error(tr("Здесь доступны только локальные адреса. Для удалённого сервера используйте настройки подключений."));
       const baseUrl=unified?connectionEndpoint(base.value,"openai").base:base.value.trim();
       return {id,baseUrl,key:key.value.trim()||null};
     }
@@ -291,34 +291,34 @@ async function renderConnections(page,localOnly=false) {
       if(unified)controls.disabled=true;
       showError("settings-error",null);
       try {await fn();}
-      catch(e){report(e.message||String(e),true);}
+      catch(e){report(errorText(e),true);}
       finally{if(unified)controls.disabled=false;form.disabled=false;busy=false;}
     };
-    const load=button("Загрузить модели",()=>task(async()=>{
-      if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
+    const load=button(tr("Загрузить модели"),()=>task(async()=>{
+      if(remove.checked)throw Error(tr("Сначала сохраните удаление ключа."));
       const data=args();
       form.disabled=true;
-      report("Загружаю список моделей…");
+      report(tr("Загружаю список моделей…"));
       const models=await settingInvoke("chat_catalog",data);
       available=models;
       if(!available.includes(model.value))model.value=available[0];
       drawCatalog();
-      report("Каталог получен. Для проверки ответа нажмите «Проверить модель».");
+      report(tr("Каталог получен. Для проверки ответа нажмите «Проверить модель»."));
     }));
-    const probe=button("Проверить модель",()=>task(async()=>{
-      if(remove.checked)throw Error("Сначала сохраните удаление ключа.");
+    const probe=button(tr("Проверить модель"),()=>task(async()=>{
+      if(remove.checked)throw Error(tr("Сначала сохраните удаление ключа."));
       const data=args();
       const selected=connectionModels(model.value,[])[0];
-      if(!await confirmChatAction("Проверить модель?",selected+" · "+data.baseUrl+"\nСервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов.","Отправить"))return;
+      if(!await confirmChatAction(tr("Проверить модель?"),selected+" · "+data.baseUrl+tr("\nСервер получит два тестовых запроса без истории чата. Инструменты не запускаются. Возможен расход токенов."),tr("Отправить")))return;
       form.disabled=true;
-      report("Жду ответа модели…");
+      report(tr("Жду ответа модели…"));
       report(await settingInvoke("chat_probe", { ...data, model: selected }));
     }));
-    const save=settingsButton("Сохранить профиль",()=>task(async()=>{
+    const save=settingsButton(tr("Сохранить профиль"),()=>task(async()=>{
       const data=args();
-      if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error("Укажите название и псевдоним строчными латинскими буквами без @.");
+      if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error(tr("Укажите название и псевдоним строчными латинскими буквами без @."));
       const models=connectionModels(model.value,available);
-      if(remove.checked && !await confirmChatAction("Удалить ключ?","Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново.","Удалить"))return;
+      if(remove.checked && !await confirmChatAction(tr("Удалить ключ?"),tr("Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново."),tr("Удалить")))return;
       if(enabled.checked && ![temp,top,limit].every(f=>f.reportValidity()))return;
       const params=enabled.checked?{temperature_percent:Math.round(temp.valueAsNumber*100),top_p_percent:Math.round(top.valueAsNumber*100),max_tokens:limit.valueAsNumber}:null;
       form.disabled=true;
@@ -328,33 +328,33 @@ async function renderConnections(page,localOnly=false) {
       }});
       key.value="";
       if(!savedId)return;
-      try {await loadAcpProfiles();} catch {report("Профиль сохранён. Откройте настройки заново для обновления списка.");return;}
+      try {await loadAcpProfiles();} catch {report(tr("Профиль сохранён. Откройте настройки заново для обновления списка."));return;}
       if(page.isConnected)await openSettingsSection("connections");
     }),"send");
     const actions=el("div","cx-line");
     actions.append(probe,save);
     const pair=el("div","cx-pair");
-    pair.append(settingsField("Название",name),settingsField("Упоминание",alias));
+    pair.append(settingsField(tr("Название"),name),settingsField(tr("Упоминание"),alias));
     const tools=el("div","cx-line");
     tools.append(load,badge);
     const controls=el("fieldset","cx-fields");
     if(unified){
-      controls.append(presets,settingsField("Базовый URL",base),ports,settingsField("Формат API",format),formatStatus);
+      controls.append(presets,settingsField(tr("Базовый URL"),base),ports,settingsField(tr("Формат API"),format),formatStatus);
       ports.hidden=true;
       base.placeholder="https://api.cerebras.ai/v1";
-      name.value="Свой сервер";
+      name.value=tr("Свой сервер");
       alias.value=connectionAlias("model",Object.values(profiles));
     }else{
       if(!prior)form.append(presets);
-      form.append(settingsField("Базовый URL",base));
+      form.append(settingsField(tr("Базовый URL"),base));
       if(!prior)form.append(ports);
     }
-    form.append(pair, hint("Доступ к проекту выбирается в чате под полем ввода. По умолчанию — «Только текст». Для чтения и правок нужна модель с поддержкой вызова инструментов."));
+    form.append(pair, hint(tr("Доступ к проекту выбирается в чате под полем ввода. По умолчанию — «Только текст». Для чтения и правок нужна модель с поддержкой вызова инструментов.")));
     form.append(
-      hint(prior?"Для смены адреса создайте новое подключение.":"Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы»."),
-      settingsField("API-ключ",key),hint("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается."));
+      hint(prior?tr("Для смены адреса создайте новое подключение."):tr("Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы».")),
+      settingsField(tr("API-ключ"),key),hint(tr("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается.")));
     if(api?.keyed)form.append(forget);
-    form.append(tools,settingsField("Модель по умолчанию",model),result,generation,status,actions);
+    form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,generation,status,actions);
     card.append(title);
     if(unified)card.append(controls);
     card.append(form);

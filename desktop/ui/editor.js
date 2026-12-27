@@ -21,9 +21,9 @@ function openWorkspaceEditor(page, roomId, opened, back) {
   const wrap=node("section","file-editor"), tabs=node("div","editor-actions");
   const tree=node("details","editor-tree"), status=node("p","editor-status");
   status.setAttribute("role","status");
-  tree.append(node("summary","","Дерево проекта"));
+  tree.append(node("summary","",tr("Дерево проекта")));
   const content=node("div","editor-content");
-  wrap.append(action("← В список файлов",back),tree,tabs,content,status);
+  wrap.append(action(tr("← В список файлов"),back),tree,tabs,content,status);
   page.replaceChildren(wrap);
   async function folder(parent,directory) {
     try {
@@ -44,11 +44,11 @@ function openWorkspaceEditor(page, roomId, opened, back) {
               const file=await settingInvoke("workspace_read_text",{roomId,path:item.path});
               if (!wrap.isConnected) return;
               tree.open=false; open(file);
-            } catch(error) { status.textContent=String(error); }
+            } catch(error) { status.textContent=errorText(error); }
           }));
         }
       }
-    } catch (error) { status.textContent=String(error); delete parent.dataset.loaded; }
+    } catch (error) { status.textContent=errorText(error); delete parent.dataset.loaded; }
   }
   tree.ontoggle=()=>{
     if (tree.open && !tree.dataset.loaded) {tree.dataset.loaded="1";void folder(tree,"");}
@@ -73,17 +73,17 @@ function openWorkspaceEditor(page, roomId, opened, back) {
     renderTabs();
     const area=node("textarea","editor-source"), controls=node("div","editor-actions");
     area.value=file.value; area.spellcheck=false; area.wrap="off";
-    area.setAttribute("aria-label","Текст файла "+file.path);
+    area.setAttribute("aria-label",tr("Текст файла ")+file.path);
     const preview=node("pre","editor-source"), search=node("input","bb-input"), replacement=node("input","bb-input");
     const decisions=node("div","editor-actions");
     preview.hidden=true;
-    search.placeholder="Найти";replacement.placeholder="Заменить на";
+    search.placeholder=tr("Найти");replacement.placeholder=tr("Заменить на");
     for (const field of [search,replacement]) field.setAttribute("aria-label",field.placeholder);
     function find() {
       if (!search.value) return search.focus();
       let pos=area.value.indexOf(search.value,area.selectionEnd);
       if(pos<0) pos=area.value.indexOf(search.value);
-      if(pos<0) {status.textContent="Совпадений нет";return;}
+      if(pos<0) {status.textContent=tr("Совпадений нет");return;}
       status.textContent=""; edit();area.focus();area.setSelectionRange(pos,pos+search.value.length);
     }
     function edit() { decisions.replaceChildren();preview.hidden=true;area.hidden=false; }
@@ -98,15 +98,15 @@ function openWorkspaceEditor(page, roomId, opened, back) {
       if(dirty!==file.dirty) {file.dirty=dirty;renderTabs();}
       save.disabled=!dirty || file.saving;
     };
-    const save=action("Сохранить",async()=>{
+    const save=action(tr("Сохранить"),async()=>{
       if(file.saving || !file.dirty) return;
       const text=editorText(file);
       file.saving=true;save.disabled=true;
       try {
         await settingInvoke("workspace_save_text",{roomId,path:file.path,expected:file.original,text});
         file.original=text;
-        if(area.isConnected) status.textContent="Сохранено";
-      } catch(error) { if(area.isConnected) status.textContent=String(error); }
+        if(area.isConnected) status.textContent=tr("Сохранено");
+      } catch(error) { if(area.isConnected) status.textContent=errorText(error); }
       finally {
         file.saving=false;
         file.dirty=file.value!==file.original.replace(/\r\n?/g,"\n");
@@ -119,33 +119,33 @@ function openWorkspaceEditor(page, roomId, opened, back) {
       if(e.ctrlKey && e.code==="KeyF"){e.preventDefault();search.focus();}
     };
     search.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();find();}};
-    controls.append(search,replacement,action("Далее",find),action("Заменить все",()=>{
+    controls.append(search,replacement,action(tr("Далее"),find),action(tr("Заменить все"),()=>{
       if(!search.value) return search.focus();
       edit(); area.value=area.value.replaceAll(search.value,()=>replacement.value);area.oninput();
-    }),action("Текст",edit),action("Код",()=>show(file.value,file.path.split(".").pop())),
-    action("Сравнить с диском",async()=>{
+    }),action(tr("Текст"),edit),action(tr("Код"),()=>show(file.value,file.path.split(".").pop())),
+    action(tr("Сравнить с диском"),async()=>{
       try {
         const latest=await settingInvoke("workspace_read_text",{roomId,path:file.path});
         const external=latest.text!==file.original;
         const diff=editorDiff(latest.text.replace(/\r\n?/g,"\n"),file.value);
-        show(diff||"Нет различий","diff");
-        status.textContent=external ? "Файл изменился извне. Минус — на диске, плюс — в редакторе." : "Минус — на диске, плюс — в редакторе.";
+        show(diff||tr("Нет различий"),"diff");
+        status.textContent=external ? tr("Файл изменился извне. Минус — на диске, плюс — в редакторе.") : tr("Минус — на диске, плюс — в редакторе.");
         if (external) {
-          decisions.append(action("Принять версию с диска",async()=>{
-            if(file.dirty && !await confirmChatAction("Заменить черновик?", "Правки в редакторе будут заменены показанной версией с диска.", "Принять")) return;
+          decisions.append(action(tr("Принять версию с диска"),async()=>{
+            if(file.dirty && !await confirmChatAction(tr("Заменить черновик?"), tr("Правки в редакторе будут заменены показанной версией с диска."), tr("Принять"))) return;
             if(!area.isConnected || file.saving) return;
             file.original=latest.text; area.value=latest.text; area.oninput(); edit();
-            status.textContent="Принята показанная версия с диска.";
-          }),action("Отклонить внешние правки",async()=>{
-            if(file.saving || !await confirmChatAction("Заменить файл на диске?", "В файл будет записана текущая версия из редактора. Более новые изменения заблокируют запись.", "Записать")) return;
+            status.textContent=tr("Принята показанная версия с диска.");
+          }),action(tr("Отклонить внешние правки"),async()=>{
+            if(file.saving || !await confirmChatAction(tr("Заменить файл на диске?"), tr("В файл будет записана текущая версия из редактора. Более новые изменения заблокируют запись."), tr("Записать"))) return;
             if(!area.isConnected || file.saving) return;
             file.original=latest.text; area.oninput(); edit();
             if(file.dirty) save.click();
           }));
         }
-      } catch(error) {status.textContent=String(error);}
-    }),save,action("Закрыть",async()=>{
-      if(file.saving || (file.dirty && !await confirmChatAction("Закрыть без сохранения?",file.path,"Отбросить правки"))) return;
+      } catch(error) {status.textContent=errorText(error);}
+    }),save,action(tr("Закрыть"),async()=>{
+      if(file.saving || (file.dirty && !await confirmChatAction(tr("Закрыть без сохранения?"),file.path,tr("Отбросить правки")))) return;
       files.delete(file.path);
       if(files.size) draw(files.values().next().value); else back();
     }));

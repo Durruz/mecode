@@ -93,6 +93,9 @@ def check(page, folder, _url):
 
     # Настоящая проверка: Mecode запущен с урезанным PATH и находит программы по записям Windows.
     wizard.wait_for()
+    # Первым спрашивают язык, проверка программ в это время уже идёт.
+    assert wizard.locator("[aria-current=step]").inner_text().endswith("Язык")
+    send.click()
     assert wizard.locator("[aria-current=step]").inner_text().endswith("Основа")
     until(lambda: "checking" not in states(), "проверка не закончилась")
     real = page.evaluate("async()=>{const t=performance.now(),found=await settingInvoke('setup_essentials',{chosen:[]});return {ms:Math.round(performance.now()-t),...found}}")
@@ -257,7 +260,7 @@ def check(page, folder, _url):
     setup(tools=[{"key": "rg", "package": "BurntSushi.ripgrep.MSVC", "installed": False, "version": None, "update": None}])
     page.evaluate("openSetupWizard('tools')")
     wizard.locator("[data-tool=rg] input").check()
-    for name in ["Расширения", "Подтверждение"]:
+    for name in ["Расширения", "Итог"]:
         until(send.is_enabled, name)
         send.click()
         until(lambda: wizard.locator("[aria-current=step]").inner_text().endswith(name), name)
@@ -322,7 +325,7 @@ def check(page, folder, _url):
 
     # Без WinGet кнопки установки нет, но видно, где взять каждую программу.
     setup(winget=False, missing=["node", "uv"])
-    page.evaluate("openSetupWizard()")
+    page.evaluate("openSetupWizard('check')")
     until(lambda: send.inner_text() == "Далее", "без WinGet")
     assert wizard.get_by_role("button", name="Скачать", exact=True).count() == 2
     assert button("Скачать App Installer").is_visible()
@@ -351,11 +354,11 @@ def check(page, folder, _url):
     # Отказ не запирает: мастер идёт дальше, остальные шаги на месте. Последний шаг напоминает о недостающем.
     # Медленный WinGet тоже не держит: ответа каталога здесь так и не будет.
     setup(missing=["uv"], tools=[], slow=True)
-    page.evaluate("openSetupWizard()")
+    page.evaluate("openSetupWizard('check')")
     button("Продолжить без них").click()
-    for name in ["Агенты", "Дизайн", "Программы", "Расширения", "Подтверждение"]:
+    for name in ["Агенты", "Дизайн", "Программы", "Расширения", "Итог"]:
         until(lambda: wizard.locator("[aria-current=step]").inner_text().endswith(name), name)
-        if name != "Подтверждение":
+        if name != "Итог":
             until(send.is_enabled, name)
             send.click()
     assert send.inner_text() == "Сохранить дизайн" and "Не хватает: uv" in wizard.inner_text()

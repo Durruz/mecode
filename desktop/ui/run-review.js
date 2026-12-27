@@ -46,18 +46,18 @@ function reviewIsVerification(text) {
 }
 
 function reviewRunStatus(run) {
-  if (!run) return "Запусков ещё не было";
-  if (run.status === "running") return "Выполняется";
-  if (run.status === "ok") return "Успешно";
-  if (run.status === "failed") return "Ошибка";
-  if (run.status === "canceled") return "Отменён";
-  return "Прерван";
+  if (!run) return tr("Запусков ещё не было");
+  if (run.status === "running") return tr("Выполняется");
+  if (run.status === "ok") return tr("Успешно");
+  if (run.status === "failed") return tr("Ошибка");
+  if (run.status === "canceled") return tr("Отменён");
+  return tr("Прерван");
 }
 
 function reviewDecisionLabel(decision) {
-  if (decision === "accepted") return "Принято";
-  if (decision === "changes_requested") return "Запрошены правки";
-  return "Решение не сохранено";
+  if (decision === "accepted") return tr("Принято");
+  if (decision === "changes_requested") return tr("Запрошены правки");
+  return tr("Решение не сохранено");
 }
 
 async function reviewLoad(room) {
@@ -104,10 +104,10 @@ async function reviewSave(room, record, status) {
   try {
     const saved = await settingInvoke("run_review_save", { record });
     runReviewState.set(room.id, saved);
-    status.textContent = "Сохранено локально. Ветка не отправлена, PR не создан.";
+    status.textContent = tr("Сохранено локально. Ветка не отправлена, PR не создан.");
     return saved;
   } catch (error) {
-    status.textContent = error?.message || String(error);
+    status.textContent = errorText(error);
     return null;
   }
 }
@@ -115,18 +115,18 @@ async function reviewSave(room, record, status) {
 async function renderRunReview(content, room) {
   if (panel !== "review" || (room && room.id !== activeId)) return;
   if (!room) {
-    content.replaceChildren(node("p", "empty-panel", "Выберите чат."));
+    content.replaceChildren(node("p", "empty-panel", tr("Выберите чат.")));
     return;
   }
   if (content.firstElementChild?.dataset?.room === room.id && content.querySelector('.run-review textarea:focus, .run-review select:focus')) return;
-  const loading = node("p", "empty-panel", "Загружаем запуск…");
+  const loading = node("p", "empty-panel", tr("Загружаем запуск…"));
   content.replaceChildren(loading);
   const currentRequest = () => panel === "review" && room.id === activeId && loading.parentNode === content;
   let data;
   try {
     data = await reviewLoad(room);
   } catch (error) {
-    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
+    if (currentRequest()) content.replaceChildren(node("p", "empty-panel", errorText(error)));
     return;
   }
   if (!currentRequest()) return;
@@ -166,44 +166,44 @@ async function renderRunReview(content, room) {
   status.setAttribute("role", "status");
   const overview = node("section", "ins-card review-overview");
   const header = node("div", "run-review-header");
-  const summary = node("strong", "", run ? `Запуск ${run.id.slice(0,8)}` : "Обзор задачи");
+  const summary = node("strong", "", run ? tr`Запуск ${run.id.slice(0,8)}` : tr("Обзор задачи"));
   const decision = node("span", "review-decision");
   function syncDecision() {
     decision.dataset.value = record.decision || "none";
-    decision.textContent = record.decision ? reviewDecisionLabel(record.decision) : "Без решения";
+    decision.textContent = record.decision ? reviewDecisionLabel(record.decision) : tr("Без решения");
   }
   syncDecision();
   header.append(summary,decision);
   overview.append(header);
-  if (data.git?.branch) overview.append(node("small", "review-branch", `Ветка · ${data.git.branch}`));
+  if (data.git?.branch) overview.append(node("small", "review-branch", tr`Ветка · ${data.git.branch}`));
   page.append(overview);
-  const planCard = reviewSection(`${key}:plan`, "plan", "План", steps.length ? String(steps.length) : "Не создан", !!steps.length);
+  const planCard = reviewSection(`${key}:plan`, "plan", tr("План"), steps.length ? String(steps.length) : tr("Не создан"), !!steps.length);
   if (!steps.length) {
-    planCard.append(node("p", "empty-panel", planMessage ? "В ответе нет шагов плана." : "Включите режим «План» в чате и отправьте задачу."));
+    planCard.append(node("p", "empty-panel", planMessage ? tr("В ответе нет шагов плана.") : tr("Включите режим «План» в чате и отправьте задачу.")));
   } else {
     const list = node("ol", "run-review-plan");
     steps.forEach((step, index) => {
       const item = node("li", reviewIsVerification(step) ? "verification" : "");
       const top = node("div", "run-review-step");
       top.append(node("span", "run-review-step-text", step));
-      const statusText = run?.status === "failed" && index === steps.length - 1 ? "ошибка" : run?.status === "ok" ? "выполнено" : run?.status === "running" ? "в работе" : "ожидает";
+      const statusText = run?.status === "failed" && index === steps.length - 1 ? tr("ошибка") : run?.status === "ok" ? tr("выполнено") : run?.status === "running" ? tr("в работе") : tr("ожидает");
       top.append(node("span", "run-review-step-status", statusText));
       item.append(top);
-      item.append(node("small", "run-review-hint", reviewIsVerification(step) ? "Шаг проверки" : ""));
+      item.append(node("small", "run-review-hint", reviewIsVerification(step) ? tr("Шаг проверки") : ""));
       list.append(item);
     });
     planCard.append(list);
   }
   overview.append(planCard);
 
-  const changesCard = reviewSection(`${key}:files`, "changes", "Изменения", !data.git ? "Нет данных" : !data.git.repository ? "Вне Git" : changes.length ? String(changes.length) : "Нет", !!changes.length);
+  const changesCard = reviewSection(`${key}:files`, "changes", tr("Изменения"), !data.git ? tr("Нет данных") : !data.git.repository ? tr("Вне Git") : changes.length ? String(changes.length) : tr("Нет"), !!changes.length);
   const diffBox = node("div", "run-review-diff");
   if (!data.git) {
-    changesCard.append(node("p", "empty-panel", "Git недоступен: изменения нельзя показать."));
+    changesCard.append(node("p", "empty-panel", tr("Git недоступен: изменения нельзя показать.")));
   } else if (!data.git.repository) {
-    changesCard.append(node("p", "empty-panel", data.git.message || "Папка чата не является Git-репозиторием."));
+    changesCard.append(node("p", "empty-panel", data.git.message || tr("Папка чата не является Git-репозиторием.")));
   } else if (!changes.length) {
-    changesCard.append(node("p", "empty-panel", "В рабочей папке нет изменений."));
+    changesCard.append(node("p", "empty-panel", tr("В рабочей папке нет изменений.")));
   } else {
     const list = node("div", "run-review-files");
     for (const change of changes) {
@@ -212,7 +212,7 @@ async function renderRunReview(content, room) {
       open.append(node("span", "change-kind", gitChangeName(change.status)));
       open.type = "button";
       open.addEventListener("click", () => void reviewOpenDiff(room.id, change.path, diffBox, record, planVersion, diffVersion, status));
-      const note = settingsButton("Замечание", () => {
+      const note = settingsButton(tr("Замечание"), () => {
         reviewFocusNote(record, `file:${change.path}`, planVersion, diffVersion, status);
       }, "bb-button");
       row.append(open, note);
@@ -223,15 +223,15 @@ async function renderRunReview(content, room) {
   changesCard.append(diffBox);
   overview.append(changesCard);
 
-  const checkCard = reviewSection(`${key}:check`, "check", "Проверки", run ? reviewRunStatus(run) : "Не запускались", run?.status === "failed");
+  const checkCard = reviewSection(`${key}:check`, "check", tr("Проверки"), run ? reviewRunStatus(run) : tr("Не запускались"), run?.status === "failed");
   checkCard.dataset.status = run?.status || "idle";
   if (!run) {
-    checkCard.append(node("p", "empty-panel", "Запусков ещё не было."));
+    checkCard.append(node("p", "empty-panel", tr("Запусков ещё не было.")));
   } else {
     const meta = node("ul", "settings-list");
-    meta.append(node("li", "", `Статус: ${reviewRunStatus(run)}`));
-    if (run.duration_ms != null) meta.append(node("li", "", `Длительность: ${(run.duration_ms / 1000).toFixed(1)} с`));
-    if (run.error) meta.append(node("li", "run-review-error", `Ошибка: ${run.error}`));
+    meta.append(node("li", "", tr`Статус: ${reviewRunStatus(run)}`));
+    if (run.duration_ms != null) meta.append(node("li", "", tr`Длительность: ${(run.duration_ms / 1000).toFixed(1)} с`));
+    if (run.error) meta.append(node("li", "run-review-error", tr`Ошибка: ${trCore(run.error)}`));
     checkCard.append(meta);
     const activities = (run.activities || []).filter(Boolean);
     if (activities.length) {
@@ -242,32 +242,32 @@ async function renderRunReview(content, room) {
       }
       checkCard.append(list);
     } else {
-      checkCard.append(node("p", "empty-panel", "Команды проверки не записаны."));
+      checkCard.append(node("p", "empty-panel", tr("Команды проверки не записаны.")));
     }
   }
   overview.append(checkCard);
 
   const notesCard = node("section", "ins-card review-compose");
-  const noteHead = inspectorHeading("note","Замечания");
+  const noteHead = inspectorHeading("note",tr("Замечания"));
   noteHead.append(node("span","ins-count",String(record.notes.length)));
   notesCard.append(noteHead);
   const noteTarget = node("select", "bb-select");
-  noteTarget.setAttribute("aria-label", "К чему относится замечание");
-  addOption(noteTarget,"overall","Общий итог");
-  for (const [index, step] of steps.entries()) addOption(noteTarget, `step:${index + 1}`, `Шаг ${index + 1}: ${step.slice(0, 80)}`);
-  for (const change of changes) addOption(noteTarget, `file:${change.path}`, `Файл: ${change.path}`);
+  noteTarget.setAttribute("aria-label", tr("К чему относится замечание"));
+  addOption(noteTarget,"overall",tr("Общий итог"));
+  for (const [index, step] of steps.entries()) addOption(noteTarget, `step:${index + 1}`, tr`Шаг ${index + 1}: ${step.slice(0, 80)}`);
+  for (const change of changes) addOption(noteTarget, `file:${change.path}`, tr`Файл: ${change.path}`);
 
   const noteText = node("textarea", "bb-input run-review-note-text");
   noteText.rows = 3;
-  noteText.placeholder = "Что исправить или уточнить?";
-  noteText.setAttribute("aria-label", "Текст замечания");
+  noteText.placeholder = tr("Что исправить или уточнить?");
+  noteText.setAttribute("aria-label", tr("Текст замечания"));
   const draft = reviewDrafts.get(room.id);
   if (draft) {
     noteText.value = draft.text;
     if (![...noteTarget.options].some(o => o.value===draft.target)) addOption(noteTarget,draft.target,draft.target);
     noteTarget.value = draft.target;
   }
-  const addNote = settingsButton("Добавить замечание", async () => {
+  const addNote = settingsButton(tr("Добавить замечание"), async () => {
     const next = {...record,notes:[...record.notes]};
     if (!reviewAddNote(next, noteTarget.value, noteText.value, planVersion, diffVersion)) return;
     addNote.disabled = true;
@@ -294,9 +294,9 @@ async function renderRunReview(content, room) {
     item.append(node("strong", "", [...noteTarget.options].find(o=>o.value===note.target)?.textContent || note.target));
     item.append(node("p", "", note.text));
     if (stale) {
-      item.append(node("small", "run-review-stale", `Замечание к версии плана ${note.plan_version}, изменений ${note.diff_version}. Текущая версия отличается.`));
+      item.append(node("small", "run-review-stale", tr`Замечание к версии плана ${note.plan_version}, изменений ${note.diff_version}. Текущая версия отличается.`));
     }
-    const remove = settingsButton("Удалить", async () => {
+    const remove = settingsButton(tr("Удалить"), async () => {
       const next = {...record,notes:record.notes.filter(item=>item.id!==note.id)};
       if (await reviewSave(room, next, status)) await renderRunReview(content, room);
     }, "bb-button");
@@ -309,27 +309,27 @@ async function renderRunReview(content, room) {
   const actions = node("div", "run-review-actions");
   async function decide(value) {
     if (value === "changes_requested" && !record.notes.length) {
-      status.textContent = "Сначала добавьте замечание.";
+      status.textContent = tr("Сначала добавьте замечание.");
       noteText.focus(); return;
     }
     if (await reviewSave(room, {...record,decision:value}, status)) {
       record.decision = value;
       syncDecision();
       cancel.hidden = false;
-      status.textContent = value === "accepted" ? "Принято локально. Публикации в Git нет." : "Решение сохранено. Агент не запускается автоматически.";
+      status.textContent = value === "accepted" ? tr("Принято локально. Публикации в Git нет.") : tr("Решение сохранено. Агент не запускается автоматически.");
     }
   }
-  const accept = settingsButton("Принять", () => decide("accepted"), "bb-button ins-primary");
+  const accept = settingsButton(tr("Принять"), () => decide("accepted"), "bb-button ins-primary");
   accept.prepend(inspectorGlyph("accept"));
-  const request = settingsButton("На доработку", () => decide("changes_requested"), "bb-button");
-  request.title="Запросить правки";
-  const cancel = settingsButton("Сбросить проверку", async () => {
-    if (!await confirmChatAction("Сбросить проверку?", "Будут удалены решение и все замечания к этому запуску. Файлы останутся без изменений.", "Сбросить")) return;
+  const request = settingsButton(tr("На доработку"), () => decide("changes_requested"), "bb-button");
+  request.title=tr("Запросить правки");
+  const cancel = settingsButton(tr("Сбросить проверку"), async () => {
+    if (!await confirmChatAction(tr("Сбросить проверку?"), tr("Будут удалены решение и все замечания к этому запуску. Файлы останутся без изменений."), tr("Сбросить"))) return;
     try {
       await settingInvoke("run_review_clear", { roomId: room.id, runId: record.run_id || null });
       runReviewState.delete(room.id);
       await renderRunReview(content, room);
-    } catch (error) {status.textContent = error?.message || String(error);}
+    } catch (error) {status.textContent = errorText(error);}
   }, "bb-button review-reset");
   cancel.hidden = !record.decision && !record.notes.length;
   actions.append(accept, request, cancel);
@@ -345,23 +345,23 @@ function reviewFocusNote(record, target, planVersion, diffVersion, status) {
   select.value = target;
   select.dispatchEvent(new Event("change"));
   section.querySelector("textarea")?.focus();
-  if (status) status.textContent = `Цель замечания: ${target}`;
+  if (status) status.textContent = tr`Цель замечания: ${target}`;
 }
 
 async function reviewOpenDiff(roomId, path, box, record, planVersion, diffVersion, status) {
-  box.replaceChildren(node("p", "empty-panel", "Загружаем diff…"));
+  box.replaceChildren(node("p", "empty-panel", tr("Загружаем diff…")));
   try {
     const diff = await settingInvoke("workspace_git_diff", { roomId, path });
     box.replaceChildren();
     const header = node("div", "run-review-diff-header");
     header.append(node("strong", "", path));
-    const note = settingsButton("Замечание к файлу", () => reviewFocusNote(record, `file:${path}`, planVersion, diffVersion, status), "bb-button");
+    const note = settingsButton(tr("Замечание к файлу"), () => reviewFocusNote(record, `file:${path}`, planVersion, diffVersion, status), "bb-button");
     header.append(note);
     box.append(header);
     if (diff.message) box.append(node("p", "empty-panel", diff.message));
     const patch = [diff.staged, diff.unstaged].filter(Boolean).join("\n");
     if (!patch) {
-      box.append(node("p", "empty-panel", diff.binary ? "Двоичный файл" : diff.untracked ? "Новый файл без текстового diff" : "Текстовых изменений нет."));
+      box.append(node("p", "empty-panel", diff.binary ? tr("Двоичный файл") : diff.untracked ? tr("Новый файл без текстового diff") : tr("Текстовых изменений нет.")));
       return;
     }
     let lineNumber = 0;
@@ -372,15 +372,15 @@ async function reviewOpenDiff(roomId, path, box, record, planVersion, diffVersio
       const text = node("code", "", raw || " ");
       const mark = node("button", "diff-note", "↳");
       mark.type = "button";
-      mark.title = "Замечание к этой строке";
+      mark.title = tr("Замечание к этой строке");
       const selectedLine = lineNumber;
       mark.addEventListener("click", () => reviewFocusNote(record, `file:${path}:${selectedLine}`, planVersion, diffVersion, status));
       row.append(number, text, mark);
       box.append(row);
     }
-    if (diff.truncated) box.append(node("p", "empty-panel", "Diff показан частично."));
+    if (diff.truncated) box.append(node("p", "empty-panel", tr("Diff показан частично.")));
   } catch (error) {
-    box.replaceChildren(node("p", "empty-panel", error?.message || String(error)));
+    box.replaceChildren(node("p", "empty-panel", errorText(error)));
   }
 }
 

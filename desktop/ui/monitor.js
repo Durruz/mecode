@@ -34,59 +34,59 @@ function monitorMetric(label, percent, description) {
   const known = Number.isFinite(percent);
   meter.value = known ? percent : 0;
   meter.hidden = !known;
-  tile.append(node("span","",label),node("strong","",known ? Math.round(percent)+" %" : "Нет данных"),meter,
+  tile.append(node("span","",label),node("strong","",known ? Math.round(percent)+" %" : tr("Нет данных")),meter,
     node("small","", description || ""));
   return tile;
 }
 
 function drawHardware(grid, sample) {
   const ram = (label, memory) => {
-    const gib = n => (n/1024).toLocaleString("ru",{maximumFractionDigits:1});
-    return memory?.[1] ? monitorMetric(label,100*memory[0]/memory[1],gib(memory[0])+" из "+gib(memory[1])+" ГиБ")
+    const gib = n => (n/1024).toLocaleString(uiLocale,{maximumFractionDigits:1});
+    return memory?.[1] ? monitorMetric(label,100*memory[0]/memory[1],gib(memory[0])+tr(" из ")+gib(memory[1])+tr(" ГиБ"))
       : monitorMetric(label,null);
   };
-  grid.replaceChildren(monitorMetric("Процессор",sample.cpu,"Все ядра"),ram("Память",sample.ram));
-  for (const gpu of sample.gpus.length ? sample.gpus : [{name:"NVIDIA недоступна"}]) {
-    grid.append(monitorMetric("Видеокарта",gpu.load,gpu.name),ram("Видеопамять",gpu.memory));
+  grid.replaceChildren(monitorMetric(tr("Процессор"),sample.cpu,tr("Все ядра")),ram(tr("Память"),sample.ram));
+  for (const gpu of sample.gpus.length ? sample.gpus : [{name:tr("NVIDIA недоступна")}]) {
+    grid.append(monitorMetric(tr("Видеокарта"),gpu.load,gpu.name),ram(tr("Видеопамять"),gpu.memory));
   }
 }
 
 function openMonitor() {
   const dialog = node("dialog","brain monitor");
   dialog.id = "monitor";
-  dialog.setAttribute("aria-label","Ресурсы и расходы");
+  dialog.setAttribute("aria-label",tr("Ресурсы и расходы"));
   const btn = (label,fn) => settingsButton(label,fn,"bb-button");
   const hint = text => node("p","brain-scope",text);
   const head = node("div","brain-head"), body = node("div","brain-body");
-  const grid = node("div","monitor-grid"), status = hint("Измеряю загрузку компьютера…");
-  const queue = node("div","monitor-flex"), activity = node("strong","","Загрузка…");
+  const grid = node("div","monitor-grid"), status = hint(tr("Измеряю загрузку компьютера…"));
+  const queue = node("div","monitor-flex"), activity = node("strong","",tr("Загрузка…"));
   const limit = node("input");
   limit.type="number"; limit.min="1"; limit.max="64"; limit.step="1";
-  limit.placeholder="Без лимита"; limit.disabled=true;
-  const feedback = hint("Снижение лимита не прерывает активные ходы.");
+  limit.placeholder=tr("Без лимита"); limit.disabled=true;
+  const feedback = hint(tr("Снижение лимита не прерывает активные ходы."));
   feedback.setAttribute("role","status");
-  const apply = btn("Сохранить", async () => {
+  const apply = btn(tr("Сохранить"), async () => {
     if (!limit.reportValidity()) return;
     apply.disabled=true;
     try {
       await saveCoreSettings({max_concurrent_agents:limit.value==="" ? null : limit.valueAsNumber});
-      feedback.textContent="Лимит сохранён для всех чатов. Активные ходы продолжатся.";
-    } catch (e) {feedback.textContent=String(e);}
+      feedback.textContent=tr("Лимит сохранён для всех чатов. Активные ходы продолжатся.");
+    } catch (e) {feedback.textContent=errorText(e);}
     finally {apply.disabled=false;}
   });
   apply.disabled=true;
-  queue.append(activity,settingsField("Одновременно",limit),apply);
+  queue.append(activity,settingsField(tr("Одновременно"),limit),apply);
   const toolbar=node("div","monitor-flex"), periods=node("div","monitor-periods");
   const report=node("section","monitor-report"), error=hint("");
-  const refresh=btn("Обновить",load);
+  const refresh=btn(tr("Обновить"),load);
   let period=7, days=[], timer, sampling=false;
-  for (const [n,name] of [[1,"Сегодня"],[7,"7 дней"],[30,"30 дней"]]) {
+  for (const [n,name] of [[1,tr("Сегодня")],[7,tr("7 дней")],[30,tr("30 дней")]]) {
     const tab=btn(name,()=>{period=n;draw();});
     tab.dataset.period=n;
     periods.append(tab);
   }
-  toolbar.append(node("h3","","Расходы по агентам"),periods,refresh);
-  head.append(node("h2","","Ресурсы и расходы"),closeButton(()=>dialog.close()));
+  toolbar.append(node("h3","",tr("Расходы по агентам")),periods,refresh);
+  head.append(node("h2","",tr("Ресурсы и расходы")),closeButton(()=>dialog.close()));
   body.append(grid,status,queue,feedback,toolbar,error,report);
   dialog.append(head,body);
   document.body.append(dialog);
@@ -94,7 +94,7 @@ function openMonitor() {
   request("/api/settings").then(cfg=>{
     limit.value=cfg.max_concurrent_agents ?? "";
     limit.disabled=apply.disabled=false;
-  }).catch(e=>{feedback.textContent=String(e);});
+  }).catch(e=>{feedback.textContent=errorText(e);});
 
   async function sample() {
     clearTimeout(timer);
@@ -103,12 +103,12 @@ function openMonitor() {
     try {
       await Promise.all([
         request("/api/settings/concurrency").then(s=>{
-          activity.textContent="Работают "+s.running+"   ·   В очереди "+s.queued;
-        }).catch(()=>{activity.textContent="Очередь недоступна";}),
+          activity.textContent=tr("Работают ")+s.running+tr("   ·   В очереди ")+s.queued;
+        }).catch(()=>{activity.textContent=tr("Очередь недоступна");}),
         settingInvoke("resource_snapshot").then(data=>{
           drawHardware(grid,data);
-          status.textContent="Весь компьютер · Обновлено в "+new Date().toLocaleTimeString("ru");
-        }).catch(()=>{grid.replaceChildren();status.textContent="Нет данных о загрузке компьютера.";})
+          status.textContent=tr("Весь компьютер · Обновлено в ")+new Date().toLocaleTimeString(uiLocale);
+        }).catch(()=>{grid.replaceChildren();status.textContent=tr("Нет данных о загрузке компьютера.");})
       ]);
     } finally {
       sampling=false;
@@ -126,12 +126,12 @@ function openMonitor() {
 
   async function load() {
     refresh.disabled=true;
-    error.textContent="Загружаю статистику…";
+    error.textContent=tr("Загружаю статистику…");
     try {
       days=await request("/api/tokens/daily","POST",usageEdges(30));
       draw();
       error.textContent="";
-    } catch(e) {error.textContent="Не удалось обновить статистику. "+String(e);}
+    } catch(e) {error.textContent=tr("Не удалось обновить статистику. ")+errorText(e);}
     finally {refresh.disabled=false;}
   }
 
@@ -139,11 +139,11 @@ function openMonitor() {
     for(const tab of periods.children) tab.setAttribute("aria-pressed",String(+tab.dataset.period===period));
     const rows=agentTotals(days,period);
     report.replaceChildren();
-    if (!rows.length) {report.append(hint("В этом периоде нет учтённых ходов."));return;}
+    if (!rows.length) {report.append(hint(tr("В этом периоде нет учтённых ходов.")));return;}
     const summary=node("div","monitor-flex monitor-total");
     report.append(summary);
-    const count=n=>n.toLocaleString("ru");
-    const usd=n=>n.toLocaleString("ru",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:6});
+    const count=n=>n.toLocaleString(uiLocale);
+    const usd=n=>n.toLocaleString(uiLocale,{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:6});
     let total=0, priced=0, cost=0, estimates=0;
     for(const row of rows) {
       const key="mecode.rates.v1."+row.id;
@@ -156,38 +156,38 @@ function openMonitor() {
       const item=node("details","monitor-row"), title=node("summary");
       const name=row.label || providerInfo.get(row.id)?.name || names[row.id] || row.id;
       const stats=node("div");
-      stats.append(node("strong","",name),hint("Вход "+count(row.input)+"  ·  Выход "+count(row.output)+"  ·  Ходов "+count(row.turns)));
-      title.append(stats,node("b","",(row.estimates?"≈ ":"")+count(row.input+row.output)+" ток."),
-        node("span","",amount===null?"Задать тариф":"≈ "+usd(amount)));
+      stats.append(node("strong","",name),hint(tr("Вход ")+count(row.input)+tr("  ·  Выход ")+count(row.output)+tr("  ·  Ходов ")+count(row.turns)));
+      title.append(stats,node("b","",(row.estimates?"≈ ":"")+count(row.input+row.output)+tr(" ток.")),
+        node("span","",amount===null?tr("Задать тариф"):"≈ "+usd(amount)));
       const form=node("form","monitor-rates"), fields=[];
-      ["Вход","Выход","Чтение кэша","Запись кэша"].forEach((label,i)=>{
+      [tr("Вход"),tr("Выход"),tr("Чтение кэша"),tr("Запись кэша")].forEach((label,i)=>{
         const input=node("input");
         input.type="number"; input.step="any"; input.min="0"; input.max="1000000";
         input.required=i<2;
         if(amount!==null)input.value=rates[i];
-        if(i>=2)input.placeholder="Как вход";
+        if(i>=2)input.placeholder=tr("Как вход");
         fields.push(input);
         form.append(settingsField(label,input));
       });
-      const save=node("button","bb-button","Сохранить тариф");
+      const save=node("button","bb-button",tr("Сохранить тариф"));
       const msg=hint("");
-      const reset=btn("Сбросить",()=>{
-        try {localStorage.removeItem(key);draw();} catch(e) {msg.textContent=String(e);}
+      const reset=btn(tr("Сбросить"),()=>{
+        try {localStorage.removeItem(key);draw();} catch(e) {msg.textContent=errorText(e);}
       });
       form.onsubmit=e=>{
         e.preventDefault();
         const values=fields.map(f=>f.value===""?fields[0].valueAsNumber:f.valueAsNumber);
-        try {localStorage.setItem(key,JSON.stringify(values));draw();} catch(err) {msg.textContent=String(err);}
+        try {localStorage.setItem(key,JSON.stringify(values));draw();} catch(err) {msg.textContent=errorText(err);}
       };
       form.append(save,reset);
-      item.append(title,hint("Включено во вход · чтение кэша "+count(row.read)+" · запись "+count(row.write)+" · оценочных ходов "+row.estimates),
-        hint("USD за 1 млн токенов. Тариф применяется ко всем моделям агента за весь период."),form,msg);
+      item.append(title,hint(tr("Включено во вход · чтение кэша ")+count(row.read)+tr(" · запись ")+count(row.write)+tr(" · оценочных ходов ")+row.estimates),
+        hint(tr("USD за 1 млн токенов. Тариф применяется ко всем моделям агента за весь период.")),form,msg);
       report.append(item);
     }
-    const coverage=priced<rows.length?" · с тарифом "+priced+" из "+rows.length:"";
-    summary.append(node("strong","",(estimates?"≈ ":"")+count(total)+" токенов"),
-      node("strong","",priced?"≈ "+usd(cost)+coverage:"Тарифы не заданы"));
-    report.append(hint("Оценка по вашим тарифам. Выберите агента для настройки."+ (estimates?" Ходов с оценкой по тексту — "+count(estimates)+".":"")));
+    const coverage=priced<rows.length?tr(" · с тарифом ")+priced+tr(" из ")+rows.length:"";
+    summary.append(node("strong","",(estimates?"≈ ":"")+count(total)+tr(" токенов")),
+      node("strong","",priced?"≈ "+usd(cost)+coverage:tr("Тарифы не заданы")));
+    report.append(hint(tr("Оценка по вашим тарифам. Выберите агента для настройки.")+ (estimates?tr(" Ходов с оценкой по тексту — ")+count(estimates)+".":"")));
   }
 }
 

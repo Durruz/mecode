@@ -229,6 +229,9 @@
 :root[data-design=terminal] .sidebar .new-room svg { color: inherit; }
 :root[data-design=terminal] .sidebar .new-room kbd { border-radius: 2px; color: inherit; }
 :root[data-design=terminal] .sidebar .sidebar-nav { border: 1px solid var(--line); border-radius: 2px; background: transparent; }
+/* Моноширинные подписи шире обычных: пять английских иначе выходят за рамку. */
+:root[data-design=terminal] #sidebar .sidebar-nav { gap: 0; }
+:root[data-design=terminal] #sidebar .sidebar-nav-item { font-size: 11px; letter-spacing: -.03em; padding-inline: 1px; }
 :root[data-design=terminal] .sidebar .sidebar-search { background: var(--raised); border-color: var(--line); }
 :root[data-design=terminal] .sidebar .room-search { color: var(--text); }
 :root[data-design=terminal] .sidebar .room-button { color: var(--body); }

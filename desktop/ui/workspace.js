@@ -2,8 +2,8 @@
 
 const workspaceApps = {
   vs_code: ["VS Code", "app-vs-code"],
-  default: ["Приложение по умолчанию", "app-default"],
-  explorer: ["Проводник", "app-explorer"],
+  default: [tr("Приложение по умолчанию"), "app-default"],
+  explorer: [tr("Проводник"), "app-explorer"],
   powershell: ["PowerShell", "app-powershell"]
 };
 const basesByRoom = new Map();
@@ -11,7 +11,7 @@ const worktreesInProgress = new Set();
 
 async function createWorktreeChat(room) {
   if (!room || worktreesInProgress.has(room.id)) return;
-  if (!await confirmChatAction("Создать ветку и чат?", "Ветка начнётся от текущего коммита. Незакоммиченные изменения останутся в исходной папке.", "Создать")) return;
+  if (!await confirmChatAction(tr("Создать ветку и чат?"), tr("Ветка начнётся от текущего коммита. Незакоммиченные изменения останутся в исходной папке."), tr("Создать"))) return;
   worktreesInProgress.add(room.id);
   renderControls();
   try {
@@ -26,8 +26,8 @@ async function createWorktreeChat(room) {
     if (activeId === room.id) renderContext();
   }
 }
-const pathNumber = new Intl.NumberFormat("ru");
-const commitTime = new Intl.RelativeTimeFormat("ru", { numeric: "auto" });
+const pathNumber = new Intl.NumberFormat(uiLocale);
+const commitTime = new Intl.RelativeTimeFormat(uiLocale, { numeric: "auto" });
 let preferredWorkspaceApp = localStorage.getItem("mecode.workspace.app");
 if (!Object.hasOwn(workspaceApps, preferredWorkspaceApp)) preferredWorkspaceApp = "vs_code";
 let launchingWorkspace = false;
@@ -40,7 +40,7 @@ function renderWorkspaceActions(room) {
   if (!available && !$("launch-menu").hidden) setLaunchMenu(false);
   const [label, icon] = workspaceApps[preferredWorkspaceApp];
   $("launch-symbol").className = `workspace-app-icon ${icon}`;
-  $("launch-workspace").title = `Открыть рабочую папку · ${label}`;
+  $("launch-workspace").title = tr`Открыть рабочую папку · ${label}`;
   $("launch-workspace").setAttribute("aria-label", $("launch-workspace").title);
   for (const option of $("launch-menu").children) {
     option.setAttribute("aria-pressed", String(option.dataset.app === preferredWorkspaceApp));
@@ -99,7 +99,7 @@ function renderChatTimeline() {
     const marker = node("button");
     marker.type = "button";
     marker.dataset.seq = String(message.seq);
-    marker.title = `${names[message.author] || "Сообщение"} · ${message.text.replace(/\s+/g, " ").slice(0, 80)}`;
+    marker.title = `${names[message.author] || tr("Сообщение")} · ${message.text.replace(/\s+/g, " ").slice(0, 80)}`;
     marker.setAttribute("aria-label", marker.title);
     marker.addEventListener("click", () => {
       showHistoryAt(marker.dataset.seq);
@@ -138,11 +138,11 @@ function syncChatTimeline() {
 
 // Коды Git вроде «.M» и «?» словами: их читает не только программист.
 function gitChangeName(code) {
-  if (/[?A]/.test(code)) return "новый";
-  if (/U/.test(code)) return "конфликт";
-  if (/D/.test(code)) return "удалён";
-  if (/[RC]/.test(code)) return "переименован";
-  return "изменён";
+  if (/[?A]/.test(code)) return tr("новый");
+  if (/U/.test(code)) return tr("конфликт");
+  if (/D/.test(code)) return tr("удалён");
+  if (/[RC]/.test(code)) return tr("переименован");
+  return tr("изменён");
 }
 
 function workspaceButton(label, action, style = "workspace-link") {
@@ -167,9 +167,9 @@ function workspaceDetails(room, overview, project, changeBase) {
   const parent = rooms.get(room.parent_id);
   const parentRow = node("div", "workspace-field-actions");
   const parentPicker = node("select");
-  parentPicker.setAttribute("aria-label", "Родительский чат");
-  addOption(parentPicker, "", "Нет");
-  if (room.parent_id && !parent) addOption(parentPicker, room.parent_id, "Недоступен");
+  parentPicker.setAttribute("aria-label", tr("Родительский чат"));
+  addOption(parentPicker, "", tr("Нет"));
+  if (room.parent_id && !parent) addOption(parentPicker, room.parent_id, tr("Недоступен"));
   for (const entry of rooms.values()) {
     if (entry.id !== room.id) addOption(parentPicker, entry.id, entry.title);
   }
@@ -190,39 +190,39 @@ function workspaceDetails(room, overview, project, changeBase) {
   parentRow.append(parentPicker);
   if (parent) {
     const jump = workspaceButton("↗", () => selectRoom(parent.id));
-    jump.title = `Перейти к чату «${parent.title}»`;
+    jump.title = tr`Перейти к чату «${parent.title}»`;
     jump.setAttribute("aria-label", jump.title);
     parentRow.append(jump);
   }
-  workspaceRow(details, "Родительский чат", parentRow);
+  workspaceRow(details, tr("Родительский чат"), parentRow);
   const folder = room.workspace.replace(/[\\/]+$/, "");
-  workspaceRow(details, "Проект", project?.name || folder.split(/[\\/]/).at(-1) || folder);
+  workspaceRow(details, tr("Проект"), project?.name || folder.split(/[\\/]/).at(-1) || folder);
   const environment = node("div", "workspace-field-actions");
-  environment.append(node("span", "", overview?.repository ? (overview.worktree ? "Рабочее дерево Git" : "Локальная копия Git") : "Локальная папка"));
+  environment.append(node("span", "", overview?.repository ? (overview.worktree ? tr("Рабочее дерево Git") : tr("Локальная копия Git")) : tr("Локальная папка")));
   if (overview?.head) {
     const fork = workspaceButton("+", async () => {
       await createWorktreeChat(room);
     });
     fork.disabled = worktreesInProgress.has(room.id);
-    fork.title = "Создать рабочее дерево";
+    fork.title = tr("Создать рабочее дерево");
     fork.setAttribute("aria-label", fork.title);
     environment.append(fork);
   }
-  workspaceRow(details, "Окружение", environment);
-  workspaceRow(details, "Папка", room.workspace);
+  workspaceRow(details, tr("Окружение"), environment);
+  workspaceRow(details, tr("Папка"), room.workspace);
   if (overview?.repository) {
-    workspaceRow(details, "Ветка", overview.branch || "Отдельный HEAD");
+    workspaceRow(details, tr("Ветка"), overview.branch || tr("Отдельный HEAD"));
     if (overview.branches.length) {
       const base = node("select");
-      base.setAttribute("aria-label", "Ветка сравнения");
-      addOption(base, "", "Автоматически");
+      base.setAttribute("aria-label", tr("Ветка сравнения"));
+      addOption(base, "", tr("Автоматически"));
       for (const branch of overview.branches) addOption(base, branch.id, branch.label);
       base.value = overview.base || "";
       base.addEventListener("change", () => changeBase(base.value));
-      workspaceRow(details, "Сравнение", base);
+      workspaceRow(details, tr("Сравнение"), base);
     }
-    const divergence = overview.ahead == null ? "Нет базы сравнения" : `↑ ${overview.ahead} · ↓ ${overview.behind ?? 0}`;
-    workspaceRow(details, "Статус Git", divergence);
+    const divergence = overview.ahead == null ? tr("Нет базы сравнения") : `↑ ${overview.ahead} · ↓ ${overview.behind ?? 0}`;
+    workspaceRow(details, tr("Статус Git"), divergence);
   }
   return details;
 }
@@ -259,11 +259,11 @@ function limitedWorkspaceList(items, createItem) {
   fill(5);
   if (items.length <= 5) return list;
   const wrapper = node("div");
-  const more = workspaceButton(`Ещё ${items.length - 5}`, () => {
+  const more = workspaceButton(tr`Ещё ${items.length - 5}`, () => {
     const expanded = more.getAttribute("aria-expanded") === "true";
     fill(expanded ? 5 : items.length);
     more.setAttribute("aria-expanded", String(!expanded));
-    more.textContent = expanded ? `Ещё ${items.length - 5}` : "Свернуть";
+    more.textContent = expanded ? tr`Ещё ${items.length - 5}` : tr("Свернуть");
   });
   more.setAttribute("aria-expanded", "false");
   wrapper.append(list, more);
@@ -275,7 +275,7 @@ function workspaceFileSection(label, group, openFile) {
   const heading = node("header", "workspace-section-heading");
   heading.append(node("h3", "", `${label} · ${group.count}`), changeNumbers(group.lines));
   section.append(heading);
-  if (!group.files.length) section.append(node("p", "empty-panel", "Изменений нет"));
+  if (!group.files.length) section.append(node("p", "empty-panel", tr("Изменений нет")));
   else section.append(limitedWorkspaceList(group.files, (file) => {
     const row = workspaceButton("", () => openFile(file), "workspace-file");
     const name = node("span", "workspace-item-name", file.path);
@@ -283,7 +283,7 @@ function workspaceFileSection(label, group, openFile) {
     row.append(node("span", "workspace-file-status", gitChangeName(file.status)), name, changeNumbers(file.lines, true));
     return row;
   }));
-  if (group.truncated) section.append(node("p", "empty-panel", "Показана часть файлов."));
+  if (group.truncated) section.append(node("p", "empty-panel", tr("Показана часть файлов.")));
   return section;
 }
 
@@ -301,7 +301,7 @@ function renderWorkspacePanel(content, room, mode) {
   page.dataset.workspaceView = key;
   content.replaceChildren(page);
   if (!room) {
-    page.append(node("p", "empty-panel", "Выберите чат с рабочей папкой."));
+    page.append(node("p", "empty-panel", tr("Выберите чат с рабочей папкой.")));
     return;
   }
   if (mode === "files") {
@@ -311,7 +311,7 @@ function renderWorkspacePanel(content, room, mode) {
     errorBox.hidden = true;
     page.append(errorBox, listing);
     const reportError = (error) => {
-      errorBox.textContent = error ? error.message || String(error) : "";
+      errorBox.textContent = error ? errorText(error) : "";
       errorBox.hidden = !error;
     };
     void renderWorkspaceFiles(listing, "", reportError).catch(reportError);
@@ -324,9 +324,9 @@ function renderWorkspacePanel(content, room, mode) {
 
   const openFile = async (file, revision, commit, back) => {
     const view = node("section", "workspace-diff");
-    const caption = revision ? "Изменения" : "В индексе";
-    view.append(workspaceButton("← Назад", back), node("h3", "", file.path));
-    const loading = node("p", "empty-panel", "Загружаем изменения…");
+    const caption = revision ? tr("Изменения") : tr("В индексе");
+    view.append(workspaceButton(tr("← Назад"), back), node("h3", "", file.path));
+    const loading = node("p", "empty-panel", tr("Загружаем изменения…"));
     view.append(loading);
     page.replaceChildren(view);
     try {
@@ -334,40 +334,40 @@ function renderWorkspacePanel(content, room, mode) {
       if (!view.isConnected) return;
       loading.remove();
       if (diff.staged) view.append(node("h4", "", caption), node("pre", "", diff.staged));
-      if (diff.unstaged) view.append(node("h4", "", "В рабочей копии"), node("pre", "", diff.unstaged));
+      if (diff.unstaged) view.append(node("h4", "", tr("В рабочей копии")), node("pre", "", diff.unstaged));
       if (diff.message || diff.binary || diff.untracked || diff.truncated) {
-        view.append(node("p", "empty-panel", diff.message || (diff.binary ? "Двоичный файл" : diff.untracked ? "Новый файл в рабочей папке" : "Изменения показаны частично")));
+        view.append(node("p", "empty-panel", diff.message || (diff.binary ? tr("Двоичный файл") : diff.untracked ? tr("Новый файл в рабочей папке") : tr("Изменения показаны частично"))));
       }
-      if (!diff.staged && !diff.unstaged && view.children.length === 2) view.append(node("p", "empty-panel", "Текстовых изменений нет."));
+      if (!diff.staged && !diff.unstaged && view.children.length === 2) view.append(node("p", "empty-panel", tr("Текстовых изменений нет.")));
     } catch (error) {
-      if (view.isConnected) loading.textContent = String(error);
+      if (view.isConnected) loading.textContent = errorText(error);
     }
   };
 
   const openCommit = async (commit) => {
     const view = node("section", "workspace-commit");
-    const loading = node("p", "empty-panel", "Загружаем коммит…");
-    view.append(workspaceButton("← К коммитам", draw), node("h3", "", `${commit.short} · ${commit.subject}`), loading);
+    const loading = node("p", "empty-panel", tr("Загружаем коммит…"));
+    view.append(workspaceButton(tr("← К коммитам"), draw), node("h3", "", `${commit.short} · ${commit.subject}`), loading);
     page.replaceChildren(view);
     try {
       const changes = await settingInvoke("workspace_git_commit", { roomId, revision: commit.id });
       if (!view.isConnected) return;
-      loading.replaceWith(workspaceFileSection("Файлы коммита", changes, (file) => void openFile(file, commit.id, true, () => page.replaceChildren(view))));
+      loading.replaceWith(workspaceFileSection(tr("Файлы коммита"), changes, (file) => void openFile(file, commit.id, true, () => page.replaceChildren(view))));
     } catch (error) {
-      if (view.isConnected) loading.textContent = String(error);
+      if (view.isConnected) loading.textContent = errorText(error);
     }
   };
 
   const draw = () => {
     const title = node("header", "workspace-section-heading");
-    title.append(node("h3", "", mode === "workspace" ? "Сведения о чате" : "Изменения Git"));
-    title.append(workspaceButton("↻ Обновить", () => void load(basesByRoom.get(roomId))));
+    title.append(node("h3", "", mode === "workspace" ? tr("Сведения о чате") : tr("Изменения Git")));
+    title.append(workspaceButton(tr("↻ Обновить"), () => void load(basesByRoom.get(roomId))));
     page.replaceChildren(title);
     if (mode === "workspace") page.append(workspaceDetails(room, overview, project, (base) => {
       basesByRoom.set(roomId, base || undefined);
       void load(base || undefined);
     }));
-    if (overview.message) page.append(node("p", "empty-panel", overview.message));
+    if (overview.message) page.append(node("p", "empty-panel", trCore(overview.message)));
     const storage = mode === "workspace" ? renderThreadStorage(roomId) : null;
     if (!overview.repository || !overview.working) {
       if (storage) page.append(storage);
@@ -382,7 +382,7 @@ function renderWorkspacePanel(content, room, mode) {
     if (overview.commits.length) {
       const commits = node("section", "workspace-section");
       const total = overview.commits_truncated ? `${overview.commits.length}+` : overview.commits.length;
-      commits.append(node("h3", "", `Коммиты · ${total}`), limitedWorkspaceList(overview.commits, (commit) => {
+      commits.append(node("h3", "", tr`Коммиты · ${total}`), limitedWorkspaceList(overview.commits, (commit) => {
         const item = workspaceButton("", () => void openCommit(commit), "workspace-commit-row");
         item.title = `${commit.short} · ${commit.subject}`;
         item.append(node("span", "workspace-item-name", commit.subject), node("time", "", relativeCommitDate(commit.date)));
@@ -390,14 +390,14 @@ function renderWorkspacePanel(content, room, mode) {
       }));
       page.append(commits);
     }
-    if (overview.comparison) page.append(workspaceFileSection("Изменения в коммитах", overview.committed, (file) => void openFile(file, overview.comparison, false, draw)));
-    page.append(workspaceFileSection("Незакоммиченные файлы", overview.working, (file) => void openFile(file, null, false, draw)));
+    if (overview.comparison) page.append(workspaceFileSection(tr("Изменения в коммитах"), overview.committed, (file) => void openFile(file, overview.comparison, false, draw)));
+    page.append(workspaceFileSection(tr("Незакоммиченные файлы"), overview.working, (file) => void openFile(file, null, false, draw)));
     if (storage) page.append(storage);
   };
 
   const load = async (base) => {
     const revision = ++summaryRevision;
-    page.replaceChildren(node("p", "empty-panel", "Загружаем сведения Git…"));
+    page.replaceChildren(node("p", "empty-panel", tr("Загружаем сведения Git…")));
     try {
       const [result, projects] = await Promise.all([
         settingInvoke("workspace_git_overview", { roomId, base }),
@@ -408,7 +408,7 @@ function renderWorkspacePanel(content, room, mode) {
       project = projects.find((entry) => entry.room_ids.includes(roomId));
     } catch (error) {
       if (!page.isConnected || revision !== summaryRevision) return;
-      overview = { message: String(error) };
+      overview = { message: errorText(error) };
     }
     draw();
   };
@@ -446,7 +446,7 @@ function initializeWorkspaceUi() {
     const expanded = document.querySelector(".shell").classList.toggle("inspector-wide");
     const button = $("expand-inspector");
     button.setAttribute("aria-pressed", String(expanded));
-    button.setAttribute("aria-label", expanded ? "Уменьшить панель" : "Расширить панель");
+    button.setAttribute("aria-label", expanded ? tr("Уменьшить панель") : tr("Расширить панель"));
     button.title = button.getAttribute("aria-label");
   });
   let frame = 0;

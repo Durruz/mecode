@@ -9,9 +9,9 @@ function turnKind(message) {
 function workflowNotice(run) {
   const kind={completed:"done",failed:"error",paused:"input",canceled:"stop"}[run.status];
   if(!kind)return null;
-  const source=run.team?.autopilot?"Автопилот":run.team?"Команда":"Сценарий";
-  const label=run.team?.awaiting?"Нужен ответ":run.team?.leader&&run.status==="paused"&&run.completed_steps===1?"Проверьте план":
-    {done:"Завершено",input:"На паузе",error:"Ошибка",stop:"Остановлено"}[kind];
+  const source=run.team?.autopilot?tr("Автопилот"):run.team?tr("Команда"):tr("Сценарий");
+  const label=run.team?.awaiting?tr("Нужен ответ"):run.team?.leader&&run.status==="paused"&&run.completed_steps===1?tr("Проверьте план"):
+    {done:tr("Завершено"),input:tr("На паузе"),error:tr("Ошибка"),stop:tr("Остановлено")}[kind];
   return {id:[run.id,run.status,run.team?run.team.turns:run.updated_at,run.completed_steps].join("/"),
     room:run.room_id,kind,board:!!run.team,source,label,at:run.updated_at*1000};
 }
@@ -35,7 +35,7 @@ function saveInbox(){
   const badge=$("inbox-count");
   badge.hidden=count===0;
   badge.textContent=String(count);
-  $("open-inbox").title=count?"Непрочитанных уведомлений · "+count:"Центр уведомлений";
+  $("open-inbox").title=count?tr("Непрочитанных уведомлений · ")+count:tr("Центр уведомлений");
   document.getElementById("inbox-dialog")?.dispatchEvent(new Event("inbox-change"));
 }
 function pushNotice(item) {
@@ -45,7 +45,7 @@ function pushNotice(item) {
 function noteTurn(room,agent,message) {
   const kind=turnKind(message);
   pushNotice({id:room+"/"+agent+"/"+message.seq,room,kind,at:Date.now(),agent,
-    label:message.kind==="pair"?pairTitle(pairResult(message.text))[1]:{input:"Нужен ответ",error:"Ошибка",done:"Ответ готов"}[kind]});
+    label:message.kind==="pair"?pairTitle(pairResult(message.text))[1]:{input:tr("Нужен ответ"),error:tr("Ошибка"),done:tr("Ответ готов")}[kind]});
 }
 function trackWorkflow(run){
   const item=workflowNotice(run);
@@ -67,20 +67,20 @@ function scheduleInboxScan(){
 }
 // Уведомления без чата открывают свой раздел.
 const noticePlaces={
-  "Аккаунты":["Выбор профиля",()=>cliAccounts.open()],
-  "Программы":["Обязательные программы",()=>openSetupWizard("check",{only:true})]
+  "Аккаунты":[tr("Выбор профиля"),()=>cliAccounts.open()], // i18n: источник хранится в истории уведомлений
+  "Программы":[tr("Обязательные программы"),()=>openSetupWizard("check",{only:true})] // i18n: источник хранится в истории уведомлений
 };
 function openInbox(){
   const dialog=node("dialog","brain inbox-dialog");
   dialog.id="inbox-dialog";
-  dialog.setAttribute("aria-label","Центр уведомлений");
+  dialog.setAttribute("aria-label",tr("Центр уведомлений"));
   const head=node("div","brain-head"),controls=node("div","inbox-toolbar"),list=node("div","brain-body");
-  const filter=settingsSelect([["","Все"],["unread","Непрочитанные"],["input","Нужен ответ"],["error","Ошибки"],["done","Завершённые"],["stop","Остановленные"]],"");
-  filter.setAttribute("aria-label","Отбор уведомлений");
+  const filter=settingsSelect([["",tr("Все")],["unread",tr("Непрочитанные")],["input",tr("Нужен ответ")],["error",tr("Ошибки")],["done",tr("Завершённые")],["stop",tr("Остановленные")]],"");
+  filter.setAttribute("aria-label",tr("Отбор уведомлений"));
   const btn=(title,fn)=>settingsButton(title,fn,"bb-button");
-  const mark=btn("Прочитать все",()=>{for(const n of notices)n.read=true;saveInbox();});
+  const mark=btn(tr("Прочитать все"),()=>{for(const n of notices)n.read=true;saveInbox();});
   controls.append(filter,mark);
-  head.append(node("h2","","Уведомления"),closeButton(()=>dialog.close()));
+  head.append(node("h2","",tr("Уведомления")),closeButton(()=>dialog.close()));
   dialog.append(head,controls,list);
   document.body.append(dialog);
   function draw(){
@@ -89,7 +89,7 @@ function openInbox(){
     for(const n of notices){
       if(filter.value && !(filter.value==="unread"?!n.read:filter.value===n.kind))continue;
       const room=rooms.get(n.room);
-      const title=room?.title||noticePlaces[n.source]?.[0]||"Чат недоступен";
+      const title=room?.title||noticePlaces[n.source]?.[0]||tr("Чат недоступен");
       const item=settingsButton("",async()=>{
         n.read=true;
         const dest=rooms.get(n.room);
@@ -102,11 +102,11 @@ function openInbox(){
       },"inbox-row");
       item.dataset.kind=n.kind;
       item.classList.toggle("unread",!n.read);
-      const time=node("time","",new Date(n.at).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}));
-      item.append(node("strong","",(n.source||names[n.agent]||"Агент")+" · "+n.label),time,node("span","",title));
+      const time=node("time","",new Date(n.at).toLocaleString(uiLocale,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}));
+      item.append(node("strong","",(n.source?tr(n.source):names[n.agent]||tr("Агент"))+" · "+trCore(n.label)),time,node("span","",title));
       list.append(item);
     }
-    if(!list.childElementCount)list.append(node("p","brain-scope","Уведомлений пока нет."));
+    if(!list.childElementCount)list.append(node("p","brain-scope",tr("Уведомлений пока нет.")));
   }
   dialog.onclose=()=>dialog.remove();
   filter.onchange=draw;

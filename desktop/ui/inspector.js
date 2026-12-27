@@ -25,7 +25,7 @@ function syncInspectorSection(current) {
   const host = $('inspector');
   const dropdown = $('inspector-section');
   if (!dropdown.options.length) {
-    for (const [title,views] of [['Проект',['project-files','tasks','preview','review','changes']],['Инструменты',['activity','workspace','files','terminal','browse','plugins']]]) {
+    for (const [title,views] of [[tr('Проект'),['project-files','tasks','preview','review','changes']],[tr('Инструменты'),['activity','workspace','files','terminal','browse','plugins']]]) {
       const group = node('optgroup');group.label=title;
       for(const id of views) group.append(new Option(toolTitles[id],id));
       dropdown.append(group);

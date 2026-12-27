@@ -10,7 +10,7 @@ function renderModelPreview(container, src, filename) {
   const root = element("div", "model-viewer");
   const status = element("p", "model-status");
   status.setAttribute("role", "status");
-  status.textContent = "Загружаем модель…";
+  status.textContent = tr("Загружаем модель…");
   root.append(status);
   container.replaceChildren(root);
 
@@ -33,12 +33,12 @@ function renderModelPreview(container, src, filename) {
     const origin = window.MECODE_API ? new URL(window.MECODE_API).origin : location.origin;
     const localFile = url.origin === origin && /^\/api\/rooms\/[^/]+\/file$/.test(url.pathname);
     if (!localFile && !(url.protocol === "blob:" && url.origin === location.origin)) {
-      throw new PreviewError("Сохраните модель в папку проекта и откройте её оттуда.");
+      throw new PreviewError(tr("Сохраните модель в папку проекта и откройте её оттуда."));
     }
     const response = await fetch(url, { signal, redirect: "error", referrerPolicy: "no-referrer" });
-    if (!response.ok) throw new PreviewError("Файл недоступен. Проверьте путь и права доступа к папке чата.");
+    if (!response.ok) throw new PreviewError(tr("Файл недоступен. Проверьте путь и права доступа к папке чата."));
     const limit = 32 * 1024 * 1024;
-    const tooBig = new PreviewError("Для просмотра нужна модель размером до 32 МБ.");
+    const tooBig = new PreviewError(tr("Для просмотра нужна модель размером до 32 МБ."));
     if (Number(response.headers.get("content-length")) > limit) throw tooBig;
     const data = await response.arrayBuffer();
     if (data.byteLength > limit) throw tooBig;
@@ -65,7 +65,7 @@ function renderModelPreview(container, src, filename) {
       // Для бинарного STL проверяем счётчик граней до выделения памяти.
       const binary = data.byteLength >= 84 && 84 + new DataView(data).getUint32(80, true) * 50 === data.byteLength;
       if (data.byteLength < 84 || (!binary && !new TextDecoder("ascii").decode(data.slice(0, 9)).includes("solid"))) {
-        throw new PreviewError("Неверная длина файла STL. Экспортируйте модель заново.");
+        throw new PreviewError(tr("Неверная длина файла STL. Экспортируйте модель заново."));
       }
       const geometry = new T.STLLoader().parse(data);
       const vertexColors = !!geometry.attributes.color;
@@ -74,7 +74,7 @@ function renderModelPreview(container, src, filename) {
     }
 
     // Вложенные ресурсы только внутри glTF/GLB. Никаких запросов по адресам из модели.
-    const external = new PreviewError("Модель ссылается на другие файлы. Экспортируйте её в GLB со встроенными текстурами.");
+    const external = new PreviewError(tr("Модель ссылается на другие файлы. Экспортируйте её в GLB со встроенными текстурами."));
     const imageURI = /^data:image\/(?:png|jpeg|webp|avif);base64,/i;
     const bufferURI = /^data:application\/(?:octet-stream|gltf-buffer);base64,/i;
     const manager = new T.LoadingManager();
@@ -90,10 +90,10 @@ function renderModelPreview(container, src, filename) {
       let total = 0;
       for (const { count } of accessors) {
         if (!Number.isSafeInteger(count) || count < 0 || (total += count) > 16000000) {
-          throw new PreviewError("Слишком много данных для предпросмотра. Попробуйте упрощённую модель.");
+          throw new PreviewError(tr("Слишком много данных для предпросмотра. Попробуйте упрощённую модель."));
         }
       }
-      if (nodes.length > 20000 || images.length > 128) throw new PreviewError("Сцена слишком сложная для предпросмотра.");
+      if (nodes.length > 20000 || images.length > 128) throw new PreviewError(tr("Сцена слишком сложная для предпросмотра."));
       // CSP разрешает встроенные изображения через img, но не fetch(data:...) и fetch(blob:...).
       parser.textureLoader = new T.TextureLoader(manager);
       parser.fileLoader.load = (uri, done) => {
@@ -111,7 +111,7 @@ function renderModelPreview(container, src, filename) {
   function show(T, { scene: model, animations = [] }) {
     const sphere = new T.Box3().setFromObject(model).getBoundingSphere(new T.Sphere());
     const { center, radius } = sphere;
-    if (!Number.isFinite(radius) || radius <= 0) throw new PreviewError("В файле нет видимой геометрии.");
+    if (!Number.isFinite(radius) || radius <= 0) throw new PreviewError(tr("В файле нет видимой геометрии."));
     const scene = new T.Scene();
     const key = new T.DirectionalLight(0xfff5e6, 2);
     key.position.set(-2, 5, 3);
@@ -123,10 +123,10 @@ function renderModelPreview(container, src, filename) {
     const bar = element("div", "model-controls");
     const canvas = element("canvas");
     canvas.tabIndex = 0;
-    canvas.setAttribute("aria-label", "3D-модель. Стрелки поворачивают, плюс и минус меняют масштаб, Home возвращает исходный вид.");
-    canvas.title = "Перетащите для поворота. Колесо меняет масштаб.";
+    canvas.setAttribute("aria-label", tr("3D-модель. Стрелки поворачивают, плюс и минус меняют масштаб, Home возвращает исходный вид."));
+    canvas.title = tr("Перетащите для поворота. Колесо меняет масштаб.");
     const context = canvas.getContext("webgl2", { antialias: true, alpha: true });
-    if (!context) throw new PreviewError("WebGL 2 недоступен. Проверьте аппаратное ускорение и драйвер видеокарты.");
+    if (!context) throw new PreviewError(tr("WebGL 2 недоступен. Проверьте аппаратное ускорение и драйвер видеокарты."));
     const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
     const camera = new T.PerspectiveCamera(36, 1, radius / 1000, radius * 200);
     const controls = new T.OrbitControls(camera, canvas);
@@ -218,10 +218,10 @@ function renderModelPreview(container, src, filename) {
     if (clips.length) {
       mixer = new T.AnimationMixer(model);
       const play = "M6 4l13 8-13 8z";
-      const toggle = button("Воспроизвести анимацию", play, () => {
+      const toggle = button(tr("Воспроизвести анимацию"), play, () => {
         playing = !playing;
         last = 0;
-        toggle.title = playing ? "Пауза" : "Воспроизвести анимацию";
+        toggle.title = playing ? tr("Пауза") : tr("Воспроизвести анимацию");
         toggle.setAttribute("aria-label", toggle.title);
         toggle.querySelector("path").setAttribute("d", playing ? "M8 5v14M16 5v14" : play);
         schedule();
@@ -230,7 +230,7 @@ function renderModelPreview(container, src, filename) {
       slider.type = "range";
       slider.min = "0";
       slider.step = "any";
-      slider.setAttribute("aria-label", "Время анимации в секундах");
+      slider.setAttribute("aria-label", tr("Время анимации в секундах"));
       slider.addEventListener("input", () => {
         action.time = Math.min(Number(slider.value), Number(slider.max) * 0.999999);
         mixer.update(0);
@@ -246,8 +246,8 @@ function renderModelPreview(container, src, filename) {
       }
       if (clips.length > 1) {
         const list = element("select");
-        list.setAttribute("aria-label", "Выбрать анимацию");
-        clips.forEach((clip, i) => list.add(new Option(clip.name || "Анимация " + (i + 1), i)));
+        list.setAttribute("aria-label", tr("Выбрать анимацию"));
+        clips.forEach((clip, i) => list.add(new Option(clip.name || tr("Анимация ") + (i + 1), i)));
         list.addEventListener("change", () => select(clips[list.selectedIndex]));
         bar.append(list);
       }
@@ -255,12 +255,12 @@ function renderModelPreview(container, src, filename) {
       select(clips[0]);
     } else {
       const hint = element("span");
-      hint.textContent = "Тяните для поворота";
+      hint.textContent = tr("Тяните для поворота");
       bar.append(hint);
     }
-    button("Отдалить", "M5 12h14", keys["-"]);
-    button("Приблизить", "M5 12h14M12 5v14", keys["+"]);
-    button("Вписать модель", "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5", fit);
+    button(tr("Отдалить"), "M5 12h14", keys["-"]);
+    button(tr("Приблизить"), "M5 12h14M12 5v14", keys["+"]);
+    button(tr("Вписать модель"), "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5", fit);
     view.append(canvas);
     root.replaceChildren(view, bar);
     resizeObserver.observe(view);
@@ -276,7 +276,7 @@ function renderModelPreview(container, src, filename) {
     if (signal.aborted) return;
     close();
     status.textContent = error instanceof PreviewError ? error.message :
-      "Не удалось показать модель. Проверьте формат или экспортируйте её в GLB без сжатия.";
+      tr("Не удалось показать модель. Проверьте формат или экспортируйте её в GLB без сжатия.");
     root.replaceChildren(status);
   });
   return close;

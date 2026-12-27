@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 def run(ui):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.environ.get("MECODE_TEST_BROWSER", "chrome"), headless=True)
-        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="ru-RU")
         def assets(route):
             url = urlsplit(route.request.url)
             path = (ui / (unquote(url.path).lstrip("/") or "index.html")).resolve()

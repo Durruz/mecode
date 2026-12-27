@@ -101,7 +101,7 @@ class SuggestionList {
     if (reset || this.index >= this.options.length) this.index = 0;
     list.replaceChildren();
     list.classList.toggle("is-commands", Boolean(commands));
-    list.setAttribute("aria-label", commands ? "Команды" : "Упоминания");
+    list.setAttribute("aria-label", commands ? tr("Команды") : tr("Упоминания"));
     const prefix = list.id.replace("mention-list", "mention-option");
     this.options.forEach((entry, index) => {
       const { token, label, hint } = entry;

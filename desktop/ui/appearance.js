@@ -112,7 +112,7 @@ async function runCustomButton(button) {
   const action = button.action || {};
   if (action.kind === "prompt") {
     if (!activeId) {
-      customActionStatus("Сначала откройте чат", true);
+      customActionStatus(tr("Сначала откройте чат"), true);
       return;
     }
     const text = String(action.text || "");
@@ -122,22 +122,22 @@ async function runCustomButton(button) {
       draft.dispatchEvent(new Event("input", { bubbles: true }));
       draft.focus();
     }
-    customActionStatus(`Вставлено: ${button.label}`);
+    customActionStatus(tr`Вставлено: ${button.label}`);
     return;
   }
   if (action.kind !== "command") return;
   const workspace = rooms.get(activeId)?.workspace || "";
   if (!workspace) {
-    customActionStatus("Сначала выберите рабочую папку чата", true);
+    customActionStatus(tr("Сначала выберите рабочую папку чата"), true);
     return;
   }
   const command = [action.program, ...(action.args || [])].join(" ");
-  if (!await confirmChatAction("Запустить команду?", `${button.label}\n${command}\n\nПапка: ${workspace}`, "Запустить")) return;
+  if (!await confirmChatAction(tr("Запустить команду?"), tr`${button.label}\n${command}\n\nПапка: ${workspace}`, tr("Запустить"))) return;
   try {
     await settingInvoke("ui_config_run", { buttonId: button.id, workspace });
-    customActionStatus(`Запущено: ${button.label}`);
+    customActionStatus(tr`Запущено: ${button.label}`);
   } catch (error) {
-    customActionStatus(error.message || String(error), true);
+    customActionStatus(errorText(error), true);
   }
 }
 
@@ -154,7 +154,7 @@ function renderCustomActions() {
   for (const button of buttons) {
     const control = node("button", "custom-action", button.label);
     control.type = "button";
-    control.title = button.description || (button.action?.kind === "command" ? "Запустить команду" : "Вставить текст");
+    control.title = button.description || (button.action?.kind === "command" ? tr("Запустить команду") : tr("Вставить текст"));
     control.addEventListener("click", () => void runCustomButton(button));
     container.append(control);
   }
@@ -166,7 +166,7 @@ function renderCustomActions() {
 
 function renderUiConfigEditor(page) {
   if (!window.__TAURI__?.core?.invoke) {
-    page.append(node("p", "settings-note", "Редактор доступен в приложении Mecode."));
+    page.append(node("p", "settings-note", tr("Редактор доступен в приложении Mecode.")));
     return;
   }
   const status = configsStatus();
@@ -178,7 +178,7 @@ function renderUiConfigEditor(page) {
   page.append(fileCard, editArea, status);
   const onExternalChange = () => { if (!uiConfigBusy) void load(false); };
   const onExternalError = (event) => {
-    status.textContent = event.detail || "Внешняя правка ui-config не применена";
+    status.textContent = trCore(event.detail) || tr("Внешняя правка ui-config не применена");
   };
   // Only the visible editor may react to changes in the file on disk.
   const events = new AbortController();
@@ -208,28 +208,28 @@ function renderUiConfigEditor(page) {
       fileCard.hidden = true;
       editArea.replaceChildren();
       const recovery = node("div", "ui-config-recovery");
-      recovery.append(node("p", "settings-note", "Файл не применён. Его можно сбросить к значениям по умолчанию или вернуть предыдущую версию."));
-      const reset = settingsButton("Сбросить файл", async () => {
+      recovery.append(node("p", "settings-note", tr("Файл не применён. Его можно сбросить к значениям по умолчанию или вернуть предыдущую версию.")));
+      const reset = settingsButton(tr("Сбросить файл"), async () => {
         try {
           const view = await settingInvoke("ui_config_reset");
           uiConfigSaved = cloneUiConfig(view.config);
           applyUiConfig(cloneUiConfig(view.config));
           drawFile(view);
           drawEditor(cloneUiConfig(view.config));
-          status.textContent = "Файл сброшен к значениям по умолчанию";
+          status.textContent = tr("Файл сброшен к значениям по умолчанию");
           showError("settings-error", null);
         } catch (failure) {
           showError("settings-error", failure);
         }
       }, "bb-button");
-      const rollback = settingsButton("Вернуть предыдущую версию", async () => {
+      const rollback = settingsButton(tr("Вернуть предыдущую версию"), async () => {
         try {
           const view = await settingInvoke("ui_config_rollback");
           uiConfigSaved = cloneUiConfig(view.config);
           applyUiConfig(cloneUiConfig(view.config));
           drawFile(view);
           drawEditor(cloneUiConfig(view.config));
-          status.textContent = "Файл восстановлен";
+          status.textContent = tr("Файл восстановлен");
           showError("settings-error", null);
         } catch (failure) {
           showError("settings-error", failure);
@@ -245,26 +245,26 @@ function renderUiConfigEditor(page) {
     fileStatus.textContent = "";
     const body = node("div", "bb-card-body ui-file-body");
     const title = node("div", "ui-file-title");
-    const state = node("span", "ui-file-state", view.exists ? "На диске" : "Не создан");
+    const state = node("span", "ui-file-state", view.exists ? tr("На диске") : tr("Не создан"));
     state.classList.toggle("saved", view.exists);
     title.append(preferenceIcon("configs"), node("strong", "", "ui-config.json"), state);
     const path = node("code", "ui-config-path", view.path);
     const note = node("p", "ui-file-note", view.exists
-      ? "После правки файла вне Mecode нажмите «Перечитать»."
-      : "Файл появится после первого сохранения настроек.");
+      ? tr("После правки файла вне Mecode нажмите «Перечитать».")
+      : tr("Файл появится после первого сохранения настроек."));
     const actions = node("div", "ui-config-actions");
-    const reload = settingsButton("Перечитать", () => void load(true), "bb-button");
-    reload.title = "Загрузить настройки с диска и отменить предпросмотр";
-    const open = settingsButton("Открыть файл", () => {
+    const reload = settingsButton(tr("Перечитать"), () => void load(true), "bb-button");
+    reload.title = tr("Загрузить настройки с диска и отменить предпросмотр");
+    const open = settingsButton(tr("Открыть файл"), () => {
       void settingInvoke("ui_config_open").catch((error) => showError("settings-error", error));
     }, "bb-button");
     open.disabled = !view.exists;
-    const copy = settingsButton("Скопировать путь", async () => {
+    const copy = settingsButton(tr("Скопировать путь"), async () => {
       try {
         await navigator.clipboard.writeText(view.path);
-        fileStatus.textContent = "Путь скопирован";
+        fileStatus.textContent = tr("Путь скопирован");
       } catch {
-        fileStatus.textContent = "Не удалось скопировать. Выделите путь выше и нажмите Ctrl+C.";
+        fileStatus.textContent = tr("Не удалось скопировать. Выделите путь выше и нажмите Ctrl+C.");
       }
     }, "bb-button");
     actions.append(reload, open, copy);
@@ -278,52 +278,52 @@ function renderUiConfigEditor(page) {
     const panels = config.panels;
     const changed = () => {
       applyUiConfig(config);
-      status.textContent = "Предпросмотр. Нажмите «Сохранить», чтобы записать файл.";
+      status.textContent = tr("Предпросмотр. Нажмите «Сохранить», чтобы записать файл.");
     };
 
     const theme = uiConfigSelect(
-      [["", "Как в обычных настройках"], ["graphite", "Графит"], ["slate", "Сланец"], ["warm", "Тёплая"]],
+      [["", tr("Как в обычных настройках")], ["graphite", tr("Графит")], ["slate", tr("Сланец")], ["warm", tr("Тёплая")]],
       appearance.theme, (value) => { appearance.theme = value; changed(); });
     const palette = uiConfigSelect(
-      [["", "Как в обычных настройках"], ...bbPalettes],
+      [["", tr("Как в обычных настройках")], ...bbPalettes],
       appearance.palette, (value) => { appearance.palette = value; changed(); });
     const mode = uiConfigSelect(
-      [["", "Как в обычных настройках"], ["system", "Системная"], ["light", "Светлая"], ["dark", "Тёмная"]],
+      [["", tr("Как в обычных настройках")], ["system", tr("Системная")], ["light", tr("Светлая")], ["dark", tr("Тёмная")]],
       appearance.color_mode, (value) => { appearance.color_mode = value; changed(); });
     const font = uiConfigSelect(
-      [["system", "Системный"], ["sans", "Без засечек"], ["serif", "С засечками"], ["mono", "Моноширинный"]],
+      [["system", tr("Системный")], ["sans", tr("Без засечек")], ["serif", tr("С засечками")], ["mono", tr("Моноширинный")]],
       appearance.font_family, (value) => { appearance.font_family = value; changed(); });
     const size = uiConfigSelect(
-      [["normal", "Обычный"], ["large", "Крупный"]],
+      [["normal", tr("Обычный")], ["large", tr("Крупный")]],
       appearance.text_size, (value) => { appearance.text_size = value; changed(); });
 
     editArea.append(
-      bbCard("Внешний вид",
-        bbRow("Фон тёмной темы", "По умолчанию используется фон из раздела «Внешний вид».", theme),
-        bbRow("Палитра", "По умолчанию используется палитра из раздела «Внешний вид».", palette),
-        bbRow("Режим цвета", "Системный, светлый или тёмный.", mode),
-        bbRow("Шрифт", "Семейство шрифта интерфейса.", font),
-        bbRow("Размер текста", "Базовый размер интерфейса.", size),
-        uiConfigNumber("Масштаб шрифта", appearance.font_scale, 0.75, 1.5, 0.05, (value) => { appearance.font_scale = value; changed(); }),
-        uiConfigNumber("Межстрочный интервал", appearance.line_height, 1.1, 2, 0.05, (value) => { appearance.line_height = value; changed(); }),
-        uiConfigNumber("Скругление углов, px", appearance.corner_radius, 0, 24, 1, (value) => { appearance.corner_radius = value; changed(); }),
-        bbRow("Акцентный цвет", "Пустой — цвет выбранной темы.", (() => {
+      bbCard(tr("Внешний вид"),
+        bbRow(tr("Фон тёмной темы"), tr("По умолчанию используется фон из раздела «Внешний вид»."), theme),
+        bbRow(tr("Палитра"), tr("По умолчанию используется палитра из раздела «Внешний вид»."), palette),
+        bbRow(tr("Режим цвета"), tr("Системный, светлый или тёмный."), mode),
+        bbRow(tr("Шрифт"), tr("Семейство шрифта интерфейса."), font),
+        bbRow(tr("Размер текста"), tr("Базовый размер интерфейса."), size),
+        uiConfigNumber(tr("Масштаб шрифта"), appearance.font_scale, 0.75, 1.5, 0.05, (value) => { appearance.font_scale = value; changed(); }),
+        uiConfigNumber(tr("Межстрочный интервал"), appearance.line_height, 1.1, 2, 0.05, (value) => { appearance.line_height = value; changed(); }),
+        uiConfigNumber(tr("Скругление углов, px"), appearance.corner_radius, 0, 24, 1, (value) => { appearance.corner_radius = value; changed(); }),
+        bbRow(tr("Акцентный цвет"), tr("Пустой — цвет выбранной темы."), (() => {
           const input = node("input", "bb-input");
           input.value = appearance.accent || "";
           input.placeholder = "#6688ee";
           input.addEventListener("change", () => { appearance.accent = input.value.trim(); changed(); });
           return input;
         })()),
-        uiConfigToggle("Анимации", appearance.animations, (value) => { appearance.animations = value; changed(); }),
-        uiConfigToggle("Уменьшить движение", appearance.reduce_motion, (value) => { appearance.reduce_motion = value; changed(); })
+        uiConfigToggle(tr("Анимации"), appearance.animations, (value) => { appearance.animations = value; changed(); }),
+        uiConfigToggle(tr("Уменьшить движение"), appearance.reduce_motion, (value) => { appearance.reduce_motion = value; changed(); })
       ),
-      bbCard("Панели",
-        uiConfigToggle("Список чатов", panels.sidebar, (value) => { panels.sidebar = value; changed(); }),
-        uiConfigToggle("Панель контекста", panels.inspector, (value) => { panels.inspector = value; changed(); }),
-        uiConfigNumber("Ширина списка чатов, px", panels.sidebar_width ?? 244, 180, 480, 1, (value) => { panels.sidebar_width = value; changed(); }),
-        uiConfigNumber("Ширина панели контекста, px", panels.inspector_width ?? 320, 260, 900, 1, (value) => { panels.inspector_width = value; changed(); }),
-        bbRow("Панель при запуске", "Что открыть в правой панели.", uiConfigSelect(
-          [["events", "Действия"], ["workspace", "Сведения"], ["changes", "Изменения"], ["files", "Файлы"], ["terminal", "Терминал"], ["plugins", "Плагины"]],
+      bbCard(tr("Панели"),
+        uiConfigToggle(tr("Список чатов"), panels.sidebar, (value) => { panels.sidebar = value; changed(); }),
+        uiConfigToggle(tr("Панель контекста"), panels.inspector, (value) => { panels.inspector = value; changed(); }),
+        uiConfigNumber(tr("Ширина списка чатов, px"), panels.sidebar_width ?? 244, 180, 480, 1, (value) => { panels.sidebar_width = value; changed(); }),
+        uiConfigNumber(tr("Ширина панели контекста, px"), panels.inspector_width ?? 320, 260, 900, 1, (value) => { panels.inspector_width = value; changed(); }),
+        bbRow(tr("Панель при запуске"), tr("Что открыть в правой панели."), uiConfigSelect(
+          [["events", tr("Действия")], ["workspace", tr("Сведения")], ["changes", tr("Изменения")], ["files", tr("Файлы")], ["terminal", tr("Терминал")], ["plugins", tr("Плагины")]],
           panels.start_panel, (value) => { panels.start_panel = value; changed(); }))
       )
     );
@@ -331,7 +331,7 @@ function renderUiConfigEditor(page) {
     const buttonHeading = node("div", "ui-buttons-heading");
     const buttonCount = node("strong");
     const intro = node("div", "bb-row-text");
-    intro.append(buttonCount, node("small", "", "Добавьте шаблон текста или команду над полем сообщения."));
+    intro.append(buttonCount, node("small", "", tr("Добавьте шаблон текста или команду над полем сообщения.")));
     function field(title, control, full = false) {
       const label = node("label", full ? "ui-button-field ui-field-wide" : "ui-button-field");
       label.append(node("span", "", title), control);
@@ -340,16 +340,16 @@ function renderUiConfigEditor(page) {
     const list = node("div", "ui-buttons-list");
     const drawButtons = () => {
       list.replaceChildren();
-      buttonCount.textContent = `Кнопки в чате · ${config.buttons.length} из 24`;
+      buttonCount.textContent = tr`Кнопки в чате · ${config.buttons.length} из 24`;
       add.disabled = config.buttons.length >= 24;
       config.buttons.forEach((button, index) => {
         const row = node("div", "ui-button-row");
         const label = node("input", "bb-input");
         label.value = button.label;
-        label.setAttribute("aria-label", "Название кнопки");
+        label.setAttribute("aria-label", tr("Название кнопки"));
         label.addEventListener("change", () => { button.label = label.value; changed(); });
         const kind = uiConfigSelect(
-          [["prompt", "Вставить текст"], ["command", "Запустить команду"]],
+          [["prompt", tr("Вставить текст")], ["command", tr("Запустить команду")]],
           button.action.kind, (value) => {
             button.action = value === "prompt"
               ? { kind: "prompt", text: "" }
@@ -357,52 +357,52 @@ function renderUiConfigEditor(page) {
             drawButtons();
             changed();
           });
-        const remove = settingsButton("Удалить", () => {
+        const remove = settingsButton(tr("Удалить"), () => {
           config.buttons.splice(index, 1);
           drawButtons();
           changed();
         }, "bb-button");
-        row.append(field("Название", label), field("Действие", kind));
+        row.append(field(tr("Название"), label), field(tr("Действие"), kind));
         if (button.action.kind === "prompt") {
           const text = node("textarea", "bb-input ui-button-text");
           text.value = button.action.text || "";
           text.rows = 2;
-          text.placeholder = "Текст, который попадёт в поле ввода";
+          text.placeholder = tr("Текст, который попадёт в поле ввода");
           text.addEventListener("change", () => { button.action.text = text.value; changed(); });
-          row.append(field("Текст для вставки", text, true));
+          row.append(field(tr("Текст для вставки"), text, true));
         } else {
           const program = node("input", "bb-input");
           program.value = button.action.program || "";
-          program.placeholder = "Программа (без оболочки)";
+          program.placeholder = tr("Программа (без оболочки)");
           program.addEventListener("change", () => { button.action.program = program.value; changed(); });
           const args = node("input", "bb-input");
           args.value = (button.action.args || []).join(" ");
-          args.placeholder = "Аргументы через пробел";
+          args.placeholder = tr("Аргументы через пробел");
           args.addEventListener("change", () => { button.action.args = args.value.trim() ? args.value.trim().split(/\s+/) : []; changed(); });
           const cwd = node("input", "bb-input");
           cwd.value = button.action.cwd || "";
-          cwd.placeholder = "Подпапка (необязательно)";
+          cwd.placeholder = tr("Подпапка (необязательно)");
           cwd.addEventListener("change", () => { button.action.cwd = cwd.value.trim() || null; changed(); });
-          row.append(field("Программа", program), field("Аргументы", args), field("Рабочая папка", cwd, true));
+          row.append(field(tr("Программа"), program), field(tr("Аргументы"), args), field(tr("Рабочая папка"), cwd, true));
         }
         const description = node("input", "bb-input");
         description.value = button.description || "";
-        description.placeholder = "Подсказка (необязательно)";
+        description.placeholder = tr("Подсказка (необязательно)");
         description.addEventListener("change", () => { button.description = description.value; changed(); });
-        remove.setAttribute("aria-label", `Удалить кнопку ${index + 1}`);
-        row.append(field("Подсказка при наведении", description), remove);
+        remove.setAttribute("aria-label", tr`Удалить кнопку ${index + 1}`);
+        row.append(field(tr("Подсказка при наведении"), description), remove);
         list.append(row);
       });
       list.hidden = !config.buttons.length;
     };
-    const add = settingsButton("Добавить кнопку", () => {
+    const add = settingsButton(tr("Добавить кнопку"), () => {
       if (config.buttons.length >= 24) {
-        showError("settings-error", new Error("Можно добавить до 24 кнопок"));
+        showError("settings-error", new Error(tr("Можно добавить до 24 кнопок")));
         return;
       }
       config.buttons.push({
         id: `custom-${Date.now().toString(36)}`,
-        label: "Новая кнопка",
+        label: tr("Новая кнопка"),
         description: "",
         action: { kind: "prompt", text: "" },
         confirm: false
@@ -413,19 +413,19 @@ function renderUiConfigEditor(page) {
     }, "bb-button");
     drawButtons();
     buttonHeading.append(intro, add);
-    const buttonsCard = bbCard("Пользовательские кнопки", buttonHeading, list,
-      node("p", "ui-buttons-note", "Команды запускаются без оболочки и только после подтверждения. Импорт настроек не запускает код."));
+    const buttonsCard = bbCard(tr("Пользовательские кнопки"), buttonHeading, list,
+      node("p", "ui-buttons-note", tr("Команды запускаются без оболочки и только после подтверждения. Импорт настроек не запускает код.")));
     editArea.append(buttonsCard);
 
     const actions = node("div", "ui-config-footer");
-    const save = settingsButton("Сохранить", async () => {
+    const save = settingsButton(tr("Сохранить"), async () => {
       if (uiConfigBusy) return;
       uiConfigBusy = save.disabled = true;
       try {
         const view = await settingInvoke("ui_config_save", { config });
         uiConfigSaved = cloneUiConfig(view.config);
         applyUiConfig(cloneUiConfig(view.config));
-        status.textContent = `Сохранено: ${view.path}`;
+        status.textContent = tr`Сохранено: ${view.path}`;
         showError("settings-error", null);
         drawFile(view);
       } catch (error) {
@@ -434,11 +434,11 @@ function renderUiConfigEditor(page) {
         uiConfigBusy = save.disabled = false;
       }
     }, "bb-button");
-    const cancel = settingsButton("Отменить предпросмотр", () => {
+    const cancel = settingsButton(tr("Отменить предпросмотр"), () => {
       applyUiConfig(cloneUiConfig(uiConfigSaved));
       void load(false);
     }, "bb-button");
-    const reset = settingsButton("Значения по умолчанию", async () => {
+    const reset = settingsButton(tr("Значения по умолчанию"), async () => {
       if (uiConfigBusy) return;
       uiConfigBusy = true;
       try {
@@ -447,14 +447,14 @@ function renderUiConfigEditor(page) {
         applyUiConfig(cloneUiConfig(view.config));
         drawFile(view);
         drawEditor(cloneUiConfig(view.config));
-        status.textContent = "Сброшено к значениям по умолчанию";
+        status.textContent = tr("Сброшено к значениям по умолчанию");
       } catch (error) {
         showError("settings-error", error);
       } finally {
         uiConfigBusy = false;
       }
     }, "bb-button");
-    const rollback = settingsButton("Откатить файл", async () => {
+    const rollback = settingsButton(tr("Откатить файл"), async () => {
       if (uiConfigBusy) return;
       uiConfigBusy = true;
       try {
@@ -463,7 +463,7 @@ function renderUiConfigEditor(page) {
         applyUiConfig(cloneUiConfig(view.config));
         drawFile(view);
         drawEditor(cloneUiConfig(view.config));
-        status.textContent = "Восстановлена предыдущая версия файла";
+        status.textContent = tr("Восстановлена предыдущая версия файла");
       } catch (error) {
         showError("settings-error", error);
       } finally {
@@ -522,7 +522,7 @@ async function pollUiConfig() {
     } catch (error) {
       // Битый файл не должен ломать текущее оформление: оставляем последнее
       // рабочее состояние и показываем ошибку в редакторе.
-      uiConfigExternalError = `Файл изменён извне, но не применён: ${error?.message || error}`;
+      uiConfigExternalError = tr`Файл изменён извне, но не применён: ${errorText(error)}`;
       window.dispatchEvent(new CustomEvent("mecode-ui-config-error", { detail: uiConfigExternalError }));
     }
   } catch {

@@ -33,7 +33,7 @@ function settingsField(title,input){
   label.append(input);
   return label;
 }
-function showError(id,e){byId(id).textContent=e?.message||String(e||"");}
+function showError(id,e){byId(id).textContent=trCore(e?.message||String(e||""));}
 function confirmChatAction(title,text,label){
   const dialog=byId("question");
   dialog.querySelector("h2").textContent=title;
@@ -72,12 +72,12 @@ for(const tab of tabs)tab.onclick=()=>{
 function sendToDraft(payload){
   return new Promise((resolve,reject)=>{
     const id=crypto.randomUUID();
-    const timer=setTimeout(()=>{cleanup();reject(Error("Нет ответа от чата. Проверьте черновик."));},6000);
+    const timer=setTimeout(()=>{cleanup();reject(Error(tr("Нет ответа от чата. Проверьте черновик.")));},6000);
     function cleanup(){clearTimeout(timer);channel.removeEventListener("message",receive);}
     function receive({data}){
       if(data?.type!=="receipt"||data.id!==id)return;
       cleanup();
-      if(data.error)reject(Error(data.error));else resolve("Добавлено в черновик. Сообщение не отправлено.");
+      if(data.error)reject(Error(data.error));else resolve(tr("Добавлено в черновик. Сообщение не отправлено."));
     }
     channel.addEventListener("message",receive);
     channel.postMessage({type:"insert",id,...payload});
@@ -93,7 +93,7 @@ function action(button,id,fn){
   el.onclick=async()=>{
     el.disabled=true;
     try{const msg=await fn();if(msg)report(id,msg);}
-    catch(e){report(id,e.message||String(e),true);}
+    catch(e){report(id,errorText(e),true);}
     finally{el.disabled=false;}
   };
 }
@@ -102,7 +102,7 @@ function address(field){
   let url;
   try{url=new URL(raw);}catch{}
   if(!url||!["http:","https:"].includes(url.protocol)||!["127.0.0.1","localhost","[::1]"].includes(url.hostname)
-     ||url.search||url.hash||url.username||url.password)throw Error("Укажите локальный адрес сервера без ключей и параметров.");
+     ||url.search||url.hash||url.username||url.password)throw Error(tr("Укажите локальный адрес сервера без ключей и параметров."));
   localStorage.setItem("mecode.local."+field.id,raw);
   return raw;
 }
@@ -111,24 +111,24 @@ for(const field of [comfy,whisper])field.value=localStorage.getItem("mecode.loca
 const checkpoint=byId("checkpoint");
 const requestImage=(base,action,data=null)=>settingInvoke("comfy_request",{address:base,action,data});
 comfy.oninput=()=>{
-  checkpoint.replaceChildren(new Option("Сначала проверьте подключение",""));
+  checkpoint.replaceChildren(new Option(tr("Сначала проверьте подключение"),""));
   report("image","");
 };
 action("comfy-check","image",async()=>{
   const base=address(comfy);
   comfy.disabled=byId("generate").disabled=true;
-  report("image","Проверяю ComfyUI…");
+  report("image",tr("Проверяю ComfyUI…"));
   try{
     const choices=await requestImage(base,"models");
     checkpoint.replaceChildren(...choices.filter(c=>typeof c==="string").map(c=>new Option(c,c)));
-    if(!checkpoint.value)throw Error("ComfyUI доступен, но в models/checkpoints нет подходящих моделей.");
-    return "ComfyUI подключён. Доступно моделей · "+checkpoint.options.length;
+    if(!checkpoint.value)throw Error(tr("ComfyUI доступен, но в models/checkpoints нет подходящих моделей."));
+    return tr("ComfyUI подключён. Доступно моделей · ")+checkpoint.options.length;
   }finally{comfy.disabled=byId("generate").disabled=false;}
 });
 let imageResult=null,stopWaiting=false;
 byId("stop-wait").onclick=()=>{
   stopWaiting=true;
-  report("image","Останавливаю ожидание. Задание останется в очереди ComfyUI.");
+  report("image",tr("Останавливаю ожидание. Задание останется в очереди ComfyUI."));
 };
 action("generate","image",async()=>{
   const base=address(comfy);
@@ -137,13 +137,13 @@ action("generate","image",async()=>{
   stopWaiting=false;
   comfy.disabled=byId("comfy-check").disabled=byId("image-params").disabled=true;
   byId("image-save").disabled=byId("image-chat").disabled=true;
-  report("image","Отправляю задание в ComfyUI…");
+  report("image",tr("Отправляю задание в ComfyUI…"));
   try{
     const id=await requestImage(base,"submit",graph);
     byId("stop-wait").hidden=false;
     const start=Date.now();
     while(!stopWaiting && Date.now()-start<20*60*1000){
-      report("image","Ожидаю изображение · "+Math.floor((Date.now()-start)/1000)+" с");
+      report("image",tr("Ожидаю изображение · ")+Math.floor((Date.now()-start)/1000)+tr(" с"));
       const result=await requestImage(base,"history",id);
       if(stopWaiting)break;
       if(result){
@@ -155,18 +155,18 @@ action("generate","image",async()=>{
         preview.src=src;
         byId("placeholder").hidden=true;
         preview.hidden=false;
-        return "Изображение готово и сохранено в ComfyUI.";
+        return tr("Изображение готово и сохранено в ComfyUI.");
       }
       await new Promise(resolve=>setTimeout(resolve,1500));
     }
-    return (stopWaiting?"Ожидание остановлено.":"Прошло 20 минут.")+" Проверьте результат в ComfyUI. Задание не отменено.";
+    return (stopWaiting?tr("Ожидание остановлено."):tr("Прошло 20 минут."))+tr(" Проверьте результат в ComfyUI. Задание не отменено.");
   }finally{
     byId("stop-wait").hidden=true;
     comfy.disabled=byId("comfy-check").disabled=byId("image-params").disabled=false;
     byId("image-save").disabled=byId("image-chat").disabled=!imageResult;
   }
 });
-action("image-save","image",async()=>await settingInvoke("save_comfy_image",{bytes:imageResult.bytes})?"Копия сохранена.":"Сохранение отменено.");
+action("image-save","image",async()=>await settingInvoke("save_comfy_image",{bytes:imageResult.bytes})?tr("Копия сохранена."):tr("Сохранение отменено."));
 action("image-chat","image",()=>{
   const {bytes,format}=imageResult;
   const raw=Uint8Array.from(atob(bytes),c=>c.charCodeAt(0));
@@ -179,7 +179,7 @@ languageSelect.value=localStorage.getItem("mecode.local.language")||"ru";
 languageSelect.onchange=()=>localStorage.setItem("mecode.local.language",languageSelect.value);
 const player=byId("player"),mic=byId("mic"),transcript=byId("transcript");
 function setAudio(blob,name){
-  if(!blob?.size || blob.size>40*1024*1024)throw Error("Выберите непустое аудио до 40 МБ.");
+  if(!blob?.size || blob.size>40*1024*1024)throw Error(tr("Выберите непустое аудио до 40 МБ."));
   if(player.src)URL.revokeObjectURL(player.src);
   audio=blob;
   player.src=URL.createObjectURL(blob);
@@ -217,22 +217,22 @@ mic.onclick=async()=>{
       stream.getTracks().forEach(t=>t.stop());
       const blob=new Blob(clips,{type:recorder.mimeType});
       recorder=null;
-      mic.textContent="Записать с микрофона";
+      mic.textContent=tr("Записать с микрофона");
       mic.classList.remove("active");
       byId("browse").disabled=false;
       byId("transcribe").disabled=!audio;
-      try{setAudio(blob,"Запись с микрофона");}catch(e){report("speech",e.message,true);}
+      try{setAudio(blob,tr("Запись с микрофона"));}catch(e){report("speech",e.message,true);}
     };
     recorder.start();
     byId("browse").disabled=byId("transcribe").disabled=true;
-    mic.textContent="Остановить запись";
+    mic.textContent=tr("Остановить запись");
     mic.classList.add("active");
-    report("speech","Идёт запись. Автоматическая остановка через 10 минут.");
+    report("speech",tr("Идёт запись. Автоматическая остановка через 10 минут."));
     recordTimer=setTimeout(stopRecording,599000);
   }catch{
     stream?.getTracks().forEach(t=>t.stop());
     recorder=null;
-    report("speech","Проверьте доступ Mecode к микрофону в Windows или откройте файл.",true);
+    report("speech",tr("Проверьте доступ Mecode к микрофону в Windows или откройте файл."),true);
   }finally{mic.disabled=false;}
 };
 whisper.oninput=()=>report("speech","");
@@ -241,7 +241,7 @@ function recognize(base,audio){
 }
 action("whisper-check","speech",async()=>{
   whisper.disabled=true;
-  report("speech","Проверяю сервер…");
+  report("speech",tr("Проверяю сервер…"));
   try{return await recognize(address(whisper),null);}finally{whisper.disabled=false;}
 });
 action("transcribe","speech",async()=>{
@@ -250,19 +250,19 @@ action("transcribe","speech",async()=>{
   const controls=[mic,byId("whisper-check"),byId("browse"),byId("language"),whisper];
   controls.forEach(el=>el.disabled=true);
   try{
-    report("speech","Преобразую запись в WAV…");
+    report("speech",tr("Преобразую запись в WAV…"));
     const wav=await prepareSpeech(audio);
-    report("speech","Распознаю речь на локальном сервере…");
+    report("speech",tr("Распознаю речь на локальном сервере…"));
     const result=await recognize(base,wav);
     transcript.value+=(transcript.value.trim()?"\n":"")+result;
-    return "Текст добавлен. Проверьте его перед вставкой в чат.";
+    return tr("Текст добавлен. Проверьте его перед вставкой в чат.");
   }finally{controls.forEach(el=>el.disabled=false);}
 });
 function speechText(){
-  if(!transcript.value.trim())throw Error("Сначала распознайте речь или введите текст.");
+  if(!transcript.value.trim())throw Error(tr("Сначала распознайте речь или введите текст."));
   return transcript.value.trim();
 }
-action("copy","speech",async()=>{await navigator.clipboard.writeText(speechText());return "Текст скопирован.";});
+action("copy","speech",async()=>{await navigator.clipboard.writeText(speechText());return tr("Текст скопирован.");});
 action("speech-chat","speech",()=>sendToDraft({text:speechText()}));
 
 let lastOffer="";
@@ -270,13 +270,13 @@ channel.addEventListener("message",async({data})=>{
   if(data?.type!=="image-offer"||typeof data.prompt!=="string"||data.prompt.length>8000||data.id===lastOffer)return;
   lastOffer=data.id;
   const busy=byId("image-params").disabled||byId("question").open;
-  channel.postMessage({type:"image-received",id:data.id,error:busy?"Окно занято. Завершите текущее действие.":""});
+  channel.postMessage({type:"image-received",id:data.id,error:busy?tr("Окно занято. Завершите текущее действие."):""});
   if(busy)return;
   const field=byId("positive");
   if(field.value.trim() && field.value!==data.prompt &&
-    !await confirmChatAction("Заменить текущее описание?",data.prompt.slice(0,350),"Заменить"))return;
+    !await confirmChatAction(tr("Заменить текущее описание?"),data.prompt.slice(0,350),tr("Заменить")))return;
   document.querySelector("[data-target=images]").click();
   field.value=data.prompt;
   field.focus();
-  report("image","Описание из чата. Проверьте его, выберите модель и нажмите «Создать изображение».");
+  report("image",tr("Описание из чата. Проверьте его, выберите модель и нажмите «Создать изображение»."));
 });

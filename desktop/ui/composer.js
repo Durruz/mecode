@@ -5,8 +5,8 @@ const plannedRooms = new Set();
 const fileLimit = 100 * 1024 * 1024;
 const resolvingFiles = new Map();
 const effortLabels = {
-  low: "Низкое", medium: "Среднее", high: "Высокое",
-  xhigh: "Очень высокое", max: "Максимум", ultra: "Ультра", ultracode: "Ультракод", persistent:"Persistent"
+  low: tr("Низкое"), medium: tr("Среднее"), high: tr("Высокое"),
+  xhigh: tr("Очень высокое"), max: tr("Максимум"), ultra: tr("Ультра"), ultracode: tr("Ультракод"), persistent:"Persistent"
 };
 const composerPanels = {
   "chat-mode": "chat-mode-menu",
@@ -59,8 +59,8 @@ function canUseFast(agent, entry) {
 
 // Что даёт ускорение и чем за него платят: одинаково для кнопки у поля ввода и в списке моделей.
 function fastText(agent, entry) {
-  return ["Ускорение" + (entry?.fast_speed ? ` ${entry.fast_speed}` : ""),
-    agent === "claude" ? "Возможна отдельная оплата кредитами" : "Повышенный расход лимита"];
+  return [tr("Ускорение") + (entry?.fast_speed ? ` ${entry.fast_speed}` : ""),
+    agent === "claude" ? tr("Возможна отдельная оплата кредитами") : tr("Повышенный расход лимита")];
 }
 
 function regularEfforts(entry) {
@@ -78,7 +78,7 @@ function rememberedEffort(edit, save = false) {
 }
 
 function modelLabel(agent, id) {
-  return modelEntry(agent, id)?.name || id || "По умолчанию";
+  return modelEntry(agent, id)?.name || id || tr("По умолчанию");
 }
 
 let acpDefaults = { permission: "edits" };
@@ -90,12 +90,12 @@ function providerPermissions(agent) {
 
 function permissionLabel(agent, mode) {
   if (isModelApi(agent)) {
-    if (mode === "text" || (mode === "read" && !providerPermissions(agent).includes("edits"))) return "Только текст";
-    return {read:"Только чтение", edits:"Разрешать правки", auto:"Автопроверка", full:"Полный доступ"}[mode] || "Доступ";
+    if (mode === "text" || (mode === "read" && !providerPermissions(agent).includes("edits"))) return tr("Только текст");
+    return {read:tr("Только чтение"), edits:tr("Разрешать правки"), auto:tr("Автопроверка"), full:tr("Полный доступ")}[mode] || tr("Доступ");
   }
-  if (providerInfo.get(agent)?.freehand && mode === "read") return "Запуск запрещён";
+  if (providerInfo.get(agent)?.freehand && mode === "read") return tr("Запуск запрещён");
   return !providerPermissions(agent).includes("full") && mode === "edits"
-    ? "Разрешать запросы" : permissions[mode]?.[0] || "Доступ";
+    ? tr("Разрешать запросы") : permissions[mode]?.[0] || tr("Доступ");
 }
 
 function availablePermissions(agent, room) {
@@ -138,15 +138,15 @@ function renderComposerControls(room) {
   const currentModel = modelLabel(composerAgent, settings?.model || "");
   const agentName = names[composerAgent];
   $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
-  const effortLabel = effortLabels[effort] || effort || "Авто";
+  const effortLabel = effortLabels[effort] || effort || tr("Авто");
   const entry = modelEntry(composerAgent, settings?.model || "");
   const showFast = Boolean(room && settings) && canUseFast(composerAgent, entry);
   const fast = showFast && settings.fast;
   $("effort-current").textContent = effortLabel;
   $("effort-current").hidden = false;
-  const modelSummary = [$("model-current").textContent,effortLabel,fast ? "Ускорение" : ""].filter(Boolean).join(" · ");
-  $("model-toggle").title = custom ? `Модель агента ${agentName} · ${currentModel}` : `Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
-  $("model-toggle").setAttribute("aria-label", custom ? `Выбрать модель агента ${agentName}` : "Выбрать модель и уровень рассуждения");
+  const modelSummary = [$("model-current").textContent,effortLabel,fast ? tr("Ускорение") : ""].filter(Boolean).join(" · ");
+  $("model-toggle").title = custom ? tr`Модель агента ${agentName} · ${currentModel}` : tr`Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
+  $("model-toggle").setAttribute("aria-label", custom ? tr`Выбрать модель агента ${agentName}` : tr("Выбрать модель и уровень рассуждения"));
   $("model-toggle").hidden = !hasModels;
   const canEdit = connected && !creatingRoom && !room?.workflow;
   $("model-toggle").disabled = !hasModels || !canEdit || Boolean(room && !settings);
@@ -155,11 +155,11 @@ function renderComposerControls(room) {
   $("fast-toggle").hidden = !showFast;
   $("fast-toggle").disabled = !canEdit;
   $("fast-toggle").setAttribute("aria-pressed", String(fast));
-  $("fast-toggle").title = `${speed}${fast ? " включено" : ""}. ${cost}`;
+  $("fast-toggle").title = `${speed}${fast ? tr(" включено") : ""}. ${cost}`;
   $("permission-toggle").disabled = !canEdit || Boolean(room && !settings);
   $("permission-toggle").classList.toggle("full-access", effective === "full");
   $("permission-current").textContent = permissionLabel(composerAgent, effective);
-  $("permission-toggle").title = `Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
+  $("permission-toggle").title = tr`Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
   if (composerPanel === "permission-toggle") {
     if (permissionAgent === composerAgent) renderPermissionPicker(settings);
     else closeComposerPopover();
@@ -187,21 +187,21 @@ function contextLine(agent, usage, label = names[agent]) {
   heading.append(node("span", "context-line-label", label));
   block.append(heading);
   if (percentage !== null) {
-    heading.append(node("strong", "", `${percentage}% занято`));
-    block.append(meter(usage.used, usage.window, `Контекст ${names[agent]}`));
+    heading.append(node("strong", "", tr`${percentage}% занято`));
+    block.append(meter(usage.used, usage.window, tr`Контекст ${names[agent]}`));
   }
   const stats = node("div", "context-line-stats");
   const fmt = n => contextCount.format(n);
-  if (usage?.used == null) stats.append(node("span", "", "Нет данных о токенах"));
-  else if (percentage === null) stats.append(node("span", "", `${fmt(usage.used)} ток.`), node("span", "", "Размер окна неизвестен"));
-  else stats.append(node("span", "", `${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
-    node("span", "", `Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
+  if (usage?.used == null) stats.append(node("span", "", tr("Нет данных о токенах")));
+  else if (percentage === null) stats.append(node("span", "", tr`${fmt(usage.used)} ток.`), node("span", "", tr("Размер окна неизвестен")));
+  else stats.append(node("span", "", tr`${fmt(usage.used)} из ${fmt(usage.window)} ток.`),
+    node("span", "", tr`Свободно ${fmt(Math.max(0, usage.window - usage.used))}`));
   block.append(stats);
   return block;
 }
 
 const CONTEXT_NEARLY_FULL = 85;
-const contextCount = new Intl.NumberFormat("ru-RU");
+const contextCount = new Intl.NumberFormat(uiLocale);
 
 // Each row is disjoint. A missing subset means "unknown", not zero.
 function contextRows(usage) {
@@ -210,29 +210,29 @@ function contextRows(usage) {
   if (!b || !count(b.input) || !count(b.output) || b.input + b.output !== usage.used) return [];
   const rows = [];
   if (count(b.cached) && b.cached <= b.input) {
-    rows.push(["Ввод из кэша", b.cached, "cache"], ["Ввод без кэша", b.input - b.cached, "input"]);
-  } else rows.push(["Входные данные", b.input, "input"]);
+    rows.push([tr("Ввод из кэша"), b.cached, "cache"], [tr("Ввод без кэша"), b.input - b.cached, "input"]);
+  } else rows.push([tr("Входные данные"), b.input, "input"]);
   if (count(b.reasoning) && b.reasoning <= b.output) {
-    rows.push(["Рассуждения", b.reasoning, "reason"], ["Ответ и команды", b.output - b.reasoning, "output"]);
-  } else rows.push(["Вывод модели", b.output, "output"]);
+    rows.push([tr("Рассуждения"), b.reasoning, "reason"], [tr("Ответ и команды"), b.output - b.reasoning, "output"]);
+  } else rows.push([tr("Вывод модели"), b.output, "output"]);
   return rows;
 }
 
-const contextShort = new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 });
-const contextShare = new Intl.NumberFormat("ru-RU", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const contextShort = new Intl.NumberFormat(uiLocale, { notation: "compact", maximumFractionDigits: 1 });
+const contextShare = new Intl.NumberFormat(uiLocale, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 // Разделы окна Claude: название и цвет. Незнакомый раздел новой версии CLI остаётся под своим именем.
 const claudeContextParts = {
-  messages: ["Сообщения", "messages"],
-  mcp_tools: ["Инструменты MCP", "mcp"],
-  system_tools: ["Системные инструменты", "tools"],
-  system_prompt: ["Системный промпт", "prompt"],
+  messages: [tr("Сообщения"), "messages"],
+  mcp_tools: [tr("Инструменты MCP"), "mcp"],
+  system_tools: [tr("Системные инструменты"), "tools"],
+  system_prompt: [tr("Системный промпт"), "prompt"],
   skills: ["Skills", "other"],
-  mcp_instructions: ["Инструкции MCP-сервера", "other"],
-  memory_files: ["CLAUDE.md и память", "memory"],
-  custom_agents: ["Помощники", "agents"],
-  mcp_tools_deferred: ["Инструменты MCP (отложенная загрузка)", "later"],
-  system_tools_deferred: ["Системные инструменты (отложенная загрузка)", "later"]
+  mcp_instructions: [tr("Инструкции MCP-сервера"), "other"],
+  memory_files: [tr("CLAUDE.md и память"), "memory"],
+  custom_agents: [tr("Помощники"), "agents"],
+  mcp_tools_deferred: [tr("Инструменты MCP (отложенная загрузка)"), "later"],
+  system_tools_deferred: [tr("Системные инструменты (отложенная загрузка)"), "later"]
 };
 const contextPart = (id, name) => Object.hasOwn(claudeContextParts, id) ? claudeContextParts[id] : [name, "other"];
 
@@ -261,7 +261,7 @@ function contextSwatchRow(label, tokens, share, kind) {
   name.append(node("i"), node("span", "", label));
   name.title = label;
   const count = node("dd", "context-count", contextShort.format(tokens));
-  count.title = contextCount.format(tokens) + " токенов";
+  count.title = contextCount.format(tokens) + tr(" токенов");
   return [name, count, node("dd", "context-share", share)];
 }
 
@@ -298,7 +298,7 @@ async function loadContextReport(again = false) {
     report.data = await request(roomPath(id, "/context"));
   } catch (error) {
     report.data = null;
-    report.error = error.message || String(error);
+    report.error = errorText(error);
   }
   report.loading = false;
   show();
@@ -306,14 +306,14 @@ async function loadContextReport(again = false) {
 
 function contextCompactSelect(windowSize) {
   const select = node("select", "context-compact-at");
-  select.setAttribute("aria-label", "Автосжатие при");
+  select.setAttribute("aria-label", tr("Автосжатие при"));
   const values = [200000, 300000, 400000, 600000, 800000].filter((value) => value < windowSize);
   const current = contextCompactAt > 0 && contextCompactAt < windowSize ? contextCompactAt : 0;
   if (current && !values.includes(current)) values.push(current);
   for (const value of values.sort((a, b) => a - b)) addOption(select, String(value), contextShort.format(value));
   addOption(select, "0", contextShort.format(windowSize));
   select.value = String(current);
-  select.title = "Для всех чатов с Claude, со следующего сообщения";
+  select.title = tr("Для всех чатов с Claude, со следующего сообщения");
   select.disabled = contextCompactAt === null;
   select.addEventListener("change", async () => {
     const before = contextCompactAt;
@@ -355,13 +355,13 @@ function contextAgentPanel(agent, usage, titled) {
   const block = node("section", `context-agent ${agent}`);
   if (titled) block.append(node("h3", "", names[agent]));
   if (usage?.used == null) {
-    block.append(node("p", "context-note", "Нет данных о токенах. Они появятся после следующего ответа."));
+    block.append(node("p", "context-note", tr("Нет данных о токенах. Они появятся после следующего ответа.")));
     return block;
   }
   const { used, window: size } = usage;
   const total = node("div", "context-total");
   if (!(size > 0)) {
-    total.append(node("span", "", `Использовано: ${contextShort.format(used)}`), node("span", "", "Размер окна неизвестен"));
+    total.append(node("span", "", tr`Использовано: ${contextShort.format(used)}`), node("span", "", tr("Размер окна неизвестен")));
     block.append(total);
     return block;
   }
@@ -373,12 +373,12 @@ function contextAgentPanel(agent, usage, titled) {
   const reserve = Math.max(0, size - Math.max(limit, used));
   const free = Math.max(0, limit - used);
 
-  total.append(node("span", "", `Использовано: ${contextPercent(usage)} %`),
+  total.append(node("span", "", tr`Использовано: ${contextPercent(usage)} %`),
     node("span", "", `${contextShort.format(used)} / ${contextShort.format(size)}`));
-  total.lastChild.title = `${contextCount.format(used)} из ${contextCount.format(size)} токенов`;
+  total.lastChild.title = tr`${contextCount.format(used)} из ${contextCount.format(size)} токенов`;
   const bar = node("div", "context-bar");
   bar.setAttribute("role", "img");
-  bar.setAttribute("aria-label", `Занято ${contextPercent(usage)} % окна`);
+  bar.setAttribute("aria-label", tr`Занято ${contextPercent(usage)} % окна`);
   for (const [, value, kind] of rows.length ? rows : [["", used, "messages"]]) {
     const segment = node("span", "context-" + kind);
     segment.style.flexGrow = String(value);
@@ -394,19 +394,19 @@ function contextAgentPanel(agent, usage, titled) {
 
   if (agent === "claude") {
     const auto = node("div", "context-auto");
-    auto.append(node("span", "", "Автосжатие при"), contextCompactSelect(size));
-    block.append(auto, node("p", "context-note", "Чем ниже значение, тем меньше расходуется лимит. Claude раньше создаёт сводку старых сообщений."));
+    auto.append(node("span", "", tr("Автосжатие при")), contextCompactSelect(size));
+    block.append(auto, node("p", "context-note", tr("Чем ниже значение, тем меньше расходуется лимит. Claude раньше создаёт сводку старых сообщений.")));
   }
-  if (used >= limit) block.append(node("p", "context-note context-warning", "Порог пройден: Claude сожмёт старую переписку со следующим сообщением."));
+  if (used >= limit) block.append(node("p", "context-note context-warning", tr("Порог пройден: Claude сожмёт старую переписку со следующим сообщением.")));
   else if (contextPercent(usage) >= CONTEXT_NEARLY_FULL) {
-    block.append(node("p", "context-note context-warning", "Место заканчивается. Сожмите контекст или продолжите в новом чате."));
+    block.append(node("p", "context-note context-warning", tr("Место заканчивается. Сожмите контекст или продолжите в новом чате.")));
   }
 
   const list = node("dl", "context-rows");
   for (const [label, value, kind] of rows) list.append(...contextSwatchRow(label, value, share(value), kind));
   if (rows.length) list.append(node("div", "context-gap"));
-  if (reserve) list.append(...contextSwatchRow("Буфер автосжатия", reserve, share(reserve), "reserve"));
-  list.append(...contextSwatchRow("Свободное место", free, share(free), "free"));
+  if (reserve) list.append(...contextSwatchRow(tr("Буфер автосжатия"), reserve, share(reserve), "reserve"));
+  list.append(...contextSwatchRow(tr("Свободное место"), free, share(free), "free"));
   if (data?.deferred?.length) {
     list.append(node("div", "context-gap"));
     for (const part of [...data.deferred].sort((a, b) => b.tokens - a.tokens)) {
@@ -415,16 +415,16 @@ function contextAgentPanel(agent, usage, titled) {
   }
   block.append(list);
 
-  if (report?.loading && !data) block.append(node("p", "context-note", "Считаем, чем занято окно…"));
+  if (report?.loading && !data) block.append(node("p", "context-note", tr("Считаем, чем занято окно…")));
   if (report?.error) {
     const failed = node("p", "context-note", report.error + " ");
-    const button = node("button", "context-refresh", "Повторить");
+    const button = node("button", "context-refresh", tr("Повторить"));
     button.type = "button";
     button.addEventListener("click", () => { void loadContextReport(true); });
     failed.append(button);
     block.append(failed);
   }
-  if (agent === "codex" && !rows.length) block.append(node("p", "context-note", "Для этого ответа Codex не передал разбивку токенов."));
+  if (agent === "codex" && !rows.length) block.append(node("p", "context-note", tr("Для этого ответа Codex не передал разбивку токенов.")));
   const order = ["mcp_tools", "skills", "mcp_tools_deferred", "memory_files", "custom_agents"];
   const lists = [...(data?.lists || [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   if (lists.length) {
@@ -434,13 +434,13 @@ function contextAgentPanel(agent, usage, titled) {
   }
   const parts = usage.prompt_chars;
   if (agent === "codex" && Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
-    const labels = ["Сообщения", "Ваши инструкции", "Проект и память", "Пути вложений", "Правила и разметка", "Сводка и цитаты"];
+    const labels = [tr("Сообщения"), tr("Ваши инструкции"), tr("Проект и память"), tr("Пути вложений"), tr("Правила и разметка"), tr("Сводка и цитаты")];
     const estimate = n => Math.ceil(n / 3);
     const details = node("details", "context-list context-prompt");
     details.open = openContextLists.has("codex-prompt");
     details.addEventListener("toggle", () => openContextLists[details.open ? "add" : "delete"]("codex-prompt"));
     const summary = node("summary");
-    summary.append(node("span", "", "Что отправил Mecode"), node("span", "", "≈ " + contextShort.format(estimate(parts.reduce((a, b) => a + b, 0)))));
+    summary.append(node("span", "", tr("Что отправил Mecode")), node("span", "", "≈ " + contextShort.format(estimate(parts.reduce((a, b) => a + b, 0)))));
     const items = node("ul");
     parts.forEach((value, i) => {
       if (!value) return;
@@ -449,7 +449,7 @@ function contextAgentPanel(agent, usage, titled) {
       items.append(item);
     });
     details.append(summary, items);
-    details.title = "Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается.";
+    details.title = tr("Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается.");
     const group = node("div", "context-lists");
     group.append(details);
     block.append(group);
@@ -474,7 +474,7 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   ring.classList.toggle("nearly-full", percent >= CONTEXT_NEARLY_FULL);
   const summary = used.map((agent) => `${names[agent]}: ${contextSummary(room.context?.[agent])}`).join(" · ");
   const toggle = $("context-toggle");
-  toggle.title = summary ? `Контекст: ${summary}` : "Окно контекста";
+  toggle.title = summary ? tr`Контекст: ${summary}` : tr("Окно контекста");
   toggle.setAttribute("aria-label", toggle.title);
   if (composerPanel !== "context-toggle") return;
   // Keep the disclosure, focus and scroll position across unrelated room events.
@@ -483,21 +483,21 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   // Пока панель открыта, она следит за контекстом сама: после ответа и после сжатия.
   const stale = room?.context?.claude?.used && report?.used !== room.context.claude.used;
   if (stale && !report?.loading && !room.busy.includes("claude")) queueMicrotask(() => { if (composerPanel === "context-toggle") void loadContextReport(); });
-  const compacting = busy && room.busy.some((agent) => /^Сжимает контекст/.test(turnEntry(room.id, agent)?.action?.label || ""));
+  const compacting = busy && room.busy.some((agent) => /^Сжимает контекст/.test(turnEntry(room.id, agent)?.action?.phase || ""));
   const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy, compacting, contextCompactAt,
     report && [report.used, report.loading, report.error, report.data?.used]]);
   if (key === contextPanelKey) return;
   contextPanelKey = key;
   $("context-actions").hidden = !used.length || Boolean(room?.workflow);
   $("context-compact").disabled = busy;
-  $("context-compact").textContent = compacting ? "Сжимаем…" : "Сжать сейчас";
-  $("context-compact").title = busy ? "Сначала дождитесь ответа агентов" : "Старую переписку заменит краткая сводка. История чата останется.";
+  $("context-compact").textContent = compacting ? tr("Сжимаем…") : tr("Сжать сейчас");
+  $("context-compact").title = busy ? tr("Сначала дождитесь ответа агентов") : tr("Старую переписку заменит краткая сводка. История чата останется.");
   const focused = $("composer-context").contains(document.activeElement);
   // Выбранный агент первым: чаще всего смотрят именно его.
   const shown = [...used].sort((a, b) => (b === selected) - (a === selected));
   const contents = used.length
     ? shown.map((agent) => contextAgentPanel(agent, room.context?.[agent], used.length > 1))
-    : [node("p", "context-empty", "Контекст появится после первого ответа агента.")];
+    : [node("p", "context-empty", tr("Контекст появится после первого ответа агента."))];
   $("composer-context").replaceChildren(...contents);
   if (focused) $("composer-context-panel").focus({ preventScroll: true });
 }
@@ -562,7 +562,7 @@ function renderChatMode(mode, disabled) {
     option.setAttribute("aria-checked", String(selected));
     if (selected) {
       $("chat-mode-label").textContent = option.dataset.short || option.textContent;
-      trigger.setAttribute("aria-label", "Режим чата · " + option.textContent);
+      trigger.setAttribute("aria-label", tr("Режим чата · ") + option.textContent);
     }
   }
 }
@@ -650,9 +650,9 @@ function renderPermissionPicker(settings) {
   const maximum = room?.project_permissions?.[agent];
   const available = availablePermissions(agent, room);
   const effective = effectivePermission(settings, room);
-  $("permission-title").textContent = `Разрешения · ${names[agent]}`;
+  $("permission-title").textContent = tr`Разрешения · ${names[agent]}`;
   $("permission-project-limit").hidden = !maximum;
-  $("permission-project-limit").textContent = maximum ? `Предел проекта · ${permissionLabel(agent, maximum)}` : "";
+  $("permission-project-limit").textContent = maximum ? tr`Предел проекта · ${permissionLabel(agent, maximum)}` : "";
   if (!available.includes("full")) $("permission-confirm").hidden = true;
   const disabled = !settings || !connected || agentWritePending;
   for (const button of $("permission-options").children) {
@@ -664,16 +664,16 @@ function renderPermissionPicker(settings) {
     button.setAttribute("aria-pressed", String(effective === mode));
     button.querySelector(".permission-description").textContent = isModelApi(agent)
       ? ({
-          text:"Только переписка. Файлы проекта и команды недоступны.",
-          read:providerPermissions(agent).includes("edits") ? "Модель может просматривать папки и читать текстовые файлы проекта. Без записи." : "Только переписка.",
-          edits:"Чтение и запись текстовых файлов внутри проекта. Без команд и MCP.",
-          auto:"Правки и проверенные команды просмотра: pwd, ls, cat, wc -l. Остальные команды отклоняются.",
-          full:"FreeHand запускает команды и MCP с вашими правами, без песочницы."
+          text:tr("Только переписка. Файлы проекта и команды недоступны."),
+          read:providerPermissions(agent).includes("edits") ? tr("Модель может просматривать папки и читать текстовые файлы проекта. Без записи.") : tr("Только переписка."),
+          edits:tr("Чтение и запись текстовых файлов внутри проекта. Без команд и MCP."),
+          auto:tr("Правки и проверенные команды просмотра: pwd, ls, cat, wc -l. Остальные команды отклоняются."),
+          full:tr("FreeHand запускает команды и MCP с вашими правами, без песочницы.")
         })[mode]
       : providerInfo.get(agent)?.freehand
-      ? (mode === "read" ? "FreeHand не поддерживает режим только для чтения." : permissions[mode][1])
+      ? (mode === "read" ? tr("FreeHand не поддерживает режим только для чтения.") : permissions[mode][1])
       : external
-      ? (mode === "read" ? "Отклоняет запросы разрешения от агента." : "Принимает запросы разрешения от агента.")
+      ? (mode === "read" ? tr("Отклоняет запросы разрешения от агента.") : tr("Принимает запросы разрешения от агента."))
       : permissions[mode][1];
     button.disabled = disabled || (!textOnly && !available.includes(mode));
   }
@@ -784,7 +784,7 @@ function modelPinButton(edit, entry, pinned) {
   const star = node("button", "model-pin", pinned ? "★" : "☆");
   star.type = "button";
   star.dataset.pin = entry.id;
-  star.title = pinned ? "Убрать из избранного" : "В избранное";
+  star.title = pinned ? tr("Убрать из избранного") : tr("В избранное");
   star.setAttribute("aria-label", `${star.title}: ${entry.name}`);
   star.setAttribute("aria-pressed", String(pinned));
   star.addEventListener("click", () => {
@@ -817,7 +817,7 @@ async function loadModelEditor(agent = composerAgent, handoff = false) {
   try {
     await loadModels();
   } catch {
-    if (modelEdit === edit) showError("model-error", "Каталог моделей недоступен.");
+    if (modelEdit === edit) showError("model-error", tr("Каталог моделей недоступен."));
   } finally {
     if (modelEdit === edit) {
       edit.loading = false;
@@ -844,7 +844,7 @@ function renderModelPicker() {
   }
   const entries = [...modelEntries(edit.agent)];
   if (!custom) {
-    if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: "По умолчанию" });
+    if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: tr("По умолчанию") });
     if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
   }
   const search = $("model-search").value.trim().toLowerCase();
@@ -862,12 +862,12 @@ function renderModelPicker() {
   const pins = pinnedModels(edit.agent);
   const matches = matchingModels(entries, search, pins);
   const pinnedCount = matches.filter((entry) => pins.has(entry.id)).length;
-  $("model-list-title").textContent = edit.fetching || edit.loading ? "Загружаем модели…"
-    : `Модели · ${matches.length}` + (pinnedCount ? `   ★ ${pinnedCount}` : "");
+  $("model-list-title").textContent = edit.fetching || edit.loading ? tr("Загружаем модели…")
+    : tr`Модели · ${matches.length}` + (pinnedCount ? `   ★ ${pinnedCount}` : "");
   const provider = providerInfo.get(edit.agent);
   $("model-refresh").hidden = !provider?.freehand;
   $("model-refresh").disabled = Boolean(edit.fetching || busy);
-  if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", "Модели не найдены"));
+  if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", tr("Модели не найдены")));
   for (const entry of matches) {
     const item = node("button", "model-option");
     item.title = entry.description || entry.name;
@@ -885,8 +885,8 @@ function renderModelPicker() {
     if (canUseFast(edit.agent, entry)) {
       const mark = node("span", "model-fast", "⚡");
       mark.setAttribute("role", "img");
-      mark.setAttribute("aria-label", "Есть ускорение");
-      mark.title = "Есть ускорение";
+      mark.setAttribute("aria-label", tr("Есть ускорение"));
+      mark.title = tr("Есть ускорение");
       item.append(mark);
     }
     item.append(check);
@@ -929,7 +929,7 @@ function renderModelPicker() {
   const updateLevel = () => {
     const index = slider.valueAsNumber;
     const v = persistent ? "persistent" : allEfforts[index];
-    currentLbl.textContent = unavailable && index === 0 ? "Persistent недоступен" : v ? (effortLabels[v] || v) : "Авто";
+    currentLbl.textContent = unavailable && index === 0 ? tr("Persistent недоступен") : v ? (effortLabels[v] || v) : tr("Авто");
     slider.setAttribute("aria-valuetext", currentLbl.textContent);
     levels.style.setProperty("--effort-position", String(index / Math.max(1, allEfforts.length - 1)));
   };
@@ -1032,9 +1032,9 @@ async function handoffComposer(edit = null) {
 }
 
 function fileSize(bytes) {
-  if (bytes < 1024) return `${bytes} Б`;
-  const unit = bytes >= 1024 ** 3 ? [1024 ** 3, "ГиБ"] : bytes < 1024 ** 2 ? [1024, "КиБ"] : [1024 ** 2, "МиБ"];
-  return `${new Intl.NumberFormat("ru", { maximumFractionDigits: 1 }).format(bytes / unit[0])} ${unit[1]}`;
+  if (bytes < 1024) return tr`${bytes} Б`;
+  const unit = bytes >= 1024 ** 3 ? [1024 ** 3, tr("ГиБ")] : bytes < 1024 ** 2 ? [1024, tr("КиБ")] : [1024 ** 2, tr("МиБ")];
+  return `${new Intl.NumberFormat(uiLocale, { maximumFractionDigits: 1 }).format(bytes / unit[0])} ${unit[1]}`;
 }
 
 const draftPreviewUrls = new Map(); // File -> blob: URL; один URL на файл, пока он в черновике
@@ -1101,12 +1101,12 @@ function attachmentChip(file, remove, roomId = activeId) {
   if (!thumb) chip.append(mark);
   if (file.local) {
     chip.classList.add("local-reference");
-    chip.title = name.title = `Оригинал на компьютере, без копирования: ${file.path}`;
+    chip.title = name.title = tr`Оригинал на компьютере, без копирования: ${file.path}`;
   }
-  const size = file.local === "folder" ? "Папка" : fileSize(file.size);
-  chip.append(name, node("span", "file-size", file.local ? `${size} · По пути` : size));
+  const size = file.local === "folder" ? tr("Папка") : fileSize(file.size);
+  chip.append(name, node("span", "file-size", file.local ? tr`${size} · По пути` : size));
   if (file.local) {
-    const copy = messageTool("⧉", `Копировать путь: ${file.name}`, async (button) => {
+    const copy = messageTool("⧉", tr`Копировать путь: ${file.name}`, async (button) => {
       await navigator.clipboard.writeText(file.path);
       setLabel(button, "✓");
       setTimeout(() => setLabel(button, "⧉"), 1400);
@@ -1117,7 +1117,7 @@ function attachmentChip(file, remove, roomId = activeId) {
     chip.classList.add("attachment-open");
     chip.tabIndex = 0;
     chip.setAttribute("role", "button");
-    chip.title = `Открыть ${file.name} в панели`;
+    chip.title = tr`Открыть ${file.name} в панели`;
     const open = () => openInViewer(file.path, file.name, roomId);
     chip.addEventListener("click", open);
     chip.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } });
@@ -1125,7 +1125,7 @@ function attachmentChip(file, remove, roomId = activeId) {
   if (remove) {
     const button = node("button", "", "×");
     button.type = "button";
-    button.setAttribute("aria-label", `Убрать ${file.name}`);
+    button.setAttribute("aria-label", tr`Убрать ${file.name}`);
     button.addEventListener("click", (event) => {
       event.stopPropagation();
       remove();
@@ -1156,7 +1156,7 @@ function attachmentPreview(file, roomId, remove) {
   if (kind === "image") {
     const open = node("button", "attachment-image-button");
     open.type = "button";
-    open.setAttribute("aria-label", remove ? `Просмотреть ${file.name}` : `Открыть ${file.name} в панели`);
+    open.setAttribute("aria-label", remove ? tr`Просмотреть ${file.name}` : tr`Открыть ${file.name} в панели`);
     open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name, roomId));
     open.append(media);
     card.append(open);
@@ -1166,7 +1166,7 @@ function attachmentPreview(file, roomId, remove) {
   if (remove) {
     const button = node("button", "attachment-remove", "×");
     button.type = "button";
-    button.setAttribute("aria-label", `Убрать ${file.name}`);
+    button.setAttribute("aria-label", tr`Убрать ${file.name}`);
     button.addEventListener("click", remove);
     card.append(button);
     const url = URL.createObjectURL(file);
@@ -1206,7 +1206,7 @@ const draftTransfers = new Map();
 function attachmentSummary(files) {
   const links = files.filter(({ file }) => file.local).length;
   const bytes = files.reduce((total, { file }) => total + (file.local ? 0 : file.size), 0);
-  return [`Вложения: ${files.length}`, bytes && `Копии: ${fileSize(bytes)}`, links && `По пути: ${links}`]
+  return [tr`Вложения: ${files.length}`, bytes && tr`Копии: ${fileSize(bytes)}`, links && tr`По пути: ${links}`]
     .filter(Boolean).join(" · ");
 }
 
@@ -1218,16 +1218,16 @@ function renderDraftBar() {
   const caption = $("draft-caption");
   $("draft-bar").hidden = !files.length;
   action.hidden = !transfer && (files.length < 2 || sending.has(activeId));
-  action.textContent = transfer ? "Отменить" : "Убрать все";
+  action.textContent = transfer ? tr("Отменить") : tr("Убрать все");
   action.disabled = Boolean(transfer?.cancelled);
-  action.title = transfer ? "Отменить отправку и оставить черновик" : "Убрать все вложения из черновика";
+  action.title = transfer ? tr("Отменить отправку и оставить черновик") : tr("Убрать все вложения из черновика");
   progress.hidden = !transfer;
   if (transfer) {
     const { total, done, loaded, current, index } = transfer;
     const fraction = total ? (done + loaded) / total : index / files.length;
     progress.value = Math.min(1, fraction);
-    caption.textContent = transfer.cancelled ? "Отменяем отправку…" :
-      `${index + 1} из ${files.length} · ${Math.floor(progress.value * 100)}% · ${current.name}`;
+    caption.textContent = transfer.cancelled ? tr("Отменяем отправку…") :
+      tr`${index + 1} из ${files.length} · ${Math.floor(progress.value * 100)}% · ${current.name}`;
   } else {
     caption.textContent = attachmentSummary(files);
   }
@@ -1265,10 +1265,10 @@ function uploadCopy(id, file, transfer, key) {
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
-      else reject(new Error(xhr.response?.error || `Ошибка сервера (${xhr.status})`));
+      else reject(new Error(xhr.response?.error || tr`Ошибка сервера (${xhr.status})`));
     };
-    xhr.onerror = () => reject(new Error("Не удалось загрузить файл. Проверьте подключение."));
-    xhr.onabort = () => reject(new DOMException("Отправка отменена", "AbortError"));
+    xhr.onerror = () => reject(new Error(tr("Не удалось загрузить файл. Проверьте подключение.")));
+    xhr.onabort = () => reject(new DOMException(tr("Отправка отменена"), "AbortError"));
     xhr.send(file);
   });
 }
@@ -1301,7 +1301,7 @@ async function uploadFiles(id, files) {
     return files.map((entry) => entry.id);
   } catch (error) {
     if (transfer.cancelled) return null;
-    throw new Error(`${transfer.current.name}: ${error.message || error}`);
+    throw new Error(`${transfer.current.name}: ${errorText(error)}`);
   } finally {
     draftTransfers.delete(id);
     if (activeId === id) renderDraftBar();
@@ -1325,13 +1325,13 @@ function canAttachFiles(id) {
 function selectedFilePaths(files) {
   const bridge = window.chrome?.webview;
   if (!bridge?.postMessageWithAdditionalObjects) {
-    return Promise.reject(new Error("Для локальных ссылок нужен актуальный WebView2 в Mecode для Windows."));
+    return Promise.reject(new Error(tr("Для локальных ссылок нужен актуальный WebView2 в Mecode для Windows.")));
   }
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID();
     const fail = () => {
       finish();
-      reject(new Error("Не удалось получить путь. Выберите локальный файл или папку через «+»."));
+      reject(new Error(tr("Не удалось получить путь. Выберите локальный файл или папку через «+».")));
     };
     function receive({ data }) {
       if (data?.mecodePaths !== id) return;
@@ -1399,7 +1399,7 @@ async function pickDraftFolder() {
   if (!canAttachFiles(id)) return;
   closeComposerPopover(true);
   try {
-    const paths = await window.__TAURI__.dialog.open({ directory: true, multiple: true, title: "Прикрепить папки по пути" });
+    const paths = await window.__TAURI__.dialog.open({ directory: true, multiple: true, title: tr("Прикрепить папки по пути") });
     if (paths) appendDraftItems(id, [paths].flat().map((path) => localDraftItem(path, "folder")));
   } catch (error) { if (activeId === id) showError("inline-error", error); }
 }
@@ -1492,7 +1492,7 @@ function drawSkills() {
   const list = $("skills-list");
   const query = $("skills-search").value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  const labels = { claude: "Claude", codex: "Codex", project: "Проект", mecode:"Mecode" };
+  const labels = { claude: "Claude", codex: "Codex", project: tr("Проект"), mecode:"Mecode" };
   const matches = (skillsCache || []).filter((skill) => !query || `${skill.name} ${skill.description}`.toLocaleLowerCase().includes(query));
   for (const skill of matches) {
     const button = node("button", "skill-item");
@@ -1500,7 +1500,7 @@ function drawSkills() {
     button.append(node("strong", "", skill.name), node("small", "", labels[skill.source] || skill.source));
     if (skill.description) button.append(node("span", "skill-description", skill.description));
     button.addEventListener("click", () => {
-      const text = skill.source==="mecode" ? skill.text+"\n" : `Используй навык «${skill.name}»: `;
+      const text = skill.source==="mecode" ? skill.text+"\n" : tr`Используй навык «${skill.name}»: `;
       draft.value = draft.value ? `${draft.value.trimEnd()}\n${text}` : text;
       draft.dispatchEvent(new Event("input", { bubbles: true }));
       $("skills-dialog").close();
@@ -1508,7 +1508,7 @@ function drawSkills() {
     });
     list.append(button);
   }
-  if (!matches.length) list.append(node("p", "settings-empty", skillsCache?.length ? "Ничего не найдено." : "Навыков не найдено. Они ищутся в ~/.claude/skills, ~/.codex/skills и .claude/skills проекта."));
+  if (!matches.length) list.append(node("p", "settings-empty", skillsCache?.length ? tr("Ничего не найдено.") : tr("Навыков не найдено. Они ищутся в ~/.claude/skills, ~/.codex/skills и .claude/skills проекта.")));
 }
 
 async function openSkills() {
@@ -1516,7 +1516,7 @@ async function openSkills() {
   showError("skills-error", null);
   $("skills-search").value = "";
   $("skills-dialog").showModal();
-  $("skills-list").replaceChildren(node("p", "settings-empty", "Загружаем…"));
+  $("skills-list").replaceChildren(node("p", "settings-empty", tr("Загружаем…")));
   try {
     skillsCache = await request(`/api/skills${activeId ? `?room=${encodeURIComponent(activeId)}` : ""}`);
     const own=await settingInvoke("list_library",{kind:"skill"});
@@ -1580,7 +1580,7 @@ async function renderPrompts() {
   const dialog = $("prompts-dialog");
   showError("prompt-error", null);
   const list = $("prompt-list");
-  list.replaceChildren(node("p", "empty-panel", "Загружаем…"));
+  list.replaceChildren(node("p", "empty-panel", tr("Загружаем…")));
   try {
     const [entries, history, plugins] = await Promise.all([
       request("/api/prompts"),
@@ -1590,14 +1590,14 @@ async function renderPrompts() {
     if (!dialog.open) return;
     list.replaceChildren();
 
-    const saved = promptSection("Сохранённые");
-    if (!entries.length) saved.append(node("p", "empty-panel", "Пока нет. Напишите текст в поле чата и нажмите «Сохранить текущий текст» ниже."));
+    const saved = promptSection(tr("Сохранённые"));
+    if (!entries.length) saved.append(node("p", "empty-panel", tr("Пока нет. Напишите текст в поле чата и нажмите «Сохранить текущий текст» ниже.")));
     for (const entry of entries) {
       const row = node("div", "prompt-row");
       const insert = node("button", "prompt-insert", entry.title);
       const remove = node("button", "icon-button prompt-remove", "×");
       insert.title = entry.text;
-      remove.setAttribute("aria-label", `Удалить промпт ${entry.title}`);
+      remove.setAttribute("aria-label", tr`Удалить промпт ${entry.title}`);
       insert.type = remove.type = "button";
       insert.addEventListener("click", () => insertPromptText(entry.text, dialog));
       remove.addEventListener("click", () => confirmPromptRemoval(row, entry, remove));
@@ -1607,7 +1607,7 @@ async function renderPrompts() {
     list.append(saved);
 
     if (plugins.length) {
-      const fromPlugins = promptSection("Из плагинов");
+      const fromPlugins = promptSection(tr("Из плагинов"));
       for (const prompt of plugins) {
         const row = node("div", "prompt-row");
         const insert = node("button", "prompt-insert", prompt.title);
@@ -1620,13 +1620,13 @@ async function renderPrompts() {
       }
       list.append(fromPlugins);
     } else if (window.__TAURI__?.core?.invoke) {
-      const hint = promptSection("Из плагинов");
-      hint.append(node("p", "empty-panel", "Установите плагины в меню «＋» → Плагины, и их шаблоны появятся здесь."));
+      const hint = promptSection(tr("Из плагинов"));
+      hint.append(node("p", "empty-panel", tr("Установите плагины в меню «＋» → Плагины, и их шаблоны появятся здесь.")));
       list.append(hint);
     }
 
     if (history.length) {
-      const recent = promptSection("Недавние");
+      const recent = promptSection(tr("Недавние"));
       for (const item of history.slice(0, 15)) {
         const row = node("div", "prompt-row");
         const insert = node("button", "prompt-insert", item.text.replace(/\s+/g, " ").slice(0, 90));
@@ -1635,8 +1635,8 @@ async function renderPrompts() {
         insert.addEventListener("click", () => insertPromptText(item.text, dialog));
         const star = node("button", "icon-button prompt-remove", "☆");
         star.type = "button";
-        star.title = "Сохранить в список";
-        star.setAttribute("aria-label", "Сохранить в список");
+        star.title = tr("Сохранить в список");
+        star.setAttribute("aria-label", tr("Сохранить в список"));
         star.addEventListener("click", async () => {
           star.disabled = true;
           try {
@@ -1660,8 +1660,8 @@ async function renderPrompts() {
 
 function confirmPromptRemoval(row, entry, remove) {
   if (row.querySelector(".prompt-confirm")) return;
-  const confirm = node("button", "icon-button prompt-confirm", "Удалить");
-  const cancel = node("button", "icon-button", "Отмена");
+  const confirm = node("button", "icon-button prompt-confirm", tr("Удалить"));
+  const cancel = node("button", "icon-button", tr("Отмена"));
   confirm.type = cancel.type = "button";
   remove.hidden = true;
   row.append(confirm, cancel);
@@ -1695,7 +1695,7 @@ function initializeComposer() {
       if (id && activeId === id) showComposerPopover(key);
     });
   }
-  for (const [mode, [label]] of Object.entries({text:["Только текст"], ...permissions})) {
+  for (const [mode, [label]] of Object.entries({text:[tr("Только текст")], ...permissions})) {
     const button = node("button", `permission-option ${mode}`);
     const check = node("span", "permission-check", "✓");
     check.setAttribute("aria-hidden", "true");
@@ -1820,8 +1820,8 @@ function initializeComposer() {
   $("open-skills").addEventListener("click", () => void openSkills());
   $("close-skills").addEventListener("click", () => $("skills-dialog").close());
   $("skills-search").addEventListener("input", drawSkills);
-  $("open-automations").addEventListener("click", () => openSettingsPage("automations", "Автоматизации пока недоступны"));
-  $("open-plugins").addEventListener("click", () => openSettingsPage("ai-plugins", "Плагины для ИИ недоступны"));
+  $("open-automations").addEventListener("click", () => openSettingsPage("automations", tr("Автоматизации пока недоступны")));
+  $("open-plugins").addEventListener("click", () => openSettingsPage("ai-plugins", tr("Плагины для ИИ недоступны")));
   $("open-prompts").addEventListener("click", () => {
     closeComposerPopover();
     promptRoom = activeId;

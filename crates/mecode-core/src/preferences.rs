@@ -57,6 +57,9 @@ pub struct Preferences {
     /// Бюджет заметок памяти проекта в одном ходе, символов. 0 — значение по умолчанию (2000).
     #[serde(default)]
     pub memory_budget_chars: usize,
+    /// Язык окна. Пустой — русский. От него зависят инструкции агентам, см. `words`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
 }
 
 /// Запуск внешнего ACP-агента. Пустая программа = берётся `acp` из config.json.
@@ -221,6 +224,7 @@ impl Preferences {
                     project_agent_permissions: Default::default(),
                     context_compaction: crate::model::CompactionPolicy::default(),
                     memory_budget_chars: 0,
+                    language: String::new(),
                     mcp_servers: Default::default(),
                     agent_defaults: AgentDefaults {
                         claude: cfg.claude.defaults(),
@@ -234,10 +238,12 @@ impl Preferences {
         let preferences: Self = serde_json::from_slice(&bytes)
             .context("не удалось разобрать настройки Mecode")?;
         preferences.validate().context("некорректные настройки Mecode")?;
+        crate::words::set_language(&preferences.language);
         Ok(preferences)
     }
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.language.len() <= 16 && self.language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "некорректный язык окна");
         anyhow::ensure!(
             self.custom_instructions.len() <= 16 * 1024,
             "инструкции занимают больше 16 КиБ"
@@ -312,6 +318,7 @@ impl Preferences {
             let _ = std::fs::remove_file(temp);
             return Err(error).context("не удалось сохранить настройки Mecode");
         }
+        crate::words::set_language(&self.language);
         Ok(())
     }
 
@@ -407,6 +414,7 @@ mod tests {
         Preferences {
             context_compaction: crate::model::CompactionPolicy::default(),
             memory_budget_chars: 0,
+            language: String::new(),
             persistent_mode_enabled: false,
                     custom_instructions: String::new(),
             max_agent_hops: 1,

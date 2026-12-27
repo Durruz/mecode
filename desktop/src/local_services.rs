@@ -37,7 +37,7 @@ pub async fn open_local_services(
     }
     let mut builder =
         WebviewWindowBuilder::new(&app, "services", WebviewUrl::App("services.html".into()))
-            .title("Mecode · Локальные сервисы")
+            .title(mecode_core::words::say("Mecode · Локальные сервисы", "Mecode · Local services"))
             .inner_size(960.0, 780.0)
             .min_inner_size(600.0, 500.0)
             .disable_drag_drop_handler()
@@ -264,7 +264,7 @@ pub async fn save_comfy_image(window: tauri::WebviewWindow, bytes: String) -> Re
         let file = window
             .dialog()
             .file()
-            .add_filter("Изображение", &[ext])
+            .add_filter(mecode_core::words::say("Изображение", "Image"), &[ext])
             .set_file_name(format!(
                 "Mecode-{}.{ext}",
                 chrono::Local::now().format("%Y%m%d-%H%M%S")

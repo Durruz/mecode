@@ -5,13 +5,13 @@ const apiBase = window.MECODE_API;
 const apiKeys = window.MECODE_KEYS || { api: "", files: "" };
 const agents = ["claude", "codex"];
 const messageAgents = [...agents, "acp"];
-const names = { user: "Вы", claude: "Claude", codex: "Codex", acp: "ACP", system: "Система" };
-const initials = { user: "В", claude: "Cl", codex: "Cx", acp: "Ac", system: "·" };
+const names = { user: tr("Вы"), claude: "Claude", codex: "Codex", acp: "ACP", system: tr("Система") };
+const initials = { user: tr("В"), claude: "Cl", codex: "Cx", acp: "Ac", system: "·" };
 const mentions = [
   { token: "@claude", label: "Claude" },
   { token: "@codex", label: "Codex" },
-  { token: "@acp", label: "ACP-агент" },
-  { token: "@all", label: "Все агенты" }
+  { token: "@acp", label: tr("ACP-агент") },
+  { token: "@all", label: tr("Все агенты") }
 ];
 let acpProfiles = [];
 let providerInfo = new Map();
@@ -71,7 +71,7 @@ function renderProfileTargets(target, disabled) {
       const chip = node("span", "target-chip");
       const dot = node("i", "agent-dot profile-dot");
       dot.setAttribute("aria-hidden", "true");
-      chip.append(dot, node("span", "target-name", profile.enabled ? profile.label : `${profile.label} (отключён)`));
+      chip.append(dot, node("span", "target-name", profile.enabled ? profile.label : tr`${profile.label} (отключён)`));
       label.append(radio, chip);
       (collapse ? popup : inline).append(label);
     }
@@ -80,9 +80,9 @@ function renderProfileTargets(target, disabled) {
   overflow.hidden = !collapse;
   const selected = options.find((profile) => profile.id === target);
   overflow.classList.toggle("current", Boolean(selected));
-  $("profile-overflow-label").textContent = selected?.label || "Агенты";
+  $("profile-overflow-label").textContent = selected?.label || tr("Агенты");
   const summary = overflow.querySelector("summary");
-  summary.title = selected?.name || "Выбрать агента";
+  summary.title = selected?.name || tr("Выбрать агента");
   summary.setAttribute("aria-disabled", String(disabled));
   if (disabled || !collapse) overflow.open = false;
   for (const radio of document.querySelectorAll('#profile-targets input, #profile-overflow-options input')) {
@@ -101,7 +101,7 @@ function renderAgentStops(room) {
   group.replaceChildren();
   if (group.hidden) return;
   for (const id of active) {
-    const button = node("button", "", `Стоп · ${names[id] || id}`);
+    const button = node("button", "", tr`Стоп · ${names[id] || id}`);
     button.type = "button";
     button.disabled = !connected;
     button.addEventListener("click", async () => {
@@ -158,7 +158,7 @@ function turnSignal(roomId, agent, activity) {
 
 function formatElapsed(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
-  return total < 60 ? `${total} с` : `${Math.floor(total / 60)} мин ${total % 60} с`;
+  return total < 60 ? tr`${total} с` : tr`${Math.floor(total / 60)} мин ${total % 60} с`;
 }
 
 function agentStatusText(room, agent) {
@@ -180,14 +180,14 @@ const panelLayouts = {
 };
 // Доступное имя кнопки описывает действие, а не только панель: скрыть/показать.
 const panelToggleLabels = {
-  sidebar: { open: "Скрыть панель чатов", closed: "Показать панель чатов" },
-  inspector: { open: "Скрыть панель контекста", closed: "Показать панель контекста" }
+  sidebar: { open: tr("Скрыть панель чатов"), closed: tr("Показать панель чатов") },
+  inspector: { open: tr("Скрыть панель контекста"), closed: tr("Показать панель контекста") }
 };
 const permissions = {
-  read: ["Только чтение", "Файлы можно читать. Запись заблокирована песочницей."],
-  edits: ["Разрешать правки", "Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками агента."],
-  auto: ["Автопроверка", "Правки в рабочей папке разрешены. Запросы на расширение доступа проверяются автоматически."],
-  full: ["Полный доступ", "Агент запускает команды без песочницы и запросов подтверждения."]
+  read: [tr("Только чтение"), tr("Файлы можно читать. Запись заблокирована песочницей.")],
+  edits: [tr("Разрешать правки"), tr("Правки внутри рабочей папки разрешены. Доступ за её пределами регулируется настройками агента.")],
+  auto: [tr("Автопроверка"), tr("Правки в рабочей папке разрешены. Запросы на расширение доступа проверяются автоматически.")],
+  full: [tr("Полный доступ"), tr("Агент запускает команды без песочницы и запросов подтверждения.")]
 };
 const tokenNumber = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const radios = [...document.querySelectorAll('input[name="target"]')];
@@ -199,8 +199,8 @@ const dialog = $("room-dialog");
 const roomForm = $("room-form");
 const markdown = window.markdownit({ breaks: true, html: false });
 installCodeBlocks(markdown);
-const clock = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" });
-const date = new Intl.DateTimeFormat("ru", { day: "numeric", month: "long", year: "numeric" });
+const clock = new Intl.DateTimeFormat(uiLocale, { hour: "2-digit", minute: "2-digit" });
+const date = new Intl.DateTimeFormat(uiLocale, { day: "numeric", month: "long", year: "numeric" });
 let activeId = null;
 let homeTarget = "all";
 let defaultWorkspace = localStorage.getItem("mecode.default-workspace") || "";
@@ -310,7 +310,7 @@ function node(tag, className, value) {
 function showError(id, error) {
   if (error) window.dispatchEvent(new Event("mecode-operation-error"));
   const element = $(id);
-  element.textContent = error ? (error.message || String(error)) : "";
+  element.textContent = error ? trCore(error.message || String(error)) : "";
   element.hidden = !error;
 }
 
@@ -328,7 +328,7 @@ async function request(path, method = "GET", body, contentType = "application/js
   const response = await fetch(apiBase + path, init);
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
-    throw new Error(answer.error || `Ошибка сервера (${response.status})`);
+    throw new Error(answer.error || tr`Ошибка сервера (${response.status})`);
   }
   return response.json();
 }
@@ -396,21 +396,20 @@ function showAgentQuestion(card, author, roomId = activeId) {
 
 
 // ---- Группы действий агента: «Изучено · 2 поиска · 1 файл», размышления с длительностью ----
-const THINKING_TEXT = "Размышление";
+const THINKING_TEXT = tr("Размышление");
 const activityLabels = {
-  search: ["поиск", "поиска", "поисков"],
-  file: ["файл", "файла", "файлов"],
-  command: ["команда", "команды", "команд"],
-  edit: ["правка", "правки", "правок"],
-  think: ["размышление", "размышления", "размышлений"],
-  other: ["действие", "действия", "действий"]
+  search: count => tr.count(count, "поиск|поиска|поисков"),
+  file: count => tr.count(count, "файл|файла|файлов"),
+  command: count => tr.count(count, "команда|команды|команд"),
+  edit: count => tr.count(count, "правка|правки|правок"),
+  think: count => tr.count(count, "размышление|размышления|размышлений"),
+  other: count => tr.count(count, "действие|действия|действий")
 };
 const activityOrder = ["think", "search", "file", "command", "edit", "other"];
-const activityPlural = new Intl.PluralRules("ru");
 
 function activityCategory(text) {
   const line = text.trim().replace(/^↳ /, "");
-  if (line === THINKING_TEXT) return "think";
+  if (line === coreThinking) return "think";
   if (/^(Read|NotebookRead)\b/.test(line)) return "file";
   if (/^(Grep|Glob|WebSearch|WebFetch|ToolSearch)\b|^поиск:/.test(line)) return "search";
   if (/^(Bash|PowerShell)\b|^\$ /.test(line)) return "command";
@@ -419,9 +418,7 @@ function activityCategory(text) {
 }
 
 function activityCountText(count, category) {
-  const [one, few, many] = activityLabels[category];
-  const form = activityPlural.select(count);
-  return `${count} ${form === "one" ? one : form === "few" ? few : many}`;
+  return `${count} ${activityLabels[category](count)}`;
 }
 
 function activityItem(message, previousTs) {
@@ -429,17 +426,17 @@ function activityItem(message, previousTs) {
   const details = node("details", "activity-details");
   if (activityCategory(firstLine) === "think") {
     const seconds = previousTs ? Math.round((new Date(message.ts) - new Date(previousTs)) / 1000) : 0;
-    const row = node("div", "activity-thought", seconds >= 1 ? `${THINKING_TEXT} · ${seconds} с` : THINKING_TEXT);
+    const row = node("div", "activity-thought", seconds >= 1 ? tr`${THINKING_TEXT} · ${seconds} с` : THINKING_TEXT);
     return row;
   }
   const described = settingsPreferences.commandDescriptions || !description?.trim() || !/^(?:↳ )?Bash:/.test(firstLine);
   const step = settingsPreferences.summarizeShell && described ? activityPreview(message.text) : null;
   // «Действие агента» ничего не объясняет: тогда честнее показать исходную строку.
-  const known = step && step.text !== "Действие агента";
+  const known = step && step.text !== tr("Действие агента");
   const summary = node("summary", "", known ? step.text : summarizeCommand(firstLine));
   if (firstLine.startsWith("↳ ")) details.classList.add("is-helper");
   if (step?.failed) details.classList.add("is-failed");
-  details.append(summary, node("pre", "", message.text));
+  details.append(summary, node("pre", "", activityRaw(message.text)));
   return details;
 }
 
@@ -557,7 +554,7 @@ function appendMessageFiles(parent, message, inText = new Set()) {
     if (inText.has(item.name)) continue;
     // Картинка в ответе агента и есть ответ, поэтому она крупная. Вложения пользователя остаются миниатюрами.
     if (message.author !== "user" && item.is_image && item.path && !item.local) {
-      parent.append(chatPicture(roomId, item.path, `Картинка от ${names[message.author] || message.author}`,
+      parent.append(chatPicture(roomId, item.path, tr`Картинка от ${names[message.author] || message.author}`,
         () => attachmentChip(item, undefined, roomId)));
     } else files.append(attachmentPreview(item, roomId));
   }
@@ -570,17 +567,17 @@ function messageNode(message, day) {
   const article = node("article", `message ${message.author} ${agentReply ? "agent-reply" : message.kind}`);
   const content = node("div", "message-content");
   const meta = node("div", "message-meta");
-  const label = node("strong", "", names[message.author] || "Удалённое подключение");
+  const label = node("strong", "", names[message.author] || tr("Удалённое подключение"));
   const time = node("time", "", clock.format(new Date(message.ts)));
   time.dateTime = message.ts;
   time.title = date.format(new Date(message.ts));
   meta.append(label, time);
-  if (message.plan) meta.append(node("span", "plan-chip", "План"));
+  if (message.plan) meta.append(node("span", "plan-chip", tr("План")));
   article.append(avatar(message.author), content);
   content.append(meta);
 
   if (message.kind === "clear" || message.kind === "compact") {
-    const divider = node("div", "context-clear", message.text);
+    const divider = node("div", "context-clear", trCore(message.text));
     divider.dataset.day = date.format(new Date(message.ts));
     return divider;
   }
@@ -596,7 +593,7 @@ function messageNode(message, day) {
   }
   if (message.text) {
     const issue = message.kind === "error" && providerIssue(message.text, message.author);
-    const body = issue ? providerDiagnostic(issue, message.text, message) : node("p", "message-body", message.text);
+    const body = issue ? providerDiagnostic(issue, message.text, message) : node("p", "message-body", message.kind === "error" || message.author === "system" ? trCore(message.text) : message.text);
     content.append(body);
     if (message.kind === "error" && !issue && message.author !== "system") appendIssueActions(content, {id: "other"}, message);
   }
@@ -654,12 +651,12 @@ function renderFeed(scrollToEnd = false, focus = null) {
   const rows = local.rows;
   const previous = local.previous ?? page?.previous ?? null;
   const next = local.next ?? page?.next ?? null;
-  if(previous!==null)pageControl('← Предыдущие сообщения',previous,true);
+  if(previous!==null)pageControl(tr('← Предыдущие сообщения'),previous,true);
   for(const message of rows)appendMessage(message);
   if (expanded.size) for (const steps of feed.querySelectorAll(".reply-steps")) {
     steps.open = expanded.get(steps.dataset.first) ?? steps.open;
   }
-  if(next!==null){pageControl('Следующие сообщения →',next);pageControl('К последним ↓',null);}
+  if(next!==null){pageControl(tr('Следующие сообщения →'),next);pageControl(tr('К последним ↓'),null);}
   renderChatTimeline();
   renderStreams();
   if (!messages.length) feedScroll.scrollTop = 0;
@@ -699,13 +696,13 @@ $('orbit-actions').addEventListener('click', event => {
   if (target) $(target.dataset.action).click();
 });
 const homeStatsButton = document.querySelector('[data-quick=stats]');
-homeStatsButton.title = 'Статистика';
+homeStatsButton.title = tr('Статистика');
 homeStatsButton.onclick = () => toggleStartStats(true);
 function renderStartScreen() {
   const loading = activeId && historySync === activeId;
   if (loading) {
     const empty = node("div", "empty-feed");
-    empty.append(node("h2", "", "Загружаем историю…"));
+    empty.append(node("h2", "", tr("Загружаем историю…")));
     feed.append(empty);
     return;
   }
@@ -719,7 +716,7 @@ function renderStartScreen() {
     feed.append(screen);
     return;
   }
-  const back = node('button', 'stats-back', '← К новому запросу');
+  const back = node('button', 'stats-back', tr('← К новому запросу'));
   back.type = 'button';
   back.onclick = () => { toggleStartStats(false); draft.focus(); };
   screen.replaceChildren(back);
@@ -729,16 +726,16 @@ function renderStartScreen() {
 
   // Tabs row — compact, width by content
   const tabs = node("div", "stats-tabs");
-  const tabOverview = node("button", "stats-tab", "Обзор");
-  const tabModels = node("button", "stats-tab", "Модели");
-  const tabQuotas = node("button", "stats-tab", "Лимиты");
+  const tabOverview = node("button", "stats-tab", tr("Обзор"));
+  const tabModels = node("button", "stats-tab", tr("Модели"));
+  const tabQuotas = node("button", "stats-tab", tr("Лимиты"));
   tabOverview.type = tabModels.type = tabQuotas.type = "button";
 
   const contentArea = node("div", "start-content");
   const filters = node("div", "stats-tabs");
-  filters.setAttribute("aria-label", "Период создания чатов");
+  filters.setAttribute("aria-label", tr("Период создания чатов"));
   for (const days of [7, 30, 90]) {
-    const filter = node("button", "stats-tab", `${days} д.`);
+    const filter = node("button", "stats-tab", tr`${days} д.`);
     filter.type = "button";
     filter.setAttribute("aria-pressed", String(days === startPeriod));
     filter.addEventListener("click", () => {
@@ -785,7 +782,7 @@ function renderStartScreen() {
 
 function renderOverviewContent(area, period) {
   const chats = [...rooms.values()].filter((room) => !room.archived);
-  const dayFormat = new Intl.DateTimeFormat("ru", { day: "numeric", month: "short" });
+  const dayFormat = new Intl.DateTimeFormat(uiLocale, { day: "numeric", month: "short" });
   const dayKey = (day) => day.toDateString();
   const dayCounts = new Map();
   for (const room of chats) {
@@ -803,12 +800,12 @@ function renderOverviewContent(area, period) {
   const periodTotal = days.reduce((total, day) => total + day.count, 0);
   const metrics = node("div", "metrics-grid");
   const metricItems = [
-    ["Всего чатов", chats.length],
-    ["Новые за период", periodTotal],
-    ["Дни с новыми чатами", days.filter((day) => day.count > 0).length],
-    ["Рабочие папки", new Set(chats.map((room) => room.workspace).filter(Boolean)).size],
-    ["Ходы в работе", chats.reduce((total, room) => total + (room.busy?.length ?? 0), 0)],
-    ["Провайдеры", providerInfo.size ? [...providerInfo.values()].filter((provider) => provider.enabled).length : "—"],
+    [tr("Всего чатов"), chats.length],
+    [tr("Новые за период"), periodTotal],
+    [tr("Дни с новыми чатами"), days.filter((day) => day.count > 0).length],
+    [tr("Рабочие папки"), new Set(chats.map((room) => room.workspace).filter(Boolean)).size],
+    [tr("Ходы в работе"), chats.reduce((total, room) => total + (room.busy?.length ?? 0), 0)],
+    [tr("Провайдеры"), providerInfo.size ? [...providerInfo.values()].filter((provider) => provider.enabled).length : "—"],
   ];
   for (const [label, value] of metricItems) {
     const card = node("div", "metric-card");
@@ -823,12 +820,12 @@ function renderOverviewContent(area, period) {
   const chart = node("div", "chart-area");
   const heading = node("div", "chart-heading");
   heading.append(
-    node("span", "chart-title", "Новые чаты"),
+    node("span", "chart-title", tr("Новые чаты")),
     node("span", "metric-sub", `${days[0].label} — ${days.at(-1).label}`),
   );
   chart.append(heading);
   if (!periodTotal) {
-    chart.append(node("p", "chart-empty", "В этом периоде не создано ни одного чата."));
+    chart.append(node("p", "chart-empty", tr("В этом периоде не создано ни одного чата.")));
     area.append(chart);
     return;
   }
@@ -871,9 +868,9 @@ function renderOverviewContent(area, period) {
 async function renderModelsContent(area, period = startTokenPeriod) {
   area.replaceChildren();
   const filters = node("div", "stats-tabs");
-  filters.setAttribute("aria-label", "Период расхода токенов");
+  filters.setAttribute("aria-label", tr("Период расхода токенов"));
   for (const days of [7, 30, 90]) {
-    const filter = node("button", "stats-tab", `${days} д.`);
+    const filter = node("button", "stats-tab", tr`${days} д.`);
     filter.type = "button";
     filter.dataset.days = String(days);
     filter.setAttribute("aria-pressed", String(days === period));
@@ -887,19 +884,19 @@ async function renderModelsContent(area, period = startTokenPeriod) {
     filters.append(filter);
   }
   area.append(filters);
-  const status = node("p", "metric-sub", connected ? "Загружаем расход токенов…" : "Локальный сервер недоступен.");
+  const status = node("p", "metric-sub", connected ? tr("Загружаем расход токенов…") : tr("Локальный сервер недоступен."));
   area.append(status);
   if (!connected) return;
   let summary;
   try {
     summary = await loadTokenSummary(period);
   } catch (error) {
-    status.textContent = `Не удалось загрузить расход токенов: ${error.message}`;
+    status.textContent = tr`Не удалось загрузить расход токенов: ${errorText(error)}`;
     return;
   }
   if (!status.isConnected) return;
   if (!summary.groupList.length) {
-    status.textContent = `За последние ${period} дней нет записей о расходе токенов.`;
+    status.textContent = tr`За последние ${period} дней нет записей о расходе токенов.`;
     return;
   }
   const colors = ["#8898ff", "#59b6d2", "#ac86df", "#e7a37f", "#84bd9c", "#d2c46e", "#c98bb8", "#73c2b4"];
@@ -907,7 +904,7 @@ async function renderModelsContent(area, period = startTokenPeriod) {
   const ids = groupList.map((group) => group.key);
   const peak = Math.max(1, ...[...summary.days.values()].map((day) => day.total));
   const chart = node("div", "chart-area");
-  chart.append(node("span", "chart-title", `Токены по провайдерам и моделям · ${period} дней`));
+  chart.append(node("span", "chart-title", tr`Токены по провайдерам и моделям · ${period} дней`));
   const plot = node("div", "model-usage-plot");
   plot.style.gap = period > 7 ? "2px" : "5px";
   const dayList = [...summary.days.values()];
@@ -915,7 +912,7 @@ async function renderModelsContent(area, period = startTokenPeriod) {
   for (const day of dayList) {
     const column = node("div", "model-usage-column");
     const stack = node("div", "model-usage-stack");
-    stack.title = `${day.label}: ${day.total.toLocaleString("ru")}`;
+    stack.title = `${day.label}: ${day.total.toLocaleString(uiLocale)}`;
     for (const [groupIndex, key] of ids.entries()) {
       const count = day.groups.get(key);
       if (!count) continue;
@@ -958,16 +955,16 @@ async function renderModelsContent(area, period = startTokenPeriod) {
     const row = node("div", "model-usage-legend");
     const key = node("span", "model-usage-key");
     key.style.background = colors[index % colors.length];
-    const label = node("span", "", group.model ? `${group.provider} · ${group.model}` : `${group.provider} · модель не указана`);
-    if (!group.model) label.title = "Старая запись журнала: провайдер не сообщил модель.";
-    row.append(key, label, node("span", "", `${group.estimated ? "≈ " : ""}${group.total.toLocaleString("ru")}`));
+    const label = node("span", "", group.model ? `${group.provider} · ${group.model}` : tr`${group.provider} · модель не указана`);
+    if (!group.model) label.title = tr("Старая запись журнала: провайдер не сообщил модель.");
+    row.append(key, label, node("span", "", `${group.estimated ? "≈ " : ""}${group.total.toLocaleString(uiLocale)}`));
     chart.append(row);
   }
   if (groupList.length > legendCount) {
-    chart.append(node("small", "metric-sub", `Ещё ${groupList.length - legendCount} групп — в журнале расхода.`));
+    chart.append(node("small", "metric-sub", tr`Ещё ${groupList.length - legendCount} групп — в журнале расхода.`));
   }
   if (summary.estimated) {
-    chart.append(node("small", "metric-sub", `≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
+    chart.append(node("small", "metric-sub", tr`≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
   }
   status.remove();
   area.replaceChildren(filters, chart, usageDetails(summary));
@@ -976,53 +973,53 @@ async function renderModelsContent(area, period = startTokenPeriod) {
 async function fillTokenOverview(container, period) {
   container.replaceChildren();
   const heading = node("div", "chart-heading");
-  heading.append(node("span", "chart-title", `Расход токенов · ${period} дн.`));
+  heading.append(node("span", "chart-title", tr`Расход токенов · ${period} дн.`));
   container.append(heading);
   if (!connected) {
     // Стартовый экран рисуется до открытия WebSocket: первое подключение
     // ещё не ошибка, о недоступности говорим только после обрыва.
-    const message = connectedOnce || !apiBase ? "Локальный сервер недоступен." : "Подключаемся к локальному серверу…";
+    const message = connectedOnce || !apiBase ? tr("Локальный сервер недоступен.") : tr("Подключаемся к локальному серверу…");
     container.append(node("p", "chart-empty", message));
     return;
   }
-  const status = node("p", "metric-sub", "Загружаем расход…");
+  const status = node("p", "metric-sub", tr("Загружаем расход…"));
   container.append(status);
   let summary;
   try {
     summary = await loadTokenSummary(period);
   } catch (error) {
-    status.textContent = `Не удалось загрузить расход: ${error.message}`;
+    status.textContent = tr`Не удалось загрузить расход: ${errorText(error)}`;
     return;
   }
   if (!status.isConnected) return;
   status.remove();
   if (!summary.turns) {
-    container.append(node("p", "chart-empty", `За ${period} дн. нет учтённых ходов.`));
+    container.append(node("p", "chart-empty", tr`За ${period} дн. нет учтённых ходов.`));
     return;
   }
   const metrics = node("div", "metrics-grid token-metrics");
-  for (const [label, value] of [["Токены", summary.total], ["Вход", summary.input], ["Выход", summary.output]]) {
+  for (const [label, value] of [[tr("Токены"), summary.total], [tr("Вход"), summary.input], [tr("Выход"), summary.output]]) {
     const card = node("div", "metric-card");
-    card.append(node("span", "metric-label", label), node("span", "metric-value", Number(value).toLocaleString("ru")));
+    card.append(node("span", "metric-label", label), node("span", "metric-value", Number(value).toLocaleString(uiLocale)));
     metrics.append(card);
   }
   container.append(metrics);
   if (summary.cached) {
-    container.append(node("small", "metric-sub", `Из них из кэша: ${summary.cached.toLocaleString("ru")} (входит во вход, отдельно не суммируется).`));
+    container.append(node("small", "metric-sub", tr`Из них из кэша: ${summary.cached.toLocaleString(uiLocale)} (входит во вход, отдельно не суммируется).`));
   }
   if (summary.estimated) {
-    container.append(node("small", "metric-sub", `≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
+    container.append(node("small", "metric-sub", tr`≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
   }
   for (const [provider, total] of summary.providerList.slice(0, 4)) {
     const row = node("div", "token-provider-row");
-    row.append(node("span", "", provider), node("span", "", Number(total).toLocaleString("ru")));
+    row.append(node("span", "", provider), node("span", "", Number(total).toLocaleString(uiLocale)));
     container.append(row);
   }
 }
 
 function renderQuotasContent(area) {
   const heading = node("div", "start-quota-heading");
-  const refresh = node("button", "stats-tab", "Обновить");
+  const refresh = node("button", "stats-tab", tr("Обновить"));
   refresh.type = "button";
   refresh.disabled = !connected;
   refresh.addEventListener("click", async () => {
@@ -1030,7 +1027,7 @@ function renderQuotasContent(area) {
     await loadLimits(true);
     refresh.disabled = !connected;
   });
-  heading.append(node("span", "chart-title", "Лимиты провайдеров"), refresh);
+  heading.append(node("span", "chart-title", tr("Лимиты провайдеров")), refresh);
   const cards = node("div", "start-quota-cards");
   renderQuotaCards(cards, limitAgentIds());
   area.append(heading, cards);
@@ -1132,7 +1129,7 @@ function paintChatStreams(roomId, live, lastMessage) {
     message.dataset.room = roomId;
     const content = node("div", "message-content");
     const meta = node("div", "message-meta");
-    meta.append(node("strong", "", names[author]), node("span", "destination", "печатает…"));
+    meta.append(node("strong", "", names[author]), node("span", "destination", tr("печатает…")));
     const body = node("div", "markdown");
     renderStreamBody(body, output);
     content.append(meta, body);
@@ -1171,11 +1168,11 @@ async function notifyTurnFinished(roomId, agent, last) {
 }
 
 const commandSummaries = [
-  [/^(?:cat|type|get-content|gc|head|tail|less|more|bat)\s+(?:-\S+\s+)*(.+)$/i, "Чтение"],
-  [/^(?:ls|dir|get-childitem|gci|tree)\b\s*(.*)$/i, "Список файлов"],
-  [/^(?:rg|grep|egrep|select-string|findstr|ag)\s+(?:-\S+\s+)*(.+)$/i, "Поиск"],
-  [/^find\s+(.+)$/i, "Поиск файлов"],
-  [/^(?:sed\s+-n\s+\S+|wc\s+-l)\s+(.+)$/i, "Чтение"]
+  [/^(?:cat|type|get-content|gc|head|tail|less|more|bat)\s+(?:-\S+\s+)*(.+)$/i, tr("Чтение")],
+  [/^(?:ls|dir|get-childitem|gci|tree)\b\s*(.*)$/i, tr("Список файлов")],
+  [/^(?:rg|grep|egrep|select-string|findstr|ag)\s+(?:-\S+\s+)*(.+)$/i, tr("Поиск")],
+  [/^find\s+(.+)$/i, tr("Поиск файлов")],
+  [/^(?:sed\s+-n\s+\S+|wc\s+-l)\s+(.+)$/i, tr("Чтение")]
 ];
 
 function summarizeCommand(line) {
@@ -1195,7 +1192,7 @@ function workspaceKey(path) {
 }
 
 function workspaceName(path) {
-  return String(path || "").replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || "Без папки";
+  return String(path || "").replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || tr("Без папки");
 }
 
 async function refreshProjects() {
@@ -1271,10 +1268,10 @@ function renderRoomSort() {
   const button = $("room-sort");
   if (!button) return;
   const created = roomSort === "created";
-  button.replaceChildren(sidebarGlyph('sort'), node('span','', created ? 'По созданию' : 'По активности'));
+  button.replaceChildren(sidebarGlyph('sort'), node('span','', created ? tr('По созданию') : tr('По активности')));
   button.title = created
-    ? "Порядок: по дате создания. Нажмите, чтобы сортировать по последней активности."
-    : "Порядок: по последней активности. Нажмите, чтобы сортировать по дате создания.";
+    ? tr("Порядок: по дате создания. Нажмите, чтобы сортировать по последней активности.")
+    : tr("Порядок: по последней активности. Нажмите, чтобы сортировать по дате создания.");
   button.setAttribute("aria-label", button.title);
 }
 
@@ -1381,21 +1378,21 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   closeRoomMenu({ restoreFocus: false });
   roomMenuTarget = roomId;
   roomMenuTrigger = trigger || null;
-  roomMenu.setAttribute("aria-label", `Действия с чатом «${room.title}»`);
+  roomMenu.setAttribute("aria-label", tr`Действия с чатом «${room.title}»`);
   const title = node("div", "room-menu-title", room.title);
   title.title = room.title;
   title.setAttribute("role", "presentation");
   roomMenu.append(title);
 
   if (activeId && roomId !== activeId && !room.workflow && !room.archived) {
-    addRoomMenuItem("Открыть рядом", () => {
+    addRoomMenuItem(tr("Открыть рядом"), () => {
       closeRoomMenu({ restoreFocus: false });
       setDrawer($("sidebar"), false);
       splitChat.open(roomId);
     });
   }
   const pinned = pinnedRooms.has(roomId);
-  addRoomMenuItem(pinned ? "Открепить" : "Закрепить", () => {
+  addRoomMenuItem(pinned ? tr("Открепить") : tr("Закрепить"), () => {
     closeRoomMenu({ restoreFocus: false });
     togglePinnedRoom(roomId);
   });
@@ -1403,7 +1400,7 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   const read = roomReadApi();
   if (read?.markRead && read?.markUnread) {
     const unread = roomIsUnread(room);
-    addRoomMenuItem(unread ? "Отметить прочитанным" : "Отметить непрочитанным", () => {
+    addRoomMenuItem(unread ? tr("Отметить прочитанным") : tr("Отметить непрочитанным"), () => {
       try {
         if (unread) read.markRead(room);
         else read.markUnread(room);
@@ -1416,12 +1413,12 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
     });
   }
 
-  addRoomMenuItem("Переименовать", () => {
+  addRoomMenuItem(tr("Переименовать"), () => {
     closeRoomMenu({ restoreFocus: false });
     openRoomDialog("rename", roomId, trigger);
   });
 
-  addRoomMenuItem(room.archived ? "Вернуть из архива" : "Архивировать", async () => {
+  addRoomMenuItem(room.archived ? tr("Вернуть из архива") : tr("Архивировать"), async () => {
     closeRoomMenu({ restoreFocus: false });
     await setRoomArchived(roomId, !room.archived);
     focusAfterRoomChange(roomId);
@@ -1430,19 +1427,19 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   const link = roomDeepLink(roomId);
   if (link && navigator.clipboard?.writeText) {
     let copyItem = null;
-    copyItem = addRoomMenuItem("Копировать ссылку", async () => {
+    copyItem = addRoomMenuItem(tr("Копировать ссылку"), async () => {
       try {
         await navigator.clipboard.writeText(link);
-        copyItem.textContent = "Ссылка скопирована";
+        copyItem.textContent = tr("Ссылка скопирована");
         copyItem.disabled = true;
         setTimeout(() => { if (roomMenuTarget === roomId) closeRoomMenu(); }, 900);
       } catch {
-        copyItem.textContent = "Не удалось скопировать";
+        copyItem.textContent = tr("Не удалось скопировать");
       }
     });
   }
 
-  addRoomMenuItem("Новый чат в этой папке", () => {
+  addRoomMenuItem(tr("Новый чат в этой папке"), () => {
     closeRoomMenu({ restoreFocus: false });
     if (activeId) drafts.set(activeId, draft.value);
     void createQuickChat(room.workspace);
@@ -1451,7 +1448,7 @@ function openRoomMenu(roomId, { trigger, point = null } = {}) {
   const separator = node("div", "room-menu-sep");
   separator.setAttribute("role", "separator");
   roomMenu.append(separator);
-  addRoomMenuItem("Удалить чат", () => {
+  addRoomMenuItem(tr("Удалить чат"), () => {
     closeRoomMenu({ restoreFocus: false });
     openRoomDialog("delete", roomId, trigger);
   }, { danger: true });
@@ -1500,14 +1497,14 @@ function roomStamp(room) {
   return roomSort === 'created' ? roomCreatedAt(room) : roomActivityAt(room);
 }
 function roomDayGroup(stamp, now = new Date()) {
-  if (!stamp) return 'Без даты';
+  if (!stamp) return tr('Без даты');
   const day = new Date(stamp);
   const midnight = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   const age = (midnight(now) - midnight(day)) / 86400000;
-  return age <= 0 ? 'Сегодня' : age === 1 ? 'Вчера' : age < 7 ? 'За неделю' : age < 30 ? 'За месяц' : 'Ранее';
+  return age <= 0 ? tr('Сегодня') : age === 1 ? tr('Вчера') : age < 7 ? tr('За неделю') : age < 30 ? tr('За месяц') : tr('Ранее');
 }
 function shortWorkspace(path) {
-  return String(path || '').split(/[\\/]/).filter(Boolean).pop() || 'Без папки';
+  return String(path || '').split(/[\\/]/).filter(Boolean).pop() || tr('Без папки');
 }
 
 function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
@@ -1518,22 +1515,22 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.type = "button";
   button.dataset.room = room.id;
   button.title = room.title;
-  button.setAttribute("aria-label", unread ? `${room.title}, есть непрочитанные сообщения` : room.title);
+  button.setAttribute("aria-label", unread ? tr`${room.title}, есть непрочитанные сообщения` : room.title);
   button.draggable = Boolean(window.__TAURI__?.core?.invoke);
   button.setAttribute("aria-current", String(room.id === activeId));
   const copy = node('span', 'history-copy');
   const details = node('span', 'history-details');
-  const badge = node("span", "room-draft", "Черновик");
+  const badge = node("span", "room-draft", tr("Черновик"));
   badge.hidden = !hasRoomDraft(room.id);
   details.append(badge);
   if (room.branch) {
     const origin = node("span", "room-origin");
     origin.append(sidebarGlyph("branch"));
-    origin.title = `Ветка: ${rooms.get(room.branch.room)?.title || "исходный чат"} · №${room.branch.seq}`;
+    origin.title = tr`Ветка: ${rooms.get(room.branch.room)?.title || tr("исходный чат")} · №${room.branch.seq}`;
     details.append(origin);
   }
   const folder = node('span','history-folder',shortWorkspace(room.workspace));
-  folder.title = room.workspace || 'Без папки';
+  folder.title = room.workspace || tr('Без папки');
   const dot = node("i", "history-dot");
   dot.title = folder.title;
   dot.style.setProperty("--project-hue", projectHue(room.workspace));
@@ -1541,7 +1538,7 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   const stamp = roomStamp(room);
   if (stamp) {
     const when = new Date(stamp);
-    const label = roomDayGroup(stamp) === 'Сегодня' ? clock.format(when) : when.toLocaleDateString('ru', {day:'numeric', month:'short'});
+    const label = roomDayGroup(stamp) === tr('Сегодня') ? clock.format(when) : when.toLocaleDateString(uiLocale, {day:'numeric', month:'short'});
     const time = node('time', '', label);
     time.dateTime = when.toISOString();
     details.append(time);
@@ -1552,7 +1549,7 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + shortWorkspace(room.workspace));
   if (room.busy.length || room.queued?.length) {
     const state = node('span','room-working');
-    state.title = room.busy.length ? 'Агент работает' : 'В очереди';
+    state.title = room.busy.length ? tr('Агент работает') : tr('В очереди');
     state.setAttribute('aria-label',state.title);
     state.append(sidebarGlyph(room.busy.length ? 'busy' : 'clock'));
     button.append(state);
@@ -1560,7 +1557,7 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   if (unread) {
     const mark = node("span", "room-unread-dot");
     mark.setAttribute("aria-hidden", "true");
-    mark.title = "Непрочитанные сообщения";
+    mark.title = tr("Непрочитанные сообщения");
     button.append(mark);
   }
   button.addEventListener("dragstart", (event) => {
@@ -1574,7 +1571,7 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   pin.type = "button";
   pin.dataset.room = room.id;
   pin.setAttribute("aria-pressed", String(pinned));
-  pin.title = pinned ? "Открепить чат" : "Закрепить чат";
+  pin.title = pinned ? tr("Открепить чат") : tr("Закрепить чат");
   pin.setAttribute("aria-label", `${pin.title}: ${room.title}`);
   pin.innerHTML = PIN_ICON;
   pin.addEventListener("click", () => togglePinnedRoom(room.id));
@@ -1582,8 +1579,8 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   more.append(sidebarGlyph("more"));
   more.type = "button";
   more.dataset.room = room.id;
-  more.title = "Действия с чатом";
-  more.setAttribute("aria-label", `Действия с чатом «${room.title}»`);
+  more.title = tr("Действия с чатом");
+  more.setAttribute("aria-label", tr`Действия с чатом «${room.title}»`);
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-controls", "room-menu");
   more.setAttribute("aria-expanded", String(roomMenuTarget === room.id && !roomMenu.hidden));
@@ -1633,7 +1630,7 @@ function renderRooms() {
     .filter(isListedRoom)
     .filter((room) => Boolean(room.archived) === showArchive)
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
-  if (!sorted.length) list.append(node("p", "rooms-empty", query ? "Чаты не найдены" : showArchive ? "Архив пуст" : "Чатов пока нет"));
+  if (!sorted.length) list.append(node("p", "rooms-empty", query ? tr("Чаты не найдены") : showArchive ? tr("Архив пуст") : tr("Чатов пока нет")));
   appendRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
   if (!roomMenu.hidden && roomMenuTarget) {
     roomMenuTrigger = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === roomMenuTarget) || null;
@@ -1666,17 +1663,17 @@ function paintProjects() {
   list.replaceChildren();
   showError("projects-error", null);
   if (!window.__TAURI__?.core?.invoke) {
-    list.append(node("p", "projects-empty", "Проекты доступны в приложении Mecode."));
+    list.append(node("p", "projects-empty", tr("Проекты доступны в приложении Mecode.")));
     return;
   }
   if (!projectViews.length) {
     const empty = node("div", "projects-empty");
     empty.append(
       icon("folder", 40),
-      node("p", "", "Проектов пока нет"),
-      node("small", "", "Создайте проект: выберите существующую папку или оставьте поле пустым — Mecode подготовит отдельную папку.")
+      node("p", "", tr("Проектов пока нет")),
+      node("small", "", tr("Создайте проект: выберите существующую папку или оставьте поле пустым — Mecode подготовит отдельную папку."))
     );
-    const create = node("button", "send", "＋ Создать проект");
+    const create = node("button", "send", tr("＋ Создать проект"));
     create.type = "button";
     create.addEventListener("click", openProjectDialog);
     empty.append(create);
@@ -1687,11 +1684,7 @@ function paintProjects() {
 }
 
 function chatCountLabel(count) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return "чат";
-  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) return "чата";
-  return "чатов";
+  return tr.count(count, "чат|чата|чатов");
 }
 
 // Чаты проекта считаем по текущему списку комнат, а не по room_ids из projects_list:
@@ -1711,10 +1704,10 @@ function renderProjectCard(project) {
   card.append(head);
   if (project.description) card.append(node("p", "projects-description", project.description));
   card.append(node("p", "projects-path", project.workspace));
-  if (!project.available) card.append(node("p", "projects-note", "Папка недоступна: чаты откроются, когда папка вернётся."));
+  if (!project.available) card.append(node("p", "projects-note", tr("Папка недоступна: чаты откроются, когда папка вернётся.")));
   if (project.context_files?.length) {
     const files = node("div", "projects-files");
-    files.append(node("span", "projects-files-title", "Контекст:"));
+    files.append(node("span", "projects-files-title", tr("Контекст:")));
     for (const file of project.context_files) {
       const chip = node("span", "projects-file", workspaceName(file));
       chip.title = file;
@@ -1732,7 +1725,7 @@ function renderProjectCard(project) {
   }
   if (chats.childElementCount) card.append(chats);
   const actions = node("div", "projects-actions");
-  const create = node("button", "projects-action", "＋ Новый чат");
+  const create = node("button", "projects-action", tr("＋ Новый чат"));
   create.type = "button";
   create.disabled = !connected || !project.available;
   create.addEventListener("click", async () => {
@@ -1741,7 +1734,7 @@ function renderProjectCard(project) {
     paintProjects();
     renderRooms();
   });
-  const settings = node("button", "projects-action", "Настройки");
+  const settings = node("button", "projects-action", tr("Настройки"));
   settings.type = "button";
   settings.addEventListener("click", () => {
     projectToOpen = project.workspace;
@@ -1749,7 +1742,7 @@ function renderProjectCard(project) {
   });
   actions.append(create, settings);
   if (project.context_files?.length) {
-    const attach = node("button", "projects-action", "Приложить контекст");
+    const attach = node("button", "projects-action", tr("Приложить контекст"));
     attach.type = "button";
     attach.addEventListener("click", () => void attachProjectContext(project));
     actions.append(attach);
@@ -1784,8 +1777,8 @@ function renderProjectContext() {
   const project = projectForWorkspace(rooms.get(activeId)?.workspace);
   button.hidden = !project?.context_files?.length;
   button.title = project?.context_files?.length
-    ? `Приложить файлы контекста проекта «${project.name}»`
-    : "У этого чата нет проекта с файлами контекста";
+    ? tr`Приложить файлы контекста проекта «${project.name}»`
+    : tr("У этого чата нет проекта с файлами контекста");
 }
 
 const attachmentMimes = {
@@ -1823,7 +1816,7 @@ async function attachProjectContext(project) {
       const type = attachmentMime(name);
       const blob = new Blob([new Uint8Array(buffer)], { type });
       if (blob.size > fileLimit) {
-        showError("inline-error", `Файл контекста больше 100 МиБ: ${name}`);
+        showError("inline-error", tr`Файл контекста больше 100 МиБ: ${name}`);
         continue;
       }
       files.push({ file: new File([blob], name, { type }), sourcePath: path });
@@ -1862,7 +1855,7 @@ function drawProjectDialogFiles() {
     name.title = path;
     const remove = node("button", "", "×");
     remove.type = "button";
-    remove.setAttribute("aria-label", `Убрать ${workspaceName(path)}`);
+    remove.setAttribute("aria-label", tr`Убрать ${workspaceName(path)}`);
     remove.addEventListener("click", () => {
       const index = projectDialogFiles.indexOf(path);
       if (index >= 0) projectDialogFiles.splice(index, 1);
@@ -1871,7 +1864,7 @@ function drawProjectDialogFiles() {
     chip.append(name, remove);
     list.append(chip);
   }
-  if (!projectDialogFiles.length) list.append(node("small", "", "Файлы не выбраны."));
+  if (!projectDialogFiles.length) list.append(node("small", "", tr("Файлы не выбраны.")));
 }
 
 $("nav-projects").addEventListener("click", () => setProjectsView(!projectsOpen));
@@ -1890,13 +1883,13 @@ $("project-form-cancel").addEventListener("click", () => $("project-dialog").clo
 $("project-form-pick-workspace").addEventListener("click", async () => {
   const open = window.__TAURI__?.dialog?.open;
   if (!open) return;
-  const folder = await open({ directory: true, multiple: false, title: "Выберите папку проекта" });
+  const folder = await open({ directory: true, multiple: false, title: tr("Выберите папку проекта") });
   if (typeof folder === "string") $("project-form-workspace").value = folder;
 });
 $("project-form-pick-files").addEventListener("click", async () => {
   const open = window.__TAURI__?.dialog?.open;
   if (!open) return;
-  const picked = await open({ multiple: true, title: "Файлы контекста проекта" });
+  const picked = await open({ multiple: true, title: tr("Файлы контекста проекта") });
   const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
   const known = new Set(projectDialogFiles.map(workspaceKey));
   for (const path of paths) {
@@ -1907,7 +1900,7 @@ $("project-form-pick-files").addEventListener("click", async () => {
   }
   if (projectDialogFiles.length > 8) {
     projectDialogFiles = projectDialogFiles.slice(0, 8);
-    showError("project-form-error", "Можно выбрать до 8 файлов контекста");
+    showError("project-form-error", tr("Можно выбрать до 8 файлов контекста"));
   }
   drawProjectDialogFiles();
 });
@@ -1915,7 +1908,7 @@ $("project-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = $("project-form-name").value.trim();
   if (!name) {
-    showError("project-form-error", "Укажите название проекта");
+    showError("project-form-error", tr("Укажите название проекта"));
     $("project-form-name").focus();
     return;
   }
@@ -1955,8 +1948,8 @@ function renderMessageMatches(list) {
   list.replaceChildren();
   if (!messageMatches?.length) {
     const description = messageSearchError || (messageMatches
-      ? "Сообщения не найдены"
-      : $("room-search").value.trim().length < 2 ? "Введите хотя бы два символа" : "Поиск сообщений…");
+      ? tr("Сообщения не найдены")
+      : $("room-search").value.trim().length < 2 ? tr("Введите хотя бы два символа") : tr("Поиск сообщений…"));
     list.append(node("p", "rooms-empty", description));
     return;
   }
@@ -1985,7 +1978,7 @@ function scheduleMessageSearch() {
       const result = await request("/api/search/messages?" + new URLSearchParams({ q: query }));
       if (generation === searchGeneration) messageMatches = result;
     } catch (error) {
-      if (generation === searchGeneration) messageSearchError = error.message || String(error);
+      if (generation === searchGeneration) messageSearchError = errorText(error);
     }
     if (generation === searchGeneration) renderRooms();
   }, 200);
@@ -1997,18 +1990,18 @@ function renderControls() {
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
-  const title = room?.title || "Чаты проекта";
+  const title = room?.title || tr("Чаты проекта");
   $("room-title").textContent = title;
   $("room-actions").hidden = !room;
-  $("project-name").textContent = workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || "Выбрать папку";
-  $("change-workspace").title = workspace ? `Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : "Выбрать папку для новых чатов";
-  $("change-workspace").setAttribute("aria-label", workspace ? `Выбрать папку. Сейчас: ${workspace}` : "Выбрать рабочую папку");
+  $("project-name").textContent = workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || tr("Выбрать папку");
+  $("change-workspace").title = workspace ? tr`Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : tr("Выбрать папку для новых чатов");
+  $("change-workspace").setAttribute("aria-label", workspace ? tr`Выбрать папку. Сейчас: ${workspace}` : tr("Выбрать рабочую папку"));
   $("change-workspace").disabled = !connected || creatingRoom || choosingWorkspace || sending.has(activeId) || !window.__TAURI__?.dialog?.open;
   renderWorkspaceActions(room);
   $("new-room").disabled = !connected || creatingRoom || choosingWorkspace;
   $("rename-room").disabled = !connected;
   $("archive-room").disabled = !connected;
-  $("archive-room").textContent = rooms.get(activeId)?.archived ? "Вернуть из архива" : "Архивировать";
+  $("archive-room").textContent = rooms.get(activeId)?.archived ? tr("Вернуть из архива") : tr("Архивировать");
   $("continue-room").disabled = !connected;
   $("worktree-room").disabled = !connected || !room || worktreesInProgress.has(activeId) || !window.__TAURI__?.core?.invoke;
   $("delete-room").disabled = !connected;
@@ -2033,7 +2026,7 @@ function renderControls() {
   renderProjectContext();
   $("stop").disabled = !connected || stopping.has(activeId);
   $("queue-status").textContent = workflow ? workflowLabels[workflow.status] : passedMessages.has(activeId)
-    ? `${names[passedMessages.get(activeId)] || "Агент"} прочтёт сообщение сразу после текущего действия` : "";
+    ? tr`${names[passedMessages.get(activeId)] || tr("Агент")} прочтёт сообщение сразу после текущего действия` : "";
   renderSendNow($("send-now"), room, $("send").disabled);
   renderAgentStops(room);
   renderStarters(room);
@@ -2044,14 +2037,14 @@ function renderControls() {
 function renderSendNow(button, room, disabled) {
   button.hidden = !room?.busy?.length || Boolean(room.workflow) || pairRunning(room) || settingsPreferences.followup === "steer";
   button.disabled = disabled;
-  button.title = "Отправить сразу" + (settingsPreferences.sendKey === "enter" ? " · Ctrl+Enter" : "")
-    + "\nClaude и Codex прочтут сообщение, не прерывая работу. Другой агент остановится и начнёт с него.";
+  button.title = tr("Отправить сразу") + (settingsPreferences.sendKey === "enter" ? " · Ctrl+Enter" : "")
+    + tr("\nClaude и Codex прочтут сообщение, не прерывая работу. Другой агент остановится и начнёт с него.");
 }
 
 function contextSummary(context) {
   if (context?.used == null) return "—";
   const used = tokenNumber.format(context.used);
-  return context.window > 0 ? `${used} / ${tokenNumber.format(context.window)}` : `${used} ток.`;
+  return context.window > 0 ? `${used} / ${tokenNumber.format(context.window)}` : tr`${used} ток.`;
 }
 
 function meter(value, max, label) {
@@ -2079,11 +2072,11 @@ function usedContextAgents(room) {
   return messageAgents.filter((agent) => used.has(agent));
 }
 
-const toolTitles = {activity:'Активность', workspace:'О чате', changes:'Изменения Git', files:'Открыть файл',
-  terminal:'Терминал', browse:'Просмотр', plugins:'Плагины', review:'Проверка', preview:'Браузер проекта',
-  tasks:'Задачи', 'project-files':'Файлы проекта'};
+const toolTitles = {activity:tr('Активность'), workspace:tr('О чате'), changes:tr('Изменения Git'), files:tr('Открыть файл'),
+  terminal:tr('Терминал'), browse:tr('Просмотр'), plugins:tr('Плагины'), review:tr('Проверка'), preview:tr('Браузер проекта'),
+  tasks:tr('Задачи'), 'project-files':tr('Файлы проекта')};
 function renderContext() {
-  $('tool-title').textContent = toolTitles[panel] || 'Просмотр';
+  $('tool-title').textContent = toolTitles[panel] || tr('Просмотр');
   syncInspectorSection(panel);
   const room = rooms.get(activeId);
   const used = usedContextAgents(room);
@@ -2102,23 +2095,23 @@ function renderContext() {
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
     const working = room.busy.includes(agent);
-    const status = working ? "Работает" : room.queued?.includes(agent) ? "В очереди" : agents.includes(agent) && health && !health[agent] ? "CLI недоступен" : "Ожидает";
+    const status = working ? tr("Работает") : room.queued?.includes(agent) ? tr("В очереди") : agents.includes(agent) && health && !health[agent] ? tr("CLI недоступен") : tr("Ожидает");
     const top = node("div", "agent-card-top");
     top.append(avatar(agent), node("strong", "", names[agent]), node("span", working ? "agent-state working" : "agent-state", status));
-    card.append(top, contextLine(agent, room.context?.[agent], "Контекст"));
+    card.append(top, contextLine(agent, room.context?.[agent], tr("Контекст")));
     const notes = room.memory?.[agent] || [];
     const folders = room.memory?.[`${agent}:folders`] || 0;
     const instructions = room.memory?.[`${agent}:instructions`];
     if (notes.length || folders || instructions) {
       const parts = [];
-      if (notes.length) parts.push(`заметок: ${notes.length}`);
-      if (folders) parts.push(`папок: ${folders}`);
-      if (instructions) parts.push("инструкции проекта");
-      const memory = node("p", "agent-memory", `Контекст проекта: ${parts.join(" · ")}`);
-      memory.title = notes.length ? notes.join("\n") : "Заметок памяти нет";
+      if (notes.length) parts.push(tr`заметок: ${notes.length}`);
+      if (folders) parts.push(tr`папок: ${folders}`);
+      if (instructions) parts.push(tr("инструкции проекта"));
+      const memory = node("p", "agent-memory", tr`Контекст проекта: ${parts.join(" · ")}`);
+      memory.title = notes.length ? notes.join("\n") : tr("Заметок памяти нет");
       card.append(memory);
     }
-    if (health?.[agent]) card.title = health[agent];
+    if (health?.[agent]) card.title = trCore(health[agent]);
     list.append(card);
   }
   const content = $("panel-content");
@@ -2163,17 +2156,17 @@ function renderContext() {
     .filter((message) => message.kind === "activity" || message.kind === "error")
     .sort((a, b) => b.seq - a.seq).slice(0, 12);
   if (!events.length) {
-    content.append(node("p", "empty-panel", "Здесь появятся действия агентов и ошибки."));
+    content.append(node("p", "empty-panel", tr("Здесь появятся действия агентов и ошибки.")));
     return;
   }
   const timeline = node("ol", "events");
   for (const event of events) {
     const row = node("li", event.kind);
     const step = event.kind === "activity" ? activityPreview(event.text) : null;
-    const known = step && step.text !== "Действие агента";
-    const what = node("strong", "", known ? step.text : event.kind === "error" ? names[event.author] : event.text.split("\n")[0]);
-    if (describeActivity(event.text).kind !== "hidden") what.title = event.text.slice(0, 600);
-    const detail = node("small", "", event.kind === "error" ? event.text.split("\n")[0]
+    const known = step && step.text !== tr("Действие агента");
+    const what = node("strong", "", known ? step.text : event.kind === "error" ? names[event.author] : activityRaw(event.text.split("\n")[0]));
+    if (describeActivity(event.text).kind !== "hidden") what.title = event.kind === "error" ? trCore(event.text.slice(0, 600)) : activityRaw(event.text.slice(0, 600));
+    const detail = node("small", "", event.kind === "error" ? trCore(event.text.split("\n")[0])
       : `${names[event.author]} · ${clock.format(new Date(event.ts))}`);
     if (step?.failed) row.classList.add("is-failed");
     row.append(what, detail);
@@ -2185,12 +2178,12 @@ function renderContext() {
 function resetText(epoch) {
   if (!(epoch > 0)) return "—";
   const minutes = Math.ceil((epoch * 1000 - Date.now()) / 60000);
-  if (minutes <= 0) return "Истёк";
+  if (minutes <= 0) return tr("Истёк");
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor(minutes % 1440 / 60);
   const rest = minutes % 60;
-  if (days) return `${days}д ${hours}ч`;
-  return [hours && `${hours}ч`, rest && `${rest}м`].filter(Boolean).join(" ");
+  if (days) return tr`${days}д ${hours}ч`;
+  return [hours && tr`${hours}ч`, rest && tr`${rest}м`].filter(Boolean).join(" ");
 }
 
 function remainingPercent(used) {
@@ -2198,7 +2191,7 @@ function remainingPercent(used) {
 }
 
 function expiredClaude(agent, limits) {
-  return agent === "claude" && limits?.error === "Claude не вернул лимиты" &&
+  return agent === "claude" && limits?.error === "Claude не вернул лимиты" && // i18n: текст ядра
     limits.windows?.length > 0 && limits.windows.every(w => w.resets_at > 0 && w.resets_at * 1000 <= Date.now());
 }
 
@@ -2220,9 +2213,9 @@ function mergeQuotas(next) {
     const balance=window.cliAccounts?.quota?.(agent,activeId,quotas[agent]) ?? quotas[agent];
     if (expiredClaude(agent, balance)) return [];
     const percent = remainingPercent( balance?.windows?.find((window) => window.id === "5h")?.used_percent);
-    return Number.isFinite(percent) ? [`${initials[agent]} ${percent.toLocaleString("ru-RU",{maximumFractionDigits:2})}%`] : [];
+    return Number.isFinite(percent) ? [`${initials[agent]} ${percent.toLocaleString(uiLocale,{maximumFractionDigits:2})}%`] : [];
   });
-  $("status-limits").textContent = usage.length ? `Осталось за 5ч · ${usage.join(" / ")}` : "";
+  $("status-limits").textContent = usage.length ? tr`Осталось за 5ч · ${usage.join(" / ")}` : "";
   renderLimits();
   window.cliAccounts?.schedule();
 }
@@ -2295,8 +2288,8 @@ function renderLimits() {
     quotas?.[agent]?.windows?.some((window) => Number.isFinite(window.used_percent) && window.used_percent >= 100));
   const warnings = [
     limitsRequestError?.message || limitsRequestError,
-    failed.length && `Не удалось обновить лимиты: ${failed.map(providerLabel).join(", ")}.`,
-    exhausted.length && `Лимит исчерпан: ${exhausted.map(providerLabel).join(", ")}.`,
+    failed.length && tr`Не удалось обновить лимиты: ${failed.map(providerLabel).join(", ")}.`,
+    exhausted.length && tr`Лимит исчерпан: ${exhausted.map(providerLabel).join(", ")}.`,
   ].filter(Boolean);
   showError("limits-error", warnings.join(" "));
   renderQuotaCards(content, visibleProviders);
@@ -2323,7 +2316,7 @@ function renderQuotaCards(content, providers) {
     title.prepend(providerIcon(agent));
     heading.append(title);
     if (expiredClaude(agent, limits)) {
-      group.append(heading, node("small", "quota-last", "Подписка истекла"));
+      group.append(heading, node("small", "quota-last", tr("Подписка истекла")));
       content.append(group);
       continue;
     }
@@ -2335,18 +2328,18 @@ function renderQuotaCards(content, providers) {
     if (isProfile) {
       renderProfileUsage(group, limits);
     } else if (!limits?.windows?.length) {
-      group.append(node("p", "empty-panel", quotaRequest ? "Загружаем…" : "Данных пока нет"));
+      group.append(node("p", "empty-panel", quotaRequest ? tr("Загружаем…") : tr("Данных пока нет")));
     } else {
       for (const id of ["5h", "7d"]) {
         const window = limits.windows.find((item) => item.id === id);
         const value = remainingPercent(window?.used_percent);
         const row = node("div", "quota-window");
-        const used = node("span", "quota-used", value === null ? "—" : `${value.toLocaleString("ru-RU",{maximumFractionDigits:2})}%`);
-        used.title = "Осталось";
+        const used = node("span", "quota-used", value === null ? "—" : `${value.toLocaleString(uiLocale,{maximumFractionDigits:2})}%`);
+        used.title = tr("Осталось");
         const reset = node("span", "quota-reset", resetText(window?.resets_at));
-        reset.title = window?.resets_at ? `Сброс: ${new Date(window.resets_at * 1000).toLocaleString()}` : "Время сброса неизвестно";
+        reset.title = window?.resets_at ? tr`Сброс: ${new Date(window.resets_at * 1000).toLocaleString(uiLocale)}` : tr("Время сброса неизвестно");
         if (window?.resets_at) reset.dataset.reset = String(window.resets_at);
-        row.append(node("span", "", id), meter(value, 100, `${providerLabel(agent)}, ${id}, осталось`), used, reset);
+        row.append(node("span", "", id), meter(value, 100, tr`${providerLabel(agent)}, ${id}, осталось`), used, reset);
         group.append(row);
       }
     }
@@ -2356,13 +2349,13 @@ function renderQuotaCards(content, providers) {
         const today = updated.toDateString() === new Date().toDateString();
         const label = today ? clock.format(updated) : `${date.format(updated)} · ${clock.format(updated)}`;
         const stale = Date.now() - updated.getTime() > 30 * 60 * 1000;
-        const line = node("small", "quota-updated", stale ? `Устарело: обновлено ${label}` : `Обновлено ${label}`);
+        const line = node("small", "quota-updated", stale ? tr`Устарело: обновлено ${label}` : tr`Обновлено ${label}`);
         if (stale) line.classList.add("quota-stale");
         group.append(line);
       }
     }
     if (limits?.error) {
-      group.append(node("small", "quota-stale", `Ошибка обновления: ${String(limits.error).slice(0, 300)}`));
+      group.append(node("small", "quota-stale", tr`Ошибка обновления: ${trCore(String(limits.error)).slice(0, 300)}`));
     }
     content.append(group);
   }
@@ -2375,31 +2368,31 @@ function formatMoney(value, currency) {
   const amount = Number(value);
   if (currency) {
     try {
-      return new Intl.NumberFormat("ru", { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
+      return new Intl.NumberFormat(uiLocale, { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
     } catch {
       // Неизвестная валюта — ниже покажем код рядом с числом.
     }
   }
-  const text = amount.toLocaleString("ru", { maximumFractionDigits: 2 });
+  const text = amount.toLocaleString(uiLocale, { maximumFractionDigits: 2 });
   return currency ? `${text} ${currency}` : text;
 }
 
 function resetPeriod(label) {
-  return { daily: "ежедневно", weekly: "еженедельно", monthly: "ежемесячно" }[label] || label || "";
+  return { daily: tr("ежедневно"), weekly: tr("еженедельно"), monthly: tr("ежемесячно") }[label] || label || "";
 }
 
 // Денежный лимит ключа (OpenRouter) или баланс аккаунта (DeepSeek) — не токенная квота.
 function renderProviderLimit(group, limit) {
   if (limit.kind === "balance") {
     const row = node("div", "quota-usage-row");
-    row.append(node("span", "", "Баланс (не квота)"), node("span", "quota-usage-value", formatMoney(limit.remaining, limit.currency)));
+    row.append(node("span", "", tr("Баланс (не квота)")), node("span", "quota-usage-value", formatMoney(limit.remaining, limit.currency)));
     group.append(row);
     return;
   }
   if (limit.kind !== "key") return;
-  const rows = [["Лимит ключа", limit.limit == null ? "Без лимита" : formatMoney(limit.limit, limit.currency)]];
-  if (limit.remaining != null) rows.push(["Осталось", formatMoney(limit.remaining, limit.currency)]);
-  if (limit.used != null) rows.push(["Использовано", formatMoney(limit.used, limit.currency)]);
+  const rows = [[tr("Лимит ключа"), limit.limit == null ? tr("Без лимита") : formatMoney(limit.limit, limit.currency)]];
+  if (limit.remaining != null) rows.push([tr("Осталось"), formatMoney(limit.remaining, limit.currency)]);
+  if (limit.used != null) rows.push([tr("Использовано"), formatMoney(limit.used, limit.currency)]);
   for (const [label, value] of rows) {
     const row = node("div", "quota-usage-row");
     row.append(node("span", "", label), node("span", "quota-usage-value", value));
@@ -2407,14 +2400,14 @@ function renderProviderLimit(group, limit) {
   }
   if (limit.limit > 0 && limit.used != null) {
     const percent = remainingPercent((limit.used / limit.limit) * 100);
-    group.append(meter(percent, 100, `Осталось ${Math.round(percent)}% лимита ключа`));
-    group.append(node("small", "quota-last", `Осталось ${Math.round(percent)}% лимита ключа`));
+    group.append(meter(percent, 100, tr`Осталось ${Math.round(percent)}% лимита ключа`));
+    group.append(node("small", "quota-last", tr`Осталось ${Math.round(percent)}% лимита ключа`));
   }
   const parts = [];
   const period = resetPeriod(limit.reset_label);
-  if (period) parts.push(`Сброс ${period}`);
+  if (period) parts.push(tr`Сброс ${period}`);
   const at = limit.resets_at ? new Date(limit.resets_at) : null;
-  if (at && !Number.isNaN(at.getTime())) parts.push(`до ${date.format(at)} ${clock.format(at)}`);
+  if (at && !Number.isNaN(at.getTime())) parts.push(tr`до ${date.format(at)} ${clock.format(at)}`);
   if (parts.length) group.append(node("small", "quota-last", parts.join(" · ")));
 }
 
@@ -2423,20 +2416,20 @@ function renderProfileUsage(group, limits) {
   if (providerLimit) renderProviderLimit(group, providerLimit);
   const usage = limits?.accounted;
   if (!usage?.turns) {
-    if (!providerLimit && !limits?.error) group.append(node("small", "quota-last", "Нет запросов"));
+    if (!providerLimit && !limits?.error) group.append(node("small", "quota-last", tr("Нет запросов")));
     return;
   }
-  const format = n => Number(n || 0).toLocaleString("ru");
+  const format = n => Number(n || 0).toLocaleString(uiLocale);
   const total = Number(usage.input_tokens || 0) + Number(usage.output_tokens || 0);
   const row = node("div", "quota-usage-row");
-  row.append(node("span", "", "Запросы · " + format(usage.turns)),
-    node("span", "quota-usage-value", (usage.estimated_turns ? "≈ " : "") + format(total) + " ток."));
+  row.append(node("span", "", tr("Запросы · ") + format(usage.turns)),
+    node("span", "quota-usage-value", (usage.estimated_turns ? "≈ " : "") + format(total) + tr(" ток.")));
   row.title = [
-    "Вход: " + format(usage.input_tokens),
-    "Из кэша: " + format(usage.cache_read_tokens),
-    "Выход: " + format(usage.output_tokens),
-    usage.estimated_turns && "Запросов с оценкой: " + format(usage.estimated_turns),
-    usage.last_at && "Последний запрос: " + new Date(usage.last_at).toLocaleString("ru"),
+    tr("Вход: ") + format(usage.input_tokens),
+    tr("Из кэша: ") + format(usage.cache_read_tokens),
+    tr("Выход: ") + format(usage.output_tokens),
+    usage.estimated_turns && tr("Запросов с оценкой: ") + format(usage.estimated_turns),
+    usage.last_at && tr("Последний запрос: ") + new Date(usage.last_at).toLocaleString(uiLocale),
   ].filter(Boolean).join("\n");
   group.append(row);
 }
@@ -2796,8 +2789,8 @@ function applyEvent(event) {
     // The full history is available through the existing server-side pager.
     if (!exists && page && renderedMessages >= 240 && !nearBottom()) {
       page.next = message.seq;
-      pageControl("Следующие сообщения →",page.next);
-      pageControl("К последним ↓",null);
+      pageControl(tr("Следующие сообщения →"),page.next);
+      pageControl(tr("К последним ↓"),null);
       updateJumpButton();
       renderChatTimeline();
       renderContext();
@@ -2840,7 +2833,7 @@ function setConnection(value) {
   if (value) connectedOnce = true;
   connected = value;
   $("connection").classList.toggle("online", value);
-  $("connection-text").textContent = value ? "Локально" : "Переподключение…";
+  $("connection-text").textContent = value ? tr("Локально") : tr("Переподключение…");
   $("refresh-limits").disabled = !value || quotaRequest;
   renderControls();
   if (reconnected) refreshTokenSurfaces();
@@ -2851,7 +2844,7 @@ function refreshTokenSurfaces() {
   if (!document.querySelector(".start-screen")) return;
   for (const card of document.querySelectorAll(".start-token-card")) void fillTokenOverview(card, startPeriod);
   const active = document.querySelector('.stats-tabs .stats-tab[aria-pressed="true"]');
-  if (active?.textContent === "Модели") {
+  if (active?.textContent === tr("Модели")) {
     const panel = document.querySelector(".start-content .stats-panel");
     if (panel) void renderModelsContent(panel);
   }
@@ -3027,7 +3020,7 @@ async function changeChatMode(mode) {
   }
   setPairMode(activeId,false);
   const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
-  if(mode==='single'&&!single){renderControls();return showError('inline-error','Включите агента в настройках.');}
+  if(mode==='single'&&!single){renderControls();return showError('inline-error',tr('Включите агента в настройках.'));}
   await changeComposerTarget(mode==='all'?'all':single);
 }
 async function changeComposerTarget(target, id = activeId) {
@@ -3220,7 +3213,7 @@ async function chooseWorkspace() {
     const folder = await window.__TAURI__.dialog.open({
       directory: true,
       multiple: false,
-      title: "Выберите рабочую папку",
+      title: tr("Выберите рабочую папку"),
       defaultPath: current || undefined
     });
     if (typeof folder !== "string" || activeId !== origin) return;
@@ -3252,9 +3245,9 @@ function openRoomDialog(mode, roomId = activeId, trigger = $("room-actions-toggl
   titleInput.closest("label").hidden = deleting;
   titleInput.required = mode === "rename";
   $("delete-warning").hidden = !deleting;
-  if (deleting) $("delete-warning").textContent = `История чата «${room.title}» будет удалена. Работа агентов в этом чате остановится.`;
-  $("room-dialog-title").textContent = deleting ? "Удалить чат?" : "Переименовать чат";
-  $("save-room").textContent = deleting ? "Удалить чат" : "Сохранить";
+  if (deleting) $("delete-warning").textContent = tr`История чата «${room.title}» будет удалена. Работа агентов в этом чате остановится.`;
+  $("room-dialog-title").textContent = deleting ? tr("Удалить чат?") : tr("Переименовать чат");
+  $("save-room").textContent = deleting ? tr("Удалить чат") : tr("Сохранить");
   $("save-room").classList.toggle("danger", deleting);
   showError("room-error", null);
   dialog.showModal();
@@ -3277,7 +3270,7 @@ $("rename-room").addEventListener("click", () => openRoomDialog("rename"));
 $("delete-room").addEventListener("click", () => openRoomDialog("delete"));
 async function clearRoomContext(id = activeId) {
   if (!id || !rooms.get(id)) return;
-  if (!await confirmChatAction("Очистить контекст?", "Агенты забудут разговор до этого места. История останется в чате.", "Очистить")) return;
+  if (!await confirmChatAction(tr("Очистить контекст?"), tr("Агенты забудут разговор до этого места. История останется в чате."), tr("Очистить"))) return;
   try {
     const room = await request(roomPath(id, "/clear-context"), "POST");
     applyEvent({ type: "room_updated", room });
@@ -3297,7 +3290,7 @@ async function compactRoomContext(id = activeId, keep = "") {
   if (!id || !rooms.get(id)) return;
   try {
     const { summary, up_to } = await request(roomPath(id, "/compact-preview"), "GET");
-    compactSummary.value = keep ? `Обязательно сохранить: ${keep}\n\n${summary}` : summary;
+    compactSummary.value = keep ? tr`Обязательно сохранить: ${keep}\n\n${summary}` : summary;
     compactSummary.dataset.upTo = String(up_to || 0);
   } catch (error) {
     showChatError(id, error);
@@ -3337,8 +3330,8 @@ compactForm.addEventListener("submit", async (event) => {
 
 const codeDialog = $("code-dialog");
 const codeOps = ["list_files", "read_file", "search", "count_lines"];
-const codeOpLabels = { list_files: "Список файлов", read_file: "Чтение файла", search: "Поиск", count_lines: "Число строк" };
-const codeStatus = { ok: "Готово", error: "Ошибка", limit: "Лимит подзапросов", timeout: "Тайм-аут", canceled: "Отменено", disabled: "Выполнение отключено" };
+const codeOpLabels = { list_files: tr("Список файлов"), read_file: tr("Чтение файла"), search: tr("Поиск"), count_lines: tr("Число строк") };
+const codeStatus = { ok: tr("Готово"), error: tr("Ошибка"), limit: tr("Лимит подзапросов"), timeout: tr("Тайм-аут"), canceled: tr("Отменено"), disabled: tr("Выполнение отключено") };
 
 function initCodeOps() {
   const box = $("code-ops");
@@ -3357,16 +3350,16 @@ function showCodeResult(record) {
   const output = $("code-output");
   const meta = $("code-meta");
   const text = [record.output, record.error].filter(Boolean).join("\n").trim();
-  output.textContent = text || "Программа не вернула текст.";
+  output.textContent = text || tr("Программа не вернула текст.");
   output.hidden = false;
   const parts = [
     codeStatus[record.status] || record.status,
-    `${record.duration_ms} мс`,
-    `подзапросов: ${record.subqueries}`,
-    record.sandboxed ? "изоляция ОС" : "без изоляции"
+    tr`${record.duration_ms} мс`,
+    tr`подзапросов: ${record.subqueries}`,
+    record.sandboxed ? tr("изоляция ОС") : tr("без изоляции")
   ];
-  if (record.sandboxed === false) parts[parts.length - 1] = "без изоляции";
-  if (record.truncated) parts.push("результат обрезан");
+  if (record.sandboxed === false) parts[parts.length - 1] = tr("без изоляции");
+  if (record.truncated) parts.push(tr("результат обрезан"));
   meta.textContent = parts.join(" · ");
 }
 
@@ -3375,8 +3368,8 @@ async function runCodeProgram() {
   if (!id || !rooms.get(id)) return;
   const program = $("code-program").value;
   const ops = [...document.querySelectorAll("#code-ops input:checked")].map((input) => input.value);
-  if (!program.trim()) return showError("code-error", new Error("Введите программу"));
-  if (!ops.length) return showError("code-error", new Error("Выберите хотя бы одну операцию"));
+  if (!program.trim()) return showError("code-error", new Error(tr("Введите программу")));
+  if (!ops.length) return showError("code-error", new Error(tr("Выберите хотя бы одну операцию")));
   const run = $("code-run");
   const stop = $("code-cancel");
   showError("code-error", null);
@@ -3388,7 +3381,7 @@ async function runCodeProgram() {
   try {
     const record = await request(roomPath(id, "/code"), "POST", { program, ops });
     showCodeResult(record);
-    if (record.status === "disabled") showError("code-error", new Error(record.error || "выполнение отключено"));
+    if (record.status === "disabled") showError("code-error", new Error(record.error || tr("выполнение отключено")));
   } catch (error) {
     showError("code-error", error);
   } finally {
@@ -3421,7 +3414,7 @@ function renderResearchSources(sources) {
   const questionField = $("research-question-field");
   insert.hidden = saveArtifact.hidden = questionField.hidden = sources.length === 0;
   if (!sources.length) {
-    list.append(node("p", "tokens-empty", "Ничего не нашлось. Уточните запрос."));
+    list.append(node("p", "tokens-empty", tr("Ничего не нашлось. Уточните запрос.")));
     return;
   }
   for (const source of sources) {
@@ -3451,7 +3444,7 @@ async function runResearchSearch(event) {
   const button = $("research-run");
   button.disabled = true;
   showError("research-error", null);
-  $("research-list").replaceChildren(node("p", "tokens-empty", "Ищу…"));
+  $("research-list").replaceChildren(node("p", "tokens-empty", tr("Ищу…")));
   try {
     const sources = await request("/api/research/search", "POST", { query, limit: 5 });
     renderResearchSources(sources);
@@ -3466,8 +3459,8 @@ async function runResearchSearch(event) {
 function researchRequest() {
   const urls = [...document.querySelectorAll("#research-list input:checked")].map((box) => box.dataset.url);
   const question = $("research-question").value.trim() || $("research-query").value.trim();
-  if (!urls.length) throw new Error("Выберите хотя бы один источник");
-  if (!question) throw new Error("Сформулируйте вопрос");
+  if (!urls.length) throw new Error(tr("Выберите хотя бы один источник"));
+  if (!question) throw new Error(tr("Сформулируйте вопрос"));
   return { question, urls };
 }
 
@@ -3480,7 +3473,7 @@ async function insertResearchMessage() {
   }
   const button = $("research-insert");
   button.disabled = true;
-  button.textContent = "Открываю источники…";
+  button.textContent = tr("Открываю источники…");
   try {
     const { text } = await request("/api/research/message", "POST", query);
     const draft = $("draft");
@@ -3492,14 +3485,14 @@ async function insertResearchMessage() {
     showError("research-error", error);
   } finally {
     button.disabled = false;
-    button.textContent = "Вставить в сообщение";
+    button.textContent = tr("Вставить в сообщение");
   }
 }
 
 // Собирает читаемый отчёт: вопрос и по разделу на источник со ссылкой и выдержкой.
 // Исходный текст — промпт для агента, его служебная строка «Отвечай по этим источникам» в отчёт не попадает.
 function researchReport(question, text) {
-  const start = text.indexOf("Источники:");
+  const start = text.indexOf("Источники:"); // i18n: текст ядра
   if (start < 0) return null;
   const tail = text.slice(start);
   const pattern = /\n\[(\d+)\]\s+(.+?)\s+—\s+(\S+)\n([\s\S]*?)(?=\n\[\d+\]|\nОтвечай по этим|$)/g;
@@ -3522,7 +3515,7 @@ async function saveResearchArtifact() {
   }
   const button = $("research-save-artifact");
   button.disabled = true;
-  button.textContent = "Сохраняю…";
+  button.textContent = tr("Сохраняю…");
   try {
     const { text } = await request("/api/research/message", "POST", query);
     // Список источников ссылками: из отчёта можно открыть каждую страницу.
@@ -3532,7 +3525,7 @@ async function saveResearchArtifact() {
       .map((source, index) => `${index + 1}. [${source.title || source.url}](${source.url})`)
       .join("\n");
     const report = researchReport(query.question, text)
-      ?? `${text.trim()}\n\n## Источники\n\n${sources}`;
+      ?? tr`${text.trim()}\n\n## Источники\n\n${sources}`;
     await request(roomPath(activeId, "/artifacts"), "POST", { title: query.question, kind: "md", text: report });
     researchDialog.close();
     void openArtifacts();
@@ -3540,7 +3533,7 @@ async function saveResearchArtifact() {
     showError("research-error", error);
   } finally {
     button.disabled = false;
-    button.textContent = "Сохранить как результат";
+    button.textContent = tr("Сохранить как результат");
   }
 }
 
@@ -3562,19 +3555,19 @@ $("web-research").addEventListener("click", () => {
 
 const runsDialog = $("runs-dialog");
 const runStatuses = {
-  running: "Выполняется",
-  ok: "Готово",
-  failed: "Сбой",
-  canceled: "Отменено",
-  interrupted: "Оборван перезапуском"
+  running: tr("Выполняется"),
+  ok: tr("Готово"),
+  failed: tr("Сбой"),
+  canceled: tr("Отменено"),
+  interrupted: tr("Оборван перезапуском")
 };
 
 async function branchFromMessage(seq) {
   const id = activeId;
   const room = rooms.get(id);
   if (!room) return;
-  const title = `${room.title} (ветка)`;
-  if (!await confirmChatAction("Создать ветку?", "В новый чат попадёт история до выбранного сообщения включительно. Текущий чат не изменится.", "Создать ветку")) return;
+  const title = tr`${room.title} (ветка)`;
+  if (!await confirmChatAction(tr("Создать ветку?"), tr("В новый чат попадёт история до выбранного сообщения включительно. Текущий чат не изменится."), tr("Создать ветку"))) return;
   if (id !== activeId) return;
   try {
     const branch = await request(roomPath(id, "/branch"), "POST", { seq, title });
@@ -3590,7 +3583,7 @@ function renderRuns(runs) {
   const list = $("runs-list");
   list.replaceChildren();
   if (!runs.length) {
-    list.append(node("p", "tokens-empty", "Запусков пока нет."));
+    list.append(node("p", "tokens-empty", tr("Запусков пока нет.")));
     return;
   }
   for (const run of runs) {
@@ -3601,23 +3594,23 @@ function renderRuns(runs) {
     head.append(
       status,
       node("span", "run-agent", names[run.agent] || run.agent),
-      node("span", "run-time", Number.isNaN(when.getTime()) ? "" : when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
-      node("span", "run-duration", run.duration_ms === null || run.duration_ms === undefined ? "" : `${run.duration_ms} мс`),
-      node("span", "run-first-text", run.first_text_ms === null || run.first_text_ms === undefined ? "" : `текст ${run.first_text_ms} мс`)
+      node("span", "run-time", Number.isNaN(when.getTime()) ? "" : when.toLocaleString(uiLocale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
+      node("span", "run-duration", run.duration_ms === null || run.duration_ms === undefined ? "" : tr`${run.duration_ms} мс`),
+      node("span", "run-first-text", run.first_text_ms === null || run.first_text_ms === undefined ? "" : tr`текст ${run.first_text_ms} мс`)
     );
-    head.querySelector(".run-first-text")?.setAttribute("title", "Время от отправки до первого текста или действия агента");
+    head.querySelector(".run-first-text")?.setAttribute("title", tr("Время от отправки до первого текста или действия агента"));
     row.append(head);
     const details = [];
-    if (run.retry_of) details.push("повтор сбойного запуска");
-    if (run.branch) details.push("ветка");
+    if (run.retry_of) details.push(tr("повтор сбойного запуска"));
+    if (run.branch) details.push(tr("ветка"));
     if (details.length) row.append(node("p", "run-note", details.join(" · ")));
     if (run.activities?.length) {
       const activities = node("div", "run-activities");
       const testPattern = /(?:^|\s)(cargo test|npm (?:run )?test|pnpm test|yarn test|pytest|vitest|go test|dotnet test|mvn test)\b/i;
       const tests = run.activities.filter((line) => testPattern.test(line)).length;
       if (tests) {
-        const badge = node("span", "run-tests", tests === 1 ? "тест" : `тестов: ${tests}`);
-        badge.title = "В ходе запускались тесты";
+        const badge = node("span", "run-tests", tests === 1 ? tr("тест") : tr`тестов: ${tests}`);
+        badge.title = tr("В ходе запускались тесты");
         row.append(badge);
       }
       for (const line of run.activities) {
@@ -3627,9 +3620,9 @@ function renderRuns(runs) {
       }
       row.append(activities);
     }
-    if (run.error) row.append(node("p", "run-error", run.error));
+    if (run.error) row.append(node("p", "run-error", trCore(run.error)));
     if (["failed", "canceled", "interrupted"].includes(run.status)) {
-      const retry = node("button", "run-retry", "Повторить");
+      const retry = node("button", "run-retry", tr("Повторить"));
       retry.type = "button";
       retry.addEventListener("click", async () => {
         retry.disabled = true;
@@ -3641,14 +3634,14 @@ function renderRuns(runs) {
           retry.disabled = false;
         }
       });
-      const resume=node("button","run-retry","Продолжить в черновике");
+      const resume=node("button","run-retry",tr("Продолжить в черновике"));
       resume.type="button";
       resume.onclick=()=>{
         if(activeId!==run.room_id||!activeId)return;
         const task=messagesFor(activeId).get(run.prompt_seq)?.text;
-        const note="Продолжи прерванную задачу. Сначала проверь уже сделанные изменения и состояние файлов. Не повторяй завершённые действия. Если результат внешнего действия неизвестен, спроси меня перед повтором."+
-          (task?"\nИсходная задача\n"+task.slice(0,6000):"")+
-          (run.activities?.length?"\nПоследние действия\n"+run.activities.slice(-5).join("\n").slice(0,1500):"");
+        const note=tr("Продолжи прерванную задачу. Сначала проверь уже сделанные изменения и состояние файлов. Не повторяй завершённые действия. Если результат внешнего действия неизвестен, спроси меня перед повтором.")+
+          (task?tr("\nИсходная задача\n")+task.slice(0,6000):"")+
+          (run.activities?.length?tr("\nПоследние действия\n")+run.activities.slice(-5).join("\n").slice(0,1500):"");
         if(!draft.value.includes(note)){
           draft.value=(draft.value?draft.value+"\n\n":"")+note;
           draft.dispatchEvent(new Event("input"));
@@ -3665,7 +3658,7 @@ async function openRunJournal() {
   const id = activeId;
   if (!id || !rooms.get(id)) return;
   showError("runs-error", null);
-  $("runs-list").replaceChildren(node("p", "tokens-empty", "Загружаю…"));
+  $("runs-list").replaceChildren(node("p", "tokens-empty", tr("Загружаю…")));
   runsDialog.showModal();
   try {
     const runs = await request(roomPath(id, "/runs?limit=50"));
@@ -3696,53 +3689,49 @@ $("code-cancel").addEventListener("click", () => void cancelCodeProgram());
 const tokensDialog = $("tokens-dialog");
 
 function formatCount(value) {
-  return new Intl.NumberFormat("ru-RU").format(Math.round(Number(value) || 0));
+  return new Intl.NumberFormat(uiLocale).format(Math.round(Number(value) || 0));
 }
 
 function turnsWord(count) {
-  const rest = Math.abs(count) % 100;
-  if (rest >= 11 && rest <= 14) return "ходов";
-  if (rest % 10 === 1) return "ход";
-  if ([2, 3, 4].includes(rest % 10)) return "хода";
-  return "ходов";
+  return tr.count(count, "ход|хода|ходов");
 }
 
 function tokensTotalsBlock(title, totals) {
   const block = node("div", "tokens-totals");
   block.append(node("h3", "", title));
   if (!totals || !totals.turns) {
-    block.append(node("p", "tokens-empty", "Ходов пока нет"));
+    block.append(node("p", "tokens-empty", tr("Ходов пока нет")));
     return block;
   }
-  block.append(node("p", "", `${formatCount(totals.turns)} ${turnsWord(totals.turns)} · запрос ${formatCount(totals.prompt_tokens)} · ответ ${formatCount(totals.response_tokens)}`));
-  block.append(node("p", "tokens-average", `В среднем на ход: ${formatCount(totals.average_prompt_tokens)} токенов запроса`));
+  block.append(node("p", "", tr`${formatCount(totals.turns)} ${turnsWord(totals.turns)} · запрос ${formatCount(totals.prompt_tokens)} · ответ ${formatCount(totals.response_tokens)}`));
+  block.append(node("p", "tokens-average", tr`В среднем на ход: ${formatCount(totals.average_prompt_tokens)} токенов запроса`));
   return block;
 }
 
 function renderTokenReport({ entries, comparison }) {
   $("tokens-summary").replaceChildren(
-    tokensTotalsBlock("До сжатия", comparison && comparison.before),
-    tokensTotalsBlock("После сжатия", comparison && comparison.after)
+    tokensTotalsBlock(tr("До сжатия"), comparison && comparison.before),
+    tokensTotalsBlock(tr("После сжатия"), comparison && comparison.after)
   );
   const list = $("tokens-list");
   list.replaceChildren();
   if (!entries || !entries.length) {
-    list.append(node("p", "tokens-empty", "Записей пока нет: журнал пополняется после ответов агентов."));
+    list.append(node("p", "tokens-empty", tr("Записей пока нет: журнал пополняется после ответов агентов.")));
     return;
   }
   for (const entry of entries) {
     const row = node("div", "tokens-row");
     const when = new Date(entry.ts);
     row.append(
-      node("span", "tokens-when", Number.isNaN(when.getTime()) ? "" : when.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
+      node("span", "tokens-when", Number.isNaN(when.getTime()) ? "" : when.toLocaleString(uiLocale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })),
       node("span", "tokens-agent", names[entry.agent] || entry.agent),
-      node("span", "tokens-numbers", `запрос ${formatCount(entry.prompt_tokens)} · ответ ${formatCount(entry.response_tokens)}`)
+      node("span", "tokens-numbers", tr`запрос ${formatCount(entry.prompt_tokens)} · ответ ${formatCount(entry.response_tokens)}`)
     );
     if (entry.context_used) {
-      const window = entry.window ? ` из ${formatCount(entry.window)}` : "";
-      row.append(node("span", "tokens-context", `контекст ${formatCount(entry.context_used)}${window}`));
+      const window = entry.window ? tr` из ${formatCount(entry.window)}` : "";
+      row.append(node("span", "tokens-context", tr`контекст ${formatCount(entry.context_used)}${window}`));
     }
-    if (entry.after_compaction) row.append(node("span", "tokens-badge", "после сжатия"));
+    if (entry.after_compaction) row.append(node("span", "tokens-badge", tr("после сжатия")));
     list.append(row);
   }
 }
@@ -3752,7 +3741,7 @@ async function openTokenReport() {
   if (!id || !rooms.get(id)) return;
   showError("tokens-error", null);
   $("tokens-summary").replaceChildren();
-  $("tokens-list").replaceChildren(node("p", "tokens-empty", "Загружаю…"));
+  $("tokens-list").replaceChildren(node("p", "tokens-empty", tr("Загружаю…")));
   tokensDialog.showModal();
   try {
     const report = await request(`/api/tokens?room_id=${encodeURIComponent(id)}&limit=50`);
@@ -3770,9 +3759,9 @@ $("close-tokens").addEventListener("click", () => tokensDialog.close());
 $("archive-toggle").addEventListener("click", () => {
   showArchive = !showArchive;
   $("archive-toggle").setAttribute("aria-pressed", String(showArchive));
-  $("archive-toggle").title = showArchive ? "Вернуться к чатам" : "Показать архив";
+  $("archive-toggle").title = showArchive ? tr("Вернуться к чатам") : tr("Показать архив");
   const heading = $("rooms-title");
-  if (heading) heading.textContent = showArchive ? "Архив чатов" : "Чаты";
+  if (heading) heading.textContent = showArchive ? tr("Архив чатов") : tr("Чаты");
   setProjectsView(false);
   renderRooms();
 });
@@ -3781,7 +3770,7 @@ async function setRoomArchived(id, archiving) {
   if (!room) return;
   const children = [...rooms.values()].filter((item) => item.parent_id === id && !item.archived);
   if (archiving && settingsPreferences.archiveConfirm && children.length
-    && !await confirmChatAction(`Архивировать «${room.title}»?`, `В чате есть неархивные дочерние чаты: ${children.length}. Они останутся в списке.`, "Архивировать")) return;
+    && !await confirmChatAction(tr`Архивировать «${room.title}»?`, tr`В чате есть неархивные дочерние чаты: ${children.length}. Они останутся в списке.`, tr("Архивировать"))) return;
   try {
     const updated = await request(roomPath(id, "/archive"), "PUT", { archived: archiving });
     applyEvent({ type: "room_updated", room: updated });
@@ -3842,6 +3831,8 @@ request("/api/settings").then((config) => {
   if (removed.length && activeId) renderFeed(false);
   acpDefaults = config.agent_defaults?.acp || acpDefaults;
   setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
+  // Инструкции агентам и подписи в окнах Windows ядро пишет само: ему нужен язык окна.
+  if (window.__TAURI__ && (config.language || "ru") !== uiLanguage) return request("/api/settings", "PATCH", {language: uiLanguage});
 }).catch(() => {});
 
 async function loadModels() {
@@ -3849,6 +3840,10 @@ async function loadModels() {
   if (!catalogRequest) {
     const loading = request("/api/models").then((result) => {
       if (catalogRequest !== loading) return loadModels();
+      for (const list of Object.values(result || {})) if (Array.isArray(list)) for (const model of list) {
+        model.name = trCore(model.name);
+        model.description = trCore(model.description);
+      }
       modelCatalog = result;
       modelCatalogLoadedAt = Date.now();
       renderControls();
@@ -3945,8 +3940,8 @@ $("message-search-toggle").addEventListener("click", () => {
   searchingMessages = !searchingMessages;
   $("message-search-toggle").setAttribute("aria-pressed", String(searchingMessages));
   const query = $("room-search");
-  const label = searchingMessages ? "Поиск сообщений" : "Поиск чатов";
-  $("message-search-toggle").title = searchingMessages ? "Искать по названию чата" : "Искать в сообщениях";
+  const label = searchingMessages ? tr("Поиск сообщений") : tr("Поиск чатов");
+  $("message-search-toggle").title = searchingMessages ? tr("Искать по названию чата") : tr("Искать в сообщениях");
   query.setAttribute("aria-label", label);
   query.placeholder = label + "…";
   query.focus();
@@ -4044,7 +4039,7 @@ function setLimitsCollapsed(collapsed) {
   $("sidebar-limits").classList.toggle("collapsed", collapsed);
   const toggle = $("limits-collapse");
   toggle.setAttribute("aria-expanded", String(!collapsed));
-  toggle.title = collapsed ? "Показать лимиты" : "Свернуть лимиты";
+  toggle.title = collapsed ? tr("Показать лимиты") : tr("Свернуть лимиты");
   toggle.setAttribute("aria-label", toggle.title);
 }
 $("limits-collapse").addEventListener("click", () => setLimitsCollapsed(!$("limits-body").hidden));
@@ -4095,7 +4090,7 @@ if (apiBase) {
     renderContext();
   }).catch(() => {});
 } else {
-  $("connection-text").textContent = "Сервер недоступен";
+  $("connection-text").textContent = tr("Сервер недоступен");
 }
 
 function revealChatFile(event) {

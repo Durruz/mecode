@@ -9,7 +9,7 @@ pub(super) fn pinned_summary(st: &RoomState, summary: &str, through: u64) -> Str
         && m.author != Author::System && st.room.context_pins.contains(&m.seq)) {
         let text = msg.text.trim();
         if !text.is_empty() && !result.contains(text) {
-            result.push_str(&format!("\n\nЗакреплённая цитата из истории №{} ({:?})\n{}",msg.seq,msg.author,text));
+            result.push_str(&say_format!("\n\nЗакреплённая цитата из истории №{} ({:?})\n{}","\n\nPinned quote from the history #{} ({:?})\n{}",msg.seq,msg.author,text));
         }
     }
     result
@@ -236,7 +236,7 @@ pub(crate) fn merge_summaries(previous: &str, new_part: &str) -> String {
     if previous.is_empty() {
         return new_part.to_string();
     }
-    let header = "Сводка предыдущего сжатия (более ранний контекст):\n";
+    let header = say("Сводка предыдущего сжатия (более ранний контекст):\n", "Summary from the previous compaction (earlier context):\n");
     let merged = format!("{header}{previous}\n\n{new_part}");
     if merged.chars().count() <= MAX_CHARS {
         return merged;
@@ -298,13 +298,14 @@ pub(crate) fn build_summary(messages: &[&Message]) -> String {
         }
         out.push('\n');
     };
-    push_block(&mut out, "Задачи пользователя", &tasks, 3);
-    push_block(&mut out, "Ход работы: ответы агентов", &work, 3);
-    push_block(&mut out, "Важные файлы", &files, 8);
+    push_block(&mut out, say("Задачи пользователя", "User's tasks"), &tasks, 3);
+    push_block(&mut out, say("Ход работы: ответы агентов", "Progress: agents' answers"), &work, 3);
+    push_block(&mut out, say("Важные файлы", "Important files"), &files, 8);
     if let Some(last) = messages.iter().rev().find(|m| m.author == Author::User) {
-        out.push_str("Незавершённое:\n");
-        out.push_str(&format!(
+        out.push_str(say("Незавершённое:\n", "Unfinished:\n"));
+        out.push_str(&say_format!(
             "- Последний запрос пользователя ещё не закрыт: {}\n",
+            "- The user's last request is not closed yet: {}\n",
             clip(&last.text, 240)
         ));
     }

@@ -46,7 +46,7 @@ async function refreshPlugins() {
       drawPluginCommands();
     } catch (error) {
       pluginSnapshot = null;
-      pluginDisplayStatus(error.message || String(error), true);
+      pluginDisplayStatus(errorText(error), true);
     } finally {
       pluginLoading = null;
     }
@@ -67,7 +67,7 @@ function drawPluginCommands() {
   const commands = pluginEntries().flatMap((entry) => (entry.plugin.commands || []).map((command) => ({ entry, command })));
   container.hidden = !commands.length;
   if (!commands.length) return;
-  container.append(node("div", "section-label", "Команды плагинов"));
+  container.append(node("div", "section-label", tr("Команды плагинов")));
   for (const { entry, command } of commands) {
     const button = node("button", "plugin-command", `⊞ ${command.title}`);
     button.type = "button";
@@ -82,7 +82,7 @@ function drawPluginCommands() {
 
 function insertPluginPrompt(text) {
   if (!activeId || typeof draft === "undefined") {
-    pluginDisplayStatus("Сначала откройте чат", true);
+    pluginDisplayStatus(tr("Сначала откройте чат"), true);
     return;
   }
   const value = String(text || "");
@@ -103,22 +103,22 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
   }
   if (action.kind === "prompt") {
     insertPluginPrompt(action.text);
-    pluginDisplayStatus(`Вставлено из «${entry.plugin.name}»`);
+    pluginDisplayStatus(tr`Вставлено из «${entry.plugin.name}»`);
     return;
   }
   if (action.kind !== "command") return;
   if (!entry.commands_enabled) {
-    pluginDisplayStatus("Разрешите команды в настройках установленного расширения.",true);
+    pluginDisplayStatus(tr("Разрешите команды в настройках установленного расширения."),true);
     return;
   }
   const declared = command || (entry.plugin.commands || []).find((item) => JSON.stringify(item.action) === JSON.stringify(action));
   if (!declared) {
-    pluginDisplayStatus("Команда не объявлена в манифесте плагина", true);
+    pluginDisplayStatus(tr("Команда не объявлена в манифесте плагина"), true);
     return;
   }
   const workspace = rooms.get(activeId)?.workspace || "";
   if (!workspace) {
-    pluginDisplayStatus("Сначала выберите рабочую папку чата", true);
+    pluginDisplayStatus(tr("Сначала выберите рабочую папку чата"), true);
     return;
   }
   const program = [action.program, ...(action.args || [])].join(" ");
@@ -127,7 +127,7 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
   if (frameId !== "ui" && (pluginConfirmLocks.has(id) || Date.now() - (pluginConfirmTimes.get(id) || 0) < PLUGIN_CONFIRM_COOLDOWN_MS)) return;
   pluginConfirmLocks.add(id);
   try {
-    if (!await confirmChatAction("Запустить команду плагина?", `${entry.plugin.name}: ${declared.title}\n${program}\n\nПапка: ${workspace}`, "Запустить")) return;
+    if (!await confirmChatAction(tr("Запустить команду плагина?"), tr`${entry.plugin.name}: ${declared.title}\n${program}\n\nПапка: ${workspace}`, tr("Запустить"))) return;
   } finally {
     pluginConfirmLocks.delete(id);
     pluginConfirmTimes.set(id, Date.now());
@@ -138,9 +138,9 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
       commandId: declared.id,
       workspace
     });
-    pluginDisplayStatus(`Запущено: ${declared.title}`);
+    pluginDisplayStatus(tr`Запущено: ${declared.title}`);
   } catch (error) {
-    pluginDisplayStatus(error.message || String(error), true);
+    pluginDisplayStatus(errorText(error), true);
   }
 }
 
@@ -159,18 +159,18 @@ function cleanupPluginFrames() {
 function drawPluginError(card, entry, message, retry) {
   const error = node("div", "plugin-error");
   error.setAttribute("role", "alert");
-  error.append(node("strong", "", "Ошибка плагина"), node("p", "", message));
-  const retryButton = settingsButton("Перезагрузить", () => {
+  error.append(node("strong", "", tr("Ошибка плагина")), node("p", "", message));
+  const retryButton = settingsButton(tr("Перезагрузить"), () => {
     pluginErrors.delete(entry.plugin.id);
     retry();
   }, "bb-button");
-  const disable = settingsButton("Отключить код", async () => {
+  const disable = settingsButton(tr("Отключить код"), async () => {
     try {
       pluginSnapshot = await settingInvoke("extensions_set_code_enabled", { pluginId: entry.plugin.id, enabled: false });
       pluginErrors.delete(entry.plugin.id);
       renderPluginsPanel($("panel-content"));
     } catch (failure) {
-      pluginDisplayStatus(failure.message || String(failure), true);
+      pluginDisplayStatus(errorText(failure), true);
     }
   }, "bb-button");
   error.append(retryButton, disable);
@@ -180,7 +180,7 @@ function drawPluginError(card, entry, message, retry) {
 async function disablePluginCodeAfterErrors(entry) {
   try {
     pluginSnapshot = await settingInvoke("extensions_set_code_enabled", { pluginId: entry.plugin.id, enabled: false });
-    pluginErrors.set(entry.plugin.id, { count: 3, message: "Код отключён после трёх ошибок. Исправьте плагин или включите его снова." });
+    pluginErrors.set(entry.plugin.id, { count: 3, message: tr("Код отключён после трёх ошибок. Исправьте плагин или включите его снова.") });
     if (typeof panel !== "undefined" && panel === "plugins") renderPluginsPanel($("panel-content"));
   } catch { /* состояние уже могло измениться */ }
 }
@@ -200,11 +200,11 @@ function pluginFrameAllows(frameId, entry, card) {
   state.count += 1;
   if (state.count <= PLUGIN_MESSAGES_PER_WINDOW) return true;
   state.strikes += 1;
-  pluginDisplayStatus(`Плагин «${entry.plugin.name}» превысил лимит сообщений: ${PLUGIN_MESSAGES_PER_WINDOW} за ${PLUGIN_MESSAGE_WINDOW_MS / 1000} с. Лишние сообщения проигнорированы.`, true);
+  pluginDisplayStatus(tr`Плагин «${entry.plugin.name}» превысил лимит сообщений: ${PLUGIN_MESSAGES_PER_WINDOW} за ${PLUGIN_MESSAGE_WINDOW_MS / 1000} с. Лишние сообщения проигнорированы.`, true);
   if (state.strikes >= 3) {
     const record = pluginErrors.get(entry.plugin.id) || { count: 0, message: "" };
     record.count = Math.max(record.count, 3);
-    record.message = "Код отключён: плагин повторно превысил лимит сообщений.";
+    record.message = tr("Код отключён: плагин повторно превысил лимит сообщений.");
     pluginErrors.set(entry.plugin.id, record);
     void disablePluginCodeAfterErrors(entry);
     if (!card.querySelector(".plugin-error")) {
@@ -226,20 +226,20 @@ function mountPluginFrame(card, entry) {
   if (!source) return;
   const error = pluginErrors.get(entry.plugin.id);
   if (error) {
-    drawPluginError(card, entry, error.message, () => renderPluginsPanel($("panel-content")));
+    drawPluginError(card, entry, errorText(error), () => renderPluginsPanel($("panel-content")));
     return;
   }
   if (!pluginCodeEnabled(entry)) {
     const note = node("div", "plugin-code-off");
-    note.append(node("p", "", "Код плагина выключен. Декларативные панели и команды работают без него."));
-    note.append(settingsButton("Включить код…", async () => {
-      if (!await confirmChatAction("Включить код плагина?", `«${entry.plugin.name}». Код выполняется в песочнице без доступа к IPC Mecode.`, "Включить")) return;
+    note.append(node("p", "", tr("Код плагина выключен. Декларативные панели и команды работают без него.")));
+    note.append(settingsButton(tr("Включить код…"), async () => {
+      if (!await confirmChatAction(tr("Включить код плагина?"), tr`«${entry.plugin.name}». Код выполняется в песочнице без доступа к IPC Mecode.`, tr("Включить"))) return;
       try {
         pluginSnapshot = await settingInvoke("extensions_set_code_enabled", { pluginId: entry.plugin.id, enabled: true });
         pluginErrors.delete(entry.plugin.id);
         renderPluginsPanel($("panel-content"));
       } catch (error) {
-        pluginDisplayStatus(error.message || String(error), true);
+        pluginDisplayStatus(errorText(error), true);
       }
     }, "bb-button"));
     card.append(note);
@@ -249,7 +249,7 @@ function mountPluginFrame(card, entry) {
   const frame = document.createElement("iframe");
   frame.className = "plugin-frame";
   frame.sandbox = "allow-scripts";
-  frame.title = `Интерфейс плагина ${entry.plugin.name}`;
+  frame.title = tr`Интерфейс плагина ${entry.plugin.name}`;
 
   const frameId = pluginFrameId(frame);
   const listener = (event) => {
@@ -264,9 +264,9 @@ function mountPluginFrame(card, entry) {
     if (data.type === "mecode:error") {
       const record = pluginErrors.get(entry.plugin.id) || { count: 0, message: "" };
       record.count += 1;
-      record.message = String(data.message || "Неизвестная ошибка").slice(0, 500);
+      record.message = String(data.message || tr("Неизвестная ошибка")).slice(0, 500);
       pluginErrors.set(entry.plugin.id, record);
-      pluginDisplayStatus(`Плагин ${entry.plugin.name}: ${record.message}`, true);
+      pluginDisplayStatus(tr`Плагин ${entry.plugin.name}: ${record.message}`, true);
       if (!card.querySelector(".plugin-error")) {
         drawPluginError(card, entry, record.message, () => renderPluginsPanel($("panel-content")));
       }
@@ -291,11 +291,11 @@ function renderPluginsPanel(content) {
   cleanupPluginFrames();
   content.replaceChildren();
   if (!pluginSnapshot) {
-    content.append(node("p", "empty-panel", "Загружаем плагины…"));
+    content.append(node("p", "empty-panel", tr("Загружаем плагины…")));
     void refreshPlugins().then(snapshot => {
       if (panel !== "plugins") return;
       if (snapshot) renderPluginsPanel(content);
-      else content.replaceChildren(node("p", "empty-panel", "Не удалось загрузить плагины."));
+      else content.replaceChildren(node("p", "empty-panel", tr("Не удалось загрузить плагины.")));
     });
     return;
   }
@@ -303,11 +303,11 @@ function renderPluginsPanel(content) {
   const tools = node('div','panel-tools');
   const search = node('input','bb-input');
   search.type='search';
-  search.placeholder='Найти плагин или команду';
+  search.placeholder=tr('Найти плагин или команду');
   search.setAttribute('aria-label',search.placeholder);
-  const scope = settingsSelect([['all','Все'],['on','Включены'],['off','Отключены']], 'all');
-  scope.setAttribute('aria-label','Состояние расширения');
-  tools.append(search, scope, settingsButton('Настроить',()=>openSettings('extensions'),'bb-button'));
+  const scope = settingsSelect([['all',tr('Все')],['on',tr('Включены')],['off',tr('Отключены')]], 'all');
+  scope.setAttribute('aria-label',tr('Состояние расширения'));
+  tools.append(search, scope, settingsButton(tr('Настроить'),()=>openSettings('extensions'),'bb-button'));
   const count = node('p','metric-sub');
   count.setAttribute('aria-live','polite');
   const cards=[];
@@ -320,12 +320,12 @@ function renderPluginsPanel(content) {
       card.hidden=(scope.value!=='all' && entry.enabled!==(scope.value==='on')) || !fields.join(' ').toLocaleLowerCase().includes(term);
       if (!card.hidden) visible++;
     }
-    count.textContent=`Найдено: ${visible} из ${entries.length}`;
+    count.textContent=tr`Найдено: ${visible} из ${entries.length}`;
   }
   search.oninput=scope.onchange=filter;
   if (!entries.length) {
-    content.append(node("p", "empty-panel", "Плагины пока не установлены."));
-    content.append(settingsButton("Открыть расширения", () => openSettings("extensions"), "bb-button"));
+    content.append(node("p", "empty-panel", tr("Плагины пока не установлены.")));
+    content.append(settingsButton(tr("Открыть расширения"), () => openSettings("extensions"), "bb-button"));
     return;
   }
   const status = node("p", "plugin-status");
@@ -336,15 +336,15 @@ function renderPluginsPanel(content) {
     const card = node("section", "plugin-panel-card");
     const header = node("div", "plugin-panel-header");
     const title = node("div", "bb-row-text");
-    title.append(node("strong", "", entry.plugin.name), node("small", "", `${entry.plugin.version} · ${entry.plugin.description || "локальный плагин"}`));
-    const toggle = settingsButton(entry.enabled?'Отключить':'Включить',async()=>{
+    title.append(node("strong", "", entry.plugin.name), node("small", "", `${entry.plugin.version} · ${entry.plugin.description || tr("локальный плагин")}`));
+    const toggle = settingsButton(entry.enabled?tr('Отключить'):tr('Включить'),async()=>{
       toggle.disabled=true;
       try {
         pluginSnapshot=await settingInvoke('extensions_set_enabled',{pluginId:entry.plugin.id,enabled:!entry.enabled});
         refreshPluginTabs();
         drawPluginCommands();
         if(panel==='plugins') renderPluginsPanel(content);
-      } catch(error) {pluginDisplayStatus(error.message || String(error),true);toggle.disabled=false;}
+      } catch(error) {pluginDisplayStatus(errorText(error),true);toggle.disabled=false;}
     },'bb-button');
     header.append(title,toggle);
     card.append(header);
@@ -363,7 +363,7 @@ function renderPluginsPanel(content) {
     if (pluginCodeSource(entry)) mountPluginFrame(card, entry);
     if (entry.plugin.commands?.length) {
       const commands = node("div", "plugin-panel-commands");
-      commands.append(node("h4", "", "Команды"));
+      commands.append(node("h4", "", tr("Команды")));
       for (const command of entry.plugin.commands) {
         const button = node("button", "plugin-action", command.title);
         button.type = "button";

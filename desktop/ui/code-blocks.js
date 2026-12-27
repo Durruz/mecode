@@ -32,8 +32,8 @@ function installCodeBlocks(md) {
   const fence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens,index,...rest) => {
     const language = tokens[index].info.trim().split(/\s/)[0].slice(0,40);
-    return '<div class="code-block"><div class="code-heading"><span>' + md.utils.escapeHtml(language || "Код") +
-      '</span><button type="button" class="copy-source">Копировать код</button></div>' +
+    return '<div class="code-block"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
+      tr('</span><button type="button" class="copy-source">Копировать код</button></div>') +
       fence(tokens,index,...rest) + '</div>';
   };
   document.addEventListener("click", async event => {
@@ -42,8 +42,8 @@ function installCodeBlocks(md) {
     const source = button.closest(".code-block").querySelector("pre code").textContent;
     try {
       await navigator.clipboard.writeText(source);
-      button.textContent = "Скопировано";
-    } catch { button.textContent = "Не удалось скопировать"; }
-    setTimeout(() => { button.textContent = "Копировать код"; }, 1600);
+      button.textContent = tr("Скопировано");
+    } catch { button.textContent = tr("Не удалось скопировать"); }
+    setTimeout(() => { button.textContent = tr("Копировать код"); }, 1600);
   });
 }

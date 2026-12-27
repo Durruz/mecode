@@ -29,6 +29,7 @@ use crate::model::{
 use crate::preferences::Preferences;
 use crate::router;
 use crate::store::Store;
+use crate::{say_format, words::say};
 
 /// Комната для списка в интерфейсе: данные + кто сейчас работает.
 #[derive(Clone, Debug, Serialize)]
@@ -399,7 +400,8 @@ impl Hub {
             if !agents.is_empty() {
                 let names = agents.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ");
                 if resume {
-                    self.push(st, Author::System, MessageKind::Chat, format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился."));
+                    self.push(st, Author::System, MessageKind::Chat, say_format!("Работа ({names}) была прервана перезапуском Mecode. Продолжи с того места, где остановился.",
+                        "The work ({names}) was interrupted by a Mecode restart. Continue from where you stopped."));
                     st.hops = 0;
                 } else {
                     self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
@@ -529,6 +531,7 @@ impl Hub {
         {
             let mut current = self.preferences.lock().unwrap();
             preferences.environment = current.environment.clone();
+            if preferences.language.is_empty() { preferences.language = current.language.clone(); }
             preferences.acp_profiles = current.acp_profiles.clone();
             preferences.project_agent_permissions = current.project_agent_permissions.clone();
             preferences.save(&self.data_dir)?;

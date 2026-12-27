@@ -8,11 +8,11 @@ pub fn mentions(text: &str, profiles: &AcpProfiles) -> Vec<AgentId> {
     let lower = text.to_lowercase();
     let mut out = Vec::new();
     let has = |names: &[&str]| names.iter().any(|n| has_mention(&lower, n));
-    let all = has(&["all", "все", "both", "оба"]);
-    if all || has(&["claude", "клод"]) {
+    let all = has(&["all", "все", "both", "оба"]); // i18n: слова человека
+    if all || has(&["claude", "клод"]) { // i18n: слова человека
         out.push(AgentId::Claude);
     }
-    if all || has(&["codex", "кодекс"]) {
+    if all || has(&["codex", "кодекс"]) { // i18n: слова человека
         out.push(AgentId::Codex);
     }
     if all || has(&["acp"]) {

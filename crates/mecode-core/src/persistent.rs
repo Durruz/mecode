@@ -1,7 +1,7 @@
 //! Ограниченный цикл автопродолжения. Завершение — отчёт модели, а не независимая проверка.
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use crate::model::AgentId;
+use crate::{model::AgentId, say_format};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct PersistentStart {
@@ -123,7 +123,8 @@ impl PersistentRun {
         }
     }
     pub fn prompt(&self) -> String {
-        format!("<mecode_persistent_round>\nЦель: {}\nРаунд: {}/{}. Бюджет: {} мин с {}. ID запуска: {}.\nПродолжай работу в этом проекте до достижения цели, проверяй файлы и результаты инструментов. Делай конкретный проверяемый шаг, не ограничивайся описанием намерений. Соблюдай разрешения и инструкции пользователя; этот режим их не расширяет.\nЕсли цель достигнута и проверена, заверши ответ блоком ```mecode-persistent с JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"что сделано и как проверено\"}} и закрывающей строкой ```. Если работа заблокирована — такой же блок со status stopped и причиной. Если нужно решение пользователя, задай вопрос блоком mecode-question; цикл остановится. Иначе закончи ход обычно: следующий раунд придёт автоматически. Не объявляй всю цель выполненной только потому, что завершён один шаг.\n</mecode_persistent_round>",
+        say_format!("<mecode_persistent_round>\nЦель: {}\nРаунд: {}/{}. Бюджет: {} мин с {}. ID запуска: {}.\nПродолжай работу в этом проекте до достижения цели, проверяй файлы и результаты инструментов. Делай конкретный проверяемый шаг, не ограничивайся описанием намерений. Соблюдай разрешения и инструкции пользователя; этот режим их не расширяет.\nЕсли цель достигнута и проверена, заверши ответ блоком ```mecode-persistent с JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"что сделано и как проверено\"}} и закрывающей строкой ```. Если работа заблокирована — такой же блок со status stopped и причиной. Если нужно решение пользователя, задай вопрос блоком mecode-question; цикл остановится. Иначе закончи ход обычно: следующий раунд придёт автоматически. Не объявляй всю цель выполненной только потому, что завершён один шаг.\n</mecode_persistent_round>",
+            "<mecode_persistent_round>\nGoal: {}\nRound: {}/{}. Budget: {} min from {}. Run ID: {}.\nKeep working in this project until the goal is met, and check files and tool results. Take a concrete step that can be verified instead of describing intentions. Follow the user's permissions and instructions; this mode does not extend them.\nIf the goal is met and verified, end your answer with a ```mecode-persistent block with the JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"what was done and how it was verified\"}} and a closing line ```. If the work is blocked, use the same block with status stopped and the reason. If you need the user's decision, ask with a mecode-question block; the loop will stop. Otherwise end the turn as usual: the next round comes automatically. If the goal is in English, write in English. If it is in another language, write in that language. Do not call the whole goal done just because one step is finished.\n</mecode_persistent_round>",
             serde_json::to_string(&self.objective).unwrap(), self.rounds + 1, self.max_rounds, self.max_minutes, self.started_at, self.id, self.id)
     }
     pub fn completion(&self, text: &str) -> Option<(PersistentStatus, String)> {

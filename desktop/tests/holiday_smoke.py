@@ -40,7 +40,7 @@ def window(ui):
     """Окно Mecode без сервера: страница и список ошибок."""
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel=os.environ.get("MECODE_TEST_BROWSER", "chrome"), headless=True)
-        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="ru-RU")
         page.set_default_timeout(8000)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))

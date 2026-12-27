@@ -246,9 +246,9 @@ pub async fn runtime_pick(
     tauri::async_runtime::spawn_blocking(move || {
         let dialog = window.dialog().file();
         let file = match field.as_str() {
-            "program" => dialog.add_filter("Программа", &["exe"]),
+            "program" => dialog.add_filter(mecode_core::words::say("Программа", "Program"), &["exe"]),
             "script" => dialog.add_filter("ComfyUI", &["py"]),
-            "model" => dialog.add_filter("Модель", &["gguf", "bin", "json", "safetensors"]),
+            "model" => dialog.add_filter(mecode_core::words::say("Модель", "Model"), &["gguf", "bin", "json", "safetensors"]),
             _ => return Err("Неизвестный тип файла".to_owned()),
         }
         .blocking_pick_file();

@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::AgentId;
+use crate::{model::AgentId, say_format, words::say};
 
 const MAX_FINDINGS: usize = 20;
 
@@ -198,43 +198,58 @@ impl PairRun {
     }
 
     fn review_prompt(&self, files: &[String], doer: &str) -> String {
-        let mut text = format!(
+        let mut text = say_format!(
             "<mecode_review round=\"{}\" of=\"{}\">\nПроверь, как {doer} выполнил последнюю задачу пользователя. \
-            Файлы не меняй: их правит {doer}, а у тебя сейчас доступ только на чтение.\n", self.round, self.max_rounds);
+            Файлы не меняй: их правит {doer}, а у тебя сейчас доступ только на чтение.\n",
+            "<mecode_review round=\"{}\" of=\"{}\">\nCheck how {doer} did the user's last task. \
+            Do not change files: {doer} edits them, and you have read-only access now.\n", self.round, self.max_rounds);
         if !files.is_empty() {
-            text.push_str(&format!("Известные изменения: {}.\n", files.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
+            text.push_str(&say_format!("Известные изменения: {}.\n", "Known changes: {}.\n", files.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
         }
-        text.push_str("Открой изменённые файлы и сверь с задачей: ошибки, недоделанное, сломанное рядом, утверждения без проверки. \
-            Называй только то, что действительно нужно исправить. Вкусовые замечания не пиши.\n");
+        text.push_str(say("Открой изменённые файлы и сверь с задачей: ошибки, недоделанное, сломанное рядом, утверждения без проверки. \
+            Называй только то, что действительно нужно исправить. Вкусовые замечания не пиши.\n",
+            "Open the changed files and compare them with the task: bugs, unfinished parts, things broken nearby, claims nobody checked. \
+            Name only what really needs fixing. Leave out matters of taste.\n"));
         if !self.findings.is_empty() {
-            text.push_str("Прежние замечания и ответ на них:\n");
+            text.push_str(say("Прежние замечания и ответ на них:\n", "Earlier findings and the reply to them:\n"));
             for (index, finding) in self.findings.iter().enumerate().filter(|(_, f)| f.state != FindingState::Dropped) {
                 let answer = match (finding.state, &finding.note) {
-                    (FindingState::Disputed, Some(note)) => format!("не согласен: {note}"),
-                    (FindingState::Disputed, None) => "не согласен".into(),
-                    _ => "исправлено".into(),
+                    (FindingState::Disputed, Some(note)) => say_format!("не согласен: {note}", "disagrees: {note}"),
+                    (FindingState::Disputed, None) => say("не согласен", "disagrees").into(),
+                    _ => say("исправлено", "fixed").into(),
                 };
                 text.push_str(&format!("{}. {} — {answer}\n", index + 1, finding.line()));
             }
-            text.push_str("В итог включи только то, что осталось неисправленным, с прежним номером в поле n, и новые ошибки из-за правок без номера. \
-                Если возражение верное, замечание не повторяй.\n");
+            text.push_str(say("В итог включи только то, что осталось неисправленным, с прежним номером в поле n, и новые ошибки из-за правок без номера. \
+                Если возражение верное, замечание не повторяй.\n",
+                "In the result include only what is still not fixed, with its earlier number in the n field, and new bugs caused by the edits without a number. \
+                If the objection is right, do not repeat the finding.\n"));
         }
-        text.push_str("Сначала напиши пользователю короткий вывод, на его языке. Затем закончи ответ ровно таким блоком:\n\
+        text.push_str(say("Сначала напиши пользователю короткий вывод: по-русски, если он писал по-русски, иначе на языке его сообщения. Затем закончи ответ ровно таким блоком:\n\
             ```mecode-review\n{\"opened\":true,\"findings\":[{\"file\":\"src/app.js:12\",\"text\":\"что не так и чем это грозит\"}]}\n```\n\
             opened ставь true, только если сам прочитал изменённые файлы. Если открыть их не вышло, поставь false и скажи об этом в выводе. \
-            Если исправлять нечего, оставь список findings пустым.\n</mecode_review>");
+            Если исправлять нечего, оставь список findings пустым.\n</mecode_review>",
+            "First write the user a short conclusion: in English if the [user] message is in English, otherwise in the language of that message. Then end your answer with exactly this block:\n\
+            ```mecode-review\n{\"opened\":true,\"findings\":[{\"file\":\"src/app.js:12\",\"text\":\"what is wrong and what it leads to\"}]}\n```\n\
+            Set opened to true only if you read the changed files yourself. If you could not open them, set it to false and say so in the conclusion. \
+            If there is nothing to fix, leave the findings list empty.\n</mecode_review>"));
         text
     }
 
     fn fix_prompt(&self, reviewer: &str) -> String {
-        let mut text = format!("<mecode_fix round=\"{}\" of=\"{}\">\n{reviewer} проверил твою работу. Замечания:\n", self.round, self.max_rounds);
+        let mut text = say_format!("<mecode_fix round=\"{}\" of=\"{}\">\n{reviewer} проверил твою работу. Замечания:\n",
+            "<mecode_fix round=\"{}\" of=\"{}\">\n{reviewer} reviewed your work. Findings:\n", self.round, self.max_rounds);
         for (index, finding) in self.findings.iter().enumerate().filter(|(_, f)| f.state == FindingState::Open) {
             text.push_str(&format!("{}. {}\n", index + 1, finding.line()));
         }
-        text.push_str("Проверь каждое по коду. Верное исправь и убедись, что исправление работает. \
+        text.push_str(say("Проверь каждое по коду. Верное исправь и убедись, что исправление работает. \
             Если замечание ошибочно, файлы ради него не меняй и объясни, почему. \
-            Коротко напиши пользователю, что сделал, и закончи ответ ровно таким блоком:\n\
-            ```mecode-fixes\n{\"items\":[{\"n\":1,\"status\":\"fixed\"},{\"n\":2,\"status\":\"disputed\",\"note\":\"почему\"}]}\n```\n</mecode_fix>");
+            Коротко напиши пользователю, что сделал: по-русски, если он писал по-русски, иначе на языке его сообщения. Затем закончи ответ ровно таким блоком:\n\
+            ```mecode-fixes\n{\"items\":[{\"n\":1,\"status\":\"fixed\"},{\"n\":2,\"status\":\"disputed\",\"note\":\"почему\"}]}\n```\n</mecode_fix>",
+            "Check each one against the code. Fix what is right and make sure the fix works. \
+            If a finding is wrong, do not change files because of it and explain why. \
+            Briefly tell the user what you did: in English if the [user] message is in English, otherwise in the language of that message. Then end your answer with exactly this block:\n\
+            ```mecode-fixes\n{\"items\":[{\"n\":1,\"status\":\"fixed\"},{\"n\":2,\"status\":\"disputed\",\"note\":\"why\"}]}\n```\n</mecode_fix>"));
         text
     }
 

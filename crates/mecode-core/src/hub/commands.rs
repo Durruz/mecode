@@ -6,8 +6,12 @@ const NATIVE: [AgentId; 2] = [AgentId::Claude, AgentId::Codex];
 pub(super) const CODEX_SERVER_NEEDED: &str =
     "Codex не открыл свою сессию. Проверьте вход и обновите Codex CLI. Если в настройках заданы переменные окружения, эта команда с Codex не работает.";
 const ASIDE_LIMIT: Duration = Duration::from_secs(300);
-const ASIDE_RULES: &str = "Это короткий вопрос в сторону от основной задачи. Ответь сразу и кратко, без инструментов и без правок. \
-Основную задачу не продолжай.\n\nВопрос: ";
+fn aside_rules() -> &'static str {
+    say("Это короткий вопрос в сторону от основной задачи. Ответь сразу и кратко, без инструментов и без правок. \
+Основную задачу не продолжай.\n\nВопрос: ",
+        "This is a quick question on the side, separate from the main task. Answer right away and briefly, without tools or edits. \
+        Do not continue the main task.\n\nQuestion: ")
+}
 
 pub(super) fn thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -165,7 +169,7 @@ impl Hub {
             // Копия: смена аккаунта для вопроса не должна сбрасывать сессию чата.
             let mut room = st.room.clone();
             self.prepare_cli_session(&mut room, agent);
-            self.session_spec(st, &room, agent, &preferences, Task::Aside, format!("{ASIDE_RULES}{question}"))
+            self.session_spec(st, &room, agent, &preferences, Task::Aside, format!("{}{question}", aside_rules()))
         };
         if let Some(reason) = self.cli_block_reason(agent, room_id) {
             anyhow::bail!("{} · {reason}", agent.display());

@@ -7,7 +7,7 @@ function usageEdges(period, today = new Date()) {
 
 function dailySummary(rows, edges, labelFor) {
   const days = new Map(), groups = new Map(), providersByName = new Map();
-  const fmt = new Intl.DateTimeFormat('ru', {day:'2-digit', month:'2-digit'});
+  const fmt = new Intl.DateTimeFormat(uiLocale, {day:'2-digit', month:'2-digit'});
   const result = {days, groups, total:0, input:0, output:0, cached:0, turns:0, estimated:0};
   rows.forEach(({providers}, i) => {
     const day = {label:fmt.format(edges[i]), total:0, groups:new Map()};
@@ -59,16 +59,16 @@ function loadTokenSummary(period) {
 
 function usageDetails(summary) {
   const details = node('details', 'usage-details');
-  details.append(node('summary', '', `По моделям · ${summary.groups.size}`));
+  details.append(node('summary', '', tr`По моделям · ${summary.groups.size}`));
   const table = node('table');
   const line = (values, tag) => {
-    const tr = node('tr');
-    values.forEach(text => tr.append(node(tag, '', text)));
-    table.append(tr);
+    const row = node('tr');
+    values.forEach(text => row.append(node(tag, '', text)));
+    table.append(row);
   };
-  line(['Провайдер и модель', 'Токены', 'Доля'], 'th');
+  line([tr('Провайдер и модель'), tr('Токены'), tr('Доля')], 'th');
   for (const g of summary.groupList) {
-    line([[g.provider,g.model].filter(Boolean).join(' · '), `${g.estimated?'≈ ':''}${g.total.toLocaleString('ru')}`,
+    line([[g.provider,g.model].filter(Boolean).join(' · '), `${g.estimated?'≈ ':''}${g.total.toLocaleString(uiLocale)}`,
       `${(100*g.total/Math.max(1,summary.total)).toFixed(1)}%`], 'td');
   }
   details.append(table);

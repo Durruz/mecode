@@ -13,7 +13,7 @@ def ratio(a,b):
     l,h=sorted([lum(a),lum(b)]);return (h+.05)/(l+.05)
 with sync_playwright() as pw:
     browser=pw.chromium.launch(channel=os.environ.get('MECODE_TEST_BROWSER','chrome'),headless=True)
-    page=browser.new_page(viewport={'width':1280,'height':800})
+    page=browser.new_page(viewport={'width':1280,'height':800},locale='ru-RU')
     def assets(route):
         u=urlsplit(route.request.url); p=(ui/(unquote(u.path).lstrip('/') or 'index.html')).resolve()
         if u.netloc=='mecode.test' and p.is_relative_to(ui) and p.is_file():return route.fulfill(path=p)

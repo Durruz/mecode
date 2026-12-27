@@ -1,12 +1,12 @@
 'use strict';
 const workDesigns = {
-  clay:['Clay','Спокойный графит и терракотовый акцент, в духе Claude'],
-  classic:['Mecode','Исходный вид и ваша палитра'],
-  orbit:['Orbit','Ночная обсерватория и недавние чаты'],
-  studio:['Studio','Инструменты и изменения Git'],
-  paper:['Paper','Светлая тема и вкладки чатов'],
-  focus:['Focus','Тёплый спокойный фон и янтарный акцент'],
-  terminal:['Terminal','Консоль с мягким зелёным акцентом']
+  clay:['Clay',tr('Спокойный графит и терракотовый акцент, в духе Claude')],
+  classic:['Mecode',tr('Исходный вид и ваша палитра')],
+  orbit:['Orbit',tr('Ночная обсерватория и недавние чаты')],
+  studio:['Studio',tr('Инструменты и изменения Git')],
+  paper:['Paper',tr('Светлая тема и вкладки чатов')],
+  focus:['Focus',tr('Тёплый спокойный фон и янтарный акцент')],
+  terminal:['Terminal',tr('Консоль с мягким зелёным акцентом')]
 };
 // Оба вида есть не у всех: Paper всегда светлый, Studio и Terminal — тёмные.
 const designModes = {paper:['light'],studio:['dark'],terminal:['dark']};
@@ -69,7 +69,7 @@ function preferredMode() {
 // Подсказка на выбранной карточке: что сделает следующее нажатие.
 function markDesign(card,selected) {
   card.setAttribute('aria-pressed',String(selected));
-  card.title=selected && !designModes[card.dataset.designChoice] ? 'Нажмите ещё раз, чтобы сменить светлый и тёмный вид' : '';
+  card.title=selected && !designModes[card.dataset.designChoice] ? tr('Нажмите ещё раз, чтобы сменить светлый и тёмный вид') : '';
 }
 function readOrbitPins() {
   try {
@@ -107,7 +107,7 @@ function renderOrbitHome(candidates) {
     button.setAttribute('aria-pressed', String(!orbitFolded && button.dataset.view === orbitView));
   }
   const fold = $('orbit-fold');
-  fold.title = orbitFolded ? 'Показать списки' : 'Скрыть списки';
+  fold.title = orbitFolded ? tr('Показать списки') : tr('Скрыть списки');
   fold.setAttribute('aria-label', fold.title);
   fold.setAttribute('aria-expanded', String(!orbitFolded));
   for (const key of ['recent','projects','work']) {
@@ -162,11 +162,11 @@ function renderOrbitProjects(candidates) {
     });
     open.disabled = Boolean(row.unavailable);
     open.title = row.path;
-    open.setAttribute('aria-label', 'Выбрать проект ' + row.title + ' · ' + row.path);
+    open.setAttribute('aria-label', tr('Выбрать проект ') + row.title + ' · ' + row.path);
     const copy = node('span','orbit-project-copy');
     copy.append(node('strong','',row.title), node('small','',row.path));
     open.append(node('span','folder-icon'), copy, node('span','orbit-count',
-      row.unavailable ? 'Недоступен' : row.count + ' ' + chatCountLabel(row.count)));
+      row.unavailable ? tr('Недоступен') : row.count + ' ' + chatCountLabel(row.count)));
     const pin = orbitButton('', 'orbit-pin', () => {
       if (row.pinned) orbitPins.delete(row.key);
       else orbitPins.add(row.key);
@@ -175,14 +175,14 @@ function renderOrbitProjects(candidates) {
     });
     pin.dataset.orbitPin = row.key;
     pin.innerHTML = PIN_ICON;
-    pin.title = (row.pinned ? 'Открепить ' : 'Закрепить ') + row.title;
+    pin.title = (row.pinned ? tr('Открепить ') : tr('Закрепить ')) + row.title;
     pin.setAttribute('aria-label', pin.title);
     pin.setAttribute('aria-pressed', String(row.pinned));
     item.append(open, pin);
     list.append(item);
   }
-  if (!rows.length) list.append(node('p','orbit-empty','Здесь появятся проекты и папки из ваших чатов.'));
-  list.append(orbitButton('Все проекты и настройки', 'orbit-more', () => setProjectsView(true)));
+  if (!rows.length) list.append(node('p','orbit-empty',tr('Здесь появятся проекты и папки из ваших чатов.')));
+  list.append(orbitButton(tr('Все проекты и настройки'), 'orbit-more', () => setProjectsView(true)));
   list.scrollTop = scroll;
   if (focusKey) [...list.querySelectorAll('.orbit-pin')].find(el => el.dataset.orbitPin === focusKey)?.focus();
 }
@@ -212,9 +212,9 @@ function renderOrbitWork(candidates) {
   if (!orbitLoaded && !orbitLoading && window.__TAURI__?.core?.invoke) void loadOrbitWork();
   const rows = [];
   for (const room of candidates) {
-    const status = room.busy?.length ? 'В работе' : room.queued?.length ? 'В очереди'
-      : hasRoomDraft(room.id) ? 'Черновик' : ({failed:'Ошибка', interrupted:'Прервано'})[orbitRuns.get(room.id)];
-    if (status) rows.push({id:room.id, title:room.title || 'Новый чат', folder:workspaceName(room.workspace), status});
+    const status = room.busy?.length ? tr('В работе') : room.queued?.length ? tr('В очереди')
+      : hasRoomDraft(room.id) ? tr('Черновик') : ({failed:tr('Ошибка'), interrupted:tr('Прервано')})[orbitRuns.get(room.id)];
+    if (status) rows.push({id:room.id, title:room.title || tr('Новый чат'), folder:workspaceName(room.workspace), status});
   }
   const signature = JSON.stringify([rows, orbitLoading, orbitLoadFailed]);
   if (lastOrbitWork === signature) return;
@@ -232,14 +232,14 @@ function renderOrbitWork(candidates) {
     open.title = row.title;
     const text = node('span', 'orbit-project-copy');
     text.append(node('strong','',row.title), node('small','',row.folder + ' · ' + row.status));
-    const live = row.status === 'В работе' || row.status === 'В очереди';
-    open.append(sidebarGlyph(live ? 'busy' : 'clock'), text, node('span', 'orbit-go', live ? 'Открыть' : 'Продолжить'));
+    const live = row.status === tr('В работе') || row.status === tr('В очереди');
+    open.append(sidebarGlyph(live ? 'busy' : 'clock'), text, node('span', 'orbit-go', live ? tr('Открыть') : tr('Продолжить')));
     list.append(open);
   }
-  if (orbitLoadFailed) list.append(orbitButton('Не удалось загрузить журнал. Повторить', 'orbit-more', () => {
+  if (orbitLoadFailed) list.append(orbitButton(tr('Не удалось загрузить журнал. Повторить'), 'orbit-more', () => {
     if (!orbitLoading) void loadOrbitWork();
   }));
-  else if (!rows.length) list.append(node('p', 'orbit-empty', orbitLoading ? 'Загружаем задачи…' : 'Нет незавершённых задач и черновиков.'));
+  else if (!rows.length) list.append(node('p', 'orbit-empty', orbitLoading ? tr('Загружаем задачи…') : tr('Нет незавершённых задач и черновиков.')));
   list.scrollTop = scroll;
   if (focused) [...list.children].find(el => el.dataset.resume === focused)?.focus({preventScroll:true});
 }
@@ -252,11 +252,11 @@ function renderOrbitRecent(candidates) {
   const rows = recent.map(room => {
     const stamp = roomActivityAt(room);
     const day = roomDayGroup(stamp);
-    const when = !stamp ? '' : day === 'Сегодня' ? clock.format(stamp)
-      : day === 'Вчера' ? day : new Date(stamp).toLocaleDateString('ru', {day:'numeric', month:'short'});
-    const status = room.busy?.length ? 'В работе' : room.queued?.length ? 'В очереди'
-      : hasRoomDraft(room.id) ? 'Черновик' : '';
-    return {id:room.id, title:room.title || 'Новый чат', folder:shortWorkspace(room.workspace), when, status};
+    const when = !stamp ? '' : day === tr('Сегодня') ? clock.format(stamp)
+      : day === tr('Вчера') ? day : new Date(stamp).toLocaleDateString(uiLocale, {day:'numeric', month:'short'});
+    const status = room.busy?.length ? tr('В работе') : room.queued?.length ? tr('В очереди')
+      : hasRoomDraft(room.id) ? tr('Черновик') : '';
+    return {id:room.id, title:room.title || tr('Новый чат'), folder:shortWorkspace(room.workspace), when, status};
   });
   const signature = JSON.stringify(rows);
   if (lastOrbitRows === signature) return;
@@ -267,7 +267,7 @@ function renderOrbitRecent(candidates) {
     button.type = 'button';
     button.dataset.recent = row.id;
     button.title = [row.title,row.folder].join(' · ');
-    button.append(sidebarGlyph(row.status === 'В работе' ? 'busy' : 'clock'),
+    button.append(sidebarGlyph(row.status === tr('В работе') ? 'busy' : 'clock'),
       node('span','orbit-title',row.title), node('span','orbit-folder',row.folder),
       node('span',row.status ? 'orbit-status' : 'orbit-time',row.status || row.when));
     button.onclick = () => selectRoom(row.id);
@@ -286,7 +286,7 @@ function designPicker() {
     b.append(designPreview(key),node('strong','',name),node('small','',label));
     row.append(b);
   }
-  return bbCard('Рабочее пространство',row,node('p','design-hint','Нажмите на выбранную тему ещё раз, и светлый вид сменится тёмным или наоборот. Для своей палитры выберите Mecode: смена дизайна не сбрасывает ваши цвета.'));
+  return bbCard(tr('Рабочее пространство'),row,node('p','design-hint',tr('Нажмите на выбранную тему ещё раз, и светлый вид сменится тёмным или наоборот. Для своей палитры выберите Mecode: смена дизайна не сбрасывает ваши цвета.')));
 }
 function readPaperTabs() {
   try {const ids=JSON.parse(localStorage.getItem('mecode.paper.tabs'));if(Array.isArray(ids))return [...new Set(ids.filter(id=>typeof id==='string'))];} catch {}
@@ -304,7 +304,7 @@ function updatePaperTabs() {
   localStorage.setItem('mecode.paper.tabs',JSON.stringify(paperIds));
   const list=node('div','paper-list');
   for(const id of ids){
-    const room=rooms.get(id), title=room.title || 'Новый чат';
+    const room=rooms.get(id), title=room.title || tr('Новый чат');
     const tab=node('div','paper-tab');
     const open=settingsButton(title,()=>selectRoom(id),'paper-open');
     open.title=[title,room.workspace].filter(Boolean).join(' · ');
@@ -315,21 +315,21 @@ function updatePaperTabs() {
       if(activeId===id) selectRoom(ids[pos+1]||ids[pos-1]||null);
       else updatePaperTabs();
     },'paper-close');
-    close.title='Закрыть вкладку: '+title;
+    close.title=tr('Закрыть вкладку: ')+title;
     close.setAttribute('aria-label',close.title);
     tab.append(open,close); list.append(tab);
   }
-  const plus=settingsButton('+',openNewChatDraft,'paper-plus');plus.title='Новый чат';plus.setAttribute('aria-label',plus.title);
+  const plus=settingsButton('+',openNewChatDraft,'paper-plus');plus.title=tr('Новый чат');plus.setAttribute('aria-label',plus.title);
   bar.replaceChildren(list,plus);
   list.querySelector('[aria-current]')?.parentElement.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 function initWorkDesigns(){
-  const tabs=node('nav','paper-tabs');tabs.id='paper-tabs';tabs.setAttribute('aria-label','Вкладки чатов');
+  const tabs=node('nav','paper-tabs');tabs.id='paper-tabs';tabs.setAttribute('aria-label',tr('Вкладки чатов'));
   const brand=document.querySelector('.brand');brand.after(tabs);
   const picker=settingsButton('',()=>openSettings('appearance'),'icon-button design-switch');
-  picker.title='Дизайн рабочего пространства';picker.setAttribute('aria-label',picker.title);
+  picker.title=tr('Дизайн рабочего пространства');picker.setAttribute('aria-label',picker.title);
   picker.append(node('span','design-icon'));brand.after(picker);
-  const tools=node('nav','studio-rail');tools.setAttribute('aria-label','Инструменты Studio');
+  const tools=node('nav','studio-rail');tools.setAttribute('aria-label',tr('Инструменты Studio'));
   for(const id of ['new-room','open-project-files','open-changes','open-run-review','open-tasks','open-preview','terminal','sidebar-settings-toggle']) {
     const terminal=id==='terminal';
     const source=terminal?document.querySelector('button[data-panel=terminal]'):$(id);

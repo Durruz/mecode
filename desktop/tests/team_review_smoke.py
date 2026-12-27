@@ -176,7 +176,7 @@ def run():
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
-        env=dict(os.environ,MECODE_WEBVIEW2_ARGS=f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --disable-background-timer-throttling --disable-renderer-backgrounding")
+        env=dict(os.environ,MECODE_WEBVIEW2_ARGS=f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --lang=ru --disable-background-timer-throttling --disable-renderer-backgrounding")
         for key in ("OPENAI_API_KEY","ANTHROPIC_API_KEY","MECODE_FREEHAND_API_KEY"):
             env.pop(key,None)
         app=subprocess.Popen([str(Path(os.environ.get("MECODE_TEST_EXE","desktop/target/release/mecode.exe")).resolve()),"--data-dir",str(profile)],env=env)

@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
     script=root/'agent.py'
     script.write_text(AGENT,encoding='utf8')
     (data/'config.json').write_text(json.dumps({'codex':{'bin':'no-codex-test'}, 'claude':{'bin':'no-claude-test'}}))
-    env={**os.environ,'MECODE_WEBVIEW2_ARGS':f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1'}
+    env={**os.environ,'MECODE_WEBVIEW2_ARGS':f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --lang=ru'}
     for key in ['MECODE_FREEHAND_API_KEY','OPENAI_API_KEY','ANTHROPIC_API_KEY']:env.pop(key,None)
     exe=Path(os.environ.get('MECODE_TEST_EXE','desktop/target/release/mecode.exe')).resolve()
     proc=subprocess.Popen([str(exe),'--data-dir',str(data)],env=env)

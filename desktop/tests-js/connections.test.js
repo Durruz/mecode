@@ -1,4 +1,5 @@
 "use strict";
+require('./window-context.js');
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
 const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");

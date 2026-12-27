@@ -1,3 +1,4 @@
+require('./window-context.js');
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
 const page=vm.runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'../ui/recovery.js'),'utf8')+';historyPage');
 const messages=Array.from({length:10000},(_,i)=>({seq:i+1,kind:i===9123?'clear':'chat'}));

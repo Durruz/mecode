@@ -6,15 +6,15 @@ const previewCommands = new Map();
 let closePreview = null;
 function previewLogLines(lines, search) {
   const term = search.trim().toLocaleLowerCase();
-  if (!lines.length) return 'Логи появятся после запуска.';
-  return lines.filter(line => line.toLocaleLowerCase().includes(term)).join('\n') || 'Нет совпадений.';
+  if (!lines.length) return tr('Логи появятся после запуска.');
+  return lines.filter(line => line.toLocaleLowerCase().includes(term)).join('\n') || tr('Нет совпадений.');
 }
 
 function previewStatusText(status) {
-  if (!status) return "Не запущен";
-  if (status.running) return "Работает";
-  if (status.exit_code != null) return `Завершился (код ${status.exit_code})`;
-  return status.error || "Не запущен";
+  if (!status) return tr("Не запущен");
+  if (status.running) return tr("Работает");
+  if (status.exit_code != null) return tr`Завершился (код ${status.exit_code})`;
+  return status.error || tr("Не запущен");
 }
 
 function previewStatusLine(status) {
@@ -22,7 +22,7 @@ function previewStatusLine(status) {
   line.dataset.state = status?.running ? "running" : status?.error || status?.exit_code ? "failed" : "idle";
   line.append(node("strong", "", previewStatusText(status)));
   if (status?.url) line.append(node("small", "", status.url));
-  if (status?.error && status.running) line.append(node("small", "preview-error", status.error));
+  if (status?.error && status.running) line.append(node("small", "preview-error", trCore(status.error)));
   return line;
 }
 
@@ -30,14 +30,14 @@ async function renderPreviewPanel(content, room) {
   if (closePreview && content.firstElementChild?.dataset.previewRoom === room?.id && room) return;
   closePreview?.();
   if (!room) {
-    content.replaceChildren(node("p", "empty-panel", "Выберите чат."));
+    content.replaceChildren(node("p", "empty-panel", tr("Выберите чат.")));
     return;
   }
   const page = node("div", "preview-panel");
   page.dataset.previewRoom = room.id;
   const statusLine = node("div", "preview-status");
   const logs = node("pre", "preview-logs");
-  logs.textContent = "Логи появятся после запуска.";
+  logs.textContent = tr("Логи появятся после запуска.");
   const browser = projectBrowser(room);
   const command = node("input", "bb-input preview-command");
   command.value = previewCommands.get(room.id) || localStorage.getItem(`mecode.preview.command.${room.id}`) || "";
@@ -46,7 +46,7 @@ async function renderPreviewPanel(content, room) {
   port.type = "number";
   port.min = "1";
   port.max = "65535";
-  port.placeholder = "Авто";
+  port.placeholder = tr("Авто");
   port.value = localStorage.getItem(`mecode.preview.port.${room.id}`) || "";
   const url = node("input", "bb-input preview-url");
   url.placeholder = "http://localhost:3000";
@@ -59,7 +59,7 @@ async function renderPreviewPanel(content, room) {
   let generation = 0;
   let lines = [];
   const search = node('input', 'bb-input');
-  search.placeholder = 'Фильтр логов';
+  search.placeholder = tr('Фильтр логов');
   search.setAttribute('aria-label', search.placeholder);
   search.oninput = () => { logs.textContent = previewLogLines(lines, search.value); };
   const apply = (next) => {
@@ -93,8 +93,8 @@ async function renderPreviewPanel(content, room) {
     if (!running && wasRunning && next?.url && browser.current === new URL(next.url).href) browser.unload();
   };
 
-  const start = settingsButton("Запустить", async () => {
-    if (!command.value.trim()) { status.textContent = 'Укажите команду запуска.'; command.focus(); return; }
+  const start = settingsButton(tr("Запустить"), async () => {
+    if (!command.value.trim()) { status.textContent = tr('Укажите команду запуска.'); command.focus(); return; }
     if (!port.reportValidity()) return;
     start.disabled = busy = true;
     generation++;
@@ -116,51 +116,51 @@ async function renderPreviewPanel(content, room) {
       apply(result);
       status.textContent = result.running ? "" : previewStatusText(result);
     } catch (error) {
-      status.textContent = error?.message || String(error);
+      status.textContent = errorText(error);
       start.disabled = false;
     } finally { busy = false; }
   }, "bb-button");
 
-  const stop = settingsButton("Остановить", async () => {
+  const stop = settingsButton(tr("Остановить"), async () => {
     stop.disabled = busy = true;
     generation++;
     try {
       const result = await settingInvoke("preview_stop", { roomId: room.id });
       apply(result);
-      status.textContent = "Процесс остановлен.";
+      status.textContent = tr("Процесс остановлен.");
     } catch (error) {
-      status.textContent = error?.message || String(error);
+      status.textContent = errorText(error);
       stop.disabled = false;
     } finally { busy = false; }
   }, "bb-button");
 
-  const show = settingsButton("На панели", () => browser.navigate(current.url), "bb-button");
-  const open = settingsButton("Внешний", async () => {
+  const show = settingsButton(tr("На панели"), () => browser.navigate(current.url), "bb-button");
+  const open = settingsButton(tr("Внешний"), async () => {
     if (!current?.url) return;
     try {
       await settingInvoke("preview_open", { url: current.url });
     } catch (error) {
-      status.textContent = error?.message || String(error);
+      status.textContent = errorText(error);
     }
   }, "bb-button");
 
   const launch = node("section", "ins-card preview-launch");
   const heading = node("div", "ins-heading");
-  heading.append(node("h3", "", "Локальный сервер"), statusLine);
+  heading.append(node("h3", "", tr("Локальный сервер")), statusLine);
   const form = node("div", "preview-form");
-  const intro = node("p", "ins-help", "Команда выполнится в папке чата.");
+  const intro = node("p", "ins-help", tr("Команда выполнится в папке чата."));
   const field = (label, control) => {
     const box = node("label", "preview-field");
     box.append(node("span", "", label), control);
     return box;
   };
-  const cmd = field("Команда запуска", command);
-  const address = field("Локальный адрес", url);
-  const portBox = field("Порт", port);
+  const cmd = field(tr("Команда запуска"), command);
+  const address = field(tr("Локальный адрес"), url);
+  const portBox = field(tr("Порт"), port);
   const endpoint = node("div", "preview-endpoint");
   endpoint.append(address,portBox);
   port.addEventListener("input", () => { url.placeholder = `http://localhost:${port.value || "3000"}`; });
-  const hint = node("p", "ins-hint", "Укажите свободный порт или оставьте его пустым. Для адреса используйте localhost или 127.0.0.1.");
+  const hint = node("p", "ins-hint", tr("Укажите свободный порт или оставьте его пустым. Для адреса используйте localhost или 127.0.0.1."));
   form.append(cmd, endpoint, hint);
   const actions = node("div", "preview-actions");
   start.classList.add("ins-primary");
@@ -170,7 +170,7 @@ async function renderPreviewPanel(content, room) {
   actions.append(start, stop, show, open);
   launch.append(heading, intro, form, actions, status);
   const logPane = node("section", "ins-card preview-output");
-  const logHead = inspectorHeading("terminal", "Журнал запуска");
+  const logHead = inspectorHeading("terminal", tr("Журнал запуска"));
   const logCount = node("span", "ins-count");
   logHead.append(logCount);
   logPane.append(logHead,search,logs);
@@ -189,7 +189,7 @@ async function renderPreviewPanel(content, room) {
       if (current?.exit_code != null && !next.running && !next.command) return;
       apply(next);
     } catch (error) {
-      if (revision === generation) status.textContent = error?.message || String(error);
+      if (revision === generation) status.textContent = errorText(error);
     } finally { polling = false; }
   };
   const timer = window.setInterval(refresh,1200);

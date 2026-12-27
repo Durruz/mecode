@@ -45,7 +45,7 @@ function viewerTitle(target) {
     if (!last || viewerKind(target) === "web") return url.host;
     try { return decodeURIComponent(last); } catch { return last; }
   }
-  return viewerPathOf(target).split(/[\\/]/).filter(Boolean).at(-1) || "Файл";
+  return viewerPathOf(target).split(/[\\/]/).filter(Boolean).at(-1) || tr("Файл");
 }
 
 function viewerSource(roomId, target, kind) {
@@ -111,7 +111,7 @@ function renderViewerTabs() {
     select.addEventListener("click", () => selectPanel(`viewer:${tab.id}`));
     const close = node("button", "viewer-close", "×");
     close.type = "button";
-    close.setAttribute("aria-label", `Закрыть ${tab.title}`);
+    close.setAttribute("aria-label", tr`Закрыть ${tab.title}`);
     close.addEventListener("click", () => closeViewerTab(tab.id, tab.roomId));
     holder.append(select, close);
     strip.append(holder);
@@ -137,13 +137,13 @@ function renderViewerPanel(content, tabId) {
   const label = node("small", "viewer-target", isWebUrl(tab.target) ? tab.target : viewerPathOf(tab.target));
   label.title = label.textContent;
   bar.append(label);
-  if (isWebUrl(tab.target)) bar.append(settingsButton("В браузере", () => openExternally(tab.target), "icon-button viewer-action"));
+  if (isWebUrl(tab.target)) bar.append(settingsButton(tr("В браузере"), () => openExternally(tab.target), "icon-button viewer-action"));
   const reload = settingsButton("↻", () => {
     content.replaceChildren();
     renderViewerPanel(content, tabId);
   }, "icon-button viewer-action");
-  reload.title = "Обновить";
-  reload.setAttribute("aria-label", "Обновить");
+  reload.title = tr("Обновить");
+  reload.setAttribute("aria-label", tr("Обновить"));
   bar.append(reload);
   const body = renderViewerBody(tab);
   body.dataset.viewerId = tabId;
@@ -158,26 +158,26 @@ function renderViewerBody(tab) {
   const body = node("div", `viewer-body viewer-${tab.kind}`);
   const failed = (text) => body.replaceChildren(node("p", "empty-panel", text));
   if (tab.kind === "model") {
-    if (isWebUrl(tab.target)) failed("Для просмотра 3D откройте модель из папки проекта.");
+    if (isWebUrl(tab.target)) failed(tr("Для просмотра 3D откройте модель из папки проекта."));
     else renderModelPreview(body, source, tab.target);
   } else if (tab.kind === "image") {
     const image = node("img", "viewer-image");
     image.alt = tab.title;
     image.src = source;
-    image.addEventListener("error", () => failed("Не удалось показать изображение. Файл недоступен или находится вне папок чата."));
+    image.addEventListener("error", () => failed(tr("Не удалось показать изображение. Файл недоступен или находится вне папок чата.")));
     body.append(image);
   } else if (tab.kind === "video") {
     const video = node("video", "viewer-media");
     video.controls = true;
     video.preload = "metadata";
     video.src = source;
-    video.addEventListener("error", () => failed("Не удалось воспроизвести видео. Формат может не поддерживаться."));
+    video.addEventListener("error", () => failed(tr("Не удалось воспроизвести видео. Формат может не поддерживаться.")));
     body.append(video);
   } else if (tab.kind === "audio") {
     const audio = node("audio", "viewer-audio");
     audio.controls = true;
     audio.src = source;
-    audio.addEventListener("error", () => failed("Не удалось воспроизвести звук."));
+    audio.addEventListener("error", () => failed(tr("Не удалось воспроизвести звук.")));
     body.append(audio);
   } else if (tab.kind === "pdf" || tab.kind === "page" || tab.kind === "web") {
     const frame = node("iframe", "viewer-frame");
@@ -186,20 +186,20 @@ function renderViewerBody(tab) {
     if (tab.kind === "web") {
       frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-presentation");
       frame.allow = "fullscreen";
-      body.append(node("p", "viewer-hint", "Если сайт не открылся, он запрещает показ во вложенных окнах. Нажмите «В браузере»."));
+      body.append(node("p", "viewer-hint", tr("Если сайт не открылся, он запрещает показ во вложенных окнах. Нажмите «В браузере».")));
     }
     frame.src = source;
     body.append(frame);
   } else if (tab.kind === "text") {
-    body.append(node("p", "empty-panel", "Загружаем…"));
+    body.append(node("p", "empty-panel", tr("Загружаем…")));
     fetch(source).then(async (response) => {
-      if (!response.ok) throw new Error(response.status === 403 ? "Файл вне папок чата или похож на секрет." : "Файл не найден.");
+      if (!response.ok) throw new Error(response.status === 403 ? tr("Файл вне папок чата или похож на секрет.") : tr("Файл не найден."));
       const text = await response.text();
-      const pre = node("pre", "settings-code viewer-text", text.length > MAX_VIEWER_TEXT ? `${text.slice(0, MAX_VIEWER_TEXT)}\n… файл обрезан` : text);
+      const pre = node("pre", "settings-code viewer-text", text.length > MAX_VIEWER_TEXT ? tr`${text.slice(0, MAX_VIEWER_TEXT)}\n… файл обрезан` : text);
       body.replaceChildren(pre);
-    }).catch((error) => failed(error.message || String(error)));
+    }).catch((error) => failed(errorText(error)));
   } else {
-    failed("Этот тип файла нельзя показать в панели.");
+    failed(tr("Этот тип файла нельзя показать в панели."));
   }
   return body;
 }
@@ -209,16 +209,16 @@ function renderBrowsePanel(content) {
   const form = node("form", "viewer-browse");
   const input = node("input", "bb-input");
   input.type = "text";
-  input.placeholder = "Адрес сайта или путь к файлу";
+  input.placeholder = tr("Адрес сайта или путь к файлу");
   input.setAttribute("aria-label", input.placeholder);
-  const open = node("button", "send", "Открыть");
+  const open = node("button", "send", tr("Открыть"));
   open.type = "submit";
   form.append(input, open);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (input.value.trim()) openInViewer(input.value);
   });
-  content.append(form, node("p", "empty-panel", "Откройте сайт, фото, видео, 3D-модель, PDF или файл из папки чата. Ссылки в ответах агентов тоже открываются здесь."));
+  content.append(form, node("p", "empty-panel", tr("Откройте сайт, фото, видео, 3D-модель, PDF или файл из папки чата. Ссылки в ответах агентов тоже открываются здесь.")));
   queueMicrotask(() => input.focus());
 }
 
@@ -231,12 +231,12 @@ const savedPictures = { png: "PNG", jpg: "JPEG", jpeg: "JPEG", webp: "WebP" };
 
 async function savePicture(source) {
   const response = await fetch(source);
-  if (!response.ok) throw new Error("Файл картинки недоступен.");
+  if (!response.ok) throw new Error(tr("Файл картинки недоступен."));
   const blob = await response.blob();
   const url = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error("Файл картинки не читается."));
+    reader.onerror = () => reject(new Error(tr("Файл картинки не читается.")));
     reader.readAsDataURL(blob);
   });
   return settingInvoke("save_comfy_image", { bytes: url.slice(url.indexOf(",") + 1) });
@@ -248,7 +248,7 @@ function chatPicture(roomId, target, label, failed) {
   const source = viewerSource(roomId, target, "image");
   const format = savedPictures[pictureName(target).split(".").at(-1)];
   if (format && window.__TAURI__) {
-    const save = settingsButton(`Скачать картинку в оригинальном качестве (${format})`, async () => {
+    const save = settingsButton(tr`Скачать картинку в оригинальном качестве (${format})`, async () => {
       save.disabled = true;
       try {
         await savePicture(source);
@@ -274,7 +274,7 @@ function chatPicture(roomId, target, label, failed) {
   }, { once: true });
   image.src = source;
   const open = settingsButton("", () => openInViewer(target, label, roomId), "chat-picture-open");
-  open.setAttribute("aria-label", `Открыть в панели: ${label}`);
+  open.setAttribute("aria-label", tr`Открыть в панели: ${label}`);
   open.append(image);
   card.append(open);
   return card;
@@ -299,7 +299,7 @@ function decorateMessageMedia(root, roomId = activeId, files = []) {
     seen.add(target);
     if (file) shown.add(file.name);
     const label = mark.textContent.trim() || viewerTitle(target);
-    const card = chatPicture(roomId, target, label, inline ? () => node("p", "chat-picture-missing", `${label} (файл недоступен)`) : null);
+    const card = chatPicture(roomId, target, label, inline ? () => node("p", "chat-picture-missing", tr`${label} (файл недоступен)`) : null);
     const block = mark.closest("li, table, p, h1, h2, h3, h4, h5, h6") || mark;
     if (block.tagName === "LI") block.append(card);
     else (last.get(block) || block).after(card);

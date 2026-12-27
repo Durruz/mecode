@@ -8,6 +8,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::{say_format, words::say};
+
 /// Предел скачиваемой страницы.
 pub const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 /// Предел текста, который попадает в сообщение.
@@ -388,7 +390,7 @@ fn percent_decode(text: &str) -> String {
 
 /// Сообщение для агента: вопрос и источники с номерами для ссылок.
 pub fn compose_message(question: &str, pages: &[SourcePage]) -> String {
-    let mut out = format!("Вопрос: {}\n\nИсточники:\n", question.trim());
+    let mut out = say_format!("Вопрос: {}\n\nИсточники:\n", "Question: {}\n\nSources:\n", question.trim());
     for (index, page) in pages.iter().enumerate() {
         out.push_str(&format!(
             "\n[{}] {} — {}\n{}\n",
@@ -398,7 +400,8 @@ pub fn compose_message(question: &str, pages: &[SourcePage]) -> String {
             page.text.chars().take(4000).collect::<String>()
         ));
     }
-    out.push_str("\nОтвечай по этим источникам и ссылайся на них по номерам в квадратных скобках, например [1]. Если источники противоречат друг другу, скажи об этом прямо и укажи, где расхождение.\n");
+    out.push_str(say("\nОтвечай по этим источникам и ссылайся на них по номерам в квадратных скобках, например [1]. Если источники противоречат друг другу, скажи об этом прямо и укажи, где расхождение.\n",
+        "\nAnswer from these sources and cite them by number in square brackets, for example [1]. If the sources contradict each other, say so directly and point out where they differ.\n"));
     out
 }
 

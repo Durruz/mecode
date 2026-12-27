@@ -100,8 +100,8 @@ function installCloudAgents(){
   copy.onclick=async()=>{
     try{
       await navigator.clipboard.writeText(draft.value.trim());
-      say("Черновик скопирован. Откройте агента и вставьте текст: Ctrl+V.");
-    }catch{say("Не удалось скопировать. Выделите текст в поле ввода и нажмите Ctrl+C.",true);}
+      say(tr("Черновик скопирован. Откройте агента и вставьте текст: Ctrl+V."));
+    }catch{say(tr("Не удалось скопировать. Выделите текст в поле ввода и нажмите Ctrl+C."),true);}
   };
   for(const button of dialog.querySelectorAll("[data-cloud]")){
     button.onclick=async()=>{
@@ -111,7 +111,7 @@ function installCloudAgents(){
       try{
         await settingInvoke("cloud_agent_browser",{id});
         dialog.close();
-      }catch(e){say(e.message||String(e),true);}
+      }catch(e){say(errorText(e),true);}
       finally{button.disabled=false;}
     };
   }

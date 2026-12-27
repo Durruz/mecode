@@ -45,36 +45,36 @@ async function renderWorkspaceScope(page, id) {
   if (folder) {
     const select = settingsSelect(settingsFolderLabels(options),workspaceKey(folder.workspace));
     select.className = 'bb-select';
-    select.setAttribute('aria-label', 'Рабочая папка');
+    select.setAttribute('aria-label', tr('Рабочая папка'));
     select.addEventListener('change', () => {
       settingsWorkspaceKey = select.value;
       void openSettingsSection(id);
     });
-    const scope = bbRow('Рабочая папка', settingsPath(folder.workspace), select);
+    const scope = bbRow(tr('Рабочая папка'), settingsPath(folder.workspace), select);
     scope.classList.add('pref-scope');
     page.append(bbCard(null, scope));
     if (!folder.available || !folder.roomId) {
-      const start = settingsButton('Создать чат', async () => {
+      const start = settingsButton(tr('Создать чат'), async () => {
         start.disabled = true;
         try {
           const room = await createQuickChat(folder.workspace);
           if (page.isConnected && room) await openSettingsSection(id);
-          else if (!room) showError('settings-error', $('inline-error').textContent || 'Не удалось создать чат. Проверьте подключение.');
+          else if (!room) showError('settings-error', $('inline-error').textContent || tr('Не удалось создать чат. Проверьте подключение.'));
         } finally { start.disabled = false; }
       }, 'bb-button');
-      page.append(folder.available ? settingsHint('Нужен чат в этой папке', 'Откройте проект в новом чате, чтобы работать с его файлами и памятью.',start)
-        : settingsHint('Папка недоступна', 'Проверьте путь или добавьте другую папку.', prefsLink('Проекты','projects')));
+      page.append(folder.available ? settingsHint(tr('Нужен чат в этой папке'), tr('Откройте проект в новом чате, чтобы работать с его файлами и памятью.'),start)
+        : settingsHint(tr('Папка недоступна'), tr('Проверьте путь или добавьте другую папку.'), prefsLink(tr('Проекты'),'projects')));
     }
   } else {
-    page.append(settingsHint('Нет рабочей папки', 'Добавьте папку проекта или откройте чат с файлами.', prefsLink('Перейти к проектам','projects')));
+    page.append(settingsHint(tr('Нет рабочей папки'), tr('Добавьте папку проекта или откройте чат с файлами.'), prefsLink(tr('Перейти к проектам'),'projects')));
   }
   const roomId = folder?.available && folder.roomId;
   const content = node('div', 'workspace-page-body');
   page.append(content);
   if (id === 'memory') {
-    if (roomId) content.append(settingsHint('Общая память агентов', 'Заметки, карта проекта и контекст выбранной папки.',
-      settingsButton('Открыть память', () => openProjectMemory(roomId), 'bb-button')));
-    content.append(node('h4','bb-card-title','Личная библиотека'),node('p','settings-note','Эти записи доступны во всех чатах. Вставляйте их в сообщение вручную.'));
+    if (roomId) content.append(settingsHint(tr('Общая память агентов'), tr('Заметки, карта проекта и контекст выбранной папки.'),
+      settingsButton(tr('Открыть память'), () => openProjectMemory(roomId), 'bb-button')));
+    content.append(node('h4','bb-card-title',tr('Личная библиотека')),node('p','settings-note',tr('Эти записи доступны во всех чатах. Вставляйте их в сообщение вручную.')));
     await renderLibrarySettings(content, 'memory');
   } else if (id === 'git') await renderGitSettings(content,roomId);
   else if (roomId && id === 'files') await renderWorkspaceFiles(content,'',undefined,roomId);
@@ -84,7 +84,7 @@ function appendWorkspaceFolders(page, projects, reload, fail) {
   const folders = [...settingsWorkspaceOptions(projects).values()].filter(folder => !folder.registered);
   if (!folders.length) return;
   const rows = folders.map(folder => {
-    const add = settingsButton('В проекты',async () => {
+    const add = settingsButton(tr('В проекты'),async () => {
       add.disabled = true;
       try {
         await settingInvoke('projects_register',{workspace:folder.workspace,name:null});
@@ -95,5 +95,5 @@ function appendWorkspaceFolders(page, projects, reload, fail) {
     }, 'bb-button');
     return bbRow(folder.name,settingsPath(folder.workspace),add);
   });
-  page.append(bbCard('Папки из чатов',...rows));
+  page.append(bbCard(tr('Папки из чатов'),...rows));
 }

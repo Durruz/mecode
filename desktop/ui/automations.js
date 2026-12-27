@@ -7,7 +7,7 @@ async function renderAutomationsSettings(page) {
   const prompt = node("textarea");
   prompt.rows = 5;
   prompt.required = true;
-  const kind = settingsSelect([["interval", "Через интервал"], ["daily", "Ежедневно"]], "interval");
+  const kind = settingsSelect([["interval", tr("Через интервал")], ["daily", tr("Ежедневно")]], "interval");
   const minutes = node("input");
   minutes.type = "number";
   minutes.min = 5;
@@ -16,7 +16,7 @@ async function renderAutomationsSettings(page) {
   const time = node("input");
   time.type = "time";
   const weekdays = node("div", "settings-days");
-  const dayInputs = [["1", "Пн"], ["2", "Вт"], ["3", "Ср"], ["4", "Чт"], ["5", "Пт"], ["6", "Сб"], ["7", "Вс"]].map(([value, label]) => {
+  const dayInputs = [["1", tr("Пн")], ["2", tr("Вт")], ["3", tr("Ср")], ["4", tr("Чт")], ["5", tr("Пт")], ["6", tr("Сб")], ["7", tr("Вс")]].map(([value, label]) => {
     const box = node("input");
     box.type = "checkbox";
     box.value = value;
@@ -28,15 +28,15 @@ async function renderAutomationsSettings(page) {
   const catchUp = node("input");
   catchUp.type = "checkbox";
   const catchUpField = node("label", "settings-check");
-  catchUpField.append(catchUp, node("span", "", "Догонять пропущенный запуск после простоя"));
+  catchUpField.append(catchUp, node("span", "", tr("Догонять пропущенный запуск после простоя")));
   const enabled = node("input");
   enabled.type = "checkbox";
   const enabledField = node("label", "settings-check");
-  enabledField.append(enabled, node("span", "", "Включено"));
+  enabledField.append(enabled, node("span", "", tr("Включено")));
 
-  const minutesField = settingsField("Интервал в минутах", minutes);
-  const timeField = settingsField("Местное время", time);
-  const daysField = settingsField("Дни недели (пусто — каждый день)", weekdays);
+  const minutesField = settingsField(tr("Интервал в минутах"), minutes);
+  const timeField = settingsField(tr("Местное время"), time);
+  const daysField = settingsField(tr("Дни недели (пусто — каждый день)"), weekdays);
   function updateScheduleFields() {
     const daily = kind.value === "daily";
     minutesField.hidden = minutes.disabled = daily;
@@ -54,7 +54,7 @@ async function renderAutomationsSettings(page) {
   function edit(entry) {
     editRevision += 1;
     editingId = entry?.id;
-    heading.textContent = entry ? "Редактирование автоматизации" : "Новая автоматизация";
+    heading.textContent = entry ? tr("Редактирование автоматизации") : tr("Новая автоматизация");
     title.value = entry?.title ?? "";
     prompt.value = entry?.prompt ?? "";
     kind.value = entry?.schedule.kind ?? "interval";
@@ -66,13 +66,13 @@ async function renderAutomationsSettings(page) {
     for (const box of dayInputs) box.checked = savedDays.includes(Number(box.value));
 
     room.replaceChildren();
-    addOption(room, "", "Выберите чат");
+    addOption(room, "", tr("Выберите чат"));
     for (const chat of rooms.values()) {
       if (!chat.archived && !chat.workflow) addOption(room, chat.id, chat.title || chat.id);
     }
     if (entry && ![...room.options].some((option) => option.value === entry.room_id)) {
       const chat = rooms.get(entry.room_id);
-      addOption(room, entry.room_id, chat ? `${chat.title || chat.id} · недоступен` : "Чат не найден");
+      addOption(room, entry.room_id, chat ? tr`${chat.title || chat.id} · недоступен` : tr("Чат не найден"));
     }
     room.value = entry?.room_id ?? "";
     updateScheduleFields();
@@ -102,32 +102,32 @@ async function renderAutomationsSettings(page) {
     const cards = entries.map((entry) => {
       const card = node("section", "project-card");
       const chat = rooms.get(entry.room_id);
-      const dayNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+      const dayNames = [tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Вс")];
       const days = (entry.weekdays || []).map((day) => dayNames[day - 1]).filter(Boolean).join(", ");
       const zone = typeof entry.utc_offset_minutes === "number"
         ? `UTC${entry.utc_offset_minutes >= 0 ? "+" : "−"}${Math.abs(entry.utc_offset_minutes / 60).toFixed(entry.utc_offset_minutes % 60 ? 2 : 0)}`
-        : "местный пояс";
+        : tr("местный пояс");
       const schedule = (entry.schedule.kind === "daily"
-        ? `В ${entry.schedule.time}${days ? ` · ${days}` : " · ежедневно"}`
-        : `Каждые ${entry.schedule.minutes} мин.`) + ` · ${zone}${entry.catch_up ? " · догон" : ""}`;
-      const lastRun = entry.last_run ? new Date(entry.last_run).toLocaleString() : "Запусков пока нет";
+        ? tr`В ${entry.schedule.time}${days ? ` · ${days}` : tr(" · ежедневно")}`
+        : tr`Каждые ${entry.schedule.minutes} мин.`) + ` · ${zone}${entry.catch_up ? tr(" · догон") : ""}`;
+      const lastRun = entry.last_run ? new Date(entry.last_run).toLocaleString(uiLocale) : tr("Запусков пока нет");
       card.append(
         node("strong", "", entry.title),
-        node("p", "", `${chat?.title || "Чат не найден"} · ${schedule} · ${entry.enabled ? "Включено" : "Выключено"}`),
-        node("small", "", [lastRun, entry.last_status].filter(Boolean).join(" · "))
+        node("p", "", `${chat?.title || tr("Чат не найден")} · ${schedule} · ${entry.enabled ? tr("Включено") : tr("Выключено")}`),
+        node("small", "", [lastRun, trCore(entry.last_status)].filter(Boolean).join(" · "))
       );
       const actions = node("div", "settings-row");
       actions.append(
-        settingsButton("Редактировать", () => {
+        settingsButton(tr("Редактировать"), () => {
           edit(entry);
           title.focus();
         }),
-        action("Запустить сейчас", async () => {
+        action(tr("Запустить сейчас"), async () => {
           await settingInvoke("automations_run_now", { id: entry.id });
           await refresh();
         }),
-        action("Удалить", async () => {
-          if (!await confirmChatAction("Удалить автоматизацию?", `«${entry.title}» больше не будет запускаться.`, "Удалить")) return;
+        action(tr("Удалить"), async () => {
+          if (!await confirmChatAction(tr("Удалить автоматизацию?"), tr`«${entry.title}» больше не будет запускаться.`, tr("Удалить"))) return;
           await settingInvoke("automations_delete", { id: entry.id });
           if (editingId === entry.id) edit();
           await refresh();
@@ -136,26 +136,26 @@ async function renderAutomationsSettings(page) {
       card.append(actions);
       return card;
     });
-    list.replaceChildren(...(cards.length ? cards : [node("p", "settings-empty", "Автоматизаций пока нет")]));
+    list.replaceChildren(...(cards.length ? cards : [node("p", "settings-empty", tr("Автоматизаций пока нет"))]));
   }
 
   const top = node("div", "settings-row");
-  top.append(settingsButton("＋ Новая автоматизация", () => {
+  top.append(settingsButton(tr("＋ Новая автоматизация"), () => {
     edit();
     title.focus();
-  }), action("Обновить", refresh));
+  }), action(tr("Обновить"), refresh));
   editor.append(heading);
   settingsForm(editor, [
-    settingsField("Название", title),
-    settingsField("Чат", room),
-    settingsField("Промпт", prompt),
-    settingsField("Расписание", kind),
+    settingsField(tr("Название"), title),
+    settingsField(tr("Чат"), room),
+    settingsField(tr("Промпт"), prompt),
+    settingsField(tr("Расписание"), kind),
     minutesField,
     timeField,
     daysField,
     catchUpField,
     enabledField
-  ], "Сохранить", async () => {
+  ], tr("Сохранить"), async () => {
     const revision = editRevision;
     const entry = await settingInvoke("automations_save", {
       entry: {
@@ -174,7 +174,7 @@ async function renderAutomationsSettings(page) {
     });
     if (revision === editRevision) {
       editingId = entry.id;
-      heading.textContent = "Редактирование автоматизации";
+      heading.textContent = tr("Редактирование автоматизации");
     }
     await refresh();
   });

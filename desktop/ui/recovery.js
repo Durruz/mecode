@@ -59,7 +59,7 @@ function showProjectOmissions(report,result){
   report.open=false;
   report.hidden=!result?.omissions?.length;
   if(report.hidden)return;
-  report.append(node('summary','',`Не вошло в копию: ${result.skipped}`));
+  report.append(node('summary','',tr`Не вошло в копию: ${result.skipped}`));
   const list=node('ul','');
   for(const [path,reason] of result.omissions){
     const item=node('li','');
@@ -68,16 +68,16 @@ function showProjectOmissions(report,result){
   }
   report.append(list);
   const extra=result.skipped-result.omissions.length;
-  if(extra>0)report.append(node('p','settings-note',`Ещё ${extra} не показано. Список ограничен первыми 100 записями.`));
+  if(extra>0)report.append(node('p','settings-note',tr`Ещё ${extra} не показано. Список ограничен первыми 100 записями.`));
 }
 function showBackupCheck(status,report,result){
   const {checked,failed,issues}=result;
   report.replaceChildren();
   report.hidden=!failed;
   report.open=!!failed;
-  status.textContent=checked ? `Проверено копий: ${checked}. Исправных: ${checked-failed}. Ошибок: ${failed}.` : 'Сохранённых копий чатов и настроек пока нет.';
+  status.textContent=checked ? tr`Проверено копий: ${checked}. Исправных: ${checked-failed}. Ошибок: ${failed}.` : tr('Сохранённых копий чатов и настроек пока нет.');
   if(!failed)return;
-  report.append(node('summary','',`Проблемные копии: ${failed}`));
+  report.append(node('summary','',tr`Проблемные копии: ${failed}`));
   const list=node('ul','');
   for(const {file,error} of issues){
     const item=node('li','');
@@ -85,53 +85,53 @@ function showBackupCheck(status,report,result){
     list.append(item);
   }
   report.append(list);
-  if(failed>issues.length)report.append(node('p','settings-note',`Показаны первые ${issues.length} ошибок.`));
+  if(failed>issues.length)report.append(node('p','settings-note',tr`Показаны первые ${issues.length} ошибок.`));
 }
 function recoveryPanel(page){
   const status = configsStatus();
   const chatStatus = configsStatus();
   const projectStatus = configsStatus();
-  const lastCopy = node('span', 'cfg-last', 'Загрузка…');
+  const lastCopy = node('span', 'cfg-last', tr('Загрузка…'));
   const auto = node('input', 'bb-switch');
   auto.type = 'checkbox';
   auto.setAttribute('role', 'switch');
-  auto.setAttribute('aria-label', 'Автоматические копии');
+  auto.setAttribute('aria-label', tr('Автоматические копии'));
   const copies = node('select', 'settings-select');
-  copies.setAttribute('aria-label', 'Версия чата');
+  copies.setAttribute('aria-label', tr('Версия чата'));
   const button = (text, handler, target = status) =>
     settingsButton(text, () => execute(handler, target), 'bb-button');
   const invoke=(action,arg='',id='')=>settingInvoke('recovery',{action,arg,id});
-  const filters=[{name:'Переписка Mecode',extensions:['mchat']}];
-  const restore=async path=>{if(!path)return;const {id}=await invoke('restore',path);chatStatus.textContent=`Новая копия добавлена в историю · ${id}`;};
-  const backup=button('Создать копии',async()=>draw(await invoke('backup')));
-  const save=button('Экспорт чата…',async()=>{
-    const id=activeId;if(!id)throw Error('Сначала откройте чат');
+  const filters=[{name:tr('Переписка Mecode'),extensions:['mchat']}];
+  const restore=async path=>{if(!path)return;const {id}=await invoke('restore',path);chatStatus.textContent=tr`Новая копия добавлена в историю · ${id}`;};
+  const backup=button(tr('Создать копии'),async()=>draw(await invoke('backup')));
+  const save=button(tr('Экспорт чата…'),async()=>{
+    const id=activeId;if(!id)throw Error(tr('Сначала откройте чат'));
     const path=await window.__TAURI__.dialog.save({defaultPath:`chat-${id}.mchat`,filters});
-    if(path){const result=await invoke('export',path,id);chatStatus.textContent=`Сохранено ${result.bytes} байт`;}
+    if(path){const result=await invoke('export',path,id);chatStatus.textContent=tr`Сохранено ${result.bytes} байт`;}
   },chatStatus);
-  const load=button('Импорт чата…',async()=>restore(await window.__TAURI__.dialog.open({multiple:false,filters})),chatStatus);
-  const recover=button('Восстановить как новый чат',()=>restore(copies.value),chatStatus);
-  const projectFilters=[{name:'Проект Mecode',extensions:['mworkspace']}];
+  const load=button(tr('Импорт чата…'),async()=>restore(await window.__TAURI__.dialog.open({multiple:false,filters})),chatStatus);
+  const recover=button(tr('Восстановить как новый чат'),()=>restore(copies.value),chatStatus);
+  const projectFilters=[{name:tr('Проект Mecode'),extensions:['mworkspace']}];
   const report=node('details','project-omissions');report.hidden=true;
-  const pack=button('Экспорт проекта…',async()=>{
-    const id=activeId;if(!id)throw Error('Сначала откройте чат проекта');
+  const pack=button(tr('Экспорт проекта…'),async()=>{
+    const id=activeId;if(!id)throw Error(tr('Сначала откройте чат проекта'));
     const path=await window.__TAURI__.dialog.save({defaultPath:`project-${id}.mworkspace`,filters:projectFilters});
     if(!path)return;
     const r=await invoke('pack',path,id);
-    projectStatus.textContent=`Экспортировано файлов: ${r.files}, чатов: ${r.chats} · ${(r.bytes/1048576).toFixed(2)} МиБ. Пропущено файлов и папок: ${r.skipped}.`;
+    projectStatus.textContent=tr`Экспортировано файлов: ${r.files}, чатов: ${r.chats} · ${(r.bytes/1048576).toFixed(2)} МиБ. Пропущено файлов и папок: ${r.skipped}.`;
     showProjectOmissions(report,r);
   },projectStatus);
-  const unpack=button('Импорт проекта…',async()=>{
+  const unpack=button(tr('Импорт проекта…'),async()=>{
     const path=await window.__TAURI__.dialog.open({multiple:false,filters:projectFilters});
     if(!path)return;
     const r=await invoke('unpack',path);
-    projectStatus.textContent=`Восстановлено файлов: ${r.files}, чатов: ${r.chats}. Новая папка: ${r.workspace}`;
+    projectStatus.textContent=tr`Восстановлено файлов: ${r.files}, чатов: ${r.chats}. Новая папка: ${r.workspace}`;
     try{await settingInvoke('projects_register',{workspace:r.workspace,name:null});await refreshProjects();}
-    catch{projectStatus.textContent+=' · Добавьте папку в список проектов вручную.';}
+    catch{projectStatus.textContent+=tr(' · Добавьте папку в список проектов вручную.');}
   },projectStatus);
   const checkReport=node('details','project-omissions');checkReport.hidden=true;
-  const verify=button('Проверить копии',async()=>{
-    status.textContent='Проверяю чаты, вложения и настройки…';
+  const verify=button(tr('Проверить копии'),async()=>{
+    status.textContent=tr('Проверяю чаты, вложения и настройки…');
     showBackupCheck(status,checkReport,await invoke('verify'));
   });
   const restoreRow = node('div', 'cfg-restore');
@@ -140,24 +140,24 @@ function recoveryPanel(page){
   const diagnostics = node('details', 'cfg-diagnostics');
   const summary = node('summary');
   const server = node('span', 'cfg-server');
-  summary.append(sidebarGlyph('busy'), node('strong', '', 'Диагностика'), server, sidebarGlyph('down'));
+  summary.append(sidebarGlyph('busy'), node('strong', '', tr('Диагностика')), server, sidebarGlyph('down'));
   const metrics = node('dl', 'cfg-metrics');
   const folder = node('code', 'cfg-path');
-  const refresh = button('Обновить диагностику', async () => draw(await invoke('status')));
-  diagnostics.append(summary, metrics, node('strong', '', 'Папка копий'), folder,
-    node('p', 'cfg-note', 'Файлы настроек находятся в _settings. Для восстановления выберите JSON в разделе «Импорт настроек». Рабочие файлы, ключи, сессии и плагины в автокопии не входят.'), refresh);
+  const refresh = button(tr('Обновить диагностику'), async () => draw(await invoke('status')));
+  diagnostics.append(summary, metrics, node('strong', '', tr('Папка копий')), folder,
+    node('p', 'cfg-note', tr('Файлы настроек находятся в _settings. Для восстановления выберите JSON в разделе «Импорт настроек». Рабочие файлы, ключи, сессии и плагины в автокопии не входят.')), refresh);
   const backupActions = node('div', 'cfg-actions');
   backup.classList.add('cfg-primary');
   backupActions.append(backup, verify);
-  const backupRow = bbRow('Копии на этом компьютере', '', backupActions);
+  const backupRow = bbRow(tr('Копии на этом компьютере'), '', backupActions);
   backupRow.firstChild.append(lastCopy);
-  const backupCard = bbCard('Резервные копии', backupRow, status, checkReport,
-    bbRow('Автоматические копии', 'При запуске и затем каждый час, пока Mecode открыт.', auto),
-    node('p', 'cfg-note', 'Хранятся три последние версии каждого чата с вложениями и три версии настроек. Копии не зашифрованы и остаются после удаления чата.'), diagnostics);
+  const backupCard = bbCard(tr('Резервные копии'), backupRow, status, checkReport,
+    bbRow(tr('Автоматические копии'), tr('При запуске и затем каждый час, пока Mecode открыт.'), auto),
+    node('p', 'cfg-note', tr('Хранятся три последние версии каждого чата с вложениями и три версии настроек. Копии не зашифрованы и остаются после удаления чата.')), diagnostics);
 
   function transferRow(icon, title, caption, exp, imp) {
     const actions = node('div', 'cfg-actions');
-    for (const [btn,label] of [[exp,'Экспорт…'], [imp,'Импорт…']]) {
+    for (const [btn,label] of [[exp,tr('Экспорт…')], [imp,tr('Импорт…')]]) {
       btn.title = btn.textContent;
       btn.setAttribute('aria-label', btn.title);
       btn.textContent = label;
@@ -168,12 +168,12 @@ function recoveryPanel(page){
     row.classList.add('cfg-transfer');
     return row;
   }
-  const transferCard = bbCard('Перенос данных',
-    transferRow('community', 'Чат · .mchat', 'Переписка и копии вложений. Файлы по пути не включаются.', save, load),
+  const transferCard = bbCard(tr('Перенос данных'),
+    transferRow('community', tr('Чат · .mchat'), tr('Переписка и копии вложений. Файлы по пути не включаются.'), save, load),
     restoreRow, chatStatus,
-    transferRow('projects', 'Проект · .mworkspace', 'Файлы и чаты текущей папки до 128 МиБ. Без .git, зависимостей и ссылок.', pack, unpack),
+    transferRow('projects', tr('Проект · .mworkspace'), tr('Файлы и чаты текущей папки до 128 МиБ. Без .git, зависимостей и ссылок.'), pack, unpack),
     projectStatus, report,
-    node('p', 'cfg-note', 'Архивы не зашифрованы и могут содержать секреты. Импортируйте файлы только из доверенных источников.'));
+    node('p', 'cfg-note', tr('Архивы не зашифрованы и могут содержать секреты. Импортируйте файлы только из доверенных источников.')));
   page.append(backupCard, transferCard);
   let busy = false;
   async function execute(fn, target = status) {
@@ -188,7 +188,7 @@ function recoveryPanel(page){
     try { await fn(); }
     catch (e) {
       target.classList.add('cfg-error');
-      target.textContent = String(e?.message || e);
+      target.textContent = errorText(e);
     } finally {
       busy = false;
       inputs.forEach(el => el.disabled = false);
@@ -205,19 +205,19 @@ function recoveryPanel(page){
     if (data.copies.some(item => item.path === selected)) copies.value = selected;
     restoreRow.hidden = !data.copies.length;
     const last = data.last;
-    lastCopy.textContent = last ? `Последняя копия: ${new Date(last.time).toLocaleString()} · чатов: ${last.count}` : 'Копии ещё не создавались';
+    lastCopy.textContent = last ? tr`Последняя копия: ${new Date(last.time).toLocaleString(uiLocale)} · чатов: ${last.count}` : tr('Копии ещё не создавались');
     if (last?.problems.length) {
       status.textContent = last.problems.join(' · ');
       status.classList.add('cfg-error');
     }
-    server.textContent = connected ? 'Сервер подключён' : 'Нет связи';
+    server.textContent = connected ? tr('Сервер подключён') : tr('Нет связи');
     server.classList.toggle('cfg-offline', !connected);
     folder.textContent = data.directory;
-    const mib = bytes => `${(bytes / 1048576).toFixed(2)} МиБ`;
-    const entries = [['Версия Mecode', data.version], ['Чаты', data.rooms], ['Копии чатов', data.copies.length],
-      ['Копии настроек', data.settings.length], ['Объём копий', mib(data.bytes)], ['Без доступа к папке', data.unavailable]];
-    if (data.history) entries.push(['Сообщения в памяти', data.history.resident_messages],
-      ['Сжатые чаты', data.history.compressed_chats], ['Кеш', mib(data.history.packed_bytes)]);
+    const mib = bytes => tr`${(bytes / 1048576).toFixed(2)} МиБ`;
+    const entries = [[tr('Версия Mecode'), data.version], [tr('Чаты'), data.rooms], [tr('Копии чатов'), data.copies.length],
+      [tr('Копии настроек'), data.settings.length], [tr('Объём копий'), mib(data.bytes)], [tr('Без доступа к папке'), data.unavailable]];
+    if (data.history) entries.push([tr('Сообщения в памяти'), data.history.resident_messages],
+      [tr('Сжатые чаты'), data.history.compressed_chats], [tr('Кеш'), mib(data.history.packed_bytes)]);
     metrics.replaceChildren(...entries.map(([label, value]) => {
       const cell = node('div');
       cell.append(node('dt', '', label), node('dd', '', String(value ?? '—')));

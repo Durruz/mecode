@@ -112,7 +112,7 @@ class SplitChat {
   updateToggle() {
     if (this !== splitChat) return;
     const toggle = $("split-toggle");
-    toggle.title = this.id ? "Закрыть вторую панель" : this.picker.value ? "Открыть второй чат" : "Создать чат рядом";
+    toggle.title = this.id ? tr("Закрыть вторую панель") : this.picker.value ? tr("Открыть второй чат") : tr("Создать чат рядом");
     toggle.setAttribute("aria-label", toggle.title);
   }
 
@@ -147,7 +147,7 @@ class SplitChat {
     if (!id || !rooms.has(id)) return;
     const pending = {updates: []};
     this.pending = pending;
-    if (!this.feed.children.length) this.feed.textContent = "Загружаем историю…";
+    if (!this.feed.children.length) this.feed.textContent = tr("Загружаем историю…");
     const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear)});
     if (focus !== null) query.set("focus", focus);
     try {
@@ -160,7 +160,7 @@ class SplitChat {
     } catch (error) {
       if (this.pending !== pending) return;
       showChatError(id, error);
-      const retry = node("button", "bb-button", "Повторить загрузку истории");
+      const retry = node("button", "bb-button", tr("Повторить загрузку истории"));
       retry.onclick = () => this.load(focus, null, bottom);
       this.feed.replaceChildren(retry);
     } finally {
@@ -181,7 +181,7 @@ class SplitChat {
   renderHistory(bottom) {
     const page = historyPages.get(this.id);
     this.feed.replaceChildren();
-    if (page.previous != null) this.pageButton("← Предыдущие сообщения", page.previous, true);
+    if (page.previous != null) this.pageButton(tr("← Предыдущие сообщения"), page.previous, true);
     for (const message of history.get(this.id).values()) this.append(message);
     if (page.next != null) this.more(page.next);
     this.paintStreams();
@@ -190,8 +190,8 @@ class SplitChat {
   }
 
   more(next) {
-    this.pageButton("Следующие сообщения →", next, false);
-    this.pageButton("К последним ↓", null, true);
+    this.pageButton(tr("Следующие сообщения →"), next, false);
+    this.pageButton(tr("К последним ↓"), null, true);
   }
 
   receive(message) {
@@ -286,7 +286,7 @@ class SplitChat {
     if (!id || !room) return;
     const target = savingTarget.get(id) || room.default_target || "all";
     const choices = [...agents, ...acpProfiles.map(profile => profile.id)].filter(agent => !disabledAgentMap[agent]);
-    this.options(this.el("split-target"), [["all", "Всем"], ...choices.map(agent => [agent, names[agent]])], target);
+    this.options(this.el("split-target"), [["all", tr("Всем")], ...choices.map(agent => [agent, names[agent]])], target);
     const disabled = !connected || savingTarget.has(id) || sending.has(id) || this.writing.has(id);
     this.el("split-target").disabled = disabled;
     const workspace = this.el("split-workspace");
@@ -301,7 +301,7 @@ class SplitChat {
       model.hidden = !entries.length;
       const selected = settings.model || entries.find(entry => entry.is_default)?.id || "";
       const models = entries.map(entry => [entry.id, entry.name || entry.id]);
-      if (!entries.some(entry => entry.id === selected)) models.unshift([selected, selected || "По умолчанию"]);
+      if (!entries.some(entry => entry.id === selected)) models.unshift([selected, selected || tr("По умолчанию")]);
       this.options(model, models, selected);
       const modes = availablePermissions(target, room);
       if (isModelApi(target) && providerPermissions(target).includes("edits")) modes.unshift("text");
@@ -328,7 +328,7 @@ class SplitChat {
       if (field === "model") {
         await persistAgent(id, agent, {...current, model: value, effort: "", fast: false});
       } else {
-        if (value === "full" && !await confirmChatAction("Разрешить полный доступ?", permissions.full[1], "Разрешить")) return;
+        if (value === "full" && !await confirmChatAction(tr("Разрешить полный доступ?"), permissions.full[1], tr("Разрешить"))) return;
         if (!isCurrent()) return;
         await persistPermission(id, agent, current, value, isCurrent);
       }
@@ -372,13 +372,13 @@ function createChatPanes() {
       element.id+=suffix;
     }
     if(i) {
-      root.setAttribute("aria-label","Чат "+(i+2));
-      root.querySelector("select").setAttribute("aria-label","Выбрать чат "+(i+2));
-      root.querySelector("textarea").setAttribute("aria-label","Сообщение в чат "+(i+2));
-      root.querySelector("[role=log]").setAttribute("aria-label","История чата "+(i+2));
-      root.querySelector("button").title="Закрыть панель";
-      root.querySelector("button").setAttribute("aria-label","Закрыть панель "+(i+2));
-      root.querySelector("[type=submit]").setAttribute("aria-label","Отправить в чат "+(i+2));
+      root.setAttribute("aria-label",tr("Чат ")+(i+2));
+      root.querySelector("select").setAttribute("aria-label",tr("Выбрать чат ")+(i+2));
+      root.querySelector("textarea").setAttribute("aria-label",tr("Сообщение в чат ")+(i+2));
+      root.querySelector("[role=log]").setAttribute("aria-label",tr("История чата ")+(i+2));
+      root.querySelector("button").title=tr("Закрыть панель");
+      root.querySelector("button").setAttribute("aria-label",tr("Закрыть панель ")+(i+2));
+      root.querySelector("[type=submit]").setAttribute("aria-label",tr("Отправить в чат ")+(i+2));
       $("chat-panes").append(root);
     }
     return new SplitChat(root,suffix);
@@ -460,7 +460,7 @@ function initChatGrid() {
     button.onclick=click; parent.prepend(button); return button;
   }
   const header=main.querySelector(".header-actions");
-  action(header,"pane-add","+","Открыть ещё один чат", async ()=>{
+  action(header,"pane-add","+",tr("Открыть ещё один чат"), async ()=>{
     const pane=chatPanes.find(p=>!p.id);
     if(!pane || !activeId) return;
     pane.updateRooms();
@@ -468,18 +468,18 @@ function initChatGrid() {
     const id=pane.picker.value || await createQuickChat(rooms.get(origin)?.workspace,null,{beside:true});
     if(id && origin===activeId && !pane.id) pane.open(id);
   });
-  action(header,"pane-direction","⇅","Расположить чаты друг под другом",()=>{
+  action(header,"pane-direction","⇅",tr("Расположить чаты друг под другом"),()=>{
     gridVertical=!gridVertical; syncChatGrid();
   });
   for (const root of [main,...chatPanes.map(p=>p.root)]) {
     const bar=root.querySelector(".conversation-header");
-    const max=action(root===main?header:bar,null,"⛶","Развернуть или вернуть панель",()=>{
+    const max=action(root===main?header:bar,null,"⛶",tr("Развернуть или вернуть панель"),()=>{
       const enter=!root.classList.contains("maximized");
       grid.classList.toggle("solo",enter);
       root.classList.toggle("maximized",enter);
     });
     max.classList.add("pane-max");
-    const handle=action(root===main?header:bar,null,"⠿","Поменять панели местами или перетащить",()=> {
+    const handle=action(root===main?header:bar,null,"⠿",tr("Поменять панели местами или перетащить"),()=> {
       const open=[main,...chatPanes.filter(p=>p.id).map(p=>p.root)];
       if(open.length>1) swap(root,open[(open.indexOf(root)+1)%open.length]);
     });
@@ -502,7 +502,7 @@ function initChatGrid() {
   main.style.order=0;
   const divider=node("div","pane-divider");
   divider.id="pane-resize"; divider.tabIndex=0;
-  divider.setAttribute("role","separator"); divider.setAttribute("aria-label","Размер панелей");
+  divider.setAttribute("role","separator"); divider.setAttribute("aria-label",tr("Размер панелей"));
   divider.setAttribute("aria-valuemin","25");divider.setAttribute("aria-valuemax","75");
   grid.append(divider);
   function resize(value) {

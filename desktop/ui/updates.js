@@ -7,9 +7,9 @@ const mecodeUpdates = (() => {
   const get = k => { try { return localStorage.getItem(prefix + k); } catch { return null; } };
   const set = (k, v) => { try { localStorage.setItem(prefix+k, v); } catch {} };
   const status = {
-    idle:"Проверить", checking:"Проверка…", fresh:"Актуальная", available:"Доступна", later:"Позже",
-    downloading:"Загрузка…", verifying:"Проверка файла…", ready:"Установить", waiting:"Ждём задачи",
-    installing:"Перезапуск…", error:"Ошибка", offline:"Нет связи", done:"Обновлено", skipped:"Пропущено"
+    idle:tr("Проверить"), checking:tr("Проверка…"), fresh:tr("Актуальная"), available:tr("Доступна"), later:tr("Позже"),
+    downloading:tr("Загрузка…"), verifying:tr("Проверка файла…"), ready:tr("Установить"), waiting:tr("Ждём задачи"),
+    installing:tr("Перезапуск…"), error:tr("Ошибка"), offline:tr("Нет связи"), done:tr("Обновлено"), skipped:tr("Пропущено")
   };
   const icons = {
     refresh:"M20 5v6h-6 M4 19v-6h6 M4.5 9a8 8 0 0 1 15-1l.5 3 M4 13l.5 3a8 8 0 0 0 15-1",
@@ -25,11 +25,11 @@ const mecodeUpdates = (() => {
   const beta=()=>get("channel")==="beta";
   const latest = () => rows.find(r => !r.preview||beta());
   const inflight = () => ["downloading","verifying","installing","ready","waiting"].includes(state);
-  const sizeLabel = n => (n / 1048576).toLocaleString("ru-RU", {maximumFractionDigits:1}) + " МБ";
+  const sizeLabel = n => (n / 1048576).toLocaleString(uiLocale, {maximumFractionDigits:1}) + tr(" МБ");
   const automatic = () => get("auto") === "on" || (info?.defaultProfile && get("auto") !== "off");
   function summary() {
-    if (state === "available") return "Есть " + latest().version;
-    if (state === "downloading" && percent) return "Загрузка " + percent + "%";
+    if (state === "available") return tr("Есть ") + latest().version;
+    if (state === "downloading" && percent) return tr("Загрузка ") + percent + "%";
     return status[state];
   }
   function decide(manual) {
@@ -52,7 +52,7 @@ const mecodeUpdates = (() => {
     chip = el("update-chip"); pop = el("update-pop");
     if (!chip || !pop) return;
     try { info = await invoke("info"); }
-    catch (e) { error = String(e);state = "error";paint();initTask=null;return; }
+    catch (e) { error = errorText(e);state = "error";paint();initTask=null;return; }
     el("update-version").textContent = "v"+info.current;
     chip.hidden = false;
     const pending = get("pending");
@@ -62,7 +62,7 @@ const mecodeUpdates = (() => {
         set("history", JSON.stringify([{v:info.current,time:Date.now()}, ...history()]));
         state = "done";
       } else {
-        state = "error";error = "Обновление не завершилось. Текущая версия сохранена. Проверьте обновления ещё раз.";
+        state = "error";error = tr("Обновление не завершилось. Текущая версия сохранена. Проверьте обновления ещё раз.");
       }
       set("pending","");
     }
@@ -145,18 +145,18 @@ const mecodeUpdates = (() => {
         // The cache is for display only. Rust always requires a fresh release for installation.
         set("last",JSON.stringify({current:info.current,rows:rows.slice(0,25).map(r=>({...r,notes:r.notes.slice(0,1000)}))}));
         state=decide(manual);scheduleReminder();
-      } catch(e) {error=String(e);state="offline";}
+      } catch(e) {error=errorText(e);state="offline";}
       finally {checkTask=null;paint();}
     })();
     return checkTask;
   }
   function uiBlock() {
-    if(window.mecodeDesk?.busy())return "Дождитесь завершения проверок проекта.";
-    if ([...editorRooms.values()].some(files=>[...files.values()].some(f=>f.dirty||f.saving))) return "Сохраните изменения в редакторе.";
-    if (configsBusy || creatingRoom || sending.size || savingTarget.size) return "Дождитесь сохранения изменений.";
-    if ([...pendingFiles.values()].some(files=>files.length)) return "Отправьте или уберите вложения из черновиков.";
-    if (!connected) return "Дождитесь подключения к ядру Mecode.";
-    if (document.querySelector("dialog[open]:not(#settings-dialog)")) return "Завершите работу с открытым окном.";
+    if(window.mecodeDesk?.busy())return tr("Дождитесь завершения проверок проекта.");
+    if ([...editorRooms.values()].some(files=>[...files.values()].some(f=>f.dirty||f.saving))) return tr("Сохраните изменения в редакторе.");
+    if (configsBusy || creatingRoom || sending.size || savingTarget.size) return tr("Дождитесь сохранения изменений.");
+    if ([...pendingFiles.values()].some(files=>files.length)) return tr("Отправьте или уберите вложения из черновиков.");
+    if (!connected) return tr("Дождитесь подключения к ядру Mecode.");
+    if (document.querySelector("dialog[open]:not(#settings-dialog)")) return tr("Завершите работу с открытым окном.");
     return "";
   }
   function save() {
@@ -191,13 +191,13 @@ const mecodeUpdates = (() => {
       }
     } catch(e) {
       if(id!==operation)return;
-      set("pending","");state="ready";error=String(e);queued=false;
+      set("pending","");state="ready";error=errorText(e);queued=false;
     } finally {document.body.inert=false;paint();}
   }
   async function cancel() {
     ++operation;queued=false;cancelRequested=true;clearTimeout(timer);clearInterval(poll);
     try {await invoke("cancel");state=decide(true);error="";}
-    catch(e){state="error";error=String(e);}
+    catch(e){state="error";error=errorText(e);}
     selected=null;busy="";page="home";paint();
   }
   async function download(r,confirmed=false) {
@@ -212,7 +212,7 @@ const mecodeUpdates = (() => {
         const fresh=await invoke("list");
         if(id!==operation)return;
         const match=fresh.find(v=>v.version===r.version && v.signed && !!v.preview===!!r.preview && (!v.preview||beta()) && v.rollback===r.rollback);
-        if(!match) throw Error("Список выпусков изменился. Повторите проверку.");
+        if(!match) throw Error(tr("Список выпусков изменился. Повторите проверку."));
         rows=fresh;nativeCatalog=true;selected=match;
       }
       poll=setInterval(async()=>{
@@ -226,7 +226,7 @@ const mecodeUpdates = (() => {
           for(const box of [host,pop]) {
             if(!box?.isConnected)continue;
             const label=box.querySelector(".update-progress-label"),bar=box.querySelector("progress");
-            if(label) label.textContent=p.checking?"Проверяем подпись…":(p.total?sizeLabel(p.received)+" из "+sizeLabel(p.total)+" · "+percent+"%":"Подготовка загрузки…");
+            if(label) label.textContent=p.checking?tr("Проверяем подпись…"):(p.total?sizeLabel(p.received)+tr(" из ")+sizeLabel(p.total)+" · "+percent+"%":tr("Подготовка загрузки…"));
             if(bar && p.total)bar.value=percent;
           }
         } catch {}
@@ -237,7 +237,7 @@ const mecodeUpdates = (() => {
       await attempt();
     } catch(e) {
       if(id!==operation)return;
-      clearInterval(poll);error=String(e);state="error";paint();
+      clearInterval(poll);error=errorText(e);state="error";paint();
     }
   }
   let nativeCatalog=false;
@@ -268,98 +268,98 @@ const mecodeUpdates = (() => {
         if(fn)btn.onclick=fn;else btn.disabled=true;
         box.append(btn);
       };
-      const back=(to="home")=>row("back","Назад","back",()=>go(to));
+      const back=(to="home")=>row("back",tr("Назад"),"back",()=>go(to));
       const title=t=>box.append(node("h4","",t));
-      const external=r=>row("external","Открыть выпуск на GitHub","github",()=>openMecodeUrl(repo+"/tag/v"+r.version));
-      const versions=()=>row("back","Другие версии","versions",()=>{
+      const external=r=>row("external",tr("Открыть выпуск на GitHub"),"github",()=>openMecodeUrl(repo+"/tag/v"+r.version));
+      const versions=()=>row("back",tr("Другие версии"),"versions",()=>{
         if(!rows.length || !nativeCatalog)void check(true,"versions");else go("versions");
       });
       const choose=r=>{selected=r;go("details");};
-      const install=r=>row("download",(r.rollback?"Вернуться к ":"Обновить до ")+r.version,"download",()=>download(r),r.size?sizeLabel(r.size):"",true);
+      const install=r=>row("download",(r.rollback?tr("Вернуться к "):tr("Обновить до "))+r.version,"download",()=>download(r),r.size?sizeLabel(r.size):"",true);
       const list=preview=>{
         const filtered=rows.filter(r=>r.preview===preview);
-        if(!filtered.length && state!=="checking")p("Нет доступных выпусков.");
+        if(!filtered.length && state!=="checking")p(tr("Нет доступных выпусков."));
         for (const r of filtered) {
-          const label=r.version===info.current?"Установлена":r.preview?"Тестовая":!r.signed?"Вручную":r.rollback?"Откат":!r.newer?"Вручную":r===latest()?"Последняя":"Доступна";
+          const label=r.version===info.current?tr("Установлена"):r.preview?tr("Тестовая"):!r.signed?tr("Вручную"):r.rollback?tr("Откат"):!r.newer?tr("Вручную"):r===latest()?tr("Последняя"):tr("Доступна");
           row(r.version===info.current?"check":"news","v"+r.version,"version-"+r.version,()=>choose(r),label);
         }
       };
-      if(!info) {p(error||"Получаем версию…");continue;}
+      if(!info) {p(error||tr("Получаем версию…"));continue;}
       if(page==="versions" || page==="preview"){
-        title(page==="preview"?"Предварительные версии":"Другие версии");
-        if(state==="checking")p("Проверяем GitHub…");
+        title(page==="preview"?tr("Предварительные версии"):tr("Другие версии"));
+        if(state==="checking")p(tr("Проверяем GitHub…"));
         if(error)p(error);
         list(page==="preview");box.append(node("hr"));
-        if(page==="versions" && rows.some(r=>r.preview))row("select","Предварительные версии","preview",()=>go("preview"));
-        if(state!=="checking")row("refresh","Обновить список","list",()=>check(true,page));
-        row("external","Все выпуски на GitHub","all",()=>openMecodeUrl(repo));
+        if(page==="versions" && rows.some(r=>r.preview))row("select",tr("Предварительные версии"),"preview",()=>go("preview"));
+        if(state!=="checking")row("refresh",tr("Обновить список"),"list",()=>check(true,page));
+        row("external",tr("Все выпуски на GitHub"),"all",()=>openMecodeUrl(repo));
         back(page==="preview"?"versions":"home");
       }else if(page==="details" && selected){
         const r=selected;title("Mecode "+r.version+(r.date?" · "+r.date:""));
-        if(r.version===info.current)p("Установленная версия.");
+        if(r.version===info.current)p(tr("Установленная версия."));
         else if(r.signed && (!r.preview||beta()) && (r.newer||r.rollback))install(r);
-        else p(r.preview?"Предварительный выпуск. Доступна ручная установка.":"Для этой версии доступна только ручная установка через GitHub.");
+        else p(r.preview?tr("Предварительный выпуск. Доступна ручная установка."):tr("Для этой версии доступна только ручная установка через GitHub."));
         if(r.notes)p(r.notes.replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/^#+\s*/gm,"").replace(/\*\*/g,""),"update-notes");
         external(r);back(r.preview?"preview":"versions");
       }else if(page==="confirm" && selected){
-        title("Установка Mecode "+selected.version);
-        if(selected.preview)p("Предварительная версия может содержать ошибки. Создайте резервную копию перед установкой.");
-        if(info.portable)p("Открыта отдельная копия Mecode. Установщик обновит приложение Windows для текущего пользователя. Эта копия останется в своей папке.");
-        if(selected.rollback)p("Перед откатом Mecode создаст копию чатов, настроек и вложений в папке update-backups профиля. Храните её локально.");
-        p("После проверки файла Mecode перезапустится, если нет активных задач.");
-        row("download",selected.rollback?"Создать копию и вернуться":"Установить и перезапустить","confirm",()=>download(selected,true),null,true);
-        row("close","Отмена","back",()=>go("home"));
+        title(tr("Установка Mecode ")+selected.version);
+        if(selected.preview)p(tr("Предварительная версия может содержать ошибки. Создайте резервную копию перед установкой."));
+        if(info.portable)p(tr("Открыта отдельная копия Mecode. Установщик обновит приложение Windows для текущего пользователя. Эта копия останется в своей папке."));
+        if(selected.rollback)p(tr("Перед откатом Mecode создаст копию чатов, настроек и вложений в папке update-backups профиля. Храните её локально."));
+        p(tr("После проверки файла Mecode перезапустится, если нет активных задач."));
+        row("download",selected.rollback?tr("Создать копию и вернуться"):tr("Установить и перезапустить"),"confirm",()=>download(selected,true),null,true);
+        row("close",tr("Отмена"),"back",()=>go("home"));
       }else{
-        title("Установлена версия "+info.current);
+        title(tr("Установлена версия ")+info.current);
         if(error)p(error);
-        if(state==="checking")row("refresh","Проверка обновлений…","checking",null);
+        if(state==="checking")row("refresh",tr("Проверка обновлений…"),"checking",null);
         else if(state==="downloading"||state==="verifying"){
-          p(summary(),"update-progress-label");const bar=node("progress");bar.max=100;bar.setAttribute("aria-label","Загрузка Mecode");
+          p(summary(),"update-progress-label");const bar=node("progress");bar.max=100;bar.setAttribute("aria-label",tr("Загрузка Mecode"));
           if(percent)bar.value=percent;box.append(bar);
-          row("close","Отменить загрузку","cancel",cancel);
-        }else if(state==="installing")row("refresh","Перезапуск Mecode…","installing",null);
+          row("close",tr("Отменить загрузку"),"cancel",cancel);
+        }else if(state==="installing")row("refresh",tr("Перезапуск Mecode…"),"installing",null);
         else if(state==="waiting" || state==="ready"){
-          p("Версия "+selected.version+" загружена и проверена.");
+          p(tr`Версия ${selected.version} загружена и проверена.`);
           if(busy)p(busy);
-          if(state==="waiting" && !queued)row("clock","Установить после завершения","queue",()=>{queued=true;paint();void attempt();},null,true);
-          if(queued)row("clock","Ждём завершения задач","wait",null);
-          else row("refresh",state==="ready"?"Установить и перезапустить":"Проверить и установить","install",attempt,null,state==="ready");
-          row("clock","Позже","later",()=>{queued=false;clearTimeout(timer);++operation;busy="";state="ready";paint();if(box===pop)close();});
-          row("close","Удалить загруженный пакет","cancel",cancel);
+          if(state==="waiting" && !queued)row("clock",tr("Установить после завершения"),"queue",()=>{queued=true;paint();void attempt();},null,true);
+          if(queued)row("clock",tr("Ждём завершения задач"),"wait",null);
+          else row("refresh",state==="ready"?tr("Установить и перезапустить"):tr("Проверить и установить"),"install",attempt,null,state==="ready");
+          row("clock",tr("Позже"),"later",()=>{queued=false;clearTimeout(timer);++operation;busy="";state="ready";paint();if(box===pop)close();});
+          row("close",tr("Удалить загруженный пакет"),"cancel",cancel);
         }else{
           const r=latest();
           if(state==="available" && r) {
-            if(r.preview)p("Предварительная версия · Beta");
-            if(r.signed){install(r);p("После загрузки приложение перезапустится, если все задачи завершены.","update-footnote");}
-            else {p("Версия "+r.version+" доступна для ручной установки.");external(r);}
-            row("news","Что нового","notes",()=>choose(r));
-            row("clock","Напомнить через час","remind",()=>{
+            if(r.preview)p(tr("Предварительная версия · Beta"));
+            if(r.signed){install(r);p(tr("После загрузки приложение перезапустится, если все задачи завершены."),"update-footnote");}
+            else {p(tr`Версия ${r.version} доступна для ручной установки.`);external(r);}
+            row("news",tr("Что нового"),"notes",()=>choose(r));
+            row("clock",tr("Напомнить через час"),"remind",()=>{
               set("remindVersion",r.version);set("remind",String(Date.now()+hour));
               state="later";scheduleReminder();paint();if(box===pop)close();
             });
-            row("close","Пропустить эту версию","skip",()=>{set("skip",r.version);state="skipped";paint();});
-          }else if(state==="fresh")p("Установлена последняя стабильная версия.");
-          else if(state==="done")p("Mecode успешно обновлён до "+info.current+".");
-          else if(state==="skipped" || state==="later")p(state==="later"?"Напомним об обновлении позже.":"Версия "+r?.version+" пропущена. Ручная проверка покажет её снова.");
-          row("refresh",["error","offline"].includes(state)?"Повторить проверку":"Проверить обновления","check",()=>check(true));
+            row("close",tr("Пропустить эту версию"),"skip",()=>{set("skip",r.version);state="skipped";paint();});
+          }else if(state==="fresh")p(tr("Установлена последняя стабильная версия."));
+          else if(state==="done")p(tr`Mecode успешно обновлён до ${info.current}.`);
+          else if(state==="skipped" || state==="later")p(state==="later"?tr("Напомним об обновлении позже."):tr`Версия ${r?.version} пропущена. Ручная проверка покажет её снова.`);
+          row("refresh",["error","offline"].includes(state)?tr("Повторить проверку"):tr("Проверить обновления"),"check",()=>check(true));
           versions();
         }
         if(box===host){
           const last=Number(get("checked"));
-          if(last)p("Последняя успешная проверка · "+new Date(last).toLocaleString("ru-RU"),"update-footnote");
+          if(last)p(tr("Последняя успешная проверка · ")+new Date(last).toLocaleString(uiLocale),"update-footnote");
           box.append(node("hr"));
-          if(!inflight()&&state!=="checking")row("select","Канал обновлений","channel",()=>{
+          if(!inflight()&&state!=="checking")row("select",tr("Канал обновлений"),"channel",()=>{
             set("channel",beta()?"stable":"beta");
             if(rows.length)state=decide(true);
             paint();
             if(!rows.length)void check(true);
-          },beta()?"Beta":"Стабильный");
-          row("clock","Проверять в фоне раз в 6 часов","automatic",()=>{
+          },beta()?"Beta":tr("Стабильный"));
+          row("clock",tr("Проверять в фоне раз в 6 часов"),"automatic",()=>{
             set("auto",automatic()?"off":"on");paint();if(automatic()&&!inflight())void check(false);
-          },automatic()?"Вкл.":"Выкл.");
-          if(!inflight()&&state!=="checking")row("external","Все выпуски на GitHub","all",()=>openMecodeUrl(repo));
+          },automatic()?tr("Вкл."):tr("Выкл."));
+          if(!inflight()&&state!=="checking")row("external",tr("Все выпуски на GitHub"),"all",()=>openMecodeUrl(repo));
           const entries=history();
-          if(entries.length){title("История обновлений");for(const h of entries)p("v"+h.v+" · "+new Date(h.time).toLocaleString("ru-RU"),"update-footnote");}
+          if(entries.length){title(tr("История обновлений"));for(const h of entries)p("v"+h.v+" · "+new Date(h.time).toLocaleString(uiLocale),"update-footnote");}
         }
       }
       if(focus){

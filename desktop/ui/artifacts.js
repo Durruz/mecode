@@ -6,7 +6,7 @@ const artifactsDialog = document.getElementById("artifacts-dialog");
 const artifactState = { list: [], selected: null, version: null, text: "" };
 
 function artifactTitle(artifact) {
-  return artifact?.title || "Результат";
+  return artifact?.title || tr("Результат");
 }
 
 function artifactKindLabel(kind) {
@@ -14,7 +14,7 @@ function artifactKindLabel(kind) {
 }
 
 function artifactVersionLabel(version) {
-  return `v${version.version} · ${new Date(version.created).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`;
+  return `v${version.version} · ${new Date(version.created).toLocaleString(uiLocale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`;
 }
 
 function csvTable(text) {
@@ -48,7 +48,7 @@ function renderArtifactsList() {
   const list = $("artifacts-list");
   list.replaceChildren();
   if (!artifactState.list.length) {
-    list.append(node("p", "empty-panel", "Результатов пока нет."));
+    list.append(node("p", "empty-panel", tr("Результатов пока нет.")));
     return;
   }
   for (const artifact of artifactState.list) {
@@ -58,7 +58,7 @@ function renderArtifactsList() {
     button.setAttribute("aria-pressed", String(artifact.id === artifactState.selected?.id));
     const head = node("span", "artifact-item-head");
     head.append(node("strong", "", artifact.title), node("span", "artifact-kind", artifactKindLabel(artifact.kind)));
-    const meta = node("span", "artifact-item-meta", `${artifact.versions.length} верс. · v${artifact.versions.at(-1)?.version ?? 1}`);
+    const meta = node("span", "artifact-item-meta", tr`${artifact.versions.length} верс. · v${artifact.versions.at(-1)?.version ?? 1}`);
     if (artifact.exported_to) meta.append(node("span", "artifact-exported", artifact.exported_to));
     button.append(head, meta);
     button.addEventListener("click", () => void selectArtifact(artifact.id));
@@ -71,7 +71,7 @@ function renderArtifactDetail() {
   detail.replaceChildren();
   const artifact = artifactState.selected;
   if (!artifact) {
-    detail.append(node("p", "empty-panel", "Выберите результат или сохраните новый."));
+    detail.append(node("p", "empty-panel", tr("Выберите результат или сохраните новый.")));
     $("artifact-version").disabled = true;
     return;
   }
@@ -88,12 +88,12 @@ function renderArtifactDetail() {
     versions.append(chip);
   }
   const actions = node("div", "artifact-detail-actions");
-  const exportButton = node("button", "stats-tab", "Экспорт в проект");
+  const exportButton = node("button", "stats-tab", tr("Экспорт в проект"));
   exportButton.type = "button";
   exportButton.addEventListener("click", () => void exportArtifact(artifact));
   actions.append(exportButton);
   if (artifact.exported_to) {
-    const open = node("button", "stats-tab", "Открыть файл");
+    const open = node("button", "stats-tab", tr("Открыть файл"));
     open.type = "button";
     open.addEventListener("click", () => openInViewer(artifact.exported_to));
     actions.append(open, node("code", "artifact-path", artifact.exported_to));

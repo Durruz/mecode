@@ -886,6 +886,7 @@ mod tests {
             mcp_servers: Default::default(),
             context_compaction: CompactionPolicy::default(),
             memory_budget_chars: 1000,
+            language: String::new(),
         }
     }
 

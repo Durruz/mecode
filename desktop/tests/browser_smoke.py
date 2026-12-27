@@ -154,7 +154,7 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
-def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable=None):
+def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable=None, language="ru"):
     executable = executable or os.environ.get("MECODE_TEST_EXE", "desktop/target/release/mecode.exe")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -181,7 +181,7 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
             subprocess.run(["rustc", str(source), "-o", str(binary)], check=True)
             config["claude"] = {"bin": str(binary)}
         (data/"config.json").write_text(json.dumps(config))
-        env={**os.environ,"MECODE_WEBVIEW2_ARGS":f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1"}
+        env={**os.environ,"MECODE_WEBVIEW2_ARGS":f"--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 --lang={language}"}
         for k in ["MECODE_FREEHAND_API_KEY","OPENAI_API_KEY","ANTHROPIC_API_KEY"]:
             env.pop(k,None)
         if codex_cli:

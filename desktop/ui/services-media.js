@@ -1,9 +1,9 @@
 "use strict";
 
 function comfyGraph(checkpoint,positive,negative,resolution,steps,seed){
-  if(!checkpoint)throw Error("Загрузите список моделей и выберите контрольную точку.");
-  if(!positive.trim())throw Error("Добавьте описание изображения.");
-  if(!Number.isInteger(steps)||steps<1||steps>80)throw Error("Укажите от 1 до 80 шагов.");
+  if(!checkpoint)throw Error(tr("Загрузите список моделей и выберите контрольную точку."));
+  if(!positive.trim())throw Error(tr("Добавьте описание изображения."));
+  if(!Number.isInteger(steps)||steps<1||steps>80)throw Error(tr("Укажите от 1 до 80 шагов."));
   const [width,height]=resolution.split(" × ").map(Number);
   const clip=text=>({class_type:"CLIPTextEncode",inputs:{text,clip:["4",1]}});
   return {
@@ -34,10 +34,10 @@ function encodeWave(samples){
 }
 
 async function prepareSpeech(blob){
-  if(!blob || !blob.size || blob.size>40*1024*1024)throw Error("Выберите непустое аудио до 40 МБ.");
+  if(!blob || !blob.size || blob.size>40*1024*1024)throw Error(tr("Выберите непустое аудио до 40 МБ."));
   const ctx=new OfflineAudioContext(1,1,16000);
-  const decoded=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>{throw Error("Не удалось прочитать запись. Попробуйте WAV или MP3.");});
-  if(decoded.duration>600)throw Error("Выберите запись до 10 минут.");
+  const decoded=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>{throw Error(tr("Не удалось прочитать запись. Попробуйте WAV или MP3."));});
+  if(decoded.duration>600)throw Error(tr("Выберите запись до 10 минут."));
   const mono=new OfflineAudioContext(1,decoded.length,16000);
   const source=mono.createBufferSource();
   source.buffer=decoded;
@@ -47,7 +47,7 @@ async function prepareSpeech(blob){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(reader.result.split(",")[1]);
-    reader.onerror=()=>reject(Error("Ошибка кодирования записи"));
+    reader.onerror=()=>reject(Error(tr("Ошибка кодирования записи")));
     reader.readAsDataURL(new Blob([wav],{type:"audio/wav"}));
   });
 }

@@ -13,7 +13,6 @@ const reviewDisplay = {
   ...reviewPreferences("mecode.review.display", {})
 };
 const reviewScopes = new Map();
-const filePlural = new Intl.PluralRules("ru");
 
 async function copyWorkspacePath(path) {
   try { await navigator.clipboard.writeText(path); }
@@ -23,7 +22,7 @@ async function copyWorkspacePath(path) {
     document.body.append(input);
     input.select();
     try {
-      if (!document.execCommand("copy")) throw new Error("Не удалось скопировать путь");
+      if (!document.execCommand("copy")) throw new Error(tr("Не удалось скопировать путь"));
     } finally {
       input.remove();
     }
@@ -61,10 +60,10 @@ function reviewPatch(text) {
 
 function fillReviewDiff(view, diff, combined) {
   view.replaceChildren();
-  if (diff.staged) view.append(node("h4", "", combined ? "Изменения" : "В индексе"), reviewPatch(diff.staged));
-  if (diff.unstaged) view.append(node("h4", "", diff.untracked ? "Новый файл" : "В рабочей копии"), reviewPatch(diff.unstaged));
+  if (diff.staged) view.append(node("h4", "", combined ? tr("Изменения") : tr("В индексе")), reviewPatch(diff.staged));
+  if (diff.unstaged) view.append(node("h4", "", diff.untracked ? tr("Новый файл") : tr("В рабочей копии")), reviewPatch(diff.unstaged));
   if (diff.message || diff.binary || diff.truncated || (!diff.staged && !diff.unstaged)) {
-    const message = diff.message || (diff.binary ? "Двоичный файл" : diff.truncated ? "Показана часть изменений" : "Текстовый diff недоступен.");
+    const message = diff.message || (diff.binary ? tr("Двоичный файл") : diff.truncated ? tr("Показана часть изменений") : tr("Текстовый diff недоступен."));
     view.append(node("p", "empty-panel", message));
   }
 }
@@ -72,30 +71,30 @@ function fillReviewDiff(view, diff, combined) {
 function renderBranchBar(roomId, overview, onDone) {
   const bar = node("form", "branch-bar");
   const select = node("select", "review-scope");
-  select.setAttribute("aria-label", "Ветка");
-  addOption(select, "", `Ветка: ${overview.branch || "нет"}`);
+  select.setAttribute("aria-label", tr("Ветка"));
+  addOption(select, "", tr`Ветка: ${overview.branch || tr("нет")}`);
   for (const branch of overview.branches || []) {
     if (branch.id.startsWith("refs/heads/")) addOption(select, branch.label, branch.label);
   }
   const name = node("input", "review-search");
   name.type = "text";
-  name.placeholder = "Новая ветка";
+  name.placeholder = tr("Новая ветка");
   name.setAttribute("aria-label", name.placeholder);
-  const create = node("button", "", "Создать");
+  const create = node("button", "", tr("Создать"));
   create.type = "submit";
   create.disabled = true;
   name.addEventListener("input", () => { create.disabled = !name.value.trim(); });
   const feedback = node("p", "review-feedback");
   feedback.setAttribute("role", "status");
   const go = async (branch, make) => {
-    feedback.textContent = "Меняем ветку…";
+    feedback.textContent = tr("Меняем ветку…");
     select.disabled = true;
     create.disabled = true;
     try {
       await settingInvoke("workspace_git_switch", { roomId, branch, create: make });
       onDone?.();
     } catch (error) {
-      feedback.textContent = String(error);
+      feedback.textContent = errorText(error);
       select.value = "";
       select.disabled = false;
       create.disabled = !name.value.trim();
@@ -127,13 +126,13 @@ function renderCommitBox(roomId, overview, onDone) {
   const message = node("textarea", "commit-message");
   message.rows = 2;
   message.maxLength = 4000;
-  message.placeholder = "Сообщение коммита";
+  message.placeholder = tr("Сообщение коммита");
   message.setAttribute("aria-label", message.placeholder);
   const feedback = node("p", "review-feedback");
   feedback.setAttribute("role", "status");
-  const submit = node("button", "", "Закоммитить выбранное");
+  const submit = node("button", "", tr("Закоммитить выбранное"));
   submit.type = "submit";
-  const push = node("button", "", "Отправить ветку");
+  const push = node("button", "", tr("Отправить ветку"));
   push.type = "button";
   const row = node("div", "review-actions");
   row.append(submit, push);
@@ -142,28 +141,28 @@ function renderCommitBox(roomId, overview, onDone) {
   box.addEventListener("submit", async (event) => {
     event.preventDefault();
     submit.disabled = true;
-    feedback.textContent = "Создаём коммит…";
+    feedback.textContent = tr("Создаём коммит…");
     try {
       const all = picked.size === files.length && !overview.working.truncated;
       const id = await settingInvoke("workspace_git_create_commit", { roomId, message: message.value, paths: all ? null : [...picked] });
       message.value = "";
-      reviewNotice = `Коммит ${id} создан`;
+      reviewNotice = tr`Коммит ${id} создан`;
       onDone?.();
     } catch (error) {
-      feedback.textContent = String(error);
+      feedback.textContent = errorText(error);
     } finally {
       submit.disabled = picked.size === 0;
     }
   });
   push.addEventListener("click", async () => {
     push.disabled = true;
-    feedback.textContent = "Отправляем ветку…";
+    feedback.textContent = tr("Отправляем ветку…");
     try {
       const branch = await settingInvoke("workspace_git_push", { roomId });
-      reviewNotice = `Ветка ${branch} отправлена`;
+      reviewNotice = tr`Ветка ${branch} отправлена`;
       onDone?.();
     } catch (error) {
-      feedback.textContent = String(error);
+      feedback.textContent = errorText(error);
     } finally {
       push.disabled = false;
     }
@@ -177,10 +176,10 @@ let reviewNotice = "";
 function renderChangeReview(roomId, overview) {
   const view = node("section", "change-review");
   const scope = node("select", "review-scope");
-  scope.setAttribute("aria-label", "Набор изменений");
-  addOption(scope, "all", "Все изменения");
-  addOption(scope, "working", "Рабочая копия");
-  if (overview.comparison) addOption(scope, "committed", "Изменения в коммитах");
+  scope.setAttribute("aria-label", tr("Набор изменений"));
+  addOption(scope, "all", tr("Все изменения"));
+  addOption(scope, "working", tr("Рабочая копия"));
+  if (overview.comparison) addOption(scope, "committed", tr("Изменения в коммитах"));
   for (const commit of overview.commits) addOption(scope, commit.id, `${commit.short} · ${commit.subject}`);
   scope.value = reviewScopes.get(roomId) || "all";
   if (!scope.value) scope.value = "all";
@@ -190,20 +189,20 @@ function renderChangeReview(roomId, overview) {
   const controls = node("div", "review-actions");
   const searchBox = node("input", "review-search");
   searchBox.type = "search";
-  searchBox.placeholder = "Поиск по имени файла";
+  searchBox.placeholder = tr("Поиск по имени файла");
   searchBox.setAttribute("aria-label", searchBox.placeholder);
   searchBox.hidden = true;
   const filterBox = node("div", "review-options");
   filterBox.hidden = true;
   const filter = node("select");
-  filter.setAttribute("aria-label", "Статус файла");
-  for (const [id, label] of [["any", "Все файлы"], ["new", "Новые"], ["removed", "Удалённые"], ["modified", "Изменённые"]]) {
+  filter.setAttribute("aria-label", tr("Статус файла"));
+  for (const [id, label] of [["any", tr("Все файлы")], ["new", tr("Новые")], ["removed", tr("Удалённые")], ["modified", tr("Изменённые")]]) {
     addOption(filter, id, label);
   }
   const hideViewed = node("input");
   hideViewed.type = "checkbox";
   const hideLabel = node("label");
-  hideLabel.append(hideViewed, "Скрыть просмотренные");
+  hideLabel.append(hideViewed, tr("Скрыть просмотренные"));
   filterBox.append(filter, hideLabel);
   const preferences = node("div", "review-options");
   preferences.hidden = true;
@@ -228,21 +227,21 @@ function renderChangeReview(roomId, overview) {
     tray.hidden = !tray.hidden;
     button.setAttribute("aria-expanded", String(!tray.hidden));
   };
-  const search = action("⌕", "Поиск файлов", () => {
+  const search = action("⌕", tr("Поиск файлов"), () => {
     toggleTray(search, searchBox);
     if (searchBox.hidden) {
       searchBox.value = "";
       resetList();
     } else searchBox.focus();
   });
-  const filters = action("≡", "Фильтры", () => toggleTray(filters, filterBox));
-  const expand = action("⌄", "Развернуть видимые файлы", () => {
+  const filters = action("≡", tr("Фильтры"), () => toggleTray(filters, filterBox));
+  const expand = action("⌄", tr("Развернуть видимые файлы"), () => {
     const rows = [...cards.querySelectorAll("details")];
     const open = rows.some((row) => !row.open);
     for (const row of rows) row.open = open;
     updateExpand();
   });
-  const settings = action("⚙", "Настройки diff", () => toggleTray(settings, preferences));
+  const settings = action("⚙", tr("Настройки diff"), () => toggleTray(settings, preferences));
   for (const button of [search, filters, settings]) button.setAttribute("aria-expanded", "false");
   toolbar.append(summary, controls);
 
@@ -251,7 +250,7 @@ function renderChangeReview(roomId, overview) {
     view.classList.toggle("review-wrap", reviewDisplay.wrap);
     view.classList.toggle("review-hide-context", !reviewDisplay.context);
   };
-  for (const [key, label] of [["numbers", "Номера строк"], ["wrap", "Перенос строк"], ["context", "Контекст вокруг правок"]]) {
+  for (const [key, label] of [["numbers", tr("Номера строк")], ["wrap", tr("Перенос строк")], ["context", tr("Контекст вокруг правок")]]) {
     const input = node("input");
     input.type = "checkbox";
     input.checked = reviewDisplay[key];
@@ -278,7 +277,7 @@ function renderChangeReview(roomId, overview) {
       const pr = state.pull_request;
       if (!pr) return;
       prChip.hidden = false;
-      prChip.textContent = `PR #${pr.number} · ${pr.is_draft ? "черновик" : pr.state}`;
+      prChip.textContent = `PR #${pr.number} · ${pr.is_draft ? tr("черновик") : pr.state}`;
       prChip.title = pr.title;
       prChip.addEventListener("click", () => void openMecodeUrl(pr.url));
     } catch {
@@ -295,7 +294,7 @@ function renderChangeReview(roomId, overview) {
     const canOpen = rows.some((row) => !row.open);
     expand.disabled = !rows.length;
     setLabel(expand, canOpen ? "⌄" : "⌃");
-    expand.title = canOpen ? "Развернуть видимые файлы" : "Свернуть видимые файлы";
+    expand.title = canOpen ? tr("Развернуть видимые файлы") : tr("Свернуть видимые файлы");
     expand.setAttribute("aria-label", expand.title);
   };
 
@@ -310,23 +309,23 @@ function renderChangeReview(roomId, overview) {
     const copy = workspaceButton("⧉", async () => {
       try {
         await copyWorkspacePath(file.path);
-        status.textContent = "Путь скопирован";
+        status.textContent = tr("Путь скопирован");
         copy.focus({ preventScroll: true });
-      } catch (error) { status.textContent = String(error); }
+      } catch (error) { status.textContent = errorText(error); }
     });
-    copy.title = "Копировать путь";
+    copy.title = tr("Копировать путь");
     copy.setAttribute("aria-label", copy.title);
     const open = workspaceButton("↗", async () => {
       try { await settingInvoke("workspace_open_git_file", { roomId, path: file.path }); }
-      catch (error) { status.textContent = String(error); }
+      catch (error) { status.textContent = errorText(error); }
     });
-    open.title = "Открыть файл";
+    open.title = tr("Открыть файл");
     open.setAttribute("aria-label", open.title);
     const checkbox = node("input");
     checkbox.type = "checkbox";
     checkbox.checked = wasViewed(file);
     const label = node("label");
-    label.append(checkbox, "Просмотрено");
+    label.append(checkbox, tr("Просмотрено"));
     card.classList.toggle("review-viewed", checkbox.checked);
     checkbox.addEventListener("change", () => {
       const key = fileKey(file);
@@ -350,7 +349,7 @@ function renderChangeReview(roomId, overview) {
       updateExpand();
       if (detail.open && !requested) {
         requested = true;
-        diffView.replaceChildren(node("p", "empty-panel", "Загружаем изменения…"));
+        diffView.replaceChildren(node("p", "empty-panel", tr("Загружаем изменения…")));
         patchQueue = patchQueue.then(async () => {
           if (!detail.open || !detail.isConnected) { requested = false; return; }
           try {
@@ -358,7 +357,7 @@ function renderChangeReview(roomId, overview) {
             if (detail.isConnected) fillReviewDiff(diffView, diff, Boolean(revision));
           } catch (error) {
             requested = false;
-            if (detail.isConnected) diffView.replaceChildren(node("p", "inline-error", String(error)));
+            if (detail.isConnected) diffView.replaceChildren(node("p", "inline-error", errorText(error)));
           }
         });
       }
@@ -377,14 +376,14 @@ function renderChangeReview(roomId, overview) {
         && (filter.value === "any" || kind === filter.value)
         && (!hideViewed.checked || !wasViewed(file));
     });
-    const suffix = { one: "файл", few: "файла", many: "файлов", other: "файла" }[filePlural.select(group.count)];
-    const number = files.length === group.count ? group.count : `${files.length} из ${group.count}`;
+    const suffix = tr.count(group.count, "файл|файла|файлов");
+    const number = files.length === group.count ? group.count : tr`${files.length} из ${group.count}`;
     summary.replaceChildren(node("span", "", `${number} ${suffix}`), changeNumbers(group.lines));
     cards.replaceChildren(...files.slice(0, limit).map(createCard));
-    if (!files.length) cards.append(node("p", "empty-panel", group.count ? "Файлы не найдены" : "Изменений нет"));
+    if (!files.length) cards.append(node("p", "empty-panel", group.count ? tr("Файлы не найдены") : tr("Изменений нет")));
     more.hidden = files.length <= limit;
-    more.textContent = `Показать ещё ${Math.min(25, Math.max(0, files.length - limit))}`;
-    if (group.truncated) status.textContent = "Показана часть файлов.";
+    more.textContent = tr`Показать ещё ${Math.min(25, Math.max(0, files.length - limit))}`;
+    if (group.truncated) status.textContent = tr("Показана часть файлов.");
     updateExpand();
   }
 
@@ -404,7 +403,7 @@ function renderChangeReview(roomId, overview) {
     else if (value === "working") selected = { group: overview.working, revision: null, includesWorking: true, commit: false };
     else if (value === "committed") selected = { group: overview.committed, revision: overview.comparison, includesWorking: false, commit: false };
     else {
-      cards.replaceChildren(node("p", "empty-panel", "Загружаем коммит…"));
+      cards.replaceChildren(node("p", "empty-panel", tr("Загружаем коммит…")));
       summary.replaceChildren();
       more.hidden = true;
       updateExpand();
@@ -413,7 +412,7 @@ function renderChangeReview(roomId, overview) {
         if (generation !== run || !view.isConnected) return;
         selected = { group, revision: value, includesWorking: false, commit: true };
       } catch (error) {
-        if (generation === run && view.isConnected) cards.replaceChildren(node("p", "inline-error", String(error)));
+        if (generation === run && view.isConnected) cards.replaceChildren(node("p", "inline-error", errorText(error)));
       }
     }
     resetList();
@@ -430,10 +429,10 @@ function renderChangeReview(roomId, overview) {
 function renderThreadStorage(roomId) {
   const view = node("section", "workspace-section thread-storage");
   const heading = node("header", "workspace-section-heading");
-  const title = node("h3", "", "Хранилище чата");
+  const title = node("h3", "", tr("Хранилище чата"));
   const search = node("input", "review-search");
   search.type = "search";
-  search.placeholder = "Поиск файлов чата";
+  search.placeholder = tr("Поиск файлов чата");
   search.setAttribute("aria-label", search.placeholder);
   search.hidden = true;
   const tree = node("div", "storage-tree");
@@ -442,7 +441,7 @@ function renderThreadStorage(roomId) {
   feedback.setAttribute("role", "status");
   const open = async (path) => {
     try { await settingInvoke("workspace_storage_open", { roomId, path }); }
-    catch (error) { feedback.textContent = String(error); }
+    catch (error) { feedback.textContent = errorText(error); }
   };
   const actions = node("div", "review-actions");
   const toggleSearch = workspaceButton("⌕", () => {
@@ -453,14 +452,14 @@ function renderThreadStorage(roomId) {
       draw();
     } else search.focus();
   }, "icon-button review-tool");
-  toggleSearch.title = "Поиск в хранилище";
+  toggleSearch.title = tr("Поиск в хранилище");
   toggleSearch.setAttribute("aria-label", toggleSearch.title);
   toggleSearch.setAttribute("aria-expanded", "false");
   const reveal = workspaceButton("↗", () => void open(null), "icon-button review-tool");
-  reveal.title = "Открыть папку хранилища";
+  reveal.title = tr("Открыть папку хранилища");
   reveal.setAttribute("aria-label", reveal.title);
   const refresh = workspaceButton("↻", () => void load(), "icon-button review-tool");
-  refresh.title = "Обновить хранилище";
+  refresh.title = tr("Обновить хранилище");
   refresh.setAttribute("aria-label", refresh.title);
   actions.append(toggleSearch, reveal, refresh);
   heading.append(title, actions);
@@ -474,20 +473,20 @@ function renderThreadStorage(roomId) {
 
   async function viewFile(file) {
     const turn = ++previewRun;
-    preview.replaceChildren(node("h4", "", file.label), workspaceButton("Открыть файл", () => void open(file.path)));
-    const contents = node("p", "empty-panel", "Загружаем файл…");
+    preview.replaceChildren(node("h4", "", file.label), workspaceButton(tr("Открыть файл"), () => void open(file.path)));
+    const contents = node("p", "empty-panel", tr("Загружаем файл…"));
     preview.append(contents);
     try {
       const fileData = await settingInvoke("workspace_storage_read", { roomId, path: file.path });
       if (turn === previewRun && preview.isConnected) contents.replaceWith(node("pre", "settings-code", fileData.text));
     } catch (error) {
-      if (turn === previewRun && preview.isConnected) contents.textContent = String(error);
+      if (turn === previewRun && preview.isConnected) contents.textContent = errorText(error);
     }
   }
 
   function draw() {
     const files = entries.filter((file) => !file.folder);
-    title.textContent = `Хранилище чата · ${files.length}`;
+    title.textContent = tr`Хранилище чата · ${files.length}`;
     const query = search.value.trim().toLowerCase();
     const parents = new Set();
     const visible = query ? files.filter((entry) => `${entry.label} ${entry.path}`.toLowerCase().includes(query)) : files;
@@ -513,7 +512,7 @@ function renderThreadStorage(roomId) {
         const item = node("li");
         if (entry.folder) {
           const folder = node("details");
-          const label = node("summary", "", entry.label);
+          const label = node("summary", "", trCore(entry.label));
           folder.append(label, branch(entry.path));
           folder.open = Boolean(query) || expanded.has(entry.path);
           folder.addEventListener("toggle", () => {
@@ -533,14 +532,14 @@ function renderThreadStorage(roomId) {
     };
     tree.replaceChildren();
     if (visible.length || !query) tree.append(branch(""));
-    if (!visible.length) tree.append(node("p", "empty-panel", query ? "Файлы не найдены" : "Здесь появятся вложения и файлы этого чата."));
-    if (visible.length > limit) tree.append(workspaceButton(`Показать ещё ${Math.min(40, visible.length - limit)}`, () => { limit += 40; draw(); }));
-    feedback.textContent = truncated ? "Показана часть файлов хранилища." : "";
+    if (!visible.length) tree.append(node("p", "empty-panel", query ? tr("Файлы не найдены") : tr("Здесь появятся вложения и файлы этого чата.")));
+    if (visible.length > limit) tree.append(workspaceButton(tr`Показать ещё ${Math.min(40, visible.length - limit)}`, () => { limit += 40; draw(); }));
+    feedback.textContent = truncated ? tr("Показана часть файлов хранилища.") : "";
   }
 
   async function load() {
     const version = ++scan;
-    feedback.textContent = "Загружаем хранилище…";
+    feedback.textContent = tr("Загружаем хранилище…");
     try {
       const index = await settingInvoke("workspace_storage_list", { roomId });
       if (!view.isConnected || version !== scan) return;
@@ -548,7 +547,7 @@ function renderThreadStorage(roomId) {
       truncated = index.truncated;
       draw();
     } catch (error) {
-      if (view.isConnected && version === scan) feedback.textContent = String(error);
+      if (view.isConnected && version === scan) feedback.textContent = errorText(error);
     }
   }
   search.addEventListener("input", () => { limit = 40; draw(); });

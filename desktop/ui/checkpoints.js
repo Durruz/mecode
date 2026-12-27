@@ -7,20 +7,20 @@ const checkpointState = { list: [], selected: null, checked: new Set() };
 
 function checkpointTime(value) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(uiLocale, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
+  if (bytes < 1024) return tr`${bytes} Б`;
+  if (bytes < 1024 * 1024) return tr`${Math.round(bytes / 1024)} КБ`;
+  return tr`${(bytes / 1024 / 1024).toFixed(1)} МБ`;
 }
 
 function renderCheckpointsList() {
   const list = $("checkpoints-list");
   list.replaceChildren();
   if (!checkpointState.list.length) {
-    list.append(node("p", "empty-panel", "Снимков пока нет."));
+    list.append(node("p", "empty-panel", tr("Снимков пока нет.")));
     return;
   }
   for (const checkpoint of checkpointState.list) {
@@ -30,7 +30,7 @@ function renderCheckpointsList() {
     const total = checkpoint.files.reduce((sum, file) => sum + file.bytes, 0);
     button.append(
       node("strong", "", checkpointTime(checkpoint.created)),
-      node("span", "checkpoint-meta", `${checkpoint.files.length} файл. · ${formatBytes(total)}${checkpoint.skipped ? ` · пропущено ${checkpoint.skipped}` : ""}${checkpoint.excluded_secrets ? ` · секретов скрыто ${checkpoint.excluded_secrets}` : ""}`)
+      node("span", "checkpoint-meta", tr`${checkpoint.files.length} файл. · ${formatBytes(total)}${checkpoint.skipped ? tr` · пропущено ${checkpoint.skipped}` : ""}${checkpoint.excluded_secrets ? tr` · секретов скрыто ${checkpoint.excluded_secrets}` : ""}`)
     );
     button.addEventListener("click", () => {
       checkpointState.selected = checkpoint;
@@ -47,7 +47,7 @@ function renderCheckpointDetail() {
   detail.replaceChildren();
   const checkpoint = checkpointState.selected;
   if (!checkpoint) {
-    detail.append(node("p", "empty-panel", "Выберите снимок."));
+    detail.append(node("p", "empty-panel", tr("Выберите снимок.")));
     return;
   }
   const head = node("div", "checkpoint-head");
@@ -55,14 +55,14 @@ function renderCheckpointDetail() {
   detail.append(head);
 
   const tools = node("div", "checkpoint-tools");
-  const toggle = node("button", "stats-tab", "Выбрать все / снять");
+  const toggle = node("button", "stats-tab", tr("Выбрать все / снять"));
   toggle.type = "button";
   toggle.addEventListener("click", () => {
     const all = checkpointState.checked.size === checkpoint.files.length;
     checkpointState.checked = all ? new Set() : new Set(checkpoint.files.map((file) => file.path));
     renderCheckpointDetail();
   });
-  const restore = node("button", "stats-tab", `Вернуть выбранные (${checkpointState.checked.size})`);
+  const restore = node("button", "stats-tab", tr`Вернуть выбранные (${checkpointState.checked.size})`);
   restore.type = "button";
   restore.disabled = checkpointState.checked.size === 0;
   restore.addEventListener("click", () => void restoreCheckpoint());
@@ -81,18 +81,18 @@ function renderCheckpointDetail() {
     box.addEventListener("change", () => {
       if (box.checked) checkpointState.checked.add(file.path);
       else checkpointState.checked.delete(file.path);
-      restore.textContent = `Вернуть выбранные (${checkpointState.checked.size})`;
+      restore.textContent = tr`Вернуть выбранные (${checkpointState.checked.size})`;
       restore.disabled = checkpointState.checked.size === 0;
     });
     const path = node("button", "checkpoint-path", file.path);
     path.type = "button";
-    path.title = "Показать снимок и текущую версию";
+    path.title = tr("Показать снимок и текущую версию");
     path.addEventListener("click", () => void showCheckpointPreview(checkpoint, file.path, preview));
     row.append(box, path, node("span", "checkpoint-size", formatBytes(file.bytes)));
     files.append(row);
   }
   if (checkpoint.files.length > visible.length) {
-    files.append(node("p", "checkpoint-meta", `Показаны первые ${visible.length} из ${checkpoint.files.length}.`));
+    files.append(node("p", "checkpoint-meta", tr`Показаны первые ${visible.length} из ${checkpoint.files.length}.`));
   }
   detail.append(files, preview);
   const notice = node("p", "checkpoint-notice");
@@ -102,10 +102,10 @@ function renderCheckpointDetail() {
 
 async function showCheckpointPreview(checkpoint, path, holder) {
   holder.hidden = false;
-  holder.replaceChildren(node("p", "checkpoint-meta", "Загружаю…"));
+  holder.replaceChildren(node("p", "checkpoint-meta", tr("Загружаю…")));
   try {
     const preview = await request(roomPath(activeId, `/checkpoints/${encodeURIComponent(checkpoint.id)}/preview?path=${encodeURIComponent(path)}`));
-    const labels = { same: "совпадает со снимком", changed: "изменён", missing: "удалён" };
+    const labels = { same: tr("совпадает со снимком"), changed: tr("изменён"), missing: tr("удалён") };
     holder.replaceChildren(
       node("p", "checkpoint-status", `${preview.path} · ${labels[preview.status] || preview.status}`),
       node("div", "checkpoint-compare"),
@@ -113,12 +113,12 @@ async function showCheckpointPreview(checkpoint, path, holder) {
     const compare = holder.querySelector(".checkpoint-compare");
     const column = (title, text) => {
       const block = node("div", "checkpoint-version");
-      block.append(node("span", "checkpoint-meta", title), node("pre", "checkpoint-text", text || "(пусто)"));
+      block.append(node("span", "checkpoint-meta", title), node("pre", "checkpoint-text", text || tr("(пусто)")));
       return block;
     };
-    compare.append(column("Снимок", preview.snapshot_text), column("Сейчас", preview.current_text));
+    compare.append(column(tr("Снимок"), preview.snapshot_text), column(tr("Сейчас"), preview.current_text));
   } catch (error) {
-    holder.replaceChildren(node("p", "inline-error", error.message || String(error)));
+    holder.replaceChildren(node("p", "inline-error", errorText(error)));
   }
 }
 
@@ -128,20 +128,20 @@ async function restoreCheckpoint() {
   const room = activeId;
   const paths = [...checkpointState.checked];
   if (!paths.length) return;
-  if (!await confirmChatAction("Вернуть файлы к снимку?",
-    `Снимок от ${checkpointTime(checkpoint.created)}, файлов: ${paths.length}. Текущие версии сохранятся в резервной копии.`, "Вернуть")) return;
+  if (!await confirmChatAction(tr("Вернуть файлы к снимку?"),
+    tr`Снимок от ${checkpointTime(checkpoint.created)}, файлов: ${paths.length}. Текущие версии сохранятся в резервной копии.`, tr("Вернуть"))) return;
   showError("checkpoints-error", null);
   const notice = $("checkpoint-notice");
-  notice.textContent = "Возвращаю…";
+  notice.textContent = tr("Возвращаю…");
   try {
     const result = await request(roomPath(room, `/checkpoints/${encodeURIComponent(checkpoint.id)}/restore`), "POST", { paths });
-    const lines = [`Возвращено файлов: ${result.restored.length}.`];
-    if (result.unchanged?.length) lines.push(`Уже совпадали со снимком: ${result.unchanged.length}.`);
-    if (result.backup) lines.push(`Резервная копия: ${result.backup}.`);
-    for (const item of result.skipped.slice(0, 10)) lines.push(`Пропущен ${item.path}: ${item.reason}.`);
-    if (result.skipped.length > 10) lines.push(`И ещё пропущено: ${result.skipped.length - 10}.`);
-    for (const item of (result.failed || []).slice(0, 10)) lines.push(`Сбой ${item.path}: ${item.reason}.`);
-    if ((result.failed || []).length > 10) lines.push(`И ещё сбоев: ${result.failed.length - 10}.`);
+    const lines = [tr`Возвращено файлов: ${result.restored.length}.`];
+    if (result.unchanged?.length) lines.push(tr`Уже совпадали со снимком: ${result.unchanged.length}.`);
+    if (result.backup) lines.push(tr`Резервная копия: ${result.backup}.`);
+    for (const item of result.skipped.slice(0, 10)) lines.push(tr`Пропущен ${item.path}: ${trCore(item.reason)}.`);
+    if (result.skipped.length > 10) lines.push(tr`И ещё пропущено: ${result.skipped.length - 10}.`);
+    for (const item of (result.failed || []).slice(0, 10)) lines.push(tr`Сбой ${item.path}: ${trCore(item.reason)}.`);
+    if ((result.failed || []).length > 10) lines.push(tr`И ещё сбоев: ${result.failed.length - 10}.`);
     notice.textContent = lines.join(" ");
   } catch (error) {
     notice.textContent = "";
@@ -152,7 +152,7 @@ async function restoreCheckpoint() {
 async function createCheckpoint() {
   const button = $("checkpoint-create");
   button.disabled = true;
-  button.textContent = "Снимаю…";
+  button.textContent = tr("Снимаю…");
   showError("checkpoints-error", null);
   try {
     const checkpoint = await request(roomPath(activeId, "/checkpoints"), "POST");
@@ -165,7 +165,7 @@ async function createCheckpoint() {
     showError("checkpoints-error", error);
   } finally {
     button.disabled = false;
-    button.textContent = "Сделать снимок";
+    button.textContent = tr("Сделать снимок");
   }
 }
 

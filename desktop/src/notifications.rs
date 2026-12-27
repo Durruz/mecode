@@ -74,7 +74,8 @@ pub fn show_windows_notification(
                 (
                     format!(r#" activationType="protocol" launch="{url}""#),
                     format!(
-                        r#"<actions><action content="Открыть чат" activationType="protocol" arguments="{url}"/></actions>"#
+                        r#"<actions><action content="{}" activationType="protocol" arguments="{url}"/></actions>"#,
+                        mecode_core::words::say("Открыть чат", "Open chat")
                     ),
                 )
             }

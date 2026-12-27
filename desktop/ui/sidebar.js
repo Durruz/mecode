@@ -72,7 +72,7 @@ function sidebarGlyph(name) {
   path.setAttribute('d',paths[name]);svg.append(path);return svg;
 }
 function appendRoomGroups(list, sorted, query, buildRow) {
-  const pinnedLabel='Закреплённые';
+  const pinnedLabel=tr('Закреплённые');
   const groups = new Map([[pinnedLabel,[]]]);
   for (const room of sorted) {
     const name=pinnedRooms.has(room.id) ? pinnedLabel : historyProjects ? "path:"+workspaceKey(room.workspace) : roomDayGroup(roomStamp(room));
@@ -92,7 +92,7 @@ function appendRoomGroups(list, sorted, query, buildRow) {
     }
     const path=label.startsWith("path:") && items[0].workspace;
     const title=path ? projectForWorkspace(path)?.name || workspaceName(path) :
-      label.startsWith("path:") ? "Без проекта" : label;
+      label.startsWith("path:") ? tr("Без проекта") : label;
     heading.append(node('span','history-group-label',title),count);
     // The heading already names the project, so its rows need no second line.
     group.classList.toggle('one-project',label.startsWith('path:'));
