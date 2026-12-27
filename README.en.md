@@ -4,7 +4,8 @@
 
 **Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
-[![Download Mecode 0.14.0 · Windows x64](https://img.shields.io/badge/Download_for_Windows_x64-0.14.0-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe)
+<a href="https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.0 for Windows x64"></a>
+
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [User guide](docs/en/USER-GUIDE.md) · [Settings](docs/en/SETTINGS.md) · [All releases](https://github.com/Durruz/mecode/releases) · [Report a bug](https://github.com/Durruz/mecode/issues/new)

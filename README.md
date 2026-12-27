@@ -6,7 +6,8 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне Windows.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-[![Скачать Mecode 0.14.0 · Windows x64](https://img.shields.io/badge/Скачать_для_Windows_x64-0.14.0-176b49?style=for-the-badge)](https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe)
+<a href="https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe"><img src="docs/download.svg" width="376" alt="Скачать Mecode 0.14.0 для Windows x64"></a>
+
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [Что нового в 0.14.0](docs/RELEASE-0.14.0.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)

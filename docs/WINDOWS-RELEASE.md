@@ -14,7 +14,7 @@ Set-Location desktop
 npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles nsis -- --locked
 ```
 
-Для сборки нужны Rust, Node.js, npm и инструменты сборки Windows, совместимые с Tauri. Если зависимости npm и Cargo уже закэшированы, используйте `--offline` отдельно для npm и Cargo. При изменении версии синхронно обновите `desktop/tauri.conf.json`, `desktop/Cargo.toml` и запись пакета `mecode` в `desktop/Cargo.lock`.
+Для сборки нужны Rust, Node.js, npm и инструменты сборки Windows, совместимые с Tauri. Если зависимости npm и Cargo уже закэшированы, используйте `--offline` отдельно для npm и Cargo. При изменении версии синхронно обновите `desktop/tauri.conf.json`, `desktop/Cargo.toml` и запись пакета `mecode` в `desktop/Cargo.lock`. Перед выпуском номер меняется ещё в обоих README, на кнопках `docs/download.svg` и `docs/download-en.svg` и на главных страницах сайта (ветка `gh-pages`).
 
 ## Подпись пакета обновления
 

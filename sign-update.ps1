@@ -1,12 +1,14 @@
 # Run only on a trusted Windows release host after building the installer.
 [CmdletBinding()]
 param(
-    [string]$Directory = (Join-Path $PSScriptRoot 'dist'),
+    [string]$Directory,
     # Folder with updater.dpapi and updater.key.pub. A packaged app such as Codex keeps its own copy of
     # %LOCALAPPDATA% under Packages\<app>\LocalCache\Local, so a key created there has to be named explicitly.
     [string]$KeyDirectory = (Join-Path $env:LOCALAPPDATA 'MecodeRelease')
 )
 $ErrorActionPreference = 'Stop'
+# Under "powershell -File" Windows PowerShell 5.1 leaves $PSScriptRoot empty in parameter defaults.
+if (!$Directory) { $Directory = Join-Path $PSScriptRoot 'dist' }
 $config = Get-Content -LiteralPath "$PSScriptRoot/desktop/tauri.conf.json" -Raw | ConvertFrom-Json
 $version = $config.version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable version' }
