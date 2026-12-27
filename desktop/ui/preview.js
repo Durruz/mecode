@@ -180,7 +180,7 @@ async function renderPreviewPanel(content, room) {
 
   let polling = false;
   const refresh = async () => {
-    if (busy || polling || panel !== 'preview' || activeId !== room.id || !page.isConnected) return;
+    if (busy || polling || panel !== 'preview' || toolRoom() !== room.id || !page.isConnected) return;
     const revision = generation;
     polling = true;
     try {

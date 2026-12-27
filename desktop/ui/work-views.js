@@ -6,7 +6,7 @@ window.mecodeViews = (() => {
   const bar = document.querySelector(".topbar");
   const picker = $("work-view-picker"), options = $("work-view-options"), toggle = $("work-view-toggle");
   const area = $("work-view"), tools = $("work-view-tools"), content = $("work-view-content");
-  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Проект"), "project"], ["review", tr("Ревью"), "check"]];
+  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Проект"), "project"], ["review", tr("Ревью"), "check"], ["canvas", tr("Доска¦холст"), "canvas"]];
   const buttons = new Map();
   const minimalKey = "mecode.minimal";
   let minimal = localStorage.getItem(minimalKey) === "true";
@@ -18,7 +18,8 @@ window.mecodeViews = (() => {
     eye: "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
     expand: "M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5",
     shrink: "M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4",
-    down: "m6 9 6 6 6-6"
+    down: "m6 9 6 6 6-6",
+    canvas: "M4 4h6v7H4zM14 13h6v7h-6zM14 4h6v5h-6zM4 15h6v5H4zM10 7.500h4M17 9v4"
   };
   function glyph(name) {
     const svg = inspectorGlyph(name);
@@ -114,7 +115,7 @@ window.mecodeViews = (() => {
   tools.append(maximize, close);
   function layout() {
     const follow = feedScroll.clientHeight > 0 && nearBottom();
-    const open = current !== "chat";
+    const open = !["chat", "canvas"].includes(current);
     if (open) shell.dataset.workView = current;
     else delete shell.dataset.workView;
     shell.toggleAttribute("data-minimal", minimal);
@@ -126,7 +127,7 @@ window.mecodeViews = (() => {
     const selected = views.find(([id]) => id === current);
     toggle.replaceChildren(glyph(selected[2]), node("span", "", selected[1]), glyph("down"));
     toggle.setAttribute("aria-label", tr("Вид рабочей области · ") + selected[1]);
-    toggle.setAttribute("data-active", String(open || minimal));
+    toggle.setAttribute("data-active", String(current !== "chat" || minimal));
     for (const b of tools.querySelectorAll("[data-tool]")) {
       if (buttons.has(b.dataset.tool)) b.setAttribute("aria-pressed", String(b.dataset.tool === current));
       else b.disabled = !rooms.has(activeId);
@@ -165,7 +166,7 @@ window.mecodeViews = (() => {
     roomId = activeId;
     workspace = rooms.get(roomId)?.workspace;
     content.replaceChildren();
-    if (current === "chat") return;
+    if (["chat", "canvas"].includes(current)) return;
     if (!rooms.has(roomId)) return noRoom();
     if (current === "project") renderProjectPreview(content, roomId, target);
     else renderWorkspaceReview(content, roomId);
@@ -176,22 +177,31 @@ window.mecodeViews = (() => {
     window.mecodeCloud?.close();
     closeDrawers();
     if (view === "chat") expanded = false;
-    const changed = current !== view;
+    const changed = current !== view, leaving = changed && current === "canvas";
     current = view;
+    if (leaving) window.mecodeCanvas.close();
     layout();
+    if (changed && view === "canvas") void window.mecodeCanvas.open();
     if (changed || target) paint(target);
     if (changed && document.activeElement === document.body) {
       (options.hasAttribute("popover") ? toggle : buttons.get(view)).focus();
     }
   }
+  // Чат уже выбран, доска только уступает ему место.
+  function leaveCanvas() {
+    if (current !== "canvas") return;
+    current = "chat";
+    window.mecodeCanvas.close(null);
+    layout();
+  }
   function sync() {
-    if (current === "chat" || (activeId === roomId && workspace === rooms.get(activeId)?.workspace)) return;
+    if (["chat", "canvas"].includes(current) || (activeId === roomId && workspace === rooms.get(activeId)?.workspace)) return;
     if (!activeId) return show("chat");
     layout();
     paint();
   }
   fit();
   layout();
-  return { sync, show, isOpen: () => current !== "chat", close: () => { if (current !== "chat") show("chat"); },
+  return { sync, show, leaveCanvas, isOpen: () => !["chat", "canvas"].includes(current), close: () => { if (current !== "chat") show("chat"); },
     preview: path => show("project", path), revealChat };
 })();

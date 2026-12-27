@@ -324,10 +324,11 @@ impl Hub {
             let Some(ready) = ready else { break };
             let (room_id, agent) = turns.waiting.remove(ready).expect("очередь ходов заблокирована");
             self.emit(Event::AgentQueued { room_id: room_id.clone(), agent, queued: false });
+            let links = self.linked_context(rooms, &room_id, agent);
             let st = rooms.get_mut(&room_id).expect("комнаты заблокированы");
             st.room.queued.retain(|a| *a != agent);
             let pending: Vec<_> = turns.waiting.iter().filter_map(|(id, agent)| (id == &room_id).then_some(*agent)).collect();
-            if self.start_turn(st, agent, &preferences, &pending) {
+            if self.start_turn(st, agent, &preferences, &pending, links) {
                 turns.running += 1;
             } else if let Some(signals) = st.workflow_turn.take() {
                 let _ = signals.outcome.send(WorkflowOutcome::Failed("шаг не удалось запустить".into()));
@@ -588,7 +589,7 @@ impl Hub {
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);
     }
 
-    pub(crate) fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId]) -> bool {
+    pub(crate) fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId], links: Option<canvas::Links>) -> bool {
         // Snapshot unread messages before compaction advances room cursors.
         let (cursor, fresh) = codex_prompt::fresh_messages(st,agent);
         if fresh.is_empty() {
@@ -661,6 +662,10 @@ impl Hub {
         if plan && agent != AgentId::Codex {
             prompt.push_str(codex_prompt::plan_rules());
         }
+        let links = links.and_then(|links| links.unseen(session.is_some()));
+        if let Some(links) = &links {
+            prompt = format!("{}\n\n---\n\n{prompt}", links.text());
+        }
         let attachments: Vec<&Attachment> = fresh.iter().flat_map(|m| &m.attachments).collect();
         let images = attachments.iter().filter(|a| a.is_image).map(|a| a.path.clone()).collect();
         let extra_dirs = attachments
@@ -680,6 +685,7 @@ impl Hub {
         // Запись запуска открывается до старта процесса: оборванный ход виден в журнале.
         let retry_of = st.retry.remove(&agent);
         self.begin_run(st, agent, cursor, retry_of);
+        self.show_links(st, agent, links);
 
         let note_ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
         {
@@ -1243,6 +1249,7 @@ impl Hub {
         // иначе журнал запусков показывает «ok», и повтор из журнала недоступен.
         let error_only = provider_error.filter(|_| said.trim().is_empty());
         let status = Self::turn_status(cancelled, &failure, &error_only);
+        self.settle_links(st, agent, status);
         self.end_run(st, agent, status, failure.clone().or(error_only), first_text_ms);
         if context_changed {
             self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });

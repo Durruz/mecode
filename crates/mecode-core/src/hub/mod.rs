@@ -66,6 +66,8 @@ pub(crate) struct RoomState {
     retry: HashMap<AgentId, String>,
     /// Ходы, которые принимают сообщения не останавливаясь.
     open: HashMap<AgentId, OpenTurn>,
+    /// Что агент получил по проводам доски в текущем ходе. Засчитывается, когда ход удался.
+    linked: HashMap<AgentId, Vec<canvas::Mark>>,
 }
 
 struct OpenTurn {
@@ -249,6 +251,8 @@ pub struct Hub {
     code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
     /// Журнал запусков агентов: последние записи по всем чатам.
     runs: Mutex<Vec<crate::runs::RunRecord>>,
+    /// Доска чатов. Берём после rooms.
+    canvas: Mutex<crate::canvas::Canvas>,
     /// Расписания и планировщик: работают, пока запущен процесс Mecode.
     automations: crate::automations::AutomationStore,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
@@ -295,7 +299,7 @@ impl Hub {
             }
             rooms.insert(
                 room.id.clone(),
-                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new(), open: HashMap::new() },
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new(), open: HashMap::new(), linked: HashMap::new() },
             );
         }
         let mut limits: AllLimits = std::fs::read_to_string(data_dir.join("limits.json"))
@@ -360,6 +364,7 @@ impl Hub {
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
             runs: Mutex::new(runs),
+            canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
             _data_lock: data_lock,
@@ -1144,6 +1149,7 @@ impl Hub {
 }
 
 mod accounts;
+mod canvas;
 mod login_link;
 mod codex_prompt;
 mod commands;
@@ -1163,6 +1169,7 @@ mod turns;
 #[cfg(test)]
 mod tests;
 
+pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
 pub use prompts::SendOptions;
 
 pub(crate) use prompts::*;

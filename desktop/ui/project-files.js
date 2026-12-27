@@ -2,12 +2,12 @@
 // P4: общие файлы проекта и быстрый переход к результатам чата.
 
 function projectFilesWorkspace() {
-  return rooms.get(activeId)?.workspace || "";
+  return rooms.get(toolRoom())?.workspace || "";
 }
 
 async function renderProjectFilesPanel(content) {
   if (panel !== "project-files") return;
-  const room = rooms.get(activeId);
+  const room = rooms.get(toolRoom());
   if (!room) {
     content.replaceChildren(node("p", "empty-panel", tr("Выберите чат проекта.")));
     return;
@@ -79,10 +79,8 @@ function addProjectFileToDraft(roomId, attachment) {
     id: attachment.id,
     file: { name: attachment.name, size: attachment.size }
   }]);
-  if (activeId === roomId) {
-    renderDraftFiles();
-    renderControls();
-  }
+  if (activeId === roomId) renderDraftFiles();
+  renderControls();
 }
 
 async function addProjectFile(workspace, status, refresh) {

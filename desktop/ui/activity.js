@@ -109,6 +109,9 @@ function describeActivity(raw, starting=false) {
     return {label:web?tr("Ищет в интернете"):/^ToolSearch/i.test(first)?tr("Подбирает инструменты"):tr("Ищет по проекту"),web,
       detail:first.slice(first.indexOf(":")+1).trim(),note:(lines[1]||"").trim().slice(0,120),kind:"search"};
   }
+  // Запись ядра о том, что ушло агенту с доски (hub/canvas.rs).
+  const linked=first.match(/^По проводам: (.+)/); // i18n: слова ядра
+  if (linked) return {label:tr("Читает связанное на доске"),detail:trCore(first).replace(/^[^:]+: /,""),kind:"linked"};
   const helper=first.match(/^(?:Agent|Task):\s*(.*)/);
   if (helper) return {label:tr("Поручает помощнику"),detail:helper[1],kind:"agent"};
   const skill=first.match(/^Skill:\s*(.*)/);
@@ -170,6 +173,7 @@ function activityPreview(raw, starting=false) {
     if (label===tr("Подбирает инструменты")) return {text:tr("Подбор инструментов"),think:false,failed:false};
     return {text:(info.web?(what?tr`Поиск в интернете «${what}»`:tr("Поиск в интернете")):what?tr`Поиск «${what}»`:tr("Поиск по проекту")),think:false,failed:false};
   }
+  if (info.kind==="linked") return {text:tr`С доски: ${detail}`,think:false,failed:false};
   if (info.kind==="agent") return {text:tr("Помощник")+(detail?": "+detail:""),think:false,failed:false};
   if (info.kind==="skill") return {text:tr("Навык ")+detail,think:false,failed:false};
   if (info.kind==="tool") return {text:tr("Инструмент ")+detail,think:false,failed:false};
@@ -212,7 +216,7 @@ function activityContext(action) {
   }
   if (action.kind==="search") return detail.replace(/\s+/g," ").slice(0,60)+(action.note?" · "+activityBasename(action.note):"");
   if (action.kind==="command") return shortCommand(detail);
-  if (["agent","skill","tool"].includes(action.kind)) return detail.slice(0,120);
+  if (["agent","skill","tool","linked"].includes(action.kind)) return detail.slice(0,120);
   return "";
 }
 
@@ -391,6 +395,7 @@ function refreshLiveTurns(){
     }
   }
   for(const card of Array.from(mount.children))if(!ids.has(card.dataset.id))card.remove();
+  window.mecodeCanvas?.tick();
 }
 
 function restoreLiveTurns(room) {

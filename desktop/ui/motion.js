@@ -67,6 +67,23 @@ const uiMotion = (() => {
     transition.ready.then(() => root.animate({clipPath:[`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`]},
       {duration:460, easing:'cubic-bezier(.3,.6,.2,1)', pseudoElement:'::view-transition-new(root)'})).catch(() => {});
   }
+  // Тот же круг для одного окна: растёт из кнопки, а при сворачивании стягивается обратно в неё.
+  // `button` находит кнопку заново: до и после перемены она в разных местах. `area` — где меняется картинка.
+  function unfold(open, button, area, change) {
+    if (!enabled() || document.hidden || !document.startViewTransition) return change();
+    const centre = () => { const r = button().getBoundingClientRect(); return {x:r.x + r.width / 2, y:r.y + r.height / 2}; };
+    const from = centre(), side = open ? 'new' : 'old';
+    root.dataset.unfold = side;
+    const transition = document.startViewTransition(change);
+    transition.ready.then(() => {
+      const {x, y} = open ? from : centre(), r = area.getBoundingClientRect();
+      const reach = Math.hypot(Math.max(x - r.left, r.right - x), Math.max(y - r.top, r.bottom - y));
+      const clipPath = [`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`];
+      root.animate({clipPath:open ? clipPath : clipPath.reverse()},
+        {duration:open ? 420 : 360, easing:open ? 'cubic-bezier(.3,.6,.2,1)' : 'cubic-bezier(.5,.05,.3,1)', fill:'forwards', pseudoElement:`::view-transition-${side}(root)`});
+    }).catch(() => {});
+    transition.finished.finally(() => { if (root.dataset.unfold === side) delete root.dataset.unfold; });
+  }
   function stop() {
     for (const {animation} of running.values()) animation.cancel();
     running.clear();
@@ -88,5 +105,5 @@ const uiMotion = (() => {
       if (effect instanceof CSSTransition && /(?:color|shadow)$|^(?:fill|stroke)$/.test(effect.transitionProperty)) effect.finish();
     }
   }).observe(root, {attributes:true, attributeFilter:paletteAttrs});
-  return { enabled, shift, enter, arrive, ring, launch, reveal };
+  return { enabled, shift, enter, arrive, ring, launch, reveal, unfold };
 })();

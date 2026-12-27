@@ -48,6 +48,10 @@ interface ContextUsage {
   prompt_chars?: [number, number, number, number, number, number];
 }
 
+// Окно доски чатов. Чат занимает не больше одного окна, до 200 окон и 400 проводов.
+interface Node { id: string; kind: "chat" | "note" | "site"; x: number; y: number; w: number; h: number;
+                 room?: string; text?: string; url?: string;
+                 color?: "red" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" }
 interface ModelInfo { id: string /* "" = по умолчанию */; name: string; description: string;
                       efforts: string[]; default_effort: string | null; is_default: boolean;
                       fast: boolean /* ускорение подтверждено активным CLI */;
@@ -126,6 +130,8 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/rooms/{id}/checkpoints/{checkpoint}/restore` | `{paths: string[]}` | `{restored, unchanged, skipped[{path, reason}], failed[{path, reason}], backup?}` — сравнение по sha256: совпавшие файлы попадают в `unchanged`; изменённые без хода агента после снимка и во время хода пропускаются; сбой одного файла не останавливает остальные и попадает в `failed`; перед перезаписью текущие версии копируются в `backup/` с уникальным именем, запись идёт через временный файл, восстановленным файлам возвращается время снимка |
 | POST | `/api/rooms/{id}/branch` (при `before: true` — до выбранной пользовательской реплики, не включая её) | `{seq, title?}` | `Room` — новый чат с копией истории до сообщения `seq`, без сессий агентов и курсоров. Ссылка на исходный чат — `parent_id`, происхождение — `branch: {room, seq}` |
 | POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
+| GET | `/api/canvas` | — | `{revision, boards: Board[], words}` — доска чатов. `words` содержит последние слова чатов на доске: `{author, kind, ts, text, asks}`, где `asks` означает, что агент ждёт ответа |
+| PUT | `/api/canvas/{board}` | `{revision, nodes: Node[], wires: {from, to}[]}` | `{revision}`. Сейчас доска одна, её ID — `main`. Если `revision` устарела, правка отклоняется: перечитайте доску. Окна удалённых чатов и провода без концов ядро убирает само |
 | POST | `/api/rooms/{id}/pair` | `{task, doer, reviewer, max_rounds?: 1–3, attachments?: string[]}` | `PairRun` — «Сделать и проверить». `doer` выполняет задачу, `reviewer` (`claude` или `codex`) проверяет в режиме `read`, `doer` исправляет. По умолчанию не больше двух проверок. Состояние лежит в `Room.pair`, итог приходит сообщением `kind: "pair"` с блоком `mecode-pair` |
 | GET | `/api/agents/ready` | — | `{claude: {version, signed_in}, codex: {…}}`. `version: null` — программа не найдена, `signed_in: null` — CLI не сообщил о входе. Запускает оба CLI |
 | POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |
@@ -215,6 +221,7 @@ interface Limits { plan: string | null; account: string | null;
 { type: "room_deleted", room_id: string }
 { type: "delta",        room_id: string, agent: AgentId, text: string }
 { type: "limits",       agent: AgentId, limits: Limits }
+{ type: "links_used",   room_id: string, agent: AgentId, wires: { board: string, from: string, to: string }[] } // агент получил содержимое связанных окон доски
 { type: "memory_used",  room_id: string, agent: AgentId, note_ids: string[], notes: string[], folders: number, instructions: boolean }
 { type: "resync" }   // клиент отстал — перечитать комнаты/сообщения через REST
 ```

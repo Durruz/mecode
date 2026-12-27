@@ -88,6 +88,8 @@
   <script src="codex-prompt.js" defer></script>
   <script src="suggestions.js" defer></script>
   <script src="split-chat.js" defer></script>
+  <script src="canvas-geometry.js" defer></script>
+  <script src="canvas-chat.js" defer></script>
   <script src="commands.js" defer></script>
   <script src="app.js" defer></script>
   <script src="services-media.js" defer></script>
@@ -106,11 +108,15 @@
   <link rel="stylesheet" href="project-preview.css">
   <link rel="stylesheet" href="workspace-review.css">
   <link rel="stylesheet" href="work-views.css">
+  <link rel="stylesheet" href="canvas.css">
+  <link rel="stylesheet" href="select.css">
   <link rel="stylesheet" href="holiday.css">
   <link rel="stylesheet" href="motion.css">
   <script src="model-viewer.js" defer></script>
   <script src="workspace-review.js" defer></script>
   <script src="project-preview.js" defer></script>
+  <script src="canvas-guide.js" defer></script>
+  <script src="canvas.js" defer></script>
   <script src="work-views.js" defer></script>
   <script src="critter.js" defer></script>
   <script src="holiday.js" defer></script>
@@ -118,7 +124,7 @@
 <body>
   <header class="topbar">
     <button class="icon-button layout-toggle" id="navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Чаты" title="Панель чатов"><span class="layout-icon" aria-hidden="true"></span></button>
-    <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Mecode</div>
+    <div class="brand">Mecode</div>
     <div id="work-view-picker">
       <button id="work-view-toggle" type="button" popovertarget="work-view-options" aria-label="Вид рабочей области" title="Вид рабочей области"></button>
       <div id="work-view-options" role="group" aria-label="Вид рабочей области"></div>

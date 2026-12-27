@@ -68,9 +68,9 @@ class SuggestionList {
   fit() {
     const { list } = this;
     if (list.hidden) return;
-    // DOMRect is measured after interface zoom; max-height is in local CSS pixels.
-    const pane = this.input.closest(".conversation").getBoundingClientRect();
-    const scale = list.currentCSSZoom || parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    // DOMRect is measured after interface zoom and the canvas scale; max-height is in local CSS pixels.
+    const box = this.input.closest(".conversation"), pane = box.getBoundingClientRect();
+    const scale = pane.width / box.offsetWidth || 1;
     const anchor = this.form.getBoundingClientRect().top;
     const visibleTop = Math.max(0, pane.top);
     const visibleBottom = Math.min(innerHeight, pane.bottom);

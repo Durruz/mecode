@@ -97,6 +97,9 @@ fn router_with_origin(
         .route("/api/rooms/{id}/checkpoints/{checkpoint}/preview", get(preview_checkpoint))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
+        .route("/api/canvas", get(canvas))
+        // В заметках бывает много текста.
+        .route("/api/canvas/{board}", put(save_board).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/rooms/{id}/pair", post(start_pair))
         .route("/api/automations", get(list_automations).put(save_automation))
         .route("/api/automations/{id}", axum::routing::delete(delete_automation))
@@ -515,6 +518,19 @@ async fn branch(
     Json(body): Json<BranchBody>,
 ) -> ApiResult<mecode_core::Room> {
     Ok(Json(hub.branch_at(&id, body.seq, body.title, body.before)?))
+}
+
+/// Доска чатов: окна, провода и последние слова чатов.
+async fn canvas(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::CanvasView> {
+    Json(hub.canvas())
+}
+
+async fn save_board(
+    State(hub): State<Arc<Hub>>,
+    Path(board): Path<String>,
+    Json(draft): Json<mecode_core::hub::BoardDraft>,
+) -> ApiResult<serde_json::Value> {
+    Ok(Json(json!({ "revision": hub.save_board(&board, draft)? })))
 }
 
 /// Повтор сбойного запуска: агент заново обрабатывает те же сообщения.

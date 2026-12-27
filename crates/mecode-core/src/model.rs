@@ -919,6 +919,8 @@ pub enum Event {
     Limits { agent: AgentId, limits: Limits },
     /// Какие заметки памяти проекта подставлены в ход агента.
     MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String>, notes: Vec<String>, folders: usize, instructions: bool },
+    /// Агент получил вместе с запросом содержимое связанных окон доски.
+    LinksUsed { room_id: String, agent: AgentId, wires: Vec<crate::hub::LinkedWire> },
     /// Запуск Code Mode завершён, отменён или завершился ошибкой.
     CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
     /// Запуск агента начался, завершился, отменён или оборван.

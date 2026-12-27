@@ -1986,7 +1986,7 @@ function scheduleMessageSearch() {
 
 function renderControls() {
   window.mecodeViews?.sync();
-  chatPanes.forEach(pane => pane.renderControls());
+  for (const pane of openPanes()) pane.renderControls();
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
@@ -1997,7 +1997,7 @@ function renderControls() {
   $("change-workspace").title = workspace ? tr`Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : tr("Выбрать папку для новых чатов");
   $("change-workspace").setAttribute("aria-label", workspace ? tr`Выбрать папку. Сейчас: ${workspace}` : tr("Выбрать рабочую папку"));
   $("change-workspace").disabled = !connected || creatingRoom || choosingWorkspace || sending.has(activeId) || !window.__TAURI__?.dialog?.open;
-  renderWorkspaceActions(room);
+  renderWorkspaceActions(rooms.get(toolRoom()));
   $("new-room").disabled = !connected || creatingRoom || choosingWorkspace;
   $("rename-room").disabled = !connected;
   $("archive-room").disabled = !connected;
@@ -2076,9 +2076,10 @@ const toolTitles = {activity:tr('Активность'), workspace:tr('О чат
   terminal:tr('Терминал'), browse:tr('Просмотр'), plugins:tr('Плагины'), review:tr('Проверка'), preview:tr('Браузер проекта'),
   tasks:tr('Задачи'), 'project-files':tr('Файлы проекта')};
 function renderContext() {
-  $('tool-title').textContent = toolTitles[panel] || tr('Просмотр');
+  const room = rooms.get(toolRoom());
+  // На доске окон много: рядом с инструментом написано, чей он.
+  $('tool-title').textContent = (toolTitles[panel] || tr('Просмотр')) + (room && !activeId ? ` · ${room.title}` : '');
   syncInspectorSection(panel);
-  const room = rooms.get(activeId);
   const used = usedContextAgents(room);
   renderContextPopover(room, used);
   for (const agent of agents) {
@@ -2152,7 +2153,7 @@ function renderContext() {
     return;
   }
   content.replaceChildren();
-  const events = historyPages.get(activeId)?.events ?? [...(history.get(activeId)?.values() || [])]
+  const events = historyPages.get(room?.id)?.events ?? [...(history.get(room?.id)?.values() || [])]
     .filter((message) => message.kind === "activity" || message.kind === "error")
     .sort((a, b) => b.seq - a.seq).slice(0, 12);
   if (!events.length) {
@@ -2555,6 +2556,8 @@ function storeHistory(id, page, updates) {
 }
 
 function selectRoom(id, { load = true, syncing = false } = {}) {
+  // Пока открыта доска, ленты чатов держит она. Любой переход к чату сначала её закрывает.
+  if (id) window.mecodeViews?.leaveCanvas();
   for (const pane of chatPanes) if (pane.id && (!id || id === pane.id)) pane.close();
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
@@ -2622,6 +2625,7 @@ function forgetRoom(id) {
 }
 
 function applyEvent(event) {
+  window.mecodeCanvas?.receive(event);
   const id = event.room_id;
   const room = rooms.get(id);
   if (event.type === "run_updated") updateOrbitRun(event.run);
@@ -2669,7 +2673,7 @@ function applyEvent(event) {
     if (!sameWorkspace) {
       void refreshProjectPermissions(event.room.id).catch(() => {});
     }
-    if (!activeId) selectRoom(event.room.id);
+    if (!activeId && !window.mecodeCanvas?.isOpen()) selectRoom(event.room.id);
     else {
       renderRooms();
       renderControls();
@@ -2714,7 +2718,7 @@ function applyEvent(event) {
     }
     room.busy = [...busy];
     if (!!paneFor(id)) {
-      chatPanes.forEach(pane => pane.renderControls());
+      for (const pane of openPanes()) pane.renderControls();
       paneFor(id).scheduleStreams();
     }
     refreshLiveTurns();
@@ -2755,7 +2759,7 @@ function applyEvent(event) {
       const at = Date.parse(message.ts) || 0;
       if (at > (Date.parse(room.last_activity || "") || 0)) room.last_activity = message.ts;
       try {
-        roomReadApi()?.noteActivity?.(room, id === activeId || !!paneFor(id));
+        roomReadApi()?.noteActivity?.(room, id === activeId || (!!paneFor(id) && paneFor(id).inSight !== false));
       } catch { /* состояние прочтения не критично */ }
       if (roomSort === "activity" || id !== activeId) renderRooms();
     }
@@ -2837,6 +2841,7 @@ function setConnection(value) {
   $("refresh-limits").disabled = !value || quotaRequest;
   renderControls();
   if (reconnected) refreshTokenSurfaces();
+  if (value) window.mecodeCanvas?.connected();
 }
 
 // Перерисовывает только те блоки стартового экрана, которые зависят от связи.
@@ -2876,6 +2881,7 @@ function connect() {
         }
       }
       const id = rooms.has(desiredRoom) ? desiredRoom
+        : window.mecodeCanvas?.isOpen() ? null
         : rooms.has(activeId) ? activeId
         : newChatWorkspace !== null || hasRoomDraft(null) ? null
         : ([...rooms.values()].find(isListedRoom)?.id || null);
@@ -2888,7 +2894,7 @@ function connect() {
       restoreChatGrid();
       await Promise.all([
         id && loadHistory(id, true, null, socket),
-        ...chatPanes.filter(pane => pane.id).map(pane => pane.load(null, socket))
+        ...openPanes().map(pane => pane.load(null, socket))
       ]);
       if (socket.readyState !== WebSocket.OPEN) return;
       const queued = pendingEvents;
@@ -2927,7 +2933,7 @@ function connect() {
     previews.clear();
     setConnection(false);
     streams.clear();
-    chatPanes.forEach(pane => { if (pane.id) pane.scheduleStreams(); });
+    for (const pane of openPanes()) pane.scheduleStreams();
     turnInfo.clear();
     renderStreams();
     setTimeout(connect, 1500);
@@ -3257,6 +3263,7 @@ function openRoomDialog(mode, roomId = activeId, trigger = $("room-actions-toggl
 
 function openNewChatDraft() {
   if ($("new-room").disabled) return;
+  if (window.mecodeCanvas?.isOpen()) return void window.mecodeCanvas.newChat();
   window.mecodeViews?.close();
   if (!hasRoomDraft(null)) newChatWorkspace = rooms.get(activeId)?.workspace || newChatWorkspace || defaultWorkspace;
   selectRoom(null, { load: false });
@@ -3955,6 +3962,10 @@ $("room-list").addEventListener("click", async (event) => {
     scheduleMessageSearch();
     return;
   }
+  if (window.mecodeCanvas?.isOpen() && !seq && window.mecodeCanvas.show(room)) {
+    setDrawer($("sidebar"), false);
+    return;
+  }
   if (paneFor(room) && !seq) {
     window.mecodeViews?.close();
     setDrawer($("sidebar"), false);
@@ -4095,9 +4106,9 @@ if (apiBase) {
 
 function revealChatFile(event) {
   const link = event.target.closest?.(".feed [data-workspace-path]");
-  if (!link || event.defaultPrevented || !activeId || !window.__TAURI__) return;
+  const roomId = link && (paneAt(link)?.id || activeId);
+  if (!roomId || event.defaultPrevented || !window.__TAURI__) return;
   event.preventDefault();
-  const roomId = paneAt(link)?.id || activeId;
   const path = link.dataset.workspacePath;
   if (roomId === activeId && window.mecodeViews?.isOpen()) return window.mecodeViews.preview(path);
   if (viewerKind(path) === "model") return openInViewer(path, null, roomId);

@@ -127,6 +127,8 @@
 /* Второе нажатие не ждёт конца эффекта. */
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* Окно доски сворачивается: прежний вид лежит сверху и стягивается в кнопку. */
+:root[data-unfold=old]::view-transition-old(root) { z-index: 1; }
 
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after,dialog::backdrop { animation:none!important;transition:none!important;scroll-behavior:auto!important }

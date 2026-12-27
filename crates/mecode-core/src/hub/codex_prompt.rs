@@ -19,7 +19,7 @@ fn workflow_rules() -> &'static str {
 }
 const PROJECT: &str = "Current project context (replaces previous project notes):\n";
 
-fn fingerprint(s: &str) -> String {
+pub(super) fn fingerprint(s: &str) -> String {
     if s.is_empty() {
         String::new()
     } else {

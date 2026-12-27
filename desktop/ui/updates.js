@@ -161,7 +161,7 @@ const mecodeUpdates = (() => {
   }
   function save() {
     drafts.set(activeId,draft.value);
-    for(const pane of chatPanes) if(pane.id)drafts.set(pane.id,pane.input.value);
+    for(const pane of openPanes())drafts.set(pane.id,pane.input.value);
     drafts.beforeUpdate();
     workspaceReviewNotes.beforeUpdate();
     saveChatGrid();

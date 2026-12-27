@@ -360,10 +360,15 @@ let gridStored;
 try { gridStored = JSON.parse(localStorage.getItem(gridKey)); } catch {}
 let gridRestored=false, gridVertical=!!gridStored?.vertical;
 let gridRatio=Math.max(25,Math.min(75,Number(gridStored?.ratio)||50));
-function paneFor(id) { return id && chatPanes.find(pane=>pane.id===id); }
-function paneAt(element) { return chatPanes.find(pane=>pane.root.contains(element)); }
+// Окна доски — такие же панели чатов, только лежат на холсте.
+function paneFor(id) { return id && (chatPanes.find(pane=>pane.id===id) || window.mecodeCanvas?.paneFor(id)); }
+function paneAt(element) { return chatPanes.find(pane=>pane.root.contains(element)) || window.mecodeCanvas?.paneAt(element); }
+// Чат, с которым работают инструменты справа и кнопка рабочей папки: открытый, а на доске — выбранное окно.
+function toolRoom() { return activeId || window.mecodeCanvas?.current() || null; }
+function openPanes() { return [...chatPanes.filter(pane=>pane.id),...(window.mecodeCanvas?.panes() || [])]; }
 function createChatPanes() {
   const template=$("split-chat");
+  SplitChat.template=template.cloneNode(true); // чистая разметка для окон доски
   const roots=[template,template.cloneNode(true),template.cloneNode(true)];
   return roots.map((root,i)=>{
     const suffix=i ? "-"+(i+2) : "";

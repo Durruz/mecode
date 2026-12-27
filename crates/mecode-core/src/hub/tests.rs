@@ -1140,7 +1140,7 @@ for raw in sys.stdin:
         let preferences = hub.preferences();
         let mut rooms = hub.rooms.lock().unwrap();
         let st = rooms.get_mut(&room.id).unwrap();
-        let started = hub.start_turn(st, AgentId::Claude, &preferences, &[]);
+        let started = hub.start_turn(st, AgentId::Claude, &preferences, &[], None);
         drop(rooms);
         // Авто-сжатие не должно съедать неотвеченное сообщение: ход обязан начаться.
         assert!(started, "ход не начался: авто-сжатие увело курсор за сообщение пользователя");

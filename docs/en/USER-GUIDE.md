@@ -2,7 +2,7 @@
 
 [Русский](../USER-GUIDE.md) · **English** · [Settings](SETTINGS.md) · [README](../../README.en.md)
 
-> Button names here come from the English interface, which arrives in Mecode 0.14.0. The current public release, 0.13.0, has a Russian interface. Links marked “RU” lead to pages in Russian.
+> The English interface needs Mecode 0.14.0 or newer. Links marked “RU” lead to pages in Russian.
 
 ## Installation and first launch
 
@@ -90,17 +90,49 @@ For Codex the menu shows the tokens of the last call: cached and new input, reas
 
 ## Workspace views
 
-Choose **Chat**, **Project** or **Review** at the top. In a narrow window click the current view's icon with the arrow. You can change the shortcuts in settings.
+Choose **Chat**, **Project**, **Review** or **Canvas** at the top. In a narrow window click the current view's icon with the arrow. You can change the shortcuts in settings.
 
 | View | What you can do |
 |---|---|
 | **Chat** · Alt+1 | Go back to the conversation and the draft |
 | **Project** · Alt+2 | Click **Files**, find a file in the current folder and view it next to the chat. A file link in the conversation opens here too |
 | **Review** · Alt+3 | Choose the working copy or a commit, open a file's changes and mark it **Viewed**. Type a comment and click **To draft** or press Ctrl+Enter. The text goes into the draft with the file name, and you send it yourself |
+| **Canvas** · Alt+4 | Keep several chats, notes and sites on one surface. [More](#chat-canvas) |
 
 In **Project** and **Review** the **Expand** button gives the file the whole width of the window. The cross returns you to the chat. **Focus** collapses the side panels and moves some commands to the **More** menu. Click it again to restore the layout.
 
 Comments are kept separately for each chat and working folder. Choose **My comments** in the list above the files to return to them, even after the agent has made a commit. With **Save drafts** on, comments stay on this device after a restart.
+
+## Chat canvas
+
+The canvas is a surface where chats, notes and sites lie side by side. Open it with **Canvas** at the top or Alt+4. The first time, your recent chats are already there.
+
+Use it when several chats work on one task. For example, Claude writes the code, Codex reviews it, and the project site is open next to them:
+
+1. **Put chats side by side.** The **Chat** button below creates a new one, or drag an existing chat from the list on the left. A chat card is a real chat: you can type, attach files, change the agent, model and access, and stop a reply.
+2. **Connect them with a wire.** Drag from the dot on the top edge of the first card to the second chat.
+3. **Write to the second chat.** Its agent gets your message and the latest reply from the first one.
+4. **Ask everyone at once.** Hold Shift, drag around the cards and click **Discuss together**.
+
+The **?** button at the bottom of the canvas shows the same with a picture.
+
+| What to do | How |
+|---|---|
+| Move the canvas | Drag an empty spot. Over cards: the middle mouse button, or hold Space and drag. |
+| Zoom | Mouse wheel, Ctrl with the wheel, or a touchpad pinch. `0` returns to 100%, `1` shows all cards. |
+| Scroll a chat | Click its card. Until a card is selected, the wheel zooms. |
+| Expand a card | The button in its top right corner or a double-click on the title. The same button or Esc puts it back. Clicking another chat in the list opens it instead. |
+| Add a card | The panel below or a double-click on an empty spot. You can drag a chat from the list on the left. |
+| Select several | Shift and drag, or Shift-click titles. Ctrl+A selects all. |
+| Arrange | The four squares button: grid, row, by project, by status. |
+| Undo | Ctrl+Z on the canvas or the button below. |
+| Remove from the canvas | Delete or the card menu. The chat itself stays in the list. |
+
+**Wires.** With the next message, the agent gets the latest reply of the connected chat, the text of a note or the address of a site. A wire never starts anyone on its own. What the agent has already seen is not sent again. The feed shows a “From the canvas: …” line.
+
+**Discussion.** Select several cards and click **Discuss together**. A chat with all enabled agents opens, wired to every selected card.
+
+From far away, a card shows a summary: the agent, the title and what it is doing. **Chat** (Alt+1) closes the canvas and opens the chat selected on it.
 
 ## Files, browser, Git and terminal
 

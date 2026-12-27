@@ -1,0 +1,273 @@
+"""Доска чатов в собранном Mecode: живые окна, контекст по проводам, перезапуск окна и удаление чата.
+
+Отвечает подставная модель на локальном адресе. Она записывает запросы, поэтому видно, что именно ушло агенту.
+"""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import threading
+from unittest.mock import patch
+
+import browser_smoke
+
+ANSWER = "Кольца готовы, пароль ОРБИТА-42."
+asked = []
+together = threading.Barrier(3, timeout=15)
+
+
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        prompt = body["messages"][-1]["content"]
+        asked.append(prompt)
+        if tags := re.findall(r"Разом (\w+)", prompt):
+            together.wait()  # ответ уйдёт, только когда ждут все три чата
+            text = f"Принято: {tags[-1]}"
+        elif "Построй кольца" in prompt and "<mecode_linked" not in prompt:
+            text = ANSWER
+        else:
+            text = f"Ответ номер {len(asked)}"
+        data = json.dumps({"choices": [{"message": {"content": text}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def middle(locator):
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def check(page, folder, url):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(12000)
+    page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size({"width": 1500, "height": 900})
+    Path("target").mkdir(exist_ok=True)
+
+    def wait(expression, arg=None):
+        for _ in range(150):
+            if page.evaluate(expression, arg):
+                return
+            page.wait_for_timeout(80)
+        raise AssertionError((expression, errors))
+
+    def ready():
+        page.locator("#chat-mode").wait_for(state="attached")
+        wait("typeof connected !== 'undefined' && connected")
+
+    def board():
+        page.wait_for_timeout(700)  # правки уходят в ядро с задержкой
+        return page.evaluate("request('/api/canvas')")["boards"][0]
+
+    def window(name):
+        return page.locator(".canvas-window", has=page.locator(".cw-title", has_text=name))
+
+    def seat(name):
+        """То же окно по ID: название меняется с первым сообщением."""
+        return page.locator(f'.canvas-window[data-id="{window(name).get_attribute("data-id")}"]')
+
+    def feed(chat):
+        return chat.locator("[data-part=split-feed]")
+
+    def say(chat, text):
+        before = len(asked)
+        field = chat.locator("[data-part=split-draft]")
+        field.fill(text)
+        field.press("Enter")
+        for _ in range(150):
+            if len(asked) > before:
+                break
+            page.wait_for_timeout(80)
+        feed(chat).get_by_text(f"Ответ номер {len(asked)}").wait_for()
+        return asked[-1]
+
+    ready()
+    page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
+    ids = page.evaluate("""async ([folder, base_url]) => {
+        const profile = await settingInvoke('chat_save', {connection: {
+          id:null, name:'Local', alias:'local', base_url, models:['Alpha'], key:null, remove_key:false
+        }});
+        await loadAcpProfiles();
+        const first = await createQuickChat(folder);
+        await changeComposerTarget(profile);
+        return {first, profile};
+    }""", [str(folder), f"http://127.0.0.1:{server.server_port}/v1"])
+    page.locator("#draft").fill("Построй кольца")
+    page.locator("#send").click()
+    page.locator("#feed").get_by_text(ANSWER).wait_for()
+
+    page.keyboard.press("Alt+4")
+    guide = page.locator(".canvas-guide")
+    guide.get_by_text("Как работает доска").wait_for()
+    guide.get_by_role("button", name="Понятно").click()
+    guide.wait_for(state="detached")
+    rings = window("Построй кольца")
+    feed(rings).get_by_text(ANSWER).wait_for()
+    assert page.locator("#chat-panes").is_hidden() and page.evaluate("activeId") is None
+    print("PASS недавний чат сам встал на доску, лента загружена", flush=True)
+
+    page.get_by_role("button", name="Новый чат на доске").click()
+    window("Новый чат").wait_for()
+    fresh = seat("Новый чат")
+    fresh.locator("[data-part=split-target]").select_option(ids["profile"])
+    wait("!savingTarget.size")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Показать все окна").click()
+    rings.locator(".cw-head").hover()
+    page.mouse.move(*middle(rings.locator(".cw-port")))
+    page.mouse.down()
+    page.mouse.move(*middle(fresh.locator(".cw-body")), steps=8)
+    page.mouse.up()
+    state = board()
+    by_room = {node.get("room"): node["id"] for node in state["nodes"]}
+    assert state["wires"] == [{"from": by_room[ids["first"]], "to": state["nodes"][-1]["id"]}], state
+    fresh.get_by_text("получит содержимое связанных окон").wait_for()
+    prompt = say(fresh, "Какой пароль?")
+    assert "<mecode_linked" in prompt and "ОРБИТА-42" in prompt and "Какой пароль?" in prompt, prompt
+    camera = window("Какой пароль?")
+    camera.wait_for()
+    feed(camera).get_by_text("С доски: чат «Построй кольца»").first.wait_for()
+    page.screenshot(path="target/canvas.png", animations="disabled")
+    print("PASS ответ соседнего чата дошёл до модели по проводу", flush=True)
+
+    page.get_by_role("button", name="Новая заметка").click()
+    page.keyboard.type("Облёт заканчиваем у луны")
+    note = window("Облёт заканчиваем у луны")
+    note.get_by_role("button", name="Действия с окном").click()
+    page.get_by_role("menuitem", name="Связать с чатом…").click()
+    page.keyboard.press("1")
+    camera.locator(".cw-title").click()
+    assert len(board()["wires"]) == 2
+    camera.locator("[data-part=split-draft]").click()
+    assert "Облёт заканчиваем у луны" in say(camera, "Где закончить?")
+    print("PASS заметка ушла вместе с запросом", flush=True)
+
+    # Кнопка в углу разворачивает окно и она же сворачивает, двойной щелчок и Esc делают то же.
+    whole = page.locator(".canvas-window.is-full")
+    place = camera.bounding_box()
+    camera.get_by_role("button", name="Развернуть").click()
+    view, big = page.locator("#canvas-view").bounding_box(), whole.bounding_box()
+    assert all(abs(view[side] - big[side]) <= 1 for side in view), (view, big)
+    assert page.locator(".canvas-bar").is_hidden() and not rings.locator(".cw-title").is_visible()
+    whole.get_by_role("button", name="Свернуть").click()
+    assert whole.count() == 0 and camera.bounding_box() == place, (camera.bounding_box(), place)
+    camera.locator(".cw-title").dblclick()
+    whole.locator("[data-part=split-draft]").fill("Черновик")
+    page.keyboard.press("Escape")
+    assert whole.count() == 0 and camera.locator("[data-part=split-draft]").input_value() == "Черновик"
+    camera.locator("[data-part=split-draft]").fill("")
+    print("PASS окно разворачивается и сворачивается одной кнопкой", flush=True)
+
+    # Инструменты справа работают с выбранным окном: главного чата на доске нет.
+    (folder / "rings.txt").write_text("кольца", encoding="utf8")
+    page.evaluate("()=>{setPanelVisibility($('inspector'),true);selectPanel('files')}")
+    page.locator("#panel-content").get_by_text("rings.txt").wait_for()
+    assert "Какой пароль?" in page.locator("#tool-title").inner_text()
+    page.evaluate("()=>setPanelVisibility($('inspector'),false)")
+    print("PASS файлы справа — из папки выбранного окна", flush=True)
+
+    page.get_by_role("button", name="Открыть сайт на доске").click()
+    page.keyboard.type("http://example.test/")
+    page.keyboard.press("Enter")
+    site = page.locator(".canvas-window[data-kind=site]")
+    site.get_by_text("Разрешены HTTPS и локальные HTTP-адреса").wait_for()
+    site.locator(".cw-address").fill(url + "/")
+    page.keyboard.press("Enter")
+    page.frame_locator(".cw-site").locator("#buy").wait_for()
+    assert any(node.get("url") == url + "/" for node in board()["nodes"])
+    print("PASS локальный сайт открыт, чужой HTTP отклонён", flush=True)
+
+    page.get_by_role("button", name="Показать все окна").click()
+    page.keyboard.press("Control+a")
+    page.get_by_role("button", name="Обсудить вместе").click()
+    window("Обсуждение").wait_for()
+    talk = seat("Обсуждение")
+    talk_room = next(node["room"] for node in board()["nodes"] if node["id"] == talk.get_attribute("data-id"))
+    assert page.evaluate("id => rooms.get(id).default_target", talk_room) == "all"
+    talk.locator("[data-part=split-target]").select_option(ids["profile"])
+    wait("!savingTarget.size")
+    prompt = say(talk, "Сравните решения")
+    for part in ["чат «Построй кольца»", "чат «Какой пароль?»", "заметка «Облёт заканчиваем у луны»", url]:
+        assert part in prompt, (part, prompt)
+    print("PASS обсуждение получило материалы всех выбранных окон", flush=True)
+
+    camera_room = next(node["room"] for node in board()["nodes"] if node["id"] == camera.get_attribute("data-id"))
+    crowd = [(rings, ids["first"], "кольца"), (camera, camera_room, "камера"), (talk, talk_room, "обсуждение")]
+    for chat, room, tag in crowd:
+        page.locator(f'#room-list .room-button[data-room="{room}"]').click()
+        field = chat.locator("[data-part=split-draft]")
+        field.fill(f"Разом {tag}")
+        field.press("Enter")
+    for chat, _, tag in crowd:
+        feed(chat).get_by_text(f"Принято: {tag}").wait_for()
+        assert feed(chat).get_by_text("Принято: ").count() == 1
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+z")
+    talk.wait_for(state="detached")
+    state = board()
+    assert len(state["nodes"]) == 4 and len(state["wires"]) == 2, state
+    print("PASS три чата отвечают одновременно, Ctrl+Z убирает обсуждение с доски", flush=True)
+
+    # Масштаб интерфейса меняет экранные точки: окно всё равно едет ровно за мышью.
+    page.evaluate("document.documentElement.style.zoom = 1.25")
+    page.get_by_role("button", name="Показать все окна").click()
+    page.wait_for_timeout(250)
+    grip = note.locator(".cw-card" if page.locator("#canvas-view[data-far]").count() else ".cw-title")
+    x, y = middle(grip)
+    page.keyboard.down("Alt")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 90, y + 45, steps=6)
+    page.mouse.up()
+    page.keyboard.up("Alt")
+    moved = middle(grip)
+    assert abs(moved[0] - x - 90) < 3 and abs(moved[1] - y - 45) < 3, (x, y, moved)
+    page.evaluate("document.documentElement.style.zoom = ''")
+    print("PASS окно идёт за мышью при масштабе интерфейса 125 %", flush=True)
+
+    places = lambda nodes: sorted((n["id"], n["x"], n["y"], n["w"], n["h"]) for n in nodes)
+    before = places(board()["nodes"])
+    page.reload()
+    ready()
+    rings.wait_for()
+    assert places(board()["nodes"]) == before and page.locator(".canvas-wire").count() == 2
+    print("PASS после перезагрузки окна доска на месте", flush=True)
+
+    page.set_viewport_size({"width": 390, "height": 760})
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    bar = page.locator(".canvas-bar").bounding_box()
+    assert bar["x"] >= 0 and bar["x"] + bar["width"] <= 391, bar
+    page.set_viewport_size({"width": 1500, "height": 900})
+
+    page.evaluate("id => request(roomPath(id), 'DELETE')", ids["first"])
+    rings.wait_for(state="detached")
+    state = board()
+    assert ids["first"] not in {node.get("room") for node in state["nodes"]} and len(state["wires"]) == 1, state
+    page.get_by_role("button", name="Показать все окна").click()
+    page.wait_for_timeout(250)
+    camera.locator(".cw-title, .cw-card strong").first.click(force=True)
+    page.keyboard.press("Alt+1")
+    page.locator("#feed").get_by_text("Где закончить?").wait_for()
+    assert page.locator("#canvas-view").is_hidden() and page.evaluate("mecodeCanvas.panes().length") == 0
+    assert not errors, errors
+    print("PASS удалённый чат ушёл с доски, выбранный открылся в диалоге", flush=True)
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with patch.object(browser_smoke, "check", check):
+            browser_smoke.run()
+    finally:
+        server.shutdown()
+        server.server_close()

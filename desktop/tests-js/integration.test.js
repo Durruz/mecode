@@ -22,7 +22,7 @@ function panelHost() {
   }};
   const node = () => ({append() {}, setAttribute() {}});
   const context = vm.createContext({document: {getElementById: () => null}, node, bbCard: node,
-    rooms: new Map([['room', {id: 'room', workspace: 'dir'}]]), activeId: 'room', addOption() {}});
+    rooms: new Map([['room', {id: 'room', workspace: 'dir'}]]), toolRoom: () => 'room', addOption() {}});
   return {context, content};
 }
 

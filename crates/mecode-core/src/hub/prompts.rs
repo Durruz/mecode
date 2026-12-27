@@ -13,25 +13,29 @@ pub(crate) fn merge_json(target: &mut serde_json::Value, patch: serde_json::Valu
 }
 
 pub(crate) fn has_workflow_question(text: &str) -> bool {
+    workflow_question(text).is_some()
+}
+
+/// Вопрос с вариантами ответа, которым агент закончил сообщение.
+pub(crate) fn workflow_question(text: &str) -> Option<String> {
     let text = text.trim_end();
     let body = text.strip_prefix("```mecode-question")
         .or_else(|| text.rsplit_once("\n```mecode-question").map(|(_, body)| body));
-    let Some(json) = body.and_then(|body| body.strip_suffix("\n```")) else { return false; };
-    let Some((opening, json)) = json.split_once('\n') else { return false; };
+    let (opening, json) = body?.strip_suffix("\n```")?.split_once('\n')?;
     if !opening.trim().is_empty() || json.encode_utf16().count() > 2500 {
-        return false;
+        return None;
     }
     #[derive(Deserialize)]
     struct Question {
         question: String,
         options: Vec<String>,
     }
-    serde_json::from_str::<Question>(json).is_ok_and(|question| {
+    serde_json::from_str::<Question>(json).ok().filter(|question| {
         !question.question.trim().is_empty()
             && question.question.encode_utf16().count() <= 600
             && (2..=4).contains(&question.options.len())
             && question.options.iter().all(|option| !option.trim().is_empty() && option.encode_utf16().count() <= 240)
-    })
+    }).map(|question| question.question)
 }
 
 pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {

@@ -3,7 +3,7 @@
   const {add,get,put,title,text,group,button,option,notify,close}=window.mecodeDesk;
   const native=!!window.__TAURI__?.core?.invoke;
   if(!native)return;
-  const active=()=>[activeId,...chatPanes.map(p=>p.id)].filter(Boolean);
+  const active=()=>[activeId,...openPanes().map(p=>p.id)].filter(Boolean);
   async function trim(){
     const result=await settingInvoke("trim_history",{preserve:active()});
     return result.compressed_chats;

@@ -186,7 +186,7 @@ function projectBrowser(room) {
     const port=channel=bridge.port1;
     timeout=setTimeout(noResponse,2500);
     port.onmessage=({data})=>{
-      if (!data || stopped || port!==channel || !root.isConnected || activeId!==room.id) return;
+      if (!data || stopped || port!==channel || !root.isConnected || toolRoom()!==room.id) return;
       if(data.type==="page") {
         let url;
         try { url=browserAddress(data.url); } catch { return; }
@@ -250,18 +250,20 @@ function projectBrowser(room) {
     const actions=node("div","browser-buttons");
     let lastDraft=null;
     const add=button(tr("В черновик"),tr("Добавить в черновик чата"),()=>{
-      if(activeId!==room.id || !selection) return;
+      // На доске у каждого окна своё поле ввода.
+      const field=room.id===activeId ? draft : paneFor(room.id)?.input;
+      if(toolRoom()!==room.id || !field || !selection) return;
       const text=browserDraft(browserAddress(history.current),selection,changes,width.value);
-      if(lastDraft===text && draft.value.endsWith(text)) {
+      if(lastDraft===text && field.value.endsWith(text)) {
         note.textContent=tr("Эти изменения уже есть в черновике.");
         return;
       }
       lastDraft=text;
-      draft.value=[draft.value,text].filter(Boolean).join("\n\n");
-      draft.dispatchEvent(new Event("input",{bubbles:true}));
+      field.value=[field.value,text].filter(Boolean).join("\n\n");
+      field.dispatchEvent(new Event("input",{bubbles:true}));
       if(narrowInspector.matches) setPanelVisibility($("inspector"),false);
-      draft.focus();
-      draft.setSelectionRange(draft.value.length,draft.value.length);
+      field.focus();
+      field.setSelectionRange(field.value.length,field.value.length);
       note.textContent=tr("Добавлено в черновик. Проверьте текст перед отправкой.");
     });
     add.classList.add("ins-primary");

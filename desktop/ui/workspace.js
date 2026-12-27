@@ -54,7 +54,7 @@ function setLaunchMenu(open) {
 }
 
 async function launchWorkspace(app) {
-  const id = activeId;
+  const id = toolRoom();
   if (!id || launchingWorkspace || !Object.hasOwn(workspaceApps, app)) return;
   setLaunchMenu(false);
   launchingWorkspace = true;
@@ -65,10 +65,10 @@ async function launchWorkspace(app) {
     preferredWorkspaceApp = app;
     localStorage.setItem("mecode.workspace.app", app);
   } catch (error) {
-    if (activeId === id) showError("inline-error", error);
+    showChatError(id, error);
   } finally {
     launchingWorkspace = false;
-    renderWorkspaceActions(rooms.get(activeId));
+    renderWorkspaceActions(rooms.get(toolRoom()));
   }
 }
 

@@ -1,0 +1,290 @@
+//! Доска чатов: где лежат окна и какие из них соединены проводами.
+//!
+//! Рисует доску окно, а хранит ядро: в `canvas.json` есть текст человека (заметки), и провода
+//! решают, что агент получит вместе с запросом. Сама передача — в `hub/canvas.rs`.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::ensure;
+use serde::{Deserialize, Serialize};
+
+use crate::model::AgentId;
+
+/// Доска, которая есть всегда.
+pub const MAIN: &str = "main";
+
+const MAX_NODES: usize = 200;
+const MAX_WIRES: usize = 400;
+const MAX_NOTE_CHARS: usize = 20_000;
+const MAX_URL_CHARS: usize = 2_048;
+const SIDE: std::ops::RangeInclusive<f64> = 120.0..=2_400.0;
+/// Дальше этого от начала координат окно не уносят: там его уже не найти.
+const FAR: f64 = 1_000_000.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NodeKind {
+    Chat,
+    Note,
+    Site,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Color {
+    Red,
+    Amber,
+    Green,
+    Teal,
+    Blue,
+    Violet,
+    Pink,
+}
+
+/// Окно на доске.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: String,
+    pub kind: NodeKind,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Чат, который показывает окно.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    /// Текст заметки.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Адрес сайта.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+}
+
+/// Провод: содержимое окна `from` уходит в чат `to` вместе со следующим запросом.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Wire {
+    pub from: String,
+    pub to: String,
+    /// Что агент уже получил по этому проводу. Отметки ведёт ядро, окно их не присылает.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub seen: BTreeMap<AgentId, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Board {
+    pub id: String,
+    /// Пустое имя у главной доски: её название зависит от языка окна.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub nodes: Vec<Node>,
+    #[serde(default)]
+    pub wires: Vec<Wire>,
+}
+
+/// Содержимое `canvas.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Canvas {
+    pub version: u32,
+    /// Растёт с каждым сохранением из окна. По ней ядро узнаёт, что окно правит устаревшую доску.
+    #[serde(default)]
+    pub revision: u64,
+    pub boards: Vec<Board>,
+}
+
+impl Default for Canvas {
+    fn default() -> Self {
+        let main = Board { id: MAIN.into(), name: String::new(), nodes: Vec::new(), wires: Vec::new() };
+        Self { version: 1, revision: 0, boards: vec![main] }
+    }
+}
+
+impl Board {
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    /// Убирает окна удалённых чатов и провода, у которых не осталось конца.
+    pub fn prune(&mut self, alive: impl Fn(&str) -> bool) {
+        self.nodes.retain(|node| node.kind != NodeKind::Chat || node.room.as_deref().is_some_and(&alive));
+        let ids: HashSet<&str> = self.nodes.iter().map(|node| node.id.as_str()).collect();
+        self.wires.retain(|wire| ids.contains(wire.from.as_str()) && ids.contains(wire.to.as_str()));
+    }
+
+    pub fn validate(&self) -> anyhow::Result<()> {
+        ensure!(self.nodes.len() <= MAX_NODES, "на доске помещается не больше {MAX_NODES} окон");
+        ensure!(self.wires.len() <= MAX_WIRES, "на доске помещается не больше {MAX_WIRES} проводов");
+        let mut ids = HashSet::new();
+        let mut rooms = HashSet::new();
+        for node in &self.nodes {
+            let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+            ensure!((1..=40).contains(&node.id.len()) && node.id.chars().all(plain), "некорректный ID окна доски");
+            ensure!(ids.insert(node.id.as_str()), "два окна доски с одним ID");
+            ensure!(
+                [node.x, node.y].iter().all(|v| v.is_finite() && v.abs() <= FAR)
+                    && [node.w, node.h].iter().all(|v| SIDE.contains(v)),
+                "окно доски вне допустимых размеров"
+            );
+            match node.kind {
+                NodeKind::Chat => {
+                    let room = node.room.as_deref().unwrap_or_default();
+                    ensure!(!room.is_empty(), "у окна доски нет чата");
+                    ensure!(rooms.insert(room), "этот чат уже есть на доске");
+                }
+                NodeKind::Note => ensure!(node.text.chars().count() <= MAX_NOTE_CHARS, "заметка длиннее {MAX_NOTE_CHARS} символов"),
+                NodeKind::Site => ensure!(node.url.chars().count() <= MAX_URL_CHARS && allowed_site(&node.url), "такой адрес на доске не откроется"),
+            }
+        }
+        let mut pairs = HashSet::new();
+        for wire in &self.wires {
+            ensure!(wire.from != wire.to && ids.contains(wire.from.as_str()), "провод ни к чему не подключён");
+            ensure!(self.node(&wire.to).is_some_and(|node| node.kind == NodeKind::Chat), "провод должен вести в чат");
+            ensure!(pairs.insert((wire.from.as_str(), wire.to.as_str())), "такой провод уже есть");
+        }
+        Ok(())
+    }
+}
+
+/// Те же адреса, что открывает браузер проекта: HTTPS и страницы этого компьютера, без логина и пароля.
+fn allowed_site(address: &str) -> bool {
+    if address.is_empty() {
+        return true; // адрес ещё не введён
+    }
+    let Ok(url) = url::Url::parse(address) else { return false };
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
+    url.username().is_empty() && url.password().is_none() && (url.scheme() == "https" || (url.scheme() == "http" && local))
+}
+
+fn file(data_dir: &Path) -> PathBuf {
+    data_dir.join("canvas.json")
+}
+
+impl Canvas {
+    /// Файл, который не прочитался или испорчен, откладываем в сторону, а не затираем: в нём заметки человека.
+    pub fn load(data_dir: &Path) -> Self {
+        let path = file(data_dir);
+        let text = match std::fs::read_to_string(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            text => text,
+        };
+        match text.map_err(anyhow::Error::from).and_then(|text| Ok(serde_json::from_str::<Self>(&text)?)) {
+            Ok(mut canvas) => {
+                if !canvas.boards.iter().any(|board| board.id == MAIN) {
+                    canvas.boards.splice(..0, Self::default().boards);
+                }
+                canvas
+            }
+            Err(error) => {
+                tracing::warn!("доска не прочитана: {error}");
+                let _ = std::fs::rename(&path, path.with_extension("broken.json"));
+                Self::default()
+            }
+        }
+    }
+
+    pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
+        let path = file(data_dir);
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(tmp, path)?;
+        Ok(())
+    }
+
+    pub fn board_mut(&mut self, id: &str) -> Option<&mut Board> {
+        self.boards.iter_mut().find(|board| board.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: &str, kind: NodeKind) -> Node {
+        let room = (kind == NodeKind::Chat).then(|| format!("room{id}"));
+        Node { id: id.into(), kind, x: 0.0, y: 0.0, w: 420.0, h: 560.0, room, text: String::new(), url: String::new(), color: None }
+    }
+
+    fn wire(from: &str, to: &str) -> Wire {
+        Wire { from: from.into(), to: to.into(), seen: BTreeMap::new() }
+    }
+
+    fn board(nodes: Vec<Node>, wires: Vec<Wire>) -> Board {
+        Board { id: MAIN.into(), name: String::new(), nodes, wires }
+    }
+
+    #[test]
+    fn wires_lead_only_into_chats() {
+        let nodes = || vec![node("a", NodeKind::Chat), node("b", NodeKind::Chat), node("n", NodeKind::Note)];
+        board(nodes(), vec![wire("a", "b"), wire("b", "a"), wire("n", "a")]).validate().unwrap();
+        for bad in [wire("a", "a"), wire("a", "n"), wire("x", "a"), wire("a", "x")] {
+            assert!(board(nodes(), vec![bad.clone()]).validate().is_err(), "{bad:?}");
+        }
+        assert!(board(nodes(), vec![wire("a", "b"), wire("a", "b")]).validate().is_err());
+    }
+
+    #[test]
+    fn broken_windows_are_rejected() {
+        let changed = |change: fn(&mut Node)| {
+            let mut one = node("a", NodeKind::Chat);
+            change(&mut one);
+            board(vec![one], Vec::new()).validate()
+        };
+        changed(|_| ()).unwrap();
+        assert!(changed(|n| n.x = f64::NAN).is_err());
+        assert!(changed(|n| n.w = 10.0).is_err());
+        assert!(changed(|n| n.id = "../x".into()).is_err());
+        assert!(changed(|n| n.room = None).is_err());
+        let mut twin = node("b", NodeKind::Chat);
+        twin.room = Some("rooma".into());
+        assert!(board(vec![node("a", NodeKind::Chat), twin], Vec::new()).validate().is_err(), "один чат в двух окнах");
+    }
+
+    #[test]
+    fn sites_follow_the_project_browser_rules() {
+        for good in ["", "http://localhost:5173/", "http://127.0.0.1:8080/a?b=1", "https://example.com/"] {
+            assert!(allowed_site(good), "{good}");
+        }
+        for bad in ["http://example.com/", "https://user:pass@example.com/", "file:///C:/secret.txt", "javascript:alert(1)", "localhost:3000"] {
+            assert!(!allowed_site(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn deleted_chat_takes_its_wires_along() {
+        let mut board = board(
+            vec![node("a", NodeKind::Chat), node("b", NodeKind::Chat), node("n", NodeKind::Note)],
+            vec![wire("a", "b"), wire("n", "b"), wire("n", "a")],
+        );
+        board.prune(|room| room != "rooma");
+        assert_eq!(board.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["b", "n"]);
+        assert_eq!(board.wires, vec![wire("n", "b")]);
+    }
+
+    #[test]
+    fn file_survives_a_restart_and_a_broken_one_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("mecode-canvas-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(Canvas::load(&dir), Canvas::default());
+        let mut canvas = Canvas::default();
+        let mut note = node("n", NodeKind::Note);
+        note.text = "План полёта".into();
+        note.color = Some(Color::Teal);
+        canvas.boards[0].nodes.push(note);
+        canvas.revision = 7;
+        canvas.save(&dir).unwrap();
+        assert_eq!(Canvas::load(&dir), canvas);
+
+        // Не JSON и не UTF-8: и то и другое остаётся рядом, пустая доска его не затирает.
+        for broken in ["{ не json".as_bytes(), b"{\"version\":1,\"boards\":[\xff\xfe"] {
+            std::fs::write(dir.join("canvas.json"), broken).unwrap();
+            assert_eq!(Canvas::load(&dir), Canvas::default());
+            assert!(!dir.join("canvas.json").exists());
+            assert_eq!(std::fs::read(dir.join("canvas.broken.json")).unwrap(), broken);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

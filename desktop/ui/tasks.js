@@ -78,7 +78,7 @@ async function renderTasksPanel(content) {
   }
   if (!currentRequest()) return;
   const page = node("div", "tasks-panel");
-  const source = rooms.get(activeId);
+  const source = rooms.get(toolRoom());
   const status = node("p", "settings-status");
   status.setAttribute("role", "status");
 

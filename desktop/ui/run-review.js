@@ -113,7 +113,7 @@ async function reviewSave(room, record, status) {
 }
 
 async function renderRunReview(content, room) {
-  if (panel !== "review" || (room && room.id !== activeId)) return;
+  if (panel !== "review" || (room && room.id !== toolRoom())) return;
   if (!room) {
     content.replaceChildren(node("p", "empty-panel", tr("Выберите чат.")));
     return;
@@ -121,7 +121,7 @@ async function renderRunReview(content, room) {
   if (content.firstElementChild?.dataset?.room === room.id && content.querySelector('.run-review textarea:focus, .run-review select:focus')) return;
   const loading = node("p", "empty-panel", tr("Загружаем запуск…"));
   content.replaceChildren(loading);
-  const currentRequest = () => panel === "review" && room.id === activeId && loading.parentNode === content;
+  const currentRequest = () => panel === "review" && room.id === toolRoom() && loading.parentNode === content;
   let data;
   try {
     data = await reviewLoad(room);

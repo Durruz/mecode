@@ -63,7 +63,7 @@ function normalizeViewerTarget(value) {
   return text;
 }
 
-function openInViewer(rawTarget, titleHint, roomId = activeId) {
+function openInViewer(rawTarget, titleHint, roomId = toolRoom()) {
   const target = normalizeViewerTarget(rawTarget);
   if (!roomId || !target) return;
   if (roomId === activeId && window.mecodeViews?.isOpen() && !isWebUrl(target)) {
@@ -85,8 +85,9 @@ function openInViewer(rawTarget, titleHint, roomId = activeId) {
 }
 
 function visibleViewerTabs() {
-  const tabs = viewerTabs.get(activeId) || [];
-  return tabs.concat(chatPanes.flatMap(pane => pane.id ? viewerTabs.get(pane.id) || [] : []));
+  // На доске видны файлы всех её чатов, даже если лента чата за краем экрана уже спит.
+  const ids = new Set([activeId, ...openPanes().map(pane => pane.id), ...(window.mecodeCanvas?.rooms() || [])]);
+  return [...ids].flatMap(id => viewerTabs.get(id) || []);
 }
 
 function closeViewerTab(tabId, roomId) {
@@ -105,7 +106,7 @@ function renderViewerTabs() {
     const holder = node("span", "viewer-tab");
     const select = node("button", "", tab.title);
     select.type = "button";
-    select.title = chatPanes.some(pane => pane.id) ? rooms.get(tab.roomId)?.title + " · " + tab.target : tab.target;
+    select.title = openPanes().length ? rooms.get(tab.roomId)?.title + " · " + tab.target : tab.target;
     select.dataset.panel = `viewer:${tab.id}`;
     select.setAttribute("aria-pressed", String(panel === `viewer:${tab.id}`));
     select.addEventListener("click", () => selectPanel(`viewer:${tab.id}`));

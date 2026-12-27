@@ -147,7 +147,7 @@ function renderTerminalPanel(content, room) {
 }
 
 function focusTerminal() {
-  const session = terminalSessions.get(activeId);
+  const session = terminalSessions.get(toolRoom());
   if (session?.opened && session.host.isConnected) session.term.focus();
 }
 

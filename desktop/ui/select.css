@@ -1,0 +1,72 @@
+/* Списки выбора во всём окне. Без этих правил их рисует Windows: прямые углы, серая подсветка, чужой размер на доске.
+   Поле остаётся обычным <select> с той же клавиатурой, меняется только вид. Старый WebView2 (до 135) покажет прежний список. */
+@supports (appearance: base-select) {
+  select:not([multiple], [size]), ::picker(select) { appearance: base-select !important; }
+
+  /* Поле. Рамку, фон и размеры задают разделы, здесь только раскладка и стрелка. */
+  :where(select:not([multiple], [size])) { align-items: center; gap: 6px; min-height: 0; white-space: nowrap; overflow: hidden; }
+  select::picker-icon {
+    content: "";
+    flex: none;
+    width: 11px;
+    height: 11px;
+    margin-inline-start: auto;
+    background: currentColor;
+    opacity: .8;
+    mask: var(--i-chevron) center / contain no-repeat;
+    transition: rotate 160ms var(--glide);
+  }
+  select:open::picker-icon { rotate: 180deg; }
+  /* У этого поля стрелка нарисована фоном. */
+  .context-compact-at::picker-icon { display: none; }
+
+  ::picker(select) {
+    box-sizing: border-box;
+    max-width: min(420px, calc(100vw - 16px));
+    max-height: min(420px, 60vh);
+    margin-block: 5px;
+    padding: 5px;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--raised);
+    color: var(--body);
+    box-shadow: 0 14px 32px #0004;
+    font-size: 13px;
+    line-height: 1.35;
+    scrollbar-width: thin;
+  }
+  select option {
+    align-items: center;
+    gap: 7px;
+    min-height: 31px;
+    padding: 5px 14px 5px 8px;
+    border-radius: 8px;
+    background: none !important;
+    color: var(--body) !important;
+    font-size: 13px;
+    font-weight: 400;
+    text-align: start;
+    cursor: pointer;
+    outline: 0;
+    transition: none;
+    &::checkmark { content: ""; flex: none; width: 14px; height: 14px; background: var(--accent); mask: var(--i-check) center / contain no-repeat; }
+    &:checked { color: var(--text) !important; font-weight: 600; }
+    &:is(:hover, :focus-visible):enabled { background: var(--hover) !important; color: var(--text) !important; }
+    &:disabled { opacity: .5; cursor: default; }
+  }
+  :root[data-motion-input=keyboard] select option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  select optgroup { color: var(--muted); font-size: 12px; font-weight: 600; }
+  select optgroup:not(:first-child) { margin-top: 6px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion-input=keyboard], [data-animations=false], [data-animations=off]) ::picker(select) {
+      transition: opacity 110ms ease-out, translate 160ms var(--glide), display 110ms allow-discrete, overlay 110ms allow-discrete;
+      opacity: 0;
+      translate: 0 -5px;
+    }
+    :root:not([data-motion-input=keyboard], [data-animations=false], [data-animations=off]) ::picker(select):popover-open { opacity: 1; translate: 0 0; }
+    @starting-style { :root:not([data-motion-input=keyboard], [data-animations=false], [data-animations=off]) ::picker(select):popover-open { opacity: 0; translate: 0 -5px; } }
+  }
+}

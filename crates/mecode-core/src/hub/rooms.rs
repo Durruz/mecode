@@ -321,6 +321,7 @@ impl Hub {
             run_ids: HashMap::new(),
             retry: HashMap::new(),
             open: HashMap::new(),
+            linked: HashMap::new(),
         };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });

@@ -7,7 +7,6 @@
 .line-icon {display:block;flex:none;pointer-events:none}
 .topbar {padding-inline:14px;gap:12px;background:var(--panel)}
 .brand {font-size:15px;letter-spacing:-.3px;gap:8px}
-.brand-mark {background: url('ribbon.svg') center/contain no-repeat}
 .top-actions {display:flex;align-items:center;gap:4px}
 .topbar .layout-toggle,.workspace-toolbar .icon-button {display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:9px;padding:0;color:var(--body)}
 .topbar .layout-toggle:disabled {opacity:.45}
@@ -92,7 +91,7 @@
 }
 @media (max-height:690px) {.composer textarea {max-height:105px;min-height:58px}}
 @media (max-width:940px) {.inspector {z-index:8}}
-@media (max-width:650px) {.sidebar {z-index:8}.topbar {gap:6px;padding-inline:8px}.top-actions {gap:2px}.brand-mark{display:none}}
+@media (max-width:650px) {.sidebar {z-index:8}.topbar {gap:6px;padding-inline:8px}.top-actions {gap:2px}}
 
 @property --composer-reflection-x {
   syntax: "<length-percentage>";

@@ -505,12 +505,12 @@ function renderBrowserSettings(page) {
   const actions = node("div", "settings-row");
   const preview = node("button", "bb-button", tr("Открыть в панели чата"));
   preview.type = "submit";
-  preview.disabled = !activeId;
+  preview.disabled = !toolRoom();
   const external = node("button", "bb-button", tr("Открыть в системном браузере"));
   external.type = "submit";
   actions.append(external, preview);
   form.append(settingsField(tr("Адрес страницы"), address), actions);
-  if (!activeId) form.append(node("small", "settings-note", tr("Для просмотра в боковой панели сначала откройте чат.")));
+  if (!toolRoom()) form.append(node("small", "settings-note", tr("Для просмотра в боковой панели сначала откройте чат.")));
   address.addEventListener("input", () => address.setCustomValidity(""));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -521,7 +521,7 @@ function renderBrowserSettings(page) {
       address.reportValidity();
       return;
     }
-    if (event.submitter === preview && activeId) {
+    if (event.submitter === preview && toolRoom()) {
       openInViewer(url.href);
       $("settings-dialog").close();
     } else {
@@ -630,8 +630,8 @@ async function openMecodeUrl(url) {
   }
 }
 
-async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error), roomId = activeId) {
-  const valid = () => page.isConnected && (page.closest(".pref-detail") || activeId === roomId);
+async function renderWorkspaceFiles(page, directory = "", reportError = (error) => showError("settings-error", error), roomId = toolRoom()) {
+  const valid = () => page.isConnected && (page.closest(".pref-detail") || toolRoom() === roomId);
   if (!roomId) {
     page.append(
       node("p", "", tr("Откройте чат с рабочей папкой, чтобы просмотреть её файлы.")),
