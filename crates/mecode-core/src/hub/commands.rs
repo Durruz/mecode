@@ -65,12 +65,13 @@ impl Hub {
             settings.permission = Permission::Read;
         }
         TurnSpec {
+            inline_rules: false, pair_review: false,
             agent,
             task,
             workspace: room.workspace.clone(),
             session: room.sessions.get(&agent).cloned(),
             prompt,
-            system: if agent == AgentId::Codex { String::new() } else { self.full_system(agent, preferences, &current, room.workflow) },
+            system: if agent == AgentId::Codex { String::new() } else { self.agent_rules(agent, preferences, room, &recent) + &current },
             settings,
             images: Vec::new(),
             extra_dirs: project.folders.iter().map(PathBuf::from).filter(|path| path.is_dir()).collect(),

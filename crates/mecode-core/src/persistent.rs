@@ -123,9 +123,26 @@ impl PersistentRun {
         }
     }
     pub fn prompt(&self) -> String {
-        say_format!("<mecode_persistent_round>\nЦель: {}\nРаунд: {}/{}. Бюджет: {} мин с {}. ID запуска: {}.\nПродолжай работу в этом проекте до достижения цели, проверяй файлы и результаты инструментов. Делай конкретный проверяемый шаг, не ограничивайся описанием намерений. Соблюдай разрешения и инструкции пользователя; этот режим их не расширяет.\nЕсли цель достигнута и проверена, заверши ответ блоком ```mecode-persistent с JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"что сделано и как проверено\"}} и закрывающей строкой ```. Если работа заблокирована — такой же блок со status stopped и причиной. Если нужно решение пользователя, задай вопрос блоком mecode-question; цикл остановится. Иначе закончи ход обычно: следующий раунд придёт автоматически. Не объявляй всю цель выполненной только потому, что завершён один шаг.\n</mecode_persistent_round>",
-            "<mecode_persistent_round>\nGoal: {}\nRound: {}/{}. Budget: {} min from {}. Run ID: {}.\nKeep working in this project until the goal is met, and check files and tool results. Take a concrete step that can be verified instead of describing intentions. Follow the user's permissions and instructions; this mode does not extend them.\nIf the goal is met and verified, end your answer with a ```mecode-persistent block with the JSON {{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"what was done and how it was verified\"}} and a closing line ```. If the work is blocked, use the same block with status stopped and the reason. If you need the user's decision, ask with a mecode-question block; the loop will stop. Otherwise end the turn as usual: the next round comes automatically. If the goal is in English, write in English. If it is in another language, write in that language. Do not call the whole goal done just because one step is finished.\n</mecode_persistent_round>",
-            serde_json::to_string(&self.objective).unwrap(), self.rounds + 1, self.max_rounds, self.max_minutes, self.started_at, self.id, self.id)
+        self.round_prompt(false)
+    }
+
+    pub(crate) fn round_prompt(&self, continuing: bool) -> String {
+        let mut text = say_format!(
+            "<mecode_persistent_round>\nЦель: {}\nРаунд: {}/{}. Бюджет: {} мин с {}.\n",
+            "<mecode_persistent_round>\nGoal: {}\nRound: {}/{}. Budget: {} min from {}.\n",
+            serde_json::to_string(&self.objective).unwrap(), self.rounds + u32::from(!continuing), self.max_rounds, self.max_minutes, self.started_at
+        );
+        if !continuing {
+            text.push_str(crate::words::say(
+                "Сделай проверяемый шаг в рамках разрешений. Продолжение автоматическое. Для решения пользователя задай mecode-question. Только после проверки всей цели или при блокировке заверши блоком mecode-persistent со статусом done или stopped и итогом проверки либо причиной.\n",
+                "Take a verifiable step within permissions. Continue automatically. Ask via mecode-question if needed. Only when the full goal is verified or blocked, end with a mecode-persistent block, status done or stopped and the verification or reason. If the goal is in English, write in English. If it is in another language, write in that language.\n"));
+        } else {
+            text.push_str(crate::words::say(
+                "Продолжай. Только для проверенного итога или блокировки (done/stopped) заверши блоком\n",
+                "Continue. Only for a verified outcome or blocker (done/stopped), finish with\n"));
+        }
+        text.push_str(&format!("```mecode-persistent\n{{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"…\"}}\n```\n</mecode_persistent_round>", self.id));
+        text
     }
     pub fn completion(&self, text: &str) -> Option<(PersistentStatus, String)> {
         let text = text.trim_end();
@@ -144,6 +161,16 @@ impl PersistentRun {
 mod tests {
     use super::*;
     fn start() -> PersistentStart { PersistentStart { objective: "Проверить тесты".into(), agent: AgentId::Claude, max_rounds: 2, max_minutes: 10, max_tokens:None,queue:vec![] } }
+    #[test]
+    fn continuation_has_one_id_correct_round_and_goal() {
+        let mut run = PersistentRun::new(serde_json::from_value(serde_json::json!({"agent":"codex","objective":"fix"})).unwrap());
+        run.rounds = 2;
+        let short = run.round_prompt(true);
+        assert!(short.contains("2/50") && short.contains("fix"));
+        assert_eq!(short.matches(&run.id).count(), 1);
+        assert!(short.len() < run.prompt().len());
+    }
+
     #[test]
     fn codex_queued_goals_share_limits_and_recover() {
         let mut run=PersistentRun::new(PersistentStart{agent:AgentId::Codex,queue:vec!["next".into()],max_tokens:Some(500),..start()});

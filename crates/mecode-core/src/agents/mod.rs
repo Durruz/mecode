@@ -339,6 +339,10 @@ pub struct TurnSpec {
     pub prompt: String,
     /// Правила группового чата.
     pub system: String,
+    /// `system` goes to the model with this turn. A running CLI conversation already has it.
+    pub inline_rules: bool,
+    /// Only the read-only reviewer of a live pair uses a structured verdict.
+    pub pair_review: bool,
     /// Модель, рассуждение, разрешения.
     pub settings: AgentSettings,
     /// Картинки из новых сообщений (Codex получает их через `-i`).

@@ -110,6 +110,12 @@ def check(page, folder, _url):
     page.evaluate("openSettings('codex-provider')")
     page.locator(".cp-periods").wait_for()
     page.screenshot(path="target/codex-settings.png")
+    budget=page.locator("#handoff-budget")
+    assert budget.input_value()=="4000"
+    for limit in [1000,0,4000]:
+        budget.select_option(str(limit))
+        wait(lambda:page.evaluate("async n=>(await request('/api/settings')).provider_options.handoff_chars===n",limit))
+        wait(lambda:budget.is_enabled())
     original=page.evaluate("({width:innerWidth,height:innerHeight})")
     page.set_viewport_size({"width":640,"height":540})
     page.wait_for_timeout(240)

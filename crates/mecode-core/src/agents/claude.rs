@@ -24,6 +24,9 @@ pub fn permission_mode(p: Permission) -> &'static str {
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     let mut cmd = launch(cfg, spec, serde_json::json!({}));
+    if spec.pair_review {
+        cmd.arg("--json-schema").arg(crate::pair::review_schema().to_string());
+    }
     // В копии сессии список инструментов входит в начало кэшируемого запроса.
     // Убирать его можно только когда у вопроса нет истории для повторного использования.
     if spec.task == super::Task::Aside && spec.session.is_none() {
@@ -256,6 +259,8 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                     Some("tool_use") if is_plan_call(block) => {
                         out.extend(plan_change(block).filter(|_| !helper).map(AgentEvent::Plan));
                     }
+                    // Итог проверки по схеме придёт отдельно, в `structured_output`: это не шаг работы.
+                    Some("tool_use") if block["name"] == "StructuredOutput" => {}
                     Some("tool_use") => {
                         let summary = tool_summary(block);
                         out.push(AgentEvent::Activity(if helper { format!("{HELPER}{summary}") } else { summary }));
@@ -286,6 +291,9 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             }
         }
         Some("result") => {
+            if v["is_error"] != true && v["structured_output"].is_object() {
+                out.push(AgentEvent::Text(v["structured_output"].to_string()));
+            }
             let window = v["modelUsage"]
                 .as_object()
                 .and_then(|m| m.values().filter_map(|x| x["contextWindow"].as_u64()).max());
@@ -447,6 +455,7 @@ mod tests {
     #[test]
     fn launch_merges_settings_into_one_argument() {
         let spec = TurnSpec {
+            inline_rules: false, pair_review: false,
             agent: crate::AgentId::Claude, task: Default::default(), workspace: ".".into(), session: Some("s".into()), prompt: "привет".into(), system: "правила".into(),
             settings: crate::AgentSettings { fast: true, ..Default::default() }, images: vec![], extra_dirs: vec![], launch_retries: 0,
             options: Default::default(), env: vec![], mcp_servers: vec![],
@@ -592,6 +601,15 @@ mod tests {
         let mut helper = call("TaskUpdate", json!({"taskId":"1","status":"completed"}));
         helper["parent_tool_use_id"] = json!("p");
         assert_eq!(parse_line(&helper), []);
+    }
+
+    #[test]
+    fn structured_review_result_is_received_once() {
+        let result = serde_json::json!({"summary":"OK","opened":true,"findings":[]});
+        let events = parse_line(&serde_json::json!({"type":"result","structured_output":result}));
+        assert_eq!(events, vec![AgentEvent::Text(result.to_string())]);
+        let step = serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"1","name":"StructuredOutput","input":result}]}});
+        assert_eq!(parse_line(&step), [], "сырой JSON не показывается шагом работы");
     }
 
     #[test]

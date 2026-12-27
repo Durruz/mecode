@@ -300,6 +300,11 @@ mod tests {
         assert_eq!(text.matches("</mecode_linked>").count(), 3, "чужой текст закрыл разметку: {text}");
         assert!(desk.links(0, AgentId::Codex).is_none(), "провод работает в одну сторону");
 
+        let preview = desk.hub.codex_request(json!({"action":"preview","id":desk.rooms[1],"text":"@codex check"})).unwrap();
+        let sent = preview["text"].as_str().unwrap();
+        assert!(sent.contains(&text));
+        assert_eq!(preview["counts"][1], sent.chars().count());
+        assert!(desk.links(1, AgentId::Codex).is_some());
         desk.turn(AgentId::Codex, RunStatus::Failed);
         assert!(desk.links(1, AgentId::Codex).is_some(), "сорванный ход не засчитан");
         desk.turn(AgentId::Codex, RunStatus::Ok);

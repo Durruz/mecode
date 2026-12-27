@@ -59,11 +59,12 @@ fn main(){
         };
         send(&format!(r#"{{"id":{},"result":{}}}"#,id,result));
         if method=="turn/start"{
+            assert!(m.contains("outputSchema") && !m.contains("mecode-question") && !m.contains("mecode-fixes"));
             let first=m.contains(r#"mecode_review round=\"1"#);
             while !home.join(if first {"review1"} else {"review2"}).exists() {sleep(Duration::from_millis(20));}
             let text=if first {
-                r#"Функция считает верно, но есть два замечания.\n```mecode-review\n{\"opened\":true,\"findings\":[{\"file\":\"total.js:3\",\"text\":\"Пустой список даёт NaN вместо нуля\"},{\"file\":\"total.js:1\",\"text\":\"Название функции слишком общее\"}]}\n```"#
-            } else { r#"Пустой список проверен, с названием согласен.\n```mecode-review\n{\"opened\":true,\"findings\":[]}\n```"# };
+                r#"{\"summary\":\"Функция считает верно, но есть два замечания.\",\"opened\":true,\"findings\":[{\"file\":\"total.js:3\",\"text\":\"Пустой список даёт NaN вместо нуля\",\"n\":null},{\"file\":\"total.js:1\",\"text\":\"Название функции слишком общее\",\"n\":null}]}"#
+            } else { r#"{\"summary\":\"Пустой список проверен, с названием согласен.\",\"opened\":true,\"findings\":[]}"# };
             send(&format!(r#"{{"method":"item/completed","params":{{"threadId":"s","turnId":"t","item":{{"type":"agentMessage","id":"m","text":"{text}"}}}}}}"#));
             send(r#"{"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","status":"completed"}}}"#);
         }

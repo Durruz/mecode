@@ -5,6 +5,8 @@ use crate::agents::door::Passed;
 #[derive(Default)]
 pub(super) struct TurnProvider {
     codex_receipt: Option<codex_prompt::Receipt>,
+    sections: Option<[usize; 6]>,
+    prompt_state: Option<crate::model::AgentPromptState>,
     api: Option<agents::claude_api::ClaudeApi>,
     chat: Option<agents::chat_api::ChatApi>,
     chat_tools: Option<agents::chat_api::ChatApi>,
@@ -143,9 +145,13 @@ impl Hub {
 
     fn pass_through_door(&self, st: &mut RoomState, agent: AgentId, preferences: &Preferences) -> Passed {
         let settings = Self::turn_settings(st, agent, preferences);
-        let (_, fresh) = codex_prompt::fresh_messages(st, agent);
+        let (_, mut fresh) = codex_prompt::fresh_messages(st, agent);
+        let already_passed = st.open.get(&agent).map_or(0, |open| open.passed);
+        fresh.retain(|m| m.seq > already_passed);
+        self.shorten_handoff(st, &mut fresh, preferences.provider_options.handoff_chars,
+            matches!(agent, AgentId::Codex | AgentId::Claude), false);
         let Some(open) = st.open.get_mut(&agent) else { return Passed::Closed };
-        let fresh: Vec<&Message> = fresh.iter().filter(|m| m.seq > open.passed).collect();
+        let fresh: Vec<&Message> = fresh.iter().collect();
         let Some(last) = fresh.last().map(|m| m.seq) else { return Passed::Closed };
         let reachable = fresh.iter().flat_map(|m| &m.attachments).filter(|a| a.local.is_none())
             .all(|a| a.path.parent().is_some_and(|folder| open.folders.iter().any(|known| known == folder)));
@@ -629,6 +635,17 @@ impl Hub {
             (api, None)
         };
         let mut fresh = fresh;
+        let pair_review = handoff::review(&fresh);
+        let local = matches!(agent, AgentId::Codex | AgentId::Claude);
+        if let Some(run) = &st.room.persistent
+            && run.inflight && run.agent == agent && run.rounds > 1
+            && st.room.sessions.contains_key(&agent)
+            && (agent != AgentId::Codex || st.room.codex_prompt.is_some())
+            && let Some(message) = fresh.iter_mut().find(|m| m.kind == MessageKind::Persistent)
+        {
+            message.text = run.round_prompt(true);
+        }
+        self.shorten_handoff(st, &mut fresh, preferences.provider_options.handoff_chars, local, false);
         // The text adapter cannot open local attachments. Do not send local file paths.
         if chat.is_some() || (has_claude_api && claude_mode != ClaudeMode::Full) {
             for message in &mut fresh { message.attachments.clear(); }
@@ -640,32 +657,83 @@ impl Hub {
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
         let summary = session.is_none().then_some(st.room.summary_for(agent)).flatten()
             .map(|c|compaction::pinned_summary(st,&c.summary,c.seq_end));
-        let (project, notes, current) = codex_prompt::project_context(&st.room,preferences,&fresh);
+        // Later fixes/reviews have a service message but usually no new user message.
+        let mut query = fresh.clone();
+        if fresh.iter().any(|m| m.kind == MessageKind::Pair)
+            && !fresh.iter().any(|m| m.author == Author::User)
+            && let Some(pair) = &st.room.pair
+            && let Some(task) = st.messages.iter().rev().take_while(|m| !m.is_context_boundary())
+                .find(|m| m.seq == pair.task_seq && m.author == Author::User)
+        {
+            query.push(task);
+        }
+        let (project, notes, current) = codex_prompt::project_context(&st.room,preferences,&query);
+        let links = links.and_then(|l| l.unseen(session.is_some()));
+        // Эти агенты работают через Claude Code: правила он помнит с начала разговора.
+        let snapshot = agent == AgentId::Claude || (has_claude_api && claude_mode == ClaudeMode::Full);
+        let mut inline_rules = !snapshot || session.is_none();
+        // Символов инструкций и контекста проекта в этом ходе.
+        let mut own = (preferences.custom_instructions.trim().chars().count(), current.chars().count());
+        let mut prompt_state = None;
         let (mut prompt, system, receipt) = if agent == AgentId::Codex {
-            let input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.as_deref());
+            let mut input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.as_deref());
+            input.add_links(links.as_ref());
+            inline_rules = input.inline_rules;
             // A failed or interrupted turn must never leave a stale confirmation.
             st.room.codex_prompt = None;
-            (input.text, String::new(), Some(input.receipt))
+            let (prompt, developer, receipt) = input.split();
+            (prompt, developer, Some(receipt))
         } else {
-            let prompt = format_turn_prompt(agent, &fresh, &preferences.custom_instructions, session.is_some(), summary.as_deref());
-            let system = self.full_system(agent,preferences,&current,st.room.workflow);
-            (prompt,system,None)
+            let messages = with_summary(chat_messages(&fresh, true), summary.as_deref());
+            let rules = self.agent_rules(agent, preferences, &st.room, &fresh);
+            let mut prompt = if snapshot {
+                // Как и у Codex: сорванный ход не подтверждает, что агент это получил.
+                let known = st.room.agent_prompts.remove(&agent).filter(|known| session.as_ref() == Some(&known.session));
+                let update = claude_prompt::update(messages, known.as_ref(), session.as_deref(), &rules, &current, &preferences.custom_instructions);
+                own.0 = update.global;
+                if session.is_some() { own.1 = update.project; }
+                prompt_state = Some(update.state);
+                update.prompt
+            } else {
+                with_global(messages, &preferences.custom_instructions, session.is_some())
+            };
+            if !pair_review && fresh.iter().any(|m| m.author == Author::User && codex_prompt::image_request(&m.text)) {
+                prompt = format!("{PICTURE_RULE}{}\n\n{prompt}", codex_prompt::IMAGE);
+            }
+            (prompt, rules + &current, None)
         };
+        let mut history_chars = 0;
         if chat.is_some() || (chat_tools.is_some() && session.is_none())
             || (has_claude_api && claude_mode != ClaudeMode::Full)
         {
-            let history = agents::chat_api::history(&st.messages, fresh[0].seq, st.room.forgot.get(&agent).copied().unwrap_or(0));
+            let history = agents::chat_api::history(&st.messages, fresh[0].seq,
+                st.room.forgot.get(&agent).copied().unwrap_or(0), preferences.provider_options.handoff_chars);
             if !history.is_empty() {
+                history_chars = history.chars().count();
                 prompt = say_format!("Предыдущие реплики для контекста:\n{history}\n\n{prompt}", "Earlier messages for context:\n{history}\n\n{prompt}");
             }
         }
         if plan && agent != AgentId::Codex {
             prompt.push_str(codex_prompt::plan_rules());
         }
-        let links = links.and_then(|links| links.unseen(session.is_some()));
-        if let Some(links) = &links {
+        if agent != AgentId::Codex && let Some(links) = &links {
             prompt = format!("{}\n\n---\n\n{prompt}", links.text());
         }
+        let mut sections = receipt.as_ref().map(|r| r.prompt_chars).unwrap_or_else(|| {
+            let text: usize = fresh.iter().map(|m| m.text.chars().count()).sum();
+            let paths = format_chat(agent, &fresh, false).chars().count() - text;
+            let (global, project) = own;
+            let summary = summary.as_deref().map_or(0, |s| s.chars().count());
+            let total = prompt.chars().count() + if inline_rules { system.chars().count() } else { 0 };
+            let rules = total.saturating_sub(text + history_chars + global + project + paths + summary);
+            [text + history_chars, global, project, paths, rules, summary]
+        });
+        // The two service message types are generated by Mecode, not human chat.
+        let generated: usize = fresh.iter().filter(|m| matches!(m.kind, MessageKind::Pair | MessageKind::Persistent))
+            .map(|m| m.text.chars().count()).sum();
+        sections[0] = sections[0].saturating_sub(generated);
+        sections[4] += generated;
+        if pair_review { sections[4] += crate::pair::review_schema().to_string().chars().count(); }
         let attachments: Vec<&Attachment> = fresh.iter().flat_map(|m| &m.attachments).collect();
         let images = attachments.iter().filter(|a| a.is_image).map(|a| a.path.clone()).collect();
         let extra_dirs = attachments
@@ -702,7 +770,7 @@ impl Hub {
             }
         }
         // Чаты команды работают в своих копиях проекта: их папки удаляют сразу после задания.
-        let keep_open = preferences.provider_options.claude_keep_open && !st.room.workflow;
+        let keep_open = preferences.provider_options.claude_keep_open && !st.room.workflow && !pair_review;
         let listens = match agent {
             AgentId::Claude => keep_open,
             // Codex принимает сообщения посреди хода только через app-server.
@@ -738,6 +806,7 @@ impl Hub {
             settings.model = api.selected_model(&settings.model);
         }
         let spec = TurnSpec {
+            inline_rules, pair_review,
             agent,
             task: Task::Reply,
             workspace: st.room.workspace.clone(),
@@ -764,7 +833,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, keep_open, inbox };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, sections: Some(sections), prompt_state, keep_open, inbox };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -778,9 +847,10 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, keep_open, mut inbox } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, sections, prompt_state, keep_open, mut inbox } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
+        let pair_review = spec.pair_review;
         let wish_ignored = compacting && agent == AgentId::Codex && !spec.prompt.is_empty();
         let claude_cli = agent == AgentId::Claude || (claude_api.is_some() && claude_mode == ClaudeMode::Full);
         let local = chat.as_ref().map(|api| &api.base_url)
@@ -789,7 +859,8 @@ impl Hub {
             .and_then(|base| url::Url::parse(base).ok())
             .is_some_and(|url| agents::claude_api::ClaudeApi::loopback(&url));
         // Оценка токенов запроса по промпту целиком: она попадёт в журнал расхода.
-        let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt);
+        let prompt_tokens = crate::tokens::estimate_tokens(&spec.prompt)
+            + if spec.inline_rules { crate::tokens::estimate_tokens(&spec.system) } else { 0 };
         // Значения переменных среды не должны попадать в историю, даже если CLI их напечатает.
         let credential = if let Some(api) = chat.as_ref().or(chat_tools.as_ref()) {
             api.key(agent)
@@ -942,7 +1013,7 @@ impl Hub {
                     continue;
                 }
                 AgentEvent::Delta(chunk) => {
-                    if chunk.is_empty() { continue; }
+                    if pair_review || chunk.is_empty() { continue; }
                     first_text_ms.get_or_insert_with(|| started.elapsed().as_millis() as u64);
                     typing.push_str(&chunk);
                     pending_preview = tokio::time::Instant::now() < next_preview;
@@ -999,6 +1070,8 @@ impl Hub {
                 }
                 AgentEvent::ContextCompacted { before, after } => {
                     compacted = true;
+                    // Что из присланных правил и заметок осталось в сводке, неизвестно: следующий ход повторит их.
+                    st.room.agent_prompts.remove(&agent);
                     // Об одном сжатии Codex может сообщить двумя событиями подряд.
                     let repeated = st.messages.last().is_some_and(|m| m.kind == MessageKind::Compact && m.author == agent.into());
                     let usage = st.room.context.get(&agent).copied().unwrap_or_default();
@@ -1024,13 +1097,14 @@ impl Hub {
                     if usage.window.is_none() {
                         usage.window = st.room.context.get(&agent).and_then(|c| c.window);
                     }
-                    usage.prompt_chars = codex_receipt.as_ref().map(|r| r.prompt_chars);
+                    usage.prompt_chars = sections;
                     st.room.context.insert(agent, usage);
                     context_changed = true;
                     self.emit_context(st, agent, None);
                 }
                 AgentEvent::ContextReport(report) => {
                     unmeasured = false;
+                    st.room.context.entry(agent).or_default().prompt_chars = sections;
                     self.apply_context_report(st, agent, *report);
                     context_changed = true;
                 }
@@ -1039,6 +1113,7 @@ impl Hub {
                 AgentEvent::Context { used, window } => {
                     let c = st.room.context.entry(agent).or_insert(ContextUsage::default());
                     let before = *c;
+                    c.prompt_chars = sections;
                     if let Some(u) = used {
                         c.used = u;
                         unmeasured = false;
@@ -1056,6 +1131,7 @@ impl Hub {
                 AgentEvent::Text(t) if compacting => refusal = Some(redact(t)),
                 AgentEvent::Text(t) => {
                     let t = redact(t);
+                    let t = if pair_review { crate::pair::display_review(&t).unwrap_or(t) } else { t };
                     // Ответ об отказе сети приходит также в result.is_error и при выходе CLI.
                     if claude_cli && t.starts_with("API Error: Request blocked before it reached Anthropic") {
                         typing.clear();
@@ -1173,10 +1249,15 @@ impl Hub {
                 && st.room.cursors.get(&agent).copied() == Some(cursors.1) {
                     st.room.cursors.insert(agent, cursors.0);
                 }
+        let answered = failure.is_none() && provider_error.is_none() && !token.is_cancelled() && !said.trim().is_empty();
+        if answered && !compacted && let Some(mut state) = prompt_state
+            && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id)
+            && let Some(id) = st.room.sessions.get(&agent).cloned() {
+            state.session = id;
+            st.room.agent_prompts.insert(agent, state);
+        }
         let mut codex_prompt_chars = None;
-        if let Some(mut receipt) = codex_receipt
-            && failure.is_none() && provider_error.is_none() && !token.is_cancelled()
-            && !said.trim().is_empty() {
+        if answered && let Some(mut receipt) = codex_receipt {
             codex_prompt_chars = Some(receipt.counts);
             if !compacted && let Some(id) = confirmed_session.filter(|id| !id.is_empty())
                 && (receipt.state.session.is_empty() || receipt.state.session == id)

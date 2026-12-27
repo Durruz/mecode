@@ -381,7 +381,7 @@ pub struct ContextUsage {
     /// One model call, never the running totals for the turn or session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub breakdown: Option<ContextBreakdown>,
-    /// Submitted text only, before Codex adds history, tools or image tokens.
+    /// Estimated section sizes for Mecode text and requested schema, excluding provider history and tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_chars: Option<[usize; 6]>,
 }
@@ -446,10 +446,21 @@ pub(crate) struct CodexPromptState {
     pub session: String,
     pub scope: String,
     pub base: String,
+    pub shared: bool,
     pub global: String,
     pub project: String,
     pub image: bool,
     pub mode: CodexPromptMode,
+}
+
+/// Отпечатки того, что получила сессия Claude Code.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct AgentPromptState {
+    pub session: String,
+    pub rules: String,
+    pub project: String,
+    pub global: String,
 }
 
 /// Дополнительные параметры запуска CLI-провайдеров (страницы Claude Code и Codex в настройках).
@@ -483,6 +494,8 @@ pub struct ProviderOptions {
     /// Запускать Codex в обычной песочнице Windows, даже если в его настройках выбрана песочница с правами администратора.
     pub codex_plain_sandbox: bool,
     pub codex_prompt_mode: CodexPromptMode,
+    /// Общий бюджет цитат от агентов за ход. Ноль оставляет полные ответы.
+    pub handoff_chars: usize,
 }
 
 impl Default for ProviderOptions {
@@ -502,6 +515,7 @@ impl Default for ProviderOptions {
             codex_disable_fast: false,
             codex_plain_sandbox: false,
             codex_prompt_mode: CodexPromptMode::default(),
+            handoff_chars: 4000,
         }
     }
 }
@@ -564,12 +578,21 @@ pub fn select_notes(notes: &[MemoryNote], query: &str, budget_chars: usize) -> V
             .map(|word| word.to_lowercase())
             .collect()
     }
-    let query_words = words(query);
+    // «Деплой» и «деплоя» — одно слово: совпадает начало длиной не меньше двух третей и четырёх букв.
+    fn start(word: &str) -> String { word.chars().take(4).collect() }
+    fn related(a: &str, b: &str) -> bool {
+        let common = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+        common >= 4 && common * 3 >= a.chars().count().max(b.chars().count()) * 2
+    }
+    let mut query_words = std::collections::HashMap::<String, Vec<String>>::new();
+    for word in words(query) { query_words.entry(start(&word)).or_default().push(word); }
     let mut scored: Vec<_> = notes
         .iter()
         .enumerate()
         .map(|(idx, note)| {
-            let overlap = words(&note.text).intersection(&query_words).count();
+            let overlap = words(&note.text).iter()
+                .filter(|word| query_words.get(&start(word)).is_some_and(|known| known.iter().any(|other| related(word, other))))
+                .count();
             (overlap, note.updated, idx, note)
         })
         .collect();
@@ -856,6 +879,9 @@ pub struct Room {
     pub forgot: HashMap<AgentId, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_prompt: Option<CodexPromptState>,
+    /// Что уже получили агенты, которые работают через Claude Code.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) agent_prompts: HashMap<AgentId, AgentPromptState>,
     /// Последнее сообщение, которое агент уже видел.
     #[serde(default)]
     pub cursors: HashMap<AgentId, u64>,
@@ -946,12 +972,19 @@ mod tests {
         let picked = select_notes(&notes, "как проходит деплой проекта?", 400);
         assert_eq!(picked.first().map(|note| note.id.as_str()), Some("2"));
         assert!(picked.iter().any(|note| note.id == "1"), "заметки вне бюджета не выбрасываются, пока есть место");
+        // Другая форма слова находит ту же заметку, похожее слово — нет.
+        let picked = select_notes(&notes, "проверь скрипт деплоя", 400);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("2"));
         // Бюджет обрывает хвост: при нуле ничего не подставляется.
         let none = select_notes(&notes, "деплой", 0);
         assert!(none.is_empty());
         // Свежие заметки побеждают при равной релевантности.
         let picked = select_notes(&notes, "что ты знаешь про проект?", 300);
         assert_eq!(picked.first().map(|note| note.id.as_str()), Some("1"));
+        let mut pinned = notes.clone();
+        pinned[2].pinned = true;
+        let picked = select_notes(&pinned, "погода", 300);
+        assert_eq!(picked.first().map(|note| note.id.as_str()), Some("3"), "закреплённая впереди");
     }
 
     #[test]

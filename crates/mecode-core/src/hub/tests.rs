@@ -2468,6 +2468,63 @@ else: turn(sys.stdin.read())
         Ok(program.to_string_lossy().into_owned())
     }
 
+    /// Claude Code не перечитывает правила в начатом разговоре, поэтому изменения приходят с сообщением.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn claude_learns_changed_notes_and_instructions_once() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        let last = || -> serde_json::Value {
+            serde_json::from_str(std::fs::read_to_string(cli.join("claude.log")).unwrap().lines().last().unwrap()).unwrap()
+        };
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Заметки", &workspace.to_string_lossy())?;
+        let (id, scope) = (room.id.as_str(), hub.memory_scope(&room.workspace));
+        let ask = async |text: &str| -> anyhow::Result<(String, serde_json::Value)> {
+            hub.send(id, &format!("@claude {text}"), SendOptions::default())?;
+            settle(&hub, id).await;
+            let call = last();
+            Ok((call["text"].as_str().unwrap().to_owned(), call))
+        };
+        let note = |id: &str, text: &str, old: Option<&str>| hub.update_project_note(&room.id, scope.clone(), id.into(), Some(text.into()), false, None, old.map(str::to_owned));
+
+        hub.patch_preferences(serde_json::json!({"custom_instructions": "Пиши коротко"}))?;
+        note("a", "Сборка: npm run build", None)?;
+        let (text, first) = ask("первое").await?;
+        assert!(text.contains("Пиши коротко") && !text.contains("npm run build"));
+        assert!(first["args"].as_array().unwrap().iter().any(|a| a.as_str().unwrap().contains("npm run build")), "начальные заметки Claude Code запишет сам");
+        let (text, _) = ask("второе").await?;
+        assert!(!text.contains("Пиши коротко") && !text.contains("npm run build"), "повторять нечего: {text}");
+
+        // Правка заметки доходит до того же процесса, и только один раз.
+        note("a", "Сборка: pnpm build", Some("Сборка: npm run build"))?;
+        let (text, changed) = ask("третье").await?;
+        assert!(text.contains("pnpm build") && !text.contains("Пиши коротко") && !text.contains("Current Mecode rules"), "{text}");
+        assert_eq!(changed["pid"], first["pid"], "ради заметки Claude Code не перезапускается");
+        assert!(!ask("четвёртое").await?.0.contains("pnpm build"));
+
+        // После сжатия неизвестно, что осталось в разговоре: всё приходит ещё раз.
+        hub.compact_sessions(id, None, "")?;
+        settle(&hub, id).await;
+        let (text, _) = ask("пятое").await?;
+        assert!(["pnpm build", "Пиши коротко", "Current Mecode rules"].iter().all(|part| text.contains(part)), "{text}");
+        assert!(!ask("шестое").await?.0.contains("pnpm build"));
+
+        // Учёт переживает перезапуск Mecode.
+        drop(hub);
+        let saved = std::fs::read_to_string(dir.join("data/rooms").join(id).join("room.json"))?;
+        assert!(saved.contains("agent_prompts"));
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
+
     /// Claude Code остаётся открытым между сообщениями, но не тогда, когда это изменило бы его работу.
     #[cfg(windows)]
     #[tokio::test]
@@ -2703,7 +2760,7 @@ for raw in sys.stdin:
         answer = "Копия" if thread == "copy" else "Готово"
         if "<mecode_review" in said:
             found = [{"file":"result.txt:1","text":"остался черновик"},{"text":"слишком коротко"}] if 'round="1"' in said else []
-            answer = "Посмотрел.\n```mecode-review\n" + json.dumps({"opened":True,"findings":found}, ensure_ascii=False) + "\n```"
+            answer = json.dumps({"summary":"Посмотрел.","opened":True,"findings":found}, ensure_ascii=False)
         note("item/completed", {"item":{"type":"agentMessage","id":"m","text":answer}})
         note("thread/tokenUsage/updated", {"tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":90000,"inputTokens":89000,"cachedInputTokens":0,"outputTokens":1000},"modelContextWindow":258400}})
         note("turn/completed", {"turn":{"id":"t","status":"completed"}})
@@ -2759,6 +2816,14 @@ for raw in sys.stdin:
         let answers: Vec<_> = hub.messages(id)?.into_iter().filter(|m| m.kind == MessageKind::Chat && m.author != Author::User).map(|m| m.author).collect();
         assert_eq!(answers, [Author::Claude, Author::Codex, Author::Claude, Author::Codex]);
         let calls: Vec<serde_json::Value> = std::fs::read_to_string(cli.join("codex.log"))?.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let inputs = calls.iter().filter(|m| m["method"] == "turn/start")
+            .map(|m| &m["params"]).collect::<Vec<_>>();
+        assert_eq!(inputs.len(), 2);
+        for p in inputs {
+            assert_eq!(p["outputSchema"]["properties"]["opened"]["type"], "boolean");
+            let input = p["input"][0]["text"].as_str().unwrap();
+            assert!(!input.contains("mecode-question") && !input.contains("```mecode-fixes"));
+        }
         let sandboxes: Vec<_> = calls.iter().filter(|m| matches!(m["method"].as_str(), Some("thread/start" | "thread/resume"))).map(|m| m["params"]["sandbox"].clone()).collect();
         assert!(!sandboxes.is_empty() && sandboxes.iter().all(|s| s == "read-only"), "проверяющий не получает права записи: {sandboxes:?}");
         // После проверки доступ чата прежний, а «Стоп» заканчивает новый запуск.
@@ -2956,9 +3021,9 @@ for raw in sys.stdin:
             message(3, Author::User, MessageKind::Chat, "новое"),
             message(4, Author::User, MessageKind::Chat, "вопрос"),
         ];
-        let kept = agents::chat_api::history(&messages, 4, 0);
+        let kept = agents::chat_api::history(&messages, 4, 0, 4000);
         assert!(kept.contains("старое") && kept.contains("новое"), "сжатие одного агента не обрывает разговор другим");
-        let forgot = agents::chat_api::history(&messages, 4, 2);
+        let forgot = agents::chat_api::history(&messages, 4, 2, 4000);
         assert!(!forgot.contains("старое") && forgot.contains("новое"));
         assert_eq!(commands::thousands(0), "0");
         assert_eq!(commands::thousands(1_234_567), "1\u{a0}234\u{a0}567");

@@ -43,15 +43,29 @@ pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {
 }
 
 pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> String {
+    let messages = chat_messages(fresh, wrapped);
+    if !wrapped { return messages; }
+    let header = say("Новые сообщения в общем чате Mecode:\n\n", "New messages in the shared Mecode chat:\n\n");
+    format!("{header}{messages}{}", answer_as(agent))
+}
+
+pub(super) fn chat_messages(fresh: &[&Message], wrapped: bool) -> String {
     let mut s = String::new();
-    if wrapped { s.push_str(say("Новые сообщения в общем чате Mecode:\n\n", "New messages in the shared Mecode chat:\n\n")); }
     for m in fresh {
         if wrapped { s.push_str(&format!("[{}]: ", m.author.name())); }
         s.push_str(&m.text);
         if wrapped || !m.attachments.is_empty() { s.push('\n'); }
         if !m.attachments.is_empty() {
-            s.push_str(say("Вложения (прочитай с диска):\n", "Attachments (read them from disk):\n"));
+            let mut first = true;
             for a in &m.attachments {
+                if a.id.starts_with("handoff-") {
+                    s.push_str(&format!("{}: {}\n", a.name, a.path.display()));
+                    continue;
+                }
+                if first {
+                    s.push_str(say("Вложения (прочитай с диска):\n", "Attachments (read them from disk):\n"));
+                    first = false;
+                }
                 let label = match a.local {
                     Some(crate::model::LocalReference::Folder) => say("локальная папка, оригинал: ", "local folder, original: "),
                     Some(crate::model::LocalReference::File) => say("локальный файл, оригинал: ", "local file, original: "),
@@ -62,7 +76,6 @@ pub(super) fn format_chat(agent: AgentId, fresh: &[&Message], wrapped: bool) -> 
         }
         if wrapped { s.push('\n'); }
     }
-    if wrapped { s.push_str(&answer_as(agent)); }
     s
 }
 
@@ -179,12 +192,21 @@ pub struct SendOptions {
 
 /// История для нового чата: последние реплики, обрезанные по длине.
 pub(crate) fn handoff_transcript(messages: &[Message]) -> String {
+    limited_transcript(messages, 0)
+}
+
+pub(crate) fn limited_transcript(messages: &[Message], budget: usize) -> String {
+    let mut left = if budget == 0 { usize::MAX } else { budget };
     const MAX_MSG: usize = 1500;
     const MAX_TOTAL: usize = 30_000;
     let mut parts: Vec<String> = Vec::new();
     let mut total = 0;
     for m in messages.iter().rev().filter(|m| m.kind == MessageKind::Chat) {
-        let line = format!("[{}]: {}", m.author.name(), agents_clip(&m.text, MAX_MSG));
+        let agent_reply = !matches!(m.author, Author::User | Author::System);
+        if agent_reply && left == 0 { continue; }
+        let text = agents_clip(&m.text, if agent_reply { MAX_MSG.min(left) } else { MAX_MSG });
+        if agent_reply { left = left.saturating_sub(text.chars().count()); }
+        let line = format!("[{}]: {text}", m.author.name());
         total += line.len();
         if total > MAX_TOTAL {
             break;

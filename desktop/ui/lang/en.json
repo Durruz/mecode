@@ -1,5 +1,10 @@
 {
  "ui": {
+  "Ответы других агентов": "Replies from other agents",
+  "Лимит цитат на ход для всех агентов. Длинные ответы для Codex и Claude сохраняются во вложениях чата. Ваши сообщения не сокращаются.": "Quote budget per turn for all agents. Long replies for Codex and Claude are saved in chat attachments. Your messages remain intact.",
+  "Сокращены цитаты других агентов. Убрано символов": "Shortened quotes from other agents. Characters removed",
+  "Начальные правила передаются через developerInstructions при работе с Codex App Server.": "Codex App Server receives initial rules through developerInstructions.",
+  "Полный текст": "Full text",
   "(пусто)": "(empty)",
   "+ Задача": "+ Task",
   "+ Заметка": "+ Note",
@@ -3538,6 +3543,7 @@
   "＋ Создать проект": "＋ Create project"
  },
  "core": {
+  "бюджет ответов агентов больше 100 000 символов": "Agent reply budget exceeds 100,000 characters",
   "(частичный обзор)": "(partial overview)",
   ", {0} → {1} токенов": ", {0} → {1} tokens",
   ", было {0} токенов": ", was {0} tokens",

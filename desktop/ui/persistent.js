@@ -50,9 +50,9 @@ function persistentPickAgent(providers, room) {
 // Разбирает текст синтетического раунда `<mecode_persistent_round>` для компактной строки в ленте.
 function persistentRoundInfo(text) {
   const value = String(text || "");
-  const round = /Раунд:\s*(\d+)\s*\/\s*(\d+)/.exec(value);
-  const budget = /Бюджет:\s*(\d+)\s*мин/.exec(value);
-  const goal = /Цель:\s*("(?:[^"\\]|\\.)*")/.exec(value);
+  const round = /(?:Раунд|Round):\s*(\d+)\s*\/\s*(\d+)/.exec(value);
+  const budget = /(?:Бюджет|Budget):\s*(\d+)\s*(?:мин|min)/.exec(value);
+  const goal = /(?:Цель|Goal):\s*("(?:[^"\\]|\\.)*")/.exec(value);
   let objective = "";
   if (goal) {
     try { objective = JSON.parse(goal[1]); } catch { objective = ""; }

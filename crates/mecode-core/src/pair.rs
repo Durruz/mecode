@@ -199,17 +199,11 @@ impl PairRun {
 
     fn review_prompt(&self, files: &[String], doer: &str) -> String {
         let mut text = say_format!(
-            "<mecode_review round=\"{}\" of=\"{}\">\nПроверь, как {doer} выполнил последнюю задачу пользователя. \
-            Файлы не меняй: их правит {doer}, а у тебя сейчас доступ только на чтение.\n",
-            "<mecode_review round=\"{}\" of=\"{}\">\nCheck how {doer} did the user's last task. \
-            Do not change files: {doer} edits them, and you have read-only access now.\n", self.round, self.max_rounds);
+            "<mecode_review round=\"{}\" of=\"{}\">\nТолько чтение. Открой изменённые файлы и сверь работу {doer} с задачей [user]. Только ошибки, пропуски, регрессии и неподтверждённые утверждения.\n",
+            "<mecode_review round=\"{}\" of=\"{}\">\nRead only. Open changed files and check {doer}'s work against the [user] task. Report only bugs, omissions, regressions and unverified claims.\n", self.round, self.max_rounds);
         if !files.is_empty() {
-            text.push_str(&say_format!("Известные изменения: {}.\n", "Known changes: {}.\n", files.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
+            text.push_str(&say_format!("Файлы: {}\n", "Files: {}\n", files.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
         }
-        text.push_str(say("Открой изменённые файлы и сверь с задачей: ошибки, недоделанное, сломанное рядом, утверждения без проверки. \
-            Называй только то, что действительно нужно исправить. Вкусовые замечания не пиши.\n",
-            "Open the changed files and compare them with the task: bugs, unfinished parts, things broken nearby, claims nobody checked. \
-            Name only what really needs fixing. Leave out matters of taste.\n"));
         if !self.findings.is_empty() {
             text.push_str(say("Прежние замечания и ответ на них:\n", "Earlier findings and the reply to them:\n"));
             for (index, finding) in self.findings.iter().enumerate().filter(|(_, f)| f.state != FindingState::Dropped) {
@@ -225,14 +219,10 @@ impl PairRun {
                 "In the result include only what is still not fixed, with its earlier number in the n field, and new bugs caused by the edits without a number. \
                 If the objection is right, do not repeat the finding.\n"));
         }
-        text.push_str(say("Сначала напиши пользователю короткий вывод: по-русски, если он писал по-русски, иначе на языке его сообщения. Затем закончи ответ ровно таким блоком:\n\
-            ```mecode-review\n{\"opened\":true,\"findings\":[{\"file\":\"src/app.js:12\",\"text\":\"что не так и чем это грозит\"}]}\n```\n\
-            opened ставь true, только если сам прочитал изменённые файлы. Если открыть их не вышло, поставь false и скажи об этом в выводе. \
-            Если исправлять нечего, оставь список findings пустым.\n</mecode_review>",
-            "First write the user a short conclusion: in English if the [user] message is in English, otherwise in the language of that message. Then end your answer with exactly this block:\n\
-            ```mecode-review\n{\"opened\":true,\"findings\":[{\"file\":\"src/app.js:12\",\"text\":\"what is wrong and what it leads to\"}]}\n```\n\
-            Set opened to true only if you read the changed files yourself. If you could not open them, set it to false and say so in the conclusion. \
-            If there is nothing to fix, leave the findings list empty.\n</mecode_review>"));
+        text.push_str(say(
+            "JSON. Краткий summary и замечания: по-русски, если [user] писал по-русски, иначе на языке его сообщения. Не прочитал файлы сам — opened=false и причина. Новые ошибки с n=null. Нет ошибок — findings=[].",
+            "JSON. Brief summary and findings: in English if the [user] message is in English, otherwise in the language of that message. If you did not read the files yourself, explain and set opened=false. New issues have n=null. No issues: findings=[]."));
+        text.push_str("\n</mecode_review>");
         text
     }
 
@@ -278,6 +268,39 @@ impl Finding {
     }
 }
 
+/// Native output contract. Keep the existing fenced representation inside Mecode so
+/// old histories, UI rendering and the state machine can keep the same format.
+pub(crate) fn review_schema() -> Value {
+    serde_json::json!({
+        "type":"object", "additionalProperties":false,
+        "required":["summary","opened","findings"],
+        "properties":{
+            "summary":{"type":"string"}, "opened":{"type":"boolean"},
+            "findings":{"type":"array","items":{
+                "type":"object","additionalProperties":false,
+                "required":["file","text","n"],
+                "properties":{"file":{"type":"string"},"text":{"type":"string"},"n":{"type":["integer","null"]}}
+            }}
+        }
+    })
+}
+
+pub(crate) fn display_review(raw: &str) -> Option<String> {
+    // Без схемы (`codex exec`) вокруг JSON бывают слова и разметка. Итог — последний подходящий объект.
+    let value = raw.match_indices('{')
+        .filter(|(at, _)| raw[..*at].rsplit('\n').next().is_some_and(|line| line.trim().is_empty()))
+        .filter_map(|(at, _)| serde_json::Deserializer::from_str(&raw[at..]).into_iter::<Value>().next()?.ok())
+        .rfind(|value| value["summary"].is_string() && value["findings"].is_array())?;
+    let summary = value["summary"].as_str()?.trim();
+    let opened = value["opened"].as_bool()?;
+    let findings = value["findings"].as_array()?;
+    if summary.is_empty() || findings.iter().any(|f| f["text"].as_str().is_none_or(|t| t.trim().is_empty())) {
+        return None;
+    }
+    let report = serde_json::json!({"opened":opened,"findings":findings});
+    Some(format!("{summary}\n```mecode-review\n{report}\n```"))
+}
+
 struct Raised { known: Option<usize>, file: Option<String>, text: String }
 
 /// `None` — блока нет или он испорчен: догадываться об итоге по тексту нельзя.
@@ -292,6 +315,21 @@ fn parse_review(said: &str) -> Option<(bool, Vec<Raised>)> {
             text,
         })
     }).collect()))
+}
+
+/// Убираем только конечный отчёт, уже разобранный автоматом пары.
+pub(crate) fn without_report(text: &str) -> Option<&str> {
+    let end = text.trim_end();
+    for (name, field) in [("mecode-review", "findings"), ("mecode-fixes", "items")] {
+        let marker = format!("```{name}");
+        let Some((before, body)) = end.rsplit_once(&marker) else { continue };
+        if !before.is_empty() && !before.ends_with('\n') { continue; }
+        let json = body.strip_suffix("\n```")?.trim();
+        if serde_json::from_str::<Value>(json).ok()?[field].is_array() {
+            return Some(before.trim_end());
+        }
+    }
+    None
 }
 
 /// Последний блок с таким именем: в начале ответа агент мог его только процитировать.
@@ -317,6 +355,18 @@ mod tests {
     }
     fn step(run: &mut PairRun, said: &str) -> Next { run.advance(said, &["a.rs".into()], "Claude", "Codex") }
     fn review(findings: &str) -> String { format!("Вывод\n```mecode-review\n{{\"opened\":true,\"findings\":{findings}}}\n```") }
+
+    #[test]
+    fn native_review_round_trip() {
+        let response = display_review(r#"{"opened":true,"summary":"OK","findings":[]}"#).unwrap();
+        assert!(response.starts_with("OK\n"));
+        assert_eq!(parse_review(&response).map(|(ok, f)| (ok, f.len())), Some((true, 0)));
+        assert!(display_review(r#"{"summary":"OK","findings":[]}"#).is_none());
+        assert!(display_review(r#"{"opened":true,"summary":"OK","findings":[{}]}"#).is_none());
+        let wrapped = "Прочитал файл.\n```json\n{\n \"summary\":\"Итог\",\n \"opened\":true,\"findings\":[]\n}\n```\nГотово.";
+        assert!(display_review(wrapped).unwrap().starts_with("Итог\n"));
+        assert!(display_review("Пример: {\"summary\":\"x\",\"opened\":true,\"findings\":[]}").is_none(), "цитата внутри строки — не итог");
+    }
 
     #[test]
     fn clean_work_ends_after_one_review() {

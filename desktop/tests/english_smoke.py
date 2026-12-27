@@ -91,7 +91,7 @@ def check(page, folder, _url):
     page.locator("#draft").press("Enter")
     wait("activeId&&[...history.get(activeId).values()].some(m=>m.author==='claude'&&m.kind==='chat')&&!rooms.get(activeId).busy.length")
     prompt = (folder.parent / "prompt-1.txt").read_text("utf-8")
-    assert "Reply as Claude." in prompt and "Fix the rounding" in prompt, prompt
+    assert "If the latest [user] message is in English" in prompt and "Fix the rounding" in prompt, prompt
     assert not any("а" <= c.lower() <= "я" for c in prompt), prompt
     page.locator("#feed details").evaluate_all("all=>all.forEach(d=>d.open=true)")
     look("чат")

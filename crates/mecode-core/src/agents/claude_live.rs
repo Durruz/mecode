@@ -88,7 +88,8 @@ struct Launch {
 impl Launch {
     fn new(cfg: &AgentConfig, spec: &TurnSpec, adjust: Adjust<'_>) -> Self {
         // Сжатие идёт в том же процессе, а сессия и папки сравниваются отдельно.
-        let plain = TurnSpec { task: Task::Reply, session: None, prompt: String::new(), extra_dirs: Vec::new(), ..spec.clone() };
+        // Правила Claude Code записал в начале разговора: другой текст приходит с сообщением, а не с перезапуском.
+        let plain = TurnSpec { task: Task::Reply, session: None, prompt: String::new(), system: String::new(), extra_dirs: Vec::new(), ..spec.clone() };
         let (mut cmd, _) = claude::command(cfg, &plain);
         adjust(&mut cmd);
         let cmd = cmd.as_std();

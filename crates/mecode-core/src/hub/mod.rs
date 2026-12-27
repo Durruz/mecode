@@ -8,7 +8,7 @@
 //!   ограничена `max_agent_hops`, чтобы агенты не переписывались бесконечно.
 //! - Если агент занят, новые сообщения для него копятся, и он отвечает сразу после текущего хода.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1150,7 +1150,9 @@ impl Hub {
 
 mod accounts;
 mod canvas;
+mod handoff;
 mod login_link;
+mod claude_prompt;
 mod codex_prompt;
 mod commands;
 mod compaction;

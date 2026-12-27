@@ -21,11 +21,12 @@ impl Hub {
         let mut options = preferences.provider_options.clone();
         options.claude_chrome = false;
         let spec = TurnSpec {
+            inline_rules: false, pair_review: false,
             agent: AGENT,
             task: Task::Reply,
             session: Some(session),
             prompt: String::new(),
-            system: self.full_system(AGENT, &preferences, &project, room.workflow),
+            system: self.agent_rules(AGENT, &preferences, &room, &[]) + &project,
             settings: room.agents.get(&AGENT).cloned().unwrap_or_else(|| preferences.room_agent_defaults(AGENT)),
             images: Vec::new(),
             extra_dirs: Vec::new(),
@@ -47,7 +48,7 @@ impl Hub {
     pub(super) fn apply_context_report(&self, st: &mut RoomState, agent: AgentId, report: ContextReport) {
         // Окно модели бывает больше порога сжатия, который назвал CLI, поэтому известное окно не уменьшаем.
         let usage = st.room.context.entry(agent).or_default();
-        *usage = ContextUsage { used: report.used, window: usage.window.or(Some(report.window)), ..Default::default() };
+        *usage = ContextUsage { prompt_chars: usage.prompt_chars, used: report.used, window: usage.window.or(Some(report.window)), ..Default::default() };
         self.emit_context(st, agent, Some(report));
     }
 

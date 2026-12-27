@@ -135,7 +135,7 @@ impl Hub {
 }
 
 /// Файлы, о правке которых агент сообщил с начала задачи.
-fn edited_files(st: &RoomState, agent: AgentId) -> Vec<String> {
+pub(super) fn edited_files(st: &RoomState, agent: AgentId) -> Vec<String> {
     let Some(run) = &st.room.pair else { return Vec::new() };
     let author = if agent == run.reviewer { run.doer } else { agent };
     let mut files = Vec::new();

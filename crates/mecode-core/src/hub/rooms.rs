@@ -299,6 +299,7 @@ impl Hub {
             context_pins: Vec::new(),
             forgot: HashMap::new(),
             codex_prompt: None,
+            agent_prompts: HashMap::new(),
             cursors: HashMap::new(),
             agents: AgentId::ALL.into_iter().chain(preferences.acp_profiles.iter().map(|(id, _)| id))
                 .map(|a| (a, preferences.room_agent_defaults(a))).collect(),

@@ -95,6 +95,10 @@ Open **Settings → Codex provider → Context optimization**. The choice is sav
 
 After an account change, clearing or compaction Mecode sends the rules again. It does the same after an error or when it does not know the state of an old chat.
 
+**Replies from other agents** limits how many characters of other agents' replies an agent gets per turn. The default is 4,000 for all replies together. A long reply is sent as an excerpt, and Claude and Codex can open the full text in the chat attachments. In “Do and review”, code that is already in the changed files is left out of the quote. Your messages are never shortened. **Full text** turns the limit off.
+
+Claude Code gets the rules at the start of a conversation and then only what changed: rules, project instructions and notes, global instructions. After compaction everything is sent once more.
+
 Type a message and click **+ → What Codex receives** to see the text Mecode has prepared for the draft. Viewing does not send the message or upload files. Codex's internal instructions and CLI history are not shown.
 
 **Characters saved** compares what was sent with the same messages in standard mode. It does not measure tokens or subscription percentages.

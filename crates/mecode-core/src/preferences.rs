@@ -295,6 +295,10 @@ impl Preferences {
         self.mcp_servers.validate()?;
         self.context_compaction.validate()?;
         anyhow::ensure!(
+            self.provider_options.handoff_chars <= 100_000,
+            "бюджет ответов агентов больше 100 000 символов"
+        );
+        anyhow::ensure!(
             self.memory_budget_chars <= 100_000,
             "бюджет заметок памяти больше 100 000 символов"
         );

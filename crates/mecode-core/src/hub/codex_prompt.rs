@@ -12,12 +12,18 @@ pub(super) fn plan_rules() -> &'static str {
     say("\n\nРежим плана: ничего не меняй и не запускай изменяющих команд. Изучи проект и предложи пошаговый план.",
         "\n\nPlan mode: do not change anything or run commands that change things. Study the project and suggest a step-by-step plan.")
 }
-const IMAGE: &str = "\nDraw pictures with your own image tool. Only if you have none or the user names ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.";
+const SHARED: &str = "You're Codex in Mecode's shared project chat. Reply publicly without a name prefix. \
+Use @claude only for a deliberate handoff in your final answer. Coordinate before editing: \
+announce files and avoid others' active edits. Keep replies brief when not addressed.";
+const DECISION: &str = "If a decision is needed, end with a fenced mecode-question JSON block \
+{\"question\":\"...\",\"options\":[\"A\",\"B\"]} (2–4 distinct strings), then wait.";
+
+pub(super) const IMAGE: &str = "\nDraw pictures with your own image tool. Only if you have none or the user names ComfyUI, propose a prompt inside one fenced mecode-image block, without JSON. The user can review it and start local generation. Do not claim that it ran.";
 fn workflow_rules() -> &'static str {
     say("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.",
         "\nIn this workflow chat do only the step the user sent.")
 }
-const PROJECT: &str = "Current project context (replaces previous project notes):\n";
+pub(super) const PROJECT: &str = "Current project context (replaces previous project notes):\n";
 
 pub(super) fn fingerprint(s: &str) -> String {
     if s.is_empty() {
@@ -33,13 +39,19 @@ pub(super) fn project_context(
     fresh: &[&Message],
 ) -> (ProjectContext, Vec<MemoryNote>, String) {
     let project = ProjectContext::merged_for(&prefs.project_context, &room.workspace);
-    let query = fresh.last().map(|m| m.text.as_str()).unwrap_or_default();
+    // Never rank memories against the review protocol, the executor's code or a JSON example.
+    let query = fresh.iter().rev().find(|m| m.author == Author::User)
+        .map(|m| m.text.as_str())
+        .or_else(|| room.persistent.as_ref().filter(|r| r.active()).map(|r| r.objective.as_str()))
+        .unwrap_or_default();
     let budget = if prefs.memory_budget_chars == 0 {
         2000
     } else {
         prefs.memory_budget_chars
     };
-    let notes = crate::model::select_notes(&project.memory, query, budget);
+    let mut notes = crate::model::select_notes(&project.memory, query, budget);
+    // Порядок записей не зависит от запроса: иначе одни и те же заметки уходили бы агенту заново.
+    notes.sort_by_key(|note| project.memory.iter().position(|known| known.id == note.id));
     let current = project.prompt_with(&notes);
     (project, notes, current)
 }
@@ -82,11 +94,39 @@ pub(super) struct Receipt {
 pub(super) struct Prepared {
     pub text: String,
     pub receipt: Receipt,
+    /// Trusted Mecode constants only. All user and profile data stays in the user input.
+    pub developer: String,
+    pub inline_rules: bool,
     pub fallback: bool,
     pub parts: [usize; 5],
 }
 
-fn image_request(text: &str) -> bool {
+impl Prepared {
+    /// Keep a single serialization for preview and exec. Split at a known byte
+    /// offset for app-server, never by looking for a marker in untrusted input.
+    fn offset(&self) -> usize {
+        if self.inline_rules { self.developer.len() + "\n\n---\n\n".len() } else { 0 }
+    }
+
+    pub(super) fn add_links(&mut self, links: Option<&canvas::Links>) {
+        if let Some(links) = links {
+            let prefix = format!("{}\n\n---\n\n", links.text());
+            let n = prefix.chars().count();
+            self.text.insert_str(self.offset(), &prefix);
+            self.parts[4] += n;
+            self.receipt.prompt_chars[4] += n;
+            for count in &mut self.receipt.counts { *count += n as u64; }
+        }
+    }
+
+    pub(super) fn split(mut self) -> (String, String, Receipt) {
+        let start = self.offset();
+        self.text.drain(..start);
+        (self.text, self.developer, self.receipt)
+    }
+}
+
+pub(super) fn image_request(text: &str) -> bool {
     let s = text.to_lowercase();
     [
         "comfyui",
@@ -129,6 +169,27 @@ impl Hub {
             ));
         }
         extra
+    }
+
+    /// Small role-specific system text for Claude, ACP and API adapters, without the project context.
+    pub(super) fn agent_rules(&self, agent: AgentId, prefs: &Preferences, room: &Room, fresh: &[&Message]) -> String {
+        let mut rules = format!("{LANGUAGE_RULE}\n{DECISION}");
+        // Изменившиеся правила уходят агенту заново, поэтому раздел общего чата не пропадает,
+        // пока в чате есть второй агент.
+        if room.default_target == Target::All || room.sessions.keys().any(|&a| a != agent) || fresh.iter().any(|m| {
+            !matches!(m.author, Author::User | Author::System) ||
+            (m.author == Author::User && router::user_targets(&m.text, room.default_target, &prefs.acp_profiles)
+                .iter().any(|&a| a != agent && self.agent_enabled(prefs, a)))
+        }) {
+            rules.push_str(&format!("\nMecode shared project. Reply as {} without a prefix. @{} wakes a peer. Use mentions only for handoff. Announce edits and avoid concurrent edits to the same files.",
+                agent.display(), agent.other().name()));
+        }
+        if agent == AgentId::Claude {
+            rules.push_str("\nUse the reply language for command descriptions and task names. For 3+ steps keep TaskCreate/TaskUpdate or TodoWrite current. Announce long checks and verify results.");
+        }
+        if room.workflow { rules.push_str(workflow_rules()); }
+        rules.push_str(&self.profile_instructions(agent, prefs));
+        rules
     }
 
     pub(super) fn full_system(
@@ -204,31 +265,43 @@ impl Hub {
             });
         let structured =
             shared || room.workflow || fresh.iter().any(|m| matches!(m.kind, MessageKind::Persistent | MessageKind::Pair));
-        let mut base = if shared {
-            format!(
-                "{}{}",
-                system_prompt(CODEX),
-                self.profile_instructions(CODEX, prefs)
-            )
+        // Pair reviews have their own read-only task, language and output protocol.
+        // Only a system-generated pair turn can select this path.
+        let review = mode != Mode::Standard && !room.workflow && fresh.iter().any(|m| {
+            m.kind == MessageKind::Pair && m.author == Author::System && m.read_only
+        });
+        // Preserve the installed superset without forcing author labels back onto a solo message.
+        let group_rules = shared || old.is_some_and(|s| s.shared && s.mode == mode && mode == Mode::Smart);
+        let mut base = if review || mode == Mode::Standard {
+            String::new()
+        } else if group_rules {
+            format!("{SHARED}\n{LANGUAGE_RULE}\n{DECISION}")
         } else if mode == Mode::Smart || structured {
-            format!(
-                "{LANGUAGE_RULE} In Mecode, mention another agent only for an intentional handoff.\n{PICTURE_RULE}\n{QUESTION_PROTOCOL}"
-            )
+            format!("{LANGUAGE_RULE} Mention agents only for handoff.\n{DECISION}")
         } else {
             String::new()
         };
+        let profiles = if group_rules && !review { self.profile_instructions(CODEX, prefs) } else { String::new() };
         if room.workflow {
             base.push_str(workflow_rules());
         }
         let mut state = State {
             session: session.cloned().unwrap_or_default(),
             scope,
-            base: fingerprint(&base),
+            shared: if review { old.is_some_and(|s| s.mode == mode && s.shared) } else { group_rules },
+            // A review neither installs nor invalidates ordinary chat rules.
+            base: if review {
+                old.filter(|s| s.mode == mode).map(|s| s.base.clone()).unwrap_or_default()
+            } else {
+                fingerprint(&format!("{base}{profiles}"))
+            },
             global: fingerprint(global),
             project: fingerprint(current),
             image: old.is_some_and(|s| s.image),
             mode,
         };
+        let inline_rules = mode != Mode::Standard && !base.is_empty()
+            && old.is_none_or(|s| s.base != state.base || s.mode != mode);
         let mut global_chars = global.chars().count();
         let mut project_chars = current.chars().count();
         let text = if mode == Mode::Standard {
@@ -245,16 +318,20 @@ impl Hub {
             classic
         } else {
             let wrap = structured || fresh.len() != 1 || fresh[0].author != Author::User;
-            let mut body = with_summary(format_chat(CODEX, fresh, wrap), summary);
+            let chat = chat_messages(fresh, wrap);
+            let mut body = with_summary(chat, summary);
             body.push_str(plan);
             let mut rules = String::new();
-            if !base.is_empty() && old.is_none_or(|s| s.base != state.base || s.mode != mode) {
-                rules.push_str(&base);
+            if inline_rules {
+                rules.push_str(&profiles);
             }
             if mode == Mode::Smart
+                && !review
                 && !state.image
-                && (fallback || fresh.iter().any(|m| image_request(&m.text)))
+                && (fallback || fresh.iter().any(|m| m.author == Author::User && image_request(&m.text)))
             {
+                rules.push('\n');
+                rules.push_str(PICTURE_RULE);
                 rules.push_str(IMAGE);
                 state.image = true;
             }
@@ -283,6 +360,7 @@ impl Hub {
                 format!("{}\n\n---\n\n{body}", rules.trim())
             }
         };
+        let text = if inline_rules { format!("{base}\n\n---\n\n{text}") } else { text };
         let actual = text.chars().count();
         let standard = if mode == Mode::Standard {
             actual
@@ -292,6 +370,8 @@ impl Hub {
         let service = actual.saturating_sub(messages + attachments + global_chars + project_chars);
         let summary_chars = summary.map_or(0, |s| s.chars().count()).min(service);
         Prepared {
+            developer: if mode == Mode::Standard { String::new() } else { base },
+            inline_rules,
             text,
             receipt: Receipt {
                 state,
@@ -449,11 +529,15 @@ impl Hub {
             let through=if predicted.is_some(){next.seq.saturating_sub(1)}else{room.compact.as_ref().map_or(0,|c|c.seq_end)};
             st.map_or_else(||text.to_owned(),|st|compaction::pinned_summary(st,text,through))
         });
+        let original: usize = fresh.iter().map(|m| m.text.chars().count()).sum();
+        if let Some(st) = st {
+            self.shorten_handoff(st, &mut fresh, prefs.provider_options.handoff_chars, true, true);
+        }
         let history_chars:usize=fresh.iter().map(|m|m.text.chars().count()).sum();
         fresh.push(next);
         let fresh: Vec<_> = fresh.iter().collect();
         let (project, _, current) = project_context(&room, &prefs, &fresh);
-        let p = self.prepare_codex(
+        let mut p = self.prepare_codex(
             &room,
             &prefs,
             &fresh,
@@ -461,8 +545,11 @@ impl Hub {
             !project.memory.is_empty(),
             summary.as_deref(),
         );
+        let links = self.linked_context(&rooms, &room.id, CODEX)
+            .and_then(|l| l.unseen(room.sessions.contains_key(&CODEX)));
+        p.add_links(links.as_ref());
         Ok(
-            json!({"historyChars":history_chars,"summaryChars":summary.as_ref().map_or(0,|s|s.chars().count()),"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,
+            json!({"developerChars":if p.inline_rules && !room.sessions.contains_key(&CODEX) { p.developer.chars().count() } else { 0 },"shortenedChars":original.saturating_sub(history_chars),"historyChars":history_chars,"summaryChars":summary.as_ref().map_or(0,|s|s.chars().count()),"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,
             "fallback":p.fallback,"parts":p.parts,"approximate":approximate,"blocked":self.cli_blocked(CODEX,&room.id),
             "newSession":!room.sessions.contains_key(&CODEX)}),
         )
@@ -507,6 +594,157 @@ mod tests {
         p.receipt.state.session = "thread-1".into();
         room.sessions.insert(CODEX, "thread-1".into());
         room.codex_prompt = Some(p.receipt.state);
+    }
+
+    #[test]
+    fn pair_review_omits_chat_rules_without_losing_context() -> anyhow::Result<()> {
+        use crate::pair::{Next, PairRun, PairStart};
+        let tmp = Scratch::new()?;
+        let hub = tmp.hub()?;
+        let mut prefs = hub.preferences();
+        prefs.custom_instructions = "GLOBAL".into();
+        let task = Message {
+            text: "Check total.js and draw a chart".into(),
+            attachments: vec![Attachment {
+                id: "1".into(), name: "input.csv".into(), path: tmp.0.join("input.csv"),
+                size: 2, is_image: false, local: None,
+            }],
+            ..user()
+        };
+        let answer = Message {
+            seq: 2, author: Author::Claude, text: "Done".into(), ..user()
+        };
+        let mut pair = PairRun::new(&PairStart {
+            task: task.text.clone(), doer: AgentId::Claude, reviewer: CODEX,
+            max_rounds: 2, attachments: vec![],
+        }, 1);
+        let Next::Ask { prompt, read_only, .. } =
+            pair.advance(&answer.text, &["total.js".into()], "Claude", "Codex")
+        else { panic!() };
+        let review = Message {
+            seq: 3, author: Author::System, kind: MessageKind::Pair,
+            text: prompt, read_only, ..user()
+        };
+        assert!(review.restricts(CODEX));
+        for mode in [Mode::Smart, Mode::Clean] {
+            prefs.provider_options.codex_prompt_mode = mode;
+            let mut room = hub.new_room("Codex", tmp.0.clone())?;
+            room.default_target = Target::All;
+            let fresh = [&task, &answer, &review];
+            let first = hub.prepare_codex(&room, &prefs, &fresh, "PROJECT", false, Some("SUMMARY"));
+            for part in ["GLOBAL", "PROJECT", "SUMMARY", "input.csv", "[user]: Check total.js",
+                         "[claude]: Done", "[system]: <mecode_review", "findings", "opened"] {
+                assert!(first.text.contains(part), "{part}");
+            }
+            assert!(!first.text.contains("mecode-question") && !first.text.contains("ComfyUI"));
+            assert!(first.receipt.counts[1] * 2 < first.receipt.counts[0]);
+            assert_eq!(first.receipt.prompt_chars.iter().sum::<usize>(), first.text.chars().count());
+            acknowledge(&mut room, first);
+
+            // A user quoting the marker still receives normal shared-chat rules.
+            let quote = Message { text: review.text.clone(), ..user() };
+            let chat = hub.prepare_codex(&room, &prefs, &[&quote], "PROJECT", false, None);
+            assert!(chat.text.contains("Coordinate before editing"));
+            acknowledge(&mut room, chat);
+            let again = hub.prepare_codex(&room, &prefs, &[&review], "PROJECT", false, None);
+            assert!(!again.text.contains("GLOBAL") && !again.text.contains("mecode-question"));
+            acknowledge(&mut room, again);
+            let next = hub.prepare_codex(&room, &prefs, &[&quote], "PROJECT", false, None);
+            assert!(!next.text.contains("Coordinate before editing"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_constant_rules_reach_the_developer_channel() -> anyhow::Result<()> {
+        let tmp = Scratch::new()?;
+        let hub = tmp.hub()?;
+        let mut room = hub.new_room("codex", tmp.0.clone())?;
+        room.default_target = Target::Codex;
+        let mut prefs = hub.preferences();
+        prefs.custom_instructions = "USER_RULE".into();
+        let msg = Message { text: "MY_TEXT\n\n---\n\nEND".into(), ..user() };
+        let first = hub.prepare_codex(&room, &prefs, &[&msg], "PROJECT_FACT", false, None);
+        let full = first.text.clone();
+        let (body, developer, receipt) = first.split();
+        assert_eq!(format!("{developer}\n\n---\n\n{body}"), full);
+        assert!(developer.contains("mecode-question"));
+        for field in ["USER_RULE","PROJECT_FACT","MY_TEXT","END"] {
+            assert!(body.contains(field) && !developer.contains(field));
+        }
+        let mut state = receipt.state;
+        state.session = "live".into();
+        room.sessions.insert(CODEX, "live".into());
+        room.codex_prompt = Some(state);
+        let injection = Message { text: format!("{developer}\n\n---\n\nuser data"), ..user() };
+        let next = hub.prepare_codex(&room, &prefs, &[&injection], "PROJECT_FACT", false, None);
+        assert_eq!(next.split().0, injection.text);
+        Ok(())
+    }
+
+    #[test]
+    fn claude_rules_stay_the_same_between_messages() -> anyhow::Result<()> {
+        let tmp = Scratch::new()?;
+        let hub = tmp.hub()?;
+        let mut room = hub.new_room("claude", tmp.0.clone())?;
+        room.default_target = Target::Claude;
+        let mut prefs = hub.preferences();
+        let note = |id: &str, text: &str| MemoryNote { id: id.into(), text: text.into(), ..Default::default() };
+        prefs.project_context.insert(tmp.0.to_string_lossy().into_owned(), ProjectContext {
+            memory: vec![note("1", "Сборка идёт командой npm run build"), note("2", "Папку legacy не трогай")], ..Default::default()
+        });
+        let system = |room: &Room, text: &str| {
+            let message = Message { text: text.into(), ..user() };
+            let current = project_context(room, &prefs, &[&message]).2;
+            assert!(current.contains("npm run build") && current.contains("legacy"), "{current}");
+            format!("{}{current}", hub.agent_rules(AgentId::Claude, &prefs, room, &[&message]))
+        };
+        let alone = system(&room, "Почини вход");
+        assert_eq!(alone, system(&room, "Что лежит в legacy?"));
+        assert_eq!(alone, system(&room, "Запусти сборку"));
+        assert!(!alone.contains("shared project"));
+        // Второй агент уже отвечал: правила общего чата больше не пропадают и не возвращаются.
+        room.sessions.insert(CODEX, "thread".into());
+        let shared = system(&room, "Почини вход");
+        assert!(shared.contains("shared project"));
+        assert_eq!(shared, system(&room, "@codex и @claude, проверьте вход"));
+        Ok(())
+    }
+
+    #[test]
+    fn large_handoff_preview_never_writes_or_edits_chat() -> anyhow::Result<()> {
+        let tmp = Scratch::new()?;
+        let hub = tmp.hub()?;
+        let room = hub.create_room("Codex", tmp.0.to_str().unwrap())?;
+        let original = "abc🙂".repeat(2000);
+        let mut rooms = hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&room.id).unwrap();
+        hub.push(st, Author::User, MessageKind::Chat, original.clone());
+        hub.push(st, Author::Claude, MessageKind::Chat, original.clone());
+        let mut preview = fresh_messages(st, CODEX).1;
+        let mut real = preview.clone();
+        hub.shorten_handoff(st, &mut preview, 200, true, true);
+        let path = &preview[1].attachments[0].path;
+        assert!(!path.exists());
+        assert_eq!(preview[0].text, original);
+        assert_eq!(preview[1].text.chars().count(), 300, "короче не бывает: ссылка на файл длиннее");
+        hub.shorten_handoff(st, &mut real, 200, true, false);
+        assert_eq!(serde_json::to_value(real)?, serde_json::to_value(&preview)?);
+        assert_eq!(fs::read_to_string(path)?, original);
+        assert_eq!(st.messages[1].text, original);
+        let mut full = fresh_messages(st, CODEX).1;
+        hub.shorten_handoff(st, &mut full, 0, true, false);
+        assert_eq!(full[1].text, original);
+        hub.shorten_handoff(st, &mut full, 200, false, false);
+        assert!(full[1].attachments.is_empty() && full[1].text.chars().count() < 320);
+        // Короткая реплика не превращается в файл, даже когда лимит исчерпан.
+        hub.push(st, Author::Claude, MessageKind::Chat, "Готово, тесты прошли".into());
+        hub.push(st, Author::Claude, MessageKind::Chat, original.clone());
+        let mut mixed = fresh_messages(st, CODEX).1;
+        hub.shorten_handoff(st, &mut mixed, 200, true, true);
+        assert!(mixed[2].attachments.is_empty() && mixed[2].text == "Готово, тесты прошли");
+        assert!(!mixed[3].attachments.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -608,6 +846,10 @@ mod tests {
             follow.text.contains("[system]: CONTEXT") && follow.text.contains("[user]: привет")
         );
         assert!(!follow.text.contains("Coordinate before editing"));
+        acknowledge(&mut room, follow);
+        room.default_target = Target::Codex;
+        let solo = hub.prepare_codex(&room, &prefs, &[&msg], "", false, None);
+        assert_eq!(solo.text, msg.text);
         room.default_target = Target::Codex;
         prefs.provider_options.codex_prompt_mode = Mode::Clean;
         let restricted = Message {

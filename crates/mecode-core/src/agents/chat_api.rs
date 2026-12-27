@@ -214,13 +214,13 @@ impl ChatApi {
 }
 
 /// `forgot` — сообщение, до которого агент разговор не помнит.
-pub(crate) fn history(messages: &[Message], before: u64, forgot: u64) -> String {
+pub(crate) fn history(messages: &[Message], before: u64, forgot: u64, budget: usize) -> String {
     let end = messages.partition_point(|m| m.seq < before);
     let start = messages[..end]
         .iter()
         .rposition(|m| m.is_context_boundary() || m.seq == forgot)
         .map_or(0, |i| i + 1);
-    crate::hub::handoff_transcript(&messages[start..end])
+    crate::hub::limited_transcript(&messages[start..end], budget)
 }
 
 fn validate_key(s: &str) -> Result<()> {

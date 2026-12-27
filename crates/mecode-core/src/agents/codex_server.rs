@@ -29,6 +29,8 @@ const MAX_IDLE_AGE: Duration = Duration::from_secs(300);
 const SETUP_TIMEOUT: Duration = Duration::from_secs(4);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(40);
 const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+/// Настройки Codex лежат в файле рядом. Без ответа обходимся своими правилами.
+const CONFIG_TIMEOUT: Duration = Duration::from_secs(2);
 /// Молчание app-server после запуска хода: ход считается оборванным.
 const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -51,6 +53,7 @@ struct Launch {
     workspace: PathBuf,
     settings: AgentSettings,
     mcp: Value,
+    developer: String,
     memories: bool,
     disable_subagents: bool,
     priority: bool,
@@ -74,6 +77,7 @@ impl Launch {
             mcp: Value::Object(super::cli_servers(spec).into_iter().map(|(name, s)| {
                 (name, json!({"command": s.command, "args": s.args, "env": s.env}))
             }).collect()),
+            developer: spec.system.clone(),
             memories: spec.options.codex_memories,
             disable_subagents: spec.options.codex_disable_subagents,
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
@@ -125,6 +129,9 @@ impl Launch {
         let mut params =
             json!({ "cwd": cwd, "sandbox": sandbox, "approvalPolicy": policy,
                 "approvalsReviewer": reviewer, "config": config, "serviceTier":tier });
+        if !self.developer.is_empty() {
+            params["developerInstructions"] = json!(self.developer);
+        }
         if !self.settings.model.is_empty() {
             params["model"] = json!(self.settings.model);
         }
@@ -195,11 +202,11 @@ impl Pool {
             }
         };
         server.tree.hold();
-        let prompt = codex::prompt(spec);
+        server.protocol.pair_review = spec.pair_review;
         let result = if spec.task == Task::Compact {
             server.protocol.compact(&session, tx, cancel).await
         } else {
-            server.protocol.run(&session, input(&prompt, &spec.images), inbox, tx, cancel).await
+            server.protocol.run(&session, input(&turn_text(spec), &spec.images), inbox, tx, cancel).await
         };
         if aside || cancel.is_cancelled() || !server.protocol.finished {
             server.tree.kill();
@@ -249,6 +256,16 @@ impl Server {
     }
 }
 
+/// Codex записывает `developerInstructions` в разговор только при его начале: после `thread/resume`
+/// новые правила до модели не доходят (проверено на 0.180.0-alpha.5.1). Поэтому изменившиеся идут текстом.
+fn turn_text(spec: &TurnSpec) -> String {
+    if spec.session.is_some() && spec.inline_rules && !spec.system.is_empty() {
+        format!("{}\n\n---\n\n{}", spec.system, spec.prompt)
+    } else {
+        spec.prompt.clone()
+    }
+}
+
 struct Protocol<R, W> {
     lines: Lines<R>,
     writer: W,
@@ -258,6 +275,7 @@ struct Protocol<R, W> {
     model: Option<String>,
     effort: String,
     priority: bool,
+    pair_review: bool,
     last_total: Option<u64>,
     /// Codex сам сообщил о конце хода.
     finished: bool,
@@ -273,6 +291,7 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             model: None,
             effort: String::new(),
             priority: false,
+            pair_review: false,
             last_total: None,
             finished: false,
         }
@@ -363,6 +382,14 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             None => "thread/start",
         };
         let mut params = launch.thread_params(session)?;
+        // Наши правила заменили бы `developer_instructions` из настроек Codex, поэтому идут после них.
+        if let Some(ours) = params["developerInstructions"].as_str().map(str::to_owned)
+            && let Ok(Ok(config)) = tokio::time::timeout(CONFIG_TIMEOUT,
+                self.call("config/read", json!({"cwd":params["cwd"], "includeLayers":false}))).await
+            && let Some(own) = config["config"]["developer_instructions"].as_str().map(str::trim).filter(|s| !s.is_empty())
+        {
+            params["developerInstructions"] = json!(format!("{own}\n\n{ours}"));
+        }
         if aside {
             params["ephemeral"] = json!(true);
         }
@@ -476,6 +503,9 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
                 "input":input
             });
             if !self.effort.is_empty() {params["effort"] = json!(self.effort);}
+            if self.pair_review {
+                params["outputSchema"] = crate::pair::review_schema();
+            }
             let request = self.request("turn/start", params).await?;
             loop {
                 let message = self.read().await?;
@@ -721,11 +751,12 @@ mod tests {
             let launch = Launch {
                 bin: "codex".into(), account_home: None, workspace: ".".into(),
                 settings: AgentSettings { permission, ..Default::default() },
-                mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None, plan_tool: permission == Permission::Full,
+                developer: "trusted".into(), mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None, plan_tool: permission == Permission::Full,
             };
             for session in [None, Some("previous")] {
                 let params = launch.thread_params(session).unwrap();
                 assert_eq!(params["config"].get(codex::PLAN_TOOL).is_some(), permission == Permission::Full, "старый Codex эту настройку не поймёт");
+                assert_eq!(params["developerInstructions"], "trusted");
                 assert_eq!(params["sandbox"], requested);
                 assert_eq!(params["approvalPolicy"], policy);
                 assert_eq!(params["approvalsReviewer"], reviewer);
@@ -925,6 +956,39 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn rules_reach_new_and_running_conversations() {
+        let launch = Launch {
+            bin: "codex".into(), account_home: None, workspace: ".".into(),
+            settings: AgentSettings { permission: Permission::Read, ..Default::default() }, developer: "OURS".into(),
+            mcp: json!({}), memories: false, disable_subagents: false, priority: false, windows_sandbox: None, plan_tool: false,
+        };
+        for (own, expected) in [(json!("USER"), "USER\n\nOURS"), (Value::Null, "OURS")] {
+            let (mut client, mut peer) = pair();
+            let mock = async {
+                for (method, result) in [("initialize", json!({})), ("config/read", json!({"config":{"developer_instructions":own}})),
+                    ("thread/resume", json!({"thread":{"id":"s"},"sandbox":{"type":"readOnly"},"approvalPolicy":"never"}))] {
+                    let request = receive(&mut peer, method).await;
+                    if method == "initialize" { peer.write(json!({"id":request["id"],"result":result})).await.unwrap(); receive(&mut peer, "initialized").await; continue; }
+                    if method == "thread/resume" { assert_eq!(request["params"]["developerInstructions"], expected); }
+                    peer.write(json!({"id":request["id"],"result":result})).await.unwrap();
+                }
+            };
+            let ((), session) = tokio::join!(mock, client.prepare(&launch, Some("s"), false));
+            assert_eq!(session.unwrap(), "s");
+        }
+        let mut spec = TurnSpec {
+            inline_rules: true, pair_review: false, agent: crate::AgentId::Codex, task: Default::default(), workspace: ".".into(),
+            session: None, prompt: "TEXT".into(), system: "OURS".into(), settings: Default::default(), images: vec![], extra_dirs: vec![],
+            launch_retries: 0, options: Default::default(), env: vec![], mcp_servers: vec![],
+        };
+        assert_eq!(turn_text(&spec), "TEXT", "новый разговор получает правила через developerInstructions");
+        spec.session = Some("s".into());
+        assert_eq!(turn_text(&spec), "OURS\n\n---\n\nTEXT", "в идущем разговоре Codex их не запишет");
+        spec.inline_rules = false;
+        assert_eq!(turn_text(&spec), "TEXT", "без изменений правила не повторяются");
+    }
+
     /// Имитация `codex app-server`: в каждом ходе запускает фоновый процесс и по команде зависает.
     #[cfg(windows)]
     const APP_SERVER: &str = r#"
@@ -960,6 +1024,7 @@ for raw in sys.stdin:
         ).unwrap();
         let cfg = AgentConfig { bin: dir.join("codex.cmd").to_string_lossy().into_owned(), ..Default::default() };
         let spec = |prompt: &str| TurnSpec {
+            inline_rules: false, pair_review: false,
             agent: crate::AgentId::Codex,
             task: Default::default(),
             workspace: dir.clone(),

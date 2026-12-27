@@ -1795,6 +1795,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(workspace.join("note.txt"), "секрет").unwrap();
         let spec = TurnSpec {
+            inline_rules: false, pair_review: false,
             agent: AgentId::Claude,
             task: Default::default(),
             workspace: workspace.clone(),
@@ -1841,6 +1842,7 @@ pub(crate) mod tests {
 
     fn turn_spec(workspace: std::path::PathBuf, permission: Permission, model: &str) -> TurnSpec {
         TurnSpec {
+            inline_rules: false, pair_review: false,
             agent: AgentId::Claude,
             task: Default::default(),
             workspace,

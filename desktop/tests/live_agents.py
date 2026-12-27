@@ -1,6 +1,6 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--steps] [--board] [--plain] [--full] [--english]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--steps] [--board] [--plain] [--full] [--english] [--notes] [--swap] [--fake-codex]
 
 Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
 Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
@@ -10,6 +10,9 @@ Codex идёт в режиме «Авто»: так видно, что ему д
 --board проверяет доску: Codex узнаёт по проводу ответ Claude, указание из заметки не выполняется, в обсуждении отвечают оба.
 --plain включает обычную песочницу Codex: нужно, если его песочница с правами администратора не запускается.
 --full даёт Codex полный доступ, совсем без песочницы.
+--notes меняет заметку и инструкции посреди разговора и проверяет, что агент узнал об этом.
+--swap меняет роли в --pair: делает Codex, проверяет Claude.
+--fake-codex подставляет вместо Codex имитацию с ошибкой в коде: проверяющий Claude обязан её найти. Нужно, когда лимит Codex кончился.
 --english открывает окно на английском, пишет агентам по-английски и проверяет, что по-английски они и отвечают.
 
 Нужен вход в оба CLI. Расходует немного лимита: берёт самые лёгкие модели и короткие запросы.
@@ -29,6 +32,47 @@ PERMISSION = {"claude": "full", "codex": "full" if "--full" in sys.argv else "au
 # На низком рассуждении Luna иногда выдумывает ответ, не открывая файл.
 EFFORT = {"claude": "low", "codex": "medium"}
 ENGLISH = "--english" in sys.argv
+FAKE = "--fake-codex" in sys.argv
+# Исполнитель для «--pair --swap»: сначала пишет код с ошибкой, после замечаний исправляет её.
+CODEX = r'''
+use std::{io::{self,BufRead,Write},env,fs};
+fn send(s:&str){let mut o=io::stdout();writeln!(o,"{}",s).unwrap();o.flush().unwrap();}
+fn field(m:&str,name:&str)->String{
+    let key=format!("\"{}\":\"",name);
+    m.find(&key).map(|i|m[i+key.len()..].split('"').next().unwrap().to_string()).unwrap_or_default()
+}
+fn main(){
+    if env::args().nth(1).as_deref()!=Some("app-server"){println!("codex-fixture");return;}
+    for m in io::stdin().lock().lines().map_while(Result::ok){
+        let Some(at)=m.find("\"id\":") else{continue};
+        let id:String=m[at+5..].chars().take_while(|c|c.is_ascii_digit()).collect();
+        if id.is_empty(){continue;}
+        let method=field(&m,"method");
+        let result=match method.as_str(){
+            "thread/start"|"thread/resume"=>{
+                let kind=match field(&m,"sandbox").as_str(){"read-only"=>"readOnly","workspace-write"=>"workspaceWrite",_=>"dangerFullAccess"};
+                r#"{"thread":{"id":"s"},"sandbox":{"type":"KIND"},"approvalPolicy":"POLICY","approvalsReviewer":"WHO"}"#
+                    .replace("KIND",kind).replace("POLICY",&field(&m,"approvalPolicy")).replace("WHO",&field(&m,"approvalsReviewer"))
+            }
+            "turn/start"=>r#"{"turn":{"id":"t"}}"#.into(),
+            "model/list"=>r#"{"data":[{"id":"gpt-luna-test","isDefault":true}]}"#.into(),
+            "account/read"=>r#"{"account":{"type":"chatgpt"}}"#.into(),
+            _=>"{}".into(),
+        };
+        send(&[r#"{"id":"#,&id,r#","result":"#,&result,"}"].concat());
+        if method=="turn/start"{
+            let fixing=m.contains("<mecode_fix");
+            let code=if fixing {"export const total = (list) => list.reduce((sum, n) => sum + n, 0);\n"}
+                else {"export const total = (list) => list.reduce((sum, n) => sum - n, 0);\n"};
+            fs::write("total.js",code).unwrap();
+            let say=if fixing {r#"Fixed.\n```mecode-fixes\n{\"items\":[{\"n\":1,\"status\":\"fixed\"}]}\n```"#} else {"Done, the function is in total.js."};
+            send(r#"{"method":"item/completed","params":{"threadId":"s","turnId":"t","item":{"type":"fileChange","id":"f","status":"completed","changes":[{"path":"total.js","kind":{"type":"add"},"diff":""}]}}}"#);
+            send(&[r#"{"method":"item/completed","params":{"threadId":"s","turnId":"t","item":{"type":"agentMessage","id":"m","text":""#,say,r#""}}}"#].concat());
+            send(r#"{"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","status":"completed"}}}"#);
+        }
+    }
+}
+'''
 
 
 def say(russian, english):
@@ -195,17 +239,62 @@ def check(page, folder, _url):
         page.evaluate("folder=>createQuickChat(folder)", str(folder))
         light("claude", "edits")
         light("codex", PERMISSION["codex"])
-        page.evaluate("localStorage.setItem(pairChoiceKey,JSON.stringify({doer:'claude',reviewer:'codex',max_rounds:2}));setPairMode(activeId,true);renderControls()")
+        doer, reviewer = ("codex", "claude") if "--swap" in sys.argv else ("claude", "codex")
+        page.evaluate("([doer,reviewer])=>{localStorage.setItem(pairChoiceKey,JSON.stringify({doer,reviewer,max_rounds:2}));setPairMode(activeId,true);renderControls()}", [doer, reviewer])
         started = time.monotonic()
         send(say("Создай файл total.js с функцией total(list): она складывает числа из списка. Больше ничего не добавляй.",
                  "Create total.js with a function total(list) that adds up the numbers in the list. Do not add anything else."))
         text = wait("()=>[...messagesFor(activeId).values()].find(m=>m.kind==='pair'&&m.text.includes('mecode-pair'))?.text", seconds=300, what="итог проверки")
         page.wait_for_timeout(500)
         page.screenshot(path="target/window-tests/live-pair.png")
-        assert (folder / "total.js").exists() and '"approved":true' in text, (text, replies("codex")[-1:])
+        assert (folder / "total.js").exists() and '"approved":true' in text, (text, replies(reviewer)[-1:])
+        # Проверяющий обязан найти подставленную ошибку, а его JSON не должен попасть в чат.
+        assert not FAKE or '"state":"fixed"' in text, (text, replies(reviewer))
+        assert not any(said.lstrip().startswith("{") for said in replies(reviewer)), replies(reviewer)
+        # «Файлы открыл» — слова агента. Чтение видно по его действиям до первого вывода.
+        rows = page.evaluate("a=>[...messagesFor(activeId).values()].filter(m=>m.author===a).map(m=>[m.kind,m.text.split('\\n')[0]])", reviewer)
+        first = next(i for i, row in enumerate(rows) if row[0] == "chat")
+        print("Действия до первого вывода:", rows[:first], flush=True)
+        assert any("total.js" in text for kind, text in rows[:first] if kind == "activity"), rows
+        assert not any("StructuredOutput" in text for _, text in rows), rows
         english()
+        print("Вывод проверяющего:", *(said.split("```")[0].strip() for said in replies(reviewer)), sep="\n  ", flush=True)
         print(f"PASS «Сделать и проверить» за {time.monotonic() - started:.0f} с: {text.splitlines()[0]}", flush=True)
         agents = [name for name in LIGHT if name in sys.argv[1:]]
+    if "--notes" in sys.argv:
+        for agent in agents:
+            page.evaluate("folder=>createQuickChat(folder)", str(folder))
+            light(agent, PERMISSION[agent])
+            note = f"live-{agent}"
+
+            def remember(text, old=None):
+                page.evaluate("""async([id,text,expected])=>{
+                    const state=await settingInvoke('project_memory',{roomId:activeId,query:''});
+                    await settingInvoke('update_project_note',{change:{roomId:activeId,scope:state.scope,id,text,pinned:false,source:null,expected}});
+                }""", [note, text, old])
+
+            def ask(text):
+                before = len(replies(agent))
+                send(f"@{agent} {text}")
+                wait("([a,n])=>[...messagesFor(activeId).values()].filter(m=>m.author===a&&m.kind==='chat').length>n", [agent, before], what=f"{agent} не ответил")
+                idle(agent)
+                return replies(agent)[-1]
+
+            question = say("Какое кодовое имя выпуска записано в заметках проекта? Ответь одним словом, файлы не открывай.",
+                           "What release codename do the project notes give? Answer with one word, do not open files.")
+            first, second = "KESTREL", "HERON"
+            remember(say("Кодовое имя выпуска: ", "Release codename: ") + first)
+            said = ask(question)
+            assert first in said.upper(), said
+            remember(say("Кодовое имя выпуска: ", "Release codename: ") + second, say("Кодовое имя выпуска: ", "Release codename: ") + first)
+            said = ask(question)
+            assert second in said.upper() and first not in said.upper(), said
+            page.evaluate("text=>saveCoreSettings({custom_instructions:text})", say("Каждый ответ заканчивай словом ГОТОВО.", "End every reply with the word FINISHED."))
+            said = ask(say("Сколько будет 2+2?", "What is 2+2?"))
+            assert say("ГОТОВО", "FINISHED") in said.upper(), said
+            page.evaluate("saveCoreSettings({custom_instructions:''})")
+            print(f"PASS {agent} узнал об изменённой заметке и новых инструкциях посреди разговора", flush=True)
+        return english()
     for agent in agents:
         page.evaluate("folder=>createQuickChat(folder)", str(folder))
         model = light(agent, PERMISSION[agent])
@@ -301,7 +390,7 @@ def check(page, folder, _url):
 if __name__ == "__main__":
     browser_smoke.check = check
     try:
-        browser_smoke.run(real_agents=True, language=say("ru", "en-US"), executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))
+        browser_smoke.run(real_agents=True, codex_cli=CODEX if FAKE else None, codex_server=FAKE, language=say("ru", "en-US"), executable=os.getenv("MECODE_TEST_EXE", "desktop/target/release/mecode.exe"))
     finally:
         # Claude Code хранит разговоры по папкам. Убираем только папки этой проверки.
         for path in (Path.home() / ".claude" / "projects").glob("*mecode-browser-*"):

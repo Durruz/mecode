@@ -33,6 +33,21 @@ window.codexPrompt = (() => {
       } finally {select.disabled = false;}
     };
     const card = bbCard(tr("Оптимизация контекста"),row);
+    const handoff = settingsSelect([...new Set([0,1000,2000,4000,8000,16000,32000,options.handoff_chars ?? 4000])].sort((a,b)=>a-b)
+      .map(n=>[String(n),n ? count(n)+tr(" симв.") : tr("Полный текст")]),String(options.handoff_chars ?? 4000));
+    handoff.id="handoff-budget";
+    let lastBudget=handoff.value;
+    handoff.onchange=async()=>{
+      handoff.disabled=true;
+      try {
+        await saveCoreSettings({provider_options:{handoff_chars:Number(handoff.value)}});
+        lastBudget=handoff.value;
+        showError("settings-error",null);
+      } catch(error) {handoff.value=lastBudget;showError("settings-error",error);}
+      finally {handoff.disabled=false;}
+    };
+    card.querySelector(".bb-card-body").append(bbRow(tr("Ответы других агентов"),
+      tr("Лимит цитат на ход для всех агентов. Длинные ответы для Codex и Claude сохраняются во вложениях чата. Ваши сообщения не сокращаются."),handoff));
     const thresholds=[...new Set([50,65,75,80,85,90,95,policy.auto_percent].filter(Boolean))].sort((a,b)=>a-b);
     const auto=settingsSelect([["off",tr("Выключено")],...thresholds.map(v=>[String(v),tr`${v}% окна`])],policy.safety_gate&&policy.auto_percent?String(policy.auto_percent):"off");
     auto.id="cp-threshold";
@@ -116,9 +131,11 @@ window.codexPrompt = (() => {
       const groups=result.text.split(/\n+/).map(line=>line.trim().replace(/\s+/gu," ")).filter(line=>line.length>=40);
       const repeated=groups.length-new Set(groups).size;
       if(repeated)notes.push(tr`Повторяющихся строк в запросе — ${repeated}. Проверьте инструкции и цитаты.`);
+      if (result.shortenedChars) notes.push(tr("Сокращены цитаты других агентов. Убрано символов") + " " + count(result.shortenedChars));
       if (result.blocked) notes.push(tr("Профиль достиг порога. Отправка приостановлена."));
       if (result.fallback) notes.push(tr("Состояние сеанса не подтверждено. Mecode повторит правила."));
       if (result.approximate) notes.push(tr("Точные пути и длина появятся после загрузки вложений."));
+      if(result.developerChars) notes.push(tr("Начальные правила передаются через developerInstructions при работе с Codex App Server."));
       if (notes.length) dlg.append(node("p","cp-note",notes.join(" ")));
       const text = node("pre","",result.text);
       text.tabIndex = 0;

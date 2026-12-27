@@ -168,7 +168,8 @@ def check(page, folder, _url):
     assert table["Сообщения"]==["298,8 тыс.","29,9 %"] and table["Буфер автосжатия"]==["400 тыс.","40,0 %"],table
     assert table["Свободное место"]==["266,7 тыс.","26,7 %"] and table["Инструменты MCP (отложенная загрузка)"]==["33,5 тыс.","—"],table
     lists=[" ".join(t.split()) for t in panel.locator(".context-list summary").all_inner_texts()]
-    assert lists==["Инструменты MCP 3","Skills 12","Инструменты MCP (отложенная загрузка) 37"],lists
+    assert lists[:3]==["Инструменты MCP 3","Skills 12","Инструменты MCP (отложенная загрузка) 37"],lists
+    assert len(lists)==4 and lists[3].startswith("Что отправил Mecode"),lists
     panel.locator(".context-list summary").nth(1).click()
     assert panel.locator(".context-list").nth(1).locator("li").count()==12
     page.screenshot(path=str(out/"context-lists.png"),animations="disabled")

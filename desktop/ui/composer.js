@@ -351,6 +351,31 @@ function contextList(list) {
   return details;
 }
 
+function appendPromptParts(block, agent, usage) {
+  const parts = usage.prompt_chars;
+  if (Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
+    const labels = [tr("Сообщения"), tr("Ваши инструкции"), tr("Проект и память"), tr("Пути вложений"), tr("Правила и разметка"), tr("Сводка и цитаты")];
+    const estimate = n => Math.ceil(n / 3);
+    const details = node("details", "context-list context-prompt");
+    details.open = openContextLists.has(agent + "-prompt");
+    details.addEventListener("toggle", () => openContextLists[details.open ? "add" : "delete"](agent + "-prompt"));
+    const summary = node("summary");
+    summary.append(node("span", "", tr("Что отправил Mecode")), node("span", "", "≈ " + contextShort.format(estimate(parts.reduce((a, b) => a + b, 0)))));
+    const items = node("ul");
+    parts.forEach((value, i) => {
+      if (!value) return;
+      const item = node("li");
+      item.append(node("span", "", labels[i]), node("span", "", "≈ " + contextCount.format(estimate(value))));
+      items.append(item);
+    });
+    details.append(summary, items);
+    details.title = tr("Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается.");
+    const group = node("div", "context-lists");
+    group.append(details);
+    block.append(group);
+  }
+}
+
 function contextAgentPanel(agent, usage, titled) {
   const block = node("section", `context-agent ${agent}`);
   if (titled) block.append(node("h3", "", names[agent]));
@@ -363,6 +388,7 @@ function contextAgentPanel(agent, usage, titled) {
   if (!(size > 0)) {
     total.append(node("span", "", tr`Использовано: ${contextShort.format(used)}`), node("span", "", tr("Размер окна неизвестен")));
     block.append(total);
+    appendPromptParts(block, agent, usage);
     return block;
   }
   const share = (value) => contextShare.format(value / size);
@@ -432,28 +458,7 @@ function contextAgentPanel(agent, usage, titled) {
     group.append(...lists.map(contextList));
     block.append(group);
   }
-  const parts = usage.prompt_chars;
-  if (agent === "codex" && Array.isArray(parts) && parts.length === 6 && parts.every(n => Number.isSafeInteger(n) && n >= 0)) {
-    const labels = [tr("Сообщения"), tr("Ваши инструкции"), tr("Проект и память"), tr("Пути вложений"), tr("Правила и разметка"), tr("Сводка и цитаты")];
-    const estimate = n => Math.ceil(n / 3);
-    const details = node("details", "context-list context-prompt");
-    details.open = openContextLists.has("codex-prompt");
-    details.addEventListener("toggle", () => openContextLists[details.open ? "add" : "delete"]("codex-prompt"));
-    const summary = node("summary");
-    summary.append(node("span", "", tr("Что отправил Mecode")), node("span", "", "≈ " + contextShort.format(estimate(parts.reduce((a, b) => a + b, 0)))));
-    const items = node("ul");
-    parts.forEach((value, i) => {
-      if (!value) return;
-      const item = node("li");
-      item.append(node("span", "", labels[i]), node("span", "", "≈ " + contextCount.format(estimate(value))));
-      items.append(item);
-    });
-    details.append(summary, items);
-    details.title = tr("Текст и пути уже входят во ввод. Содержимое вложений здесь не учитывается.");
-    const group = node("div", "context-lists");
-    group.append(details);
-    block.append(group);
-  }
+  appendPromptParts(block, agent, usage);
   return block;
 }
 
