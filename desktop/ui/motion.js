@@ -56,6 +56,11 @@ const uiMotion = (() => {
     if (!el?.animate || !enabled()) return;
     el.animate([{translate:'0 0', opacity:1}, {translate:'0 -13px', opacity:0, offset:.45}, {translate:'0 13px', opacity:0, offset:.46}, {translate:'0 0', opacity:1}], {duration:380, easing:ease});
   }
+  // Мышь и рамки кнопок измерены в точках экрана, а внутри снимка окна каждый размер умножает масштаб интерфейса.
+  const circle = (radius, x, y) => {
+    const zoom = root.currentCSSZoom || 1;
+    return `circle(${radius / zoom}px at ${x / zoom}px ${y / zoom}px)`;
+  };
   // Новая тема раскрывается кругом от нажатия. Менять состояние умеет и без эффекта.
   let pointer = null;
   document.addEventListener('pointerdown', event => { pointer = {x:event.clientX, y:event.clientY, at:performance.now()}; }, true);
@@ -64,7 +69,7 @@ const uiMotion = (() => {
     if (!enabled() || document.hidden || !document.startViewTransition || !recent || root.dataset.motionInput === 'keyboard') return change();
     const {x, y} = pointer, reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
     const transition = document.startViewTransition(change);
-    transition.ready.then(() => root.animate({clipPath:[`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`]},
+    transition.ready.then(() => root.animate({clipPath:[circle(0, x, y), circle(reach, x, y)]},
       {duration:460, easing:'cubic-bezier(.3,.6,.2,1)', pseudoElement:'::view-transition-new(root)'})).catch(() => {});
   }
   // Тот же круг для одного окна: растёт из кнопки, а при сворачивании стягивается обратно в неё.
@@ -78,7 +83,7 @@ const uiMotion = (() => {
     transition.ready.then(() => {
       const {x, y} = open ? from : centre(), r = area.getBoundingClientRect();
       const reach = Math.hypot(Math.max(x - r.left, r.right - x), Math.max(y - r.top, r.bottom - y));
-      const clipPath = [`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`];
+      const clipPath = [circle(0, x, y), circle(reach, x, y)];
       root.animate({clipPath:open ? clipPath : clipPath.reverse()},
         {duration:open ? 420 : 360, easing:open ? 'cubic-bezier(.3,.6,.2,1)' : 'cubic-bezier(.5,.05,.3,1)', fill:'forwards', pseudoElement:`::view-transition-${side}(root)`});
     }).catch(() => {});

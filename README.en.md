@@ -87,7 +87,7 @@ Ask one agent to add file search, a second to write the tests and a third to rev
 - **Commands.** Click `>_` in an agent's card to see its commands, output and errors. **My terminal** is for your own.
 - **Appearance.** Clay is the default design. There are also Mecode, Orbit, Studio, Paper, Focus and Terminal.
 
-![Commands and output in the agent terminal](docs/screenshots/agent-terminal.png)
+![Mecode settings](docs/screenshots/settings-en.png)
 
 Chats and settings are stored on your computer in `%APPDATA%\mecode`. When you message an agent, your request and the selected context may be sent to its provider. Do not publish your profile, keys or backups with private data.
 

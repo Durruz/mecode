@@ -166,6 +166,24 @@ def check(page, folder, url):
     camera.locator("[data-part=split-draft]").fill("")
     print("PASS окно разворачивается и сворачивается одной кнопкой", flush=True)
 
+    # Круг растёт из самой кнопки и стягивается в неё же, в том числе при увеличенном интерфейсе.
+    page.emulate_media(reduced_motion="no-preference")
+    page.evaluate("""()=>{window.circles=[];const play=Element.prototype.animate;
+        Element.prototype.animate=function(frames,options){if(options?.pseudoElement)circles.push(frames.clipPath);return play.call(this,frames,options)}}""")
+    for scale in (1, 1.25):
+        page.evaluate("z=>{document.documentElement.style.zoom=z;circles.length=0}", scale)
+        page.get_by_role("button", name="Показать все окна").click()
+        page.wait_for_timeout(600)
+        button = middle(camera.locator(".cw-expand"))
+        for step, name in enumerate(("Развернуть", "Свернуть")):
+            camera.get_by_role("button", name=name).click()
+            wait("n=>circles.length>n&&!document.documentElement.dataset.unfold", step)
+            small = page.evaluate("n=>circles[n][n?1:0].match(/[\\d.]+/g).map(Number)", step)
+            assert small[0] == 0 and all(abs(small[i + 1] * scale - button[i]) < 2 for i in (0, 1)), (scale, name, small, button)
+    page.evaluate("document.documentElement.style.zoom=''")
+    page.emulate_media(reduced_motion="reduce")
+    print("PASS круг разворачивания растёт из кнопки при масштабе 100 и 125 %", flush=True)
+
     # Инструменты справа работают с выбранным окном: главного чата на доске нет.
     (folder / "rings.txt").write_text("кольца", encoding="utf8")
     page.evaluate("()=>{setPanelVisibility($('inspector'),true);selectPanel('files')}")
