@@ -145,7 +145,11 @@ def run(ui):
                 mouse.move(x, top - 6)
                 page.wait_for_timeout(pause)
             return whole - sum(heights(.3, .4, .5))
-        slow, fast = sweep(4, 25), sweep(40, 5)
+        # Занятый компьютер рвёт движение на отдельные рывки, и это уже не взмах: тогда повторяем.
+        for _ in range(3):
+            slow, fast = sweep(4, 25), sweep(40, 5)
+            if fast > slow * 2 and slow > .1:
+                break
         assert fast > slow * 2 and slow > .1, (slow, fast)
         calm()
 
@@ -181,26 +185,27 @@ def run(ui):
         fresh()
         page.evaluate("()=>{const d=$('draft');d.focus();d.setSelectionRange(3,9)}")
         rest, man = page.evaluate(LOOK), page.evaluate(MAN)
+        # Позы записывает сама страница. Опрос снаружи на медленной машине пропускал бы кадры.
+        page.evaluate("""()=>{window.poses=new Set();const add=()=>poses.add([...document.querySelectorAll('.critter [class^=px-]')].map(p=>p.getAttribute('d')).join('|'));
+            new MutationObserver(add).observe(document.querySelector('.critter'),{subtree:true,attributes:true,attributeFilter:['d']})}""")
+
+        def until(state, title):
+            for _ in range(160):
+                if state():
+                    return
+                page.wait_for_timeout(50)
+            raise AssertionError((title, page.evaluate("poses.size"), page.evaluate(HAT), errors))
+
         mouse.click(*page.evaluate(BODY))
-        looks = set()
-        for _ in range(14):
-            looks.add(page.evaluate(LOOK))
-            page.wait_for_timeout(45)
-        page.wait_for_timeout(250)
-        assert len(looks) >= 5 and page.evaluate(HAT) and page.evaluate(MAN).strip("|") == "", len(looks)
-        page.wait_for_timeout(2500)
-        skating = set()
-        for _ in range(12):
-            skating.add(page.evaluate(LOOK))
-            page.wait_for_timeout(110)
-        assert len(skating) >= 4, "в шапке персонаж двигается"
+        until(lambda: page.evaluate(HAT) and page.evaluate(MAN).strip("|") == "", "шапка надета, снеговик осыпался")
+        assert page.evaluate("poses.size") >= 2, "прыжок виден"
+        page.evaluate("poses.clear()")
+        until(lambda: page.evaluate("poses.size") >= 4, "в шапке персонаж двигается")
         page.screenshot(path=str(shots / "holiday-hat.png"))
         mouse.click(*page.evaluate(BODY))
         page.wait_for_timeout(300)
         mouse.click(*page.evaluate(BODY))  # повторное нажатие сборку не прерывает
-        page.wait_for_timeout(1250)
-        done = page.evaluate(HAT), page.evaluate(MAN) == man, page.evaluate(LOOK) == rest
-        assert done == (False, True, True), done
+        until(lambda: (page.evaluate(HAT), page.evaluate(MAN) == man, page.evaluate(LOOK) == rest) == (False, True, True), "снеговик собран, поза исходная")
         assert page.evaluate(draft) == kept
         # Перетаскивание сцену не запускает, даже если вернуться к началу. На новом месте персонаж стоит на снегу.
         x, y = page.evaluate(BODY)

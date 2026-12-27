@@ -1,11 +1,12 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--plain] [--full]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--steps] [--plain] [--full]
 
 Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
 Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
 --picture просит Codex нарисовать одну картинку: она тратит лимит изображений.
 --pair проверяет «Сделать и проверить»: Claude делает, Codex проверяет.
+--steps просит агента вести план и проверяет, что список шагов виден в карточке и в чате.
 --plain включает обычную песочницу Codex: нужно, если его песочница с правами администратора не запускается.
 --full даёт Codex полный доступ, совсем без песочницы.
 
@@ -113,6 +114,16 @@ def check(page, folder, _url):
         idle(agent)
         assert made.is_file() and b"ready" in made.read_bytes().replace(b"\0", b""), replies(agent)[-1:]
         print(f"PASS {agent} создал файл в режиме {PERMISSION[agent]}", flush=True)
+
+        if "--steps" in sys.argv:
+            (folder / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+            send(f"@{agent} Исправь ошибку в calc.py, добавь функцию multiply, напиши test_calc.py и запусти его. Веди план работы.")
+            wait("()=>document.querySelector('.turn-card .plan-step')", seconds=150, what="список шагов в карточке")
+            page.screenshot(path=f"target/window-tests/live-steps-{agent}.png")
+            idle(agent)
+            steps = page.evaluate("()=>[...(document.querySelector('#feed .agent-plan')?.querySelectorAll('.plan-step')||[])].map(s=>[s.dataset.state,s.innerText])")
+            assert len(steps) >= 2 and any(state == "completed" for state, _ in steps), steps
+            print(f"PASS {agent} список шагов: {steps}", flush=True)
 
         if agent == "codex" and "--picture" in sys.argv:
             send("@codex Нарисуй маленький синий круг на белом фоне. Одна картинка, без пояснений.")

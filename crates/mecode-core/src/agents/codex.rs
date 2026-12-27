@@ -3,8 +3,10 @@
 use serde_json::Value;
 use tokio::process::Command;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
 
 use chrono::Utc;
 
@@ -150,6 +152,38 @@ impl DrawnPictures {
     }
 }
 
+/// Список шагов Codex даёт модели только с этой настройкой (проверено на 0.180.0).
+/// Версия, которая её не знает, откажется запускаться, поэтому сначала спрашиваем сам CLI.
+pub(super) const PLAN_TOOL: &str = "tools.update_plan.enabled";
+
+fn plan_support() -> &'static Mutex<HashMap<String, bool>> {
+    static SUPPORT: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    SUPPORT.get_or_init(Mutex::default)
+}
+
+/// Ответ `learn_plan_tool`. Пока CLI не спросили, настройку не передаём.
+pub(super) fn has_plan_tool(cfg: &AgentConfig) -> bool {
+    plan_support().lock().unwrap().get(&cfg.bin).copied().unwrap_or(false)
+}
+
+/// Один раз для каждого CLI: местная команда без модели и сети, меньше 0,1 с.
+pub(super) async fn learn_plan_tool(cfg: &AgentConfig) {
+    if plan_support().lock().unwrap().contains_key(&cfg.bin) { return; }
+    let mut cmd = Command::new(&cfg.bin);
+    super::apply_account(&mut cmd, crate::AgentId::Codex, cfg.account_home.as_deref());
+    cmd.args(["features", "list", "-c", &format!("{PLAN_TOOL}=true")])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let known = match crate::process::ProcessTree::spawn_async(&mut cmd) {
+        Ok((mut child, _tree)) => match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+            Ok(status) => status.is_ok_and(|status| status.success()),
+            // Компьютер занят: спросим в следующий раз.
+            Err(_) => return,
+        },
+        Err(_) => false,
+    };
+    plan_support().lock().unwrap().insert(cfg.bin.clone(), known);
+}
+
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     let s = &spec.settings;
     let mut cmd = Command::new(&cfg.bin);
@@ -188,6 +222,9 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     cmd.args(["-c", if spec.options.codex_memories { "features.memories=true" } else { "features.memories=false" }]);
     if spec.options.codex_disable_subagents {
         cmd.args(["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"]);
+    }
+    if has_plan_tool(cfg) {
+        cmd.args(["-c", &format!("{PLAN_TOOL}=true")]);
     }
     cmd.args(&cfg.extra_args);
     // `-i` принимает несколько файлов подряд, поэтому `--` отделяет их от id сессии и `-`.
@@ -693,6 +730,30 @@ mod tests {
     fn permission_flags() {
         assert_eq!(permission_args(Permission::Full), vec!["--dangerously-bypass-approvals-and-sandbox"]);
         assert!(permission_args(Permission::Auto).contains(&"approvals_reviewer=\"auto_review\"".to_string()));
+    }
+
+    /// Настоящий CLI на незнакомую настройку отвечает ошибкой, поэтому без его согласия её не передаём.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn plan_tool_is_enabled_only_when_codex_knows_it() {
+        let dir = std::env::temp_dir().join(format!("mecode-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, code) in [("new.cmd", 0), ("old.cmd", 1)] {
+            let bin = dir.join(name);
+            std::fs::write(&bin, format!("@echo %*>>\"%~dpn0.log\"\r\n@exit /b {code}\r\n")).unwrap();
+            let cfg = AgentConfig { bin: bin.to_string_lossy().into_owned(), ..crate::Config::default().codex };
+            assert!(!has_plan_tool(&cfg), "до ответа CLI настройки нет");
+            learn_plan_tool(&cfg).await;
+            learn_plan_tool(&cfg).await;
+            assert_eq!(has_plan_tool(&cfg), code == 0, "{name}");
+            let asked = std::fs::read_to_string(bin.with_extension("log")).unwrap();
+            assert_eq!(asked.lines().count(), 1, "спрашиваем один раз: {asked}");
+            assert!(asked.contains("features list -c") && asked.contains(PLAN_TOOL));
+        }
+        let missing = AgentConfig { bin: dir.join("none.exe").to_string_lossy().into_owned(), ..crate::Config::default().codex };
+        learn_plan_tool(&missing).await;
+        assert!(!has_plan_tool(&missing));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

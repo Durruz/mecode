@@ -18,8 +18,9 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
 LOGS = ROOT / "target" / "window-tests"
 INSTALL = "essentials" if os.environ.get("MECODE_TEST_INSTALL") else None  # меняет программы и PATH всей машины
-# По одному и в этом порядке, после остальных. codex_context измеряет задержки: соседние окна исказили бы результат.
-ALONE = ["codex_context"] + ([INSTALL] if INSTALL else [])
+# По одному и в этом порядке, после остальных. codex_context измеряет задержки, а holiday_play водит мышью
+# в реальном времени: соседние окна исказили бы результат.
+ALONE = ["holiday_play", "codex_context"] + ([INSTALL] if INSTALL else [])
 NEEDS = {"runtime": "MECODE_TEST_LLAMA"}  # сценарий -> переменная с внешней программой
 LIMIT = 150
 INSTALL_LIMIT = 1500  # сам сценарий ждёт программы до 600 с и каждого агента до 300 с
@@ -84,7 +85,12 @@ def main():
             print(f"повтор {name}, в первый раз:\n" + first.read_text("utf-8", "replace")[-3000:], flush=True)
             report(run(name))
     for name, _, _, log in failed:
-        print(f"\n==== {name}\n" + log.read_text("utf-8", "replace")[-3000:])
+        text = log.read_text("utf-8", "replace")
+        print(f"\n==== {name}\n" + text[-3000:])
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # Сводка запуска видна без входа в GitHub, журнал нет.
+            tail = text[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+            print(f"::error title=Сценарий {name}::{tail}", flush=True)
     print(f"\nПрошло {len(names) - len(failed)} из {len(names)}")
     return bool(failed)
 

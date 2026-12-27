@@ -55,6 +55,7 @@ struct Launch {
     disable_subagents: bool,
     priority: bool,
     windows_sandbox: Option<&'static str>,
+    plan_tool: bool,
 }
 
 impl Launch {
@@ -77,6 +78,7 @@ impl Launch {
             disable_subagents: spec.options.codex_disable_subagents,
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
             windows_sandbox: codex::windows_sandbox(spec.settings.permission, cfg.account_home.as_deref(), &spec.workspace, spec.options.codex_plain_sandbox),
+            plan_tool: codex::has_plan_tool(cfg),
         })
     }
 
@@ -107,6 +109,9 @@ impl Launch {
         }
         if let Some(sandbox) = self.windows_sandbox {
             config["windows.sandbox"] = json!(sandbox);
+        }
+        if self.plan_tool {
+            config[codex::PLAN_TOOL] = json!(true);
         }
         if self.disable_subagents {
             config["features.multi_agent"] = json!(false);
@@ -156,6 +161,7 @@ impl Pool {
                 .position(|entry| Some(&entry.session) == spec.session.as_ref())
                 .map(|index| idle.remove(index))
         };
+        codex::learn_plan_tool(cfg).await;
         let launch = Launch::for_turn(cfg, spec)?;
         let aside = spec.task == Task::Aside;
         // У обычного хода есть запасной путь через exec, у сжатия и копии сессии его нет.
@@ -715,10 +721,11 @@ mod tests {
             let launch = Launch {
                 bin: "codex".into(), account_home: None, workspace: ".".into(),
                 settings: AgentSettings { permission, ..Default::default() },
-                mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None,
+                mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None, plan_tool: permission == Permission::Full,
             };
             for session in [None, Some("previous")] {
                 let params = launch.thread_params(session).unwrap();
+                assert_eq!(params["config"].get(codex::PLAN_TOOL).is_some(), permission == Permission::Full, "старый Codex эту настройку не поймёт");
                 assert_eq!(params["sandbox"], requested);
                 assert_eq!(params["approvalPolicy"], policy);
                 assert_eq!(params["approvalsReviewer"], reviewer);

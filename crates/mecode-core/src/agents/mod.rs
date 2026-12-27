@@ -254,6 +254,7 @@ impl Adapter {
                 run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
             }
             Adapter::Codex => {
+                codex::learn_plan_tool(&cfg.codex).await;
                 let (cmd, stdin) = codex::command(&cfg.codex, &spec);
                 let rollout = std::sync::Mutex::new((spec.session.clone(), false));
                 let pictures = std::sync::Mutex::new(codex::DrawnPictures::new(cfg.codex.account_home.clone(), spec.session.clone()));
