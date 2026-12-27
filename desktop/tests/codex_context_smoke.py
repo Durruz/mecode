@@ -131,7 +131,8 @@ def check(page, folder, _url):
     assert counts==[20900,10600,1500,2700,ctx["window"]-35700],counts
     assert "Использовано: 14 %" in panel.inner_text()
     panel.locator("summary").click()
-    assert "Пути вложений" in panel.inner_text()
+    # Блок раскрывается плавно, на медленной машине текст появляется не сразу.
+    panel.get_by_text("Пути вложений").first.wait_for()
     page.evaluate("renderContext()")
     assert panel.locator("details").evaluate("el=>el.open")
     output=Path("target/qa0113")
@@ -148,7 +149,7 @@ def check(page, folder, _url):
             if width in (1280,640):
                 panel.screenshot(path=str(output/f"context-{theme}-{width}.png"),animations="disabled")
     page.keyboard.press("Escape")
-    assert panel.is_hidden()
+    panel.wait_for(state="hidden")
 
     # A mode change forces a new server. The server confirms only read access,
     # so the first (and only) delivery should go to exec. Its reported total
