@@ -2,7 +2,7 @@
 
 [Русский](../SETTINGS.md) · **English** · [User guide](USER-GUIDE.md) · [README](../../README.en.md)
 
-> Section names here come from the English interface, which arrives in Mecode 0.14.0. The current public release, 0.13.0, has a Russian interface. Links marked “RU” lead to pages in Russian.
+> The English interface needs Mecode 0.14.0 or newer. Links marked “RU” lead to pages in Russian.
 
 Open **Settings** at the bottom of the left panel. **Ctrl+F** starts the search, **Enter** opens the first result. In a narrow window the sections are in a drop-down list. Click the version to open **Updates**. You change the options of a single chat in the message field and the chat menu. For agents the order is: the defaults for new chats, then the chat's own settings, then the project's limit and plan mode.
 
