@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::running::Running;
 use super::{AgentEvent, clip};
+use crate::plan::{PlanChange, PlanStep, StepState};
 use crate::process::ProcessTree;
 
 const PROTOCOL_VERSION: u64 = 1;
@@ -124,6 +125,12 @@ fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
         Some("tool_call_update") if update["status"].as_str() == Some("failed") => {
             let title = update["title"].as_str().unwrap_or("Инструмент");
             vec![AgentEvent::Activity(format!("Не удалось: {}", clip(title, 140)))]
+        }
+        Some("plan") => {
+            let steps = update["entries"].as_array().into_iter().flatten()
+                .filter_map(|entry| Some(PlanStep::new(entry["content"].as_str()?, StepState::parse(entry["status"].as_str()?)?)))
+                .collect();
+            vec![AgentEvent::Plan(PlanChange::All { note: String::new(), steps })]
         }
         Some("usage_update") => {
             let used = update["used"].as_u64();
@@ -379,6 +386,15 @@ mod tests {
         let mut message = String::new();
         let events = update_events(&update, &mut message);
         (events, message)
+    }
+
+    #[test]
+    fn plan_update_lists_every_step() {
+        let (events, message) = collect(json!({"sessionUpdate":"plan","entries":[
+            {"content":"Раз","priority":"high","status":"completed"},{"content":"Два","priority":"low","status":"in_progress"}]}));
+        assert_eq!(events, [AgentEvent::Plan(PlanChange::All { note: String::new(),
+            steps: vec![PlanStep::new("Раз", StepState::Completed), PlanStep::new("Два", StepState::InProgress)] })]);
+        assert!(message.is_empty());
     }
 
     #[test]

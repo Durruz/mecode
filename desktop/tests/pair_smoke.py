@@ -128,7 +128,13 @@ def check(page, folder, _url):
     shot("working")
     (doer / "work").touch()
     now("Codex проверяет")
-    assert (reviewer / "sandbox").read_text() == "read-only"
+    # Шаг виден раньше, чем процесс проверяющего успевает запуститься.
+    asked = reviewer / "sandbox"
+    for _ in range(200):
+        if asked.exists() and asked.read_text():
+            break
+        page.wait_for_timeout(50)
+    assert asked.read_text() == "read-only"
     (reviewer / "review1").touch()
     now("Claude исправляет")
     feed = page.locator("#feed")
@@ -151,7 +157,7 @@ def check(page, folder, _url):
     assert feed.locator(".pair-divider").all_inner_texts() == ["Проверка 1 из 2", "Исправление замечаний", "Проверка 2 из 2"]
     assert (folder / "total.js").read_text("utf-8") == "исправлено"
     card.locator("summary", has_text="Снято после возражения").click()
-    assert "Claude: название задано в задаче" in card.inner_text()
+    card.get_by_text("Claude: название задано в задаче").wait_for()  # блок раскрывается плавно
     card.scroll_into_view_if_needed()
     shot("result")
     for width in (900, 640, 390):

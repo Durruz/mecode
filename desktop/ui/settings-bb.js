@@ -58,7 +58,9 @@ function bbSelect(key, title, description, options) {
   const select = settingsSelect(options, String(settingsPreferences[key]));
   select.className = "bb-select";
   select.setAttribute("aria-label", title);
-  select.addEventListener("change", () => setDesktopPreference(key, typeof settingsPreferences[key] === "number" ? Number(select.value) : select.value));
+  select.dataset.preference = key;
+  const apply = () => setDesktopPreference(key, typeof settingsPreferences[key] === "number" ? Number(select.value) : select.value);
+  select.addEventListener("change", () => ["colorMode", "palette", "theme"].includes(key) ? uiMotion.reveal(apply) : apply());
   return bbRow(title, description, select);
 }
 
@@ -174,6 +176,11 @@ applyDisplayOptions();
 
 function renderAppearanceSettings(page) {
   page.append(designPicker());
+  const festive = bbCard("Праздник",
+    bbToggle("holiday", "Новогоднее оформление", "Снег в чате, сугроб на поле ввода и снеговик. Подходит к любому дизайну."));
+  festive.classList.add("holiday-card");
+  page.append(festive);
+  holiday.dress(festive.querySelector(".bb-card-body"));
   page.append(displayCard());
   page.append(
     bbCard("Внешний вид",
@@ -181,6 +188,7 @@ function renderAppearanceSettings(page) {
       bbSelect("palette", "Палитра", "Меняет акцент и цвета темы в классическом дизайне Mecode.", bbPalettes),
       bbSelect("theme", "Фон тёмной темы", "Оттенок поверхностей, когда выбрана палитра «По умолчанию».", [["graphite", "Графит"], ["slate", "Сланец"], ["warm", "Тёплая"]]),
       bbSelect("faviconColor", "Цвет значка", "Красить значок вкладки, чтобы различать копии.", bbFaviconLabels),
+      bbToggle("toolbarMenu", "Инструменты в одном меню", "Редкие кнопки вверху окна убираются в меню «Инструменты». Для дизайна Clay."),
       bbToggle("fadeInactive", "Затемнять неактивные панели", "Цвета панелей без фокуса становятся менее насыщенными."),
       bbSelect("textSize", "Размер текста", "Размер шрифта в ленте чата.", [["normal", "Обычный"], ["large", "Крупный"]])));
 }
@@ -270,6 +278,8 @@ function applyColorMode() {
 function applyBbPreferences() {
   applyStreamerMode();
   applyColorMode();
+  document.documentElement.dataset.toolbar = settingsPreferences.toolbarMenu ? "menu" : "all";
+  document.documentElement.toggleAttribute("data-holiday", Boolean(settingsPreferences.holiday));
   document.documentElement.dataset.fadeInactive = String(Boolean(settingsPreferences.fadeInactive));
   document.documentElement.dataset.hideClaude = String(Boolean(settingsPreferences.collapseClaude));
   document.documentElement.dataset.hideCodex = String(Boolean(settingsPreferences.collapseCodex));
@@ -578,7 +588,7 @@ function claudeApiForm(initial, action, submit, embedded = false) {
   const chatStatus = claudeApiStatus();
   const docsHint = node("p", "muted", claudeApiDocsHint(initial.base_url || ""));
   docsHint.hidden = !docsHint.textContent;
-  const urlNote = node("p", "muted", "Адрес изменился: введите ключ для нового адреса. Старый ключ туда не отправляется; ID профиля и история MeCode сохраняются, а сессия Claude Code начнётся с нового адреса.");
+  const urlNote = node("p", "muted", "Адрес изменился: введите ключ для нового адреса. Старый ключ туда не отправляется; ID профиля и история Mecode сохраняются, а сессия Claude Code начнётся с нового адреса.");
   urlNote.hidden = true;
 
   const normalized = (url) => String(url || "").trim().replace(/\/+$/, "");
@@ -673,7 +683,7 @@ function claudeApiForm(initial, action, submit, embedded = false) {
 
   const card = embedded ? node("div", "cx-anthropic") : bbCard(initial.name || "Claude Code со своим API");
   if (initial.id) {
-    card.append(bbRow("ID профиля", "История MeCode остаётся привязанной к этому профилю при смене адреса.", node("code", "", initial.id)));
+    card.append(bbRow("ID профиля", "История Mecode остаётся привязанной к этому профилю при смене адреса.", node("code", "", initial.id)));
   }
   settingsForm(card, [
     ...(!embedded ? [bbRow("Базовый URL", "Адрес шлюза с Anthropic Messages. Для CCode — https://api.ccode.si.", baseUrl)] : []),
@@ -832,7 +842,7 @@ async function renderMcpSettings(page) {
   const name = profileFieldMcp("Имя сервера", "Filesystem");
   const command = profileFieldMcp("Команда", "npx");
   const args = node("textarea", "bb-input");
-  args.rows = 2;
+  args.rows = 3;
   args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n/workspace";
   args.setAttribute("aria-label", "Аргументы MCP-сервера");
   const env = node("textarea", "bb-input");

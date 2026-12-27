@@ -26,7 +26,7 @@
 #sidebar .sidebar-nav-item[aria-pressed=true] svg {color:var(--accent)}
 #sidebar .sidebar-nav-item {position:relative;flex-direction:column;height:50px;gap:4px;padding:0 2px;font-size:12px;line-height:1.25}
 #sidebar .sidebar-nav-item svg {width:18px;height:18px}
-#sidebar .nav-badge {position:absolute;top:4px;left:calc(50% + 7px);min-width:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--accent-ink);font:700 10.5px/16px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;text-align:center}
+#sidebar .nav-badge {position:absolute;top:4px;left:calc(50% + 7px);min-width:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--accent-ink);font:700 11px/16px 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;text-align:center}
 #sidebar .history-tools {display:flex;align-items:center;gap:1px;margin-left:auto;min-width:0}
 #sidebar .history-tools>button:not(.room-sort) {display:grid;place-items:center;flex:none;width:27px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--side-muted)}
 #sidebar .history-tools>button:not(.room-sort):hover {background:var(--hover);color:var(--text)}
@@ -49,7 +49,7 @@
 #sidebar .room-group-title>svg {margin-left:auto;width:14px;height:14px;color:var(--muted);transition:transform .15s ease}
 #sidebar .room-group-title[aria-expanded=false]>svg {transform:rotate(-90deg)}
 .history-group-label {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.history-total {padding:1px 5px;min-width:18px;border-radius:6px;font:600 10.5px/1.35 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;color:var(--side-muted);background:var(--hover);text-align:center}
+.history-total {padding:1px 5px;min-width:18px;border-radius:6px;font:600 11px/1.35 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;color:var(--side-muted);background:var(--hover);text-align:center}
 .history-pinned {display:grid;color:var(--accent);transform:rotate(25deg)}
 #sidebar .room-row {position:relative;display:flex;align-items:center;padding:0;margin:0;gap:0;min-width:0;border-radius:10px;background:transparent;box-shadow:none}
 #sidebar .room-row:hover,#sidebar .room-row:focus-within {background:var(--hover)}
@@ -70,7 +70,7 @@
 #sidebar .history-details time:before {display:none}
 #sidebar .room-origin,#sidebar .room-working {display:grid;place-items:center;color:var(--accent);flex:none}
 #sidebar .room-origin svg {width:13px;height:13px}
-#sidebar .room-draft {font-weight:600;font-size:10.5px;border-radius:4px;color:var(--side-accent-text)}
+#sidebar .room-draft {font-weight:600;font-size:11px;border-radius:4px;color:var(--side-accent-text)}
 #sidebar .room-unread-dot {margin:0;width:6px;height:6px;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
 #sidebar .room-row :is(.room-pin,.room-more) {display:grid;place-items:center;position:absolute;margin:0;top:5px;right:4px;border-radius:6px;width:25px;height:24px;color:var(--side-muted);background:none;opacity:0;pointer-events:none}
 #sidebar .room-row .room-pin {right:29px}
@@ -113,6 +113,11 @@
 [data-design=orbit] #sidebar .sidebar-inner:has(#sidebar-limits:not(.collapsed)):after {display:none}
 /* WebView2: custom thumb, no Windows arrow buttons or grey track. */
 @media (forced-colors:none) {
+  ::-webkit-scrollbar {width:9px;height:9px;background:transparent}
+  ::-webkit-scrollbar-button {display:none;width:0;height:0}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner {background:transparent}
+  ::-webkit-scrollbar-thumb {border:2px solid transparent;border-radius:30px;background:color-mix(in srgb,var(--muted) 42%,transparent);background-clip:padding-box;min-height:32px}
+  ::-webkit-scrollbar-thumb:hover {background-color:color-mix(in srgb,var(--muted) 75%,transparent)}
   :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll) {scrollbar-width:auto;scrollbar-color:auto}
   :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar {width:7px;height:7px;background:transparent}
   :is(#room-list,#limits-body,#sidebar,.room-menu,#inspector,.feed-scroll)::-webkit-scrollbar-button {display:none;width:0;height:0}

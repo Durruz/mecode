@@ -21,8 +21,9 @@
 .chat-panes.is-split .participants { display: none; }
 .chat-panes.is-split .composer-note:has(#queue-status:empty) { display: none; }
 .chat-panes.is-split .feed, .chat-panes.is-split .composer-area { padding-inline: 16px; }
-.chat-panes.is-split .composer-area { max-height: 55%; overflow-y: auto; }
-.chat-panes.is-split .composer-area:has(.aside-card) { max-height: 75%; }
+/* --snow-room — место под сугроб из holiday.css. */
+.chat-panes.is-split .composer-area { max-height: calc(55% + var(--snow-room, 0px)); overflow-y: auto; }
+.chat-panes.is-split .composer-area:has(.aside-card) { max-height: calc(75% + var(--snow-room, 0px)); }
 .chat-panes.is-split .aside-card { max-height: min(240px, 28dvh); }
 .chat-panes.is-split .composer-area:has(.composer-popover:not([hidden]), .mention-list:not([hidden]), details[open]) {
   overflow: visible;
@@ -85,7 +86,7 @@
 #chat-panes.is-split > .conversation { min-height:0; height:100%; min-width:0; border-top:1px solid var(--line); }
 #chat-panes.is-split .conversation-header { min-width:0; padding:4px 8px; min-height:40px; }
 #chat-panes.is-split .header-actions { gap:2px; }
-#chat-panes .pane-action { min-width:24px; padding:2px; color:var(--muted); font-size:17px; }
+#chat-panes .pane-action { width:28px; min-width:28px; height:28px; min-height:28px; padding:0; color:var(--muted); border-color:transparent; }
 #chat-panes .pane-action:hover { color:var(--text); background:var(--hover); }
 .chat-panes:not(.is-split) .pane-grip,.chat-panes.solo > :not(.maximized),.chat-panes.solo .pane-grip { display:none!important; }
 #chat-panes.solo > .maximized { grid-area:1/1/-1/-1; }
@@ -119,4 +120,33 @@
 }
 @media (max-height:740px) {
   .chat-panes.is-split:is([data-count="3"],[data-count="4"]) { grid-template-rows:repeat(2,minmax(300px,1fr)); overflow:auto; }
+}
+
+/* Панель в половину высоты окна: три, четыре или два чата друг над другом. Кнопки поля ввода остаются в одной строке,
+   в невысоком окне само поле ниже. Для окна до 720 точек у главного чата есть свои правила в workspace.css. */
+@media (max-height: 1040px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > main.conversation:not([data-count="3"] > .pane-leading) {
+    @container (min-width: 340px) {
+      & #composer .composer-routing { flex-wrap: nowrap; column-gap: 4px; }
+      /* Место сначала получают агенты, название папки занимает остаток. */
+      & #change-workspace { flex: 1 1 28px; min-width: 28px; max-width: max-content; overflow: hidden; }
+      & #composer .targets { flex: 0 1 auto; min-width: 0; margin-left: auto; }
+      & .composer-footer { flex-wrap: nowrap; gap: 4px; }
+      & .composer-tools { flex: 1 1 36%; gap: 2px; }
+      & .message-actions { min-width: 0; max-width: 62%; gap: 1px; }
+    }
+  }
+}
+@media (max-height: 800px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > .conversation:not([data-count="3"] > .pane-leading) [data-part="split-draft"] { min-height: 44px; height: 44px; }
+}
+@media (min-height: 721px) and (max-height: 800px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > main.conversation:not([data-count="3"] > .pane-leading) {
+    & .composer-area { padding-block: 4px 8px; }
+    & #composer { padding: 7px 10px; }
+    & #composer .composer-routing { padding-bottom: 4px; }
+    & #draft { min-height: 44px; height: 44px; }
+    /* Подсказка в одну строку: вторая обрывалась бы посередине. */
+    & #draft:placeholder-shown { white-space: nowrap; overflow: hidden; }
+  }
 }

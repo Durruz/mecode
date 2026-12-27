@@ -70,13 +70,16 @@
 .workspace-review .change-numbers { font: 12px var(--mono); white-space: nowrap; }
 .workspace-review .change-numbers .added { color: var(--wr-add); }
 .workspace-review .change-numbers .removed { color: var(--wr-remove); }
-.wr-tree, .wr-diff { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.wr-tree, .wr-diff { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .wr-tree { padding: 6px; }
 .wr-tree summary { padding: 6px; cursor: pointer; color: var(--wr-subtle); border-radius: 6px; }
 .wr-file { width: 100%; text-align: left; }
 .wr-file .change-numbers { margin-left: auto; max-width: 50%; overflow: hidden; }
 .wr-file > svg, .wr-file-status { flex: none; width: 16px; }
-.wr-file-status { text-align: center; font: 12px var(--mono); color: var(--wr-subtle); }
+/* Цветная точка: в узком списке слово не помещается, оно остаётся для подсказки и чтения с экрана. */
+.wr-file-status { overflow: hidden; width: 8px; height: 8px; margin-inline: 4px; border-radius: 50%; color: transparent; font-size: 1px; background: light-dark(#a8690b, #e5b567); }
+.wr-file-status[data-kind="новый"] { background: var(--wr-add); }
+.wr-file-status[data-kind="удалён"], .wr-file-status[data-kind="конфликт"] { background: var(--danger); }
 .wr-file > svg { display: none; color: var(--wr-add); }
 .wr-file.is-viewed > svg { display: block; }
 .wr-file.is-viewed .wr-file-status { display: none; }

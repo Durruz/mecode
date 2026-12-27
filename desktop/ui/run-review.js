@@ -208,7 +208,8 @@ async function renderRunReview(content, room) {
     const list = node("div", "run-review-files");
     for (const change of changes) {
       const row = node("div", "run-review-file");
-      const open = node("button", "run-review-file-button", `${change.status} · ${change.path}`);
+      const open = node("button", "run-review-file-button", change.path);
+      open.append(node("span", "change-kind", gitChangeName(change.status)));
       open.type = "button";
       open.addEventListener("click", () => void reviewOpenDiff(room.id, change.path, diffBox, record, planVersion, diffVersion, status));
       const note = settingsButton("Замечание", () => {

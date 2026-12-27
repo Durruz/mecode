@@ -17,7 +17,7 @@
 .setup-body .design-options .design-choice { padding:10px 12px; gap:4px; cursor:pointer; }
 .setup-body .design-preview { height:clamp(54px,9vh,95px); margin-bottom:5px; }
 .setup-controls,.setup-footer,.setup-release,.terminal-setup { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.setup-controls { margin:5px 0 12px; }
+.setup-controls { margin:12px 0; }
 .setup-action { padding:6px 10px; border:1px solid var(--line-strong); border-radius:8px; background:var(--raised); color:var(--text); font:600 12px 'Segoe UI',sans-serif; }
 .setup-action:enabled:hover { background:var(--hover); border-color:var(--accent); }
 .setup-body h3 { font:600 14px 'Segoe UI',sans-serif; margin:17px 0 8px; }
@@ -36,10 +36,10 @@
 .setup-need small { display:block; font-size:12px; line-height:1.45; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
 .setup-need small.setup-error { color:var(--danger,#d76b61); }
 .setup-mark { width:18px; height:18px; box-sizing:border-box; border:2px solid var(--line-strong); border-radius:50%; }
-.setup-need[data-state=ready] .setup-mark { border-color:var(--accent); background:radial-gradient(circle,var(--accent) 45%,transparent 50%); }
-.setup-need:is([data-state=missing],[data-state=old]) { background:color-mix(in srgb,var(--danger,#d76b61) 6%,var(--raised)); }
-.setup-need:is([data-state=missing],[data-state=old]) .setup-mark { border-color:var(--danger,#d76b61); }
-.setup-need:is([data-state=missing],[data-state=old]) .setup-tag { color:var(--danger,#d76b61); }
+.setup-need[data-state=ready] .setup-mark { display:grid; place-items:center; border-color:var(--accent); background:var(--accent); }
+.setup-need[data-state=ready] .setup-mark::after { content:""; width:7px; height:4px; margin-top:-2px; border:solid var(--accent-ink); border-width:0 0 2px 2px; transform:rotate(-45deg); }
+.setup-need:is([data-state=missing],[data-state=old]) .setup-mark { border-style:dashed; border-color:var(--muted); }
+.setup-need:is([data-state=missing],[data-state=old]) .setup-tag { color:var(--body); }
 .setup-need[data-update] .setup-tag { color:var(--accent); }
 .setup-need[data-state=installing] .setup-mark { border-color:var(--line-strong); border-top-color:var(--accent); animation:setup-turn .9s linear infinite; }
 @keyframes setup-turn { to { transform:rotate(1turn); } }

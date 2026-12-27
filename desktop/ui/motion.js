@@ -41,6 +41,32 @@ const uiMotion = (() => {
   function enter(el) {
     play(el, [{opacity:.64, transform:'translateY(4px)'}, {opacity:1, transform:'none'}], 145);
   }
+  // Ответ или шаг агента пришёл сам, поэтому виден и тем, кто работает с клавиатуры.
+  function arrive(el, distance = 7) {
+    if (!el?.animate || !enabled() || document.hidden) return;
+    el.animate([{opacity:0, transform:`translateY(${distance}px)`}, {opacity:1, transform:'none'}], {duration:230, easing:ease});
+  }
+  // Звонок у колокольчика: одно короткое качание.
+  function ring(el) {
+    if (!el?.animate || !enabled() || document.hidden) return;
+    el.animate([0, 13, -10, 6, -3, 0].map(angle => ({transform:`rotate(${angle}deg)`, transformOrigin:'50% 15%'})), {duration:620, easing:'ease-in-out'});
+  }
+  // Стрелка улетает вверх, на её место снизу приходит новая.
+  function launch(el) {
+    if (!el?.animate || !enabled()) return;
+    el.animate([{translate:'0 0', opacity:1}, {translate:'0 -13px', opacity:0, offset:.45}, {translate:'0 13px', opacity:0, offset:.46}, {translate:'0 0', opacity:1}], {duration:380, easing:ease});
+  }
+  // Новая тема раскрывается кругом от нажатия. Менять состояние умеет и без эффекта.
+  let pointer = null;
+  document.addEventListener('pointerdown', event => { pointer = {x:event.clientX, y:event.clientY, at:performance.now()}; }, true);
+  function reveal(change) {
+    const recent = pointer && performance.now() - pointer.at < 4000;
+    if (!enabled() || document.hidden || !document.startViewTransition || !recent || root.dataset.motionInput === 'keyboard') return change();
+    const {x, y} = pointer, reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const transition = document.startViewTransition(change);
+    transition.ready.then(() => root.animate({clipPath:[`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`]},
+      {duration:460, easing:'cubic-bezier(.3,.6,.2,1)', pseudoElement:'::view-transition-new(root)'})).catch(() => {});
+  }
   function stop() {
     for (const {animation} of running.values()) animation.cancel();
     running.clear();
@@ -62,5 +88,5 @@ const uiMotion = (() => {
       if (effect instanceof CSSTransition && /(?:color|shadow)$|^(?:fill|stroke)$/.test(effect.transitionProperty)) effect.finish();
     }
   }).observe(root, {attributes:true, attributeFilter:paletteAttrs});
-  return { enabled, shift, enter };
+  return { enabled, shift, enter, arrive, ring, launch, reveal };
 })();

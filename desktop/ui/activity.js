@@ -23,10 +23,71 @@ function commandPurpose(cmd, neutral=false) {
 // Прячем только настоящие значения. Само слово token встречается в именах файлов и в обычных командах.
 const secretValue=/(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[=:]\s*\S|--(?:token|password|passwd|secret|api-key|auth)[= ]+\S|\bbearer\s+\S{6}|private key|(?:\bsk-|ghp_|github_pat_)[\w-]{12,}|:\/\/[^/\s]+:[^/\s]+@/i;
 
+// ---- План агента: пока он работает, приходит событием, потом лежит в истории записью «План» (см. plan.rs) ----
+const planMarks={" ":"pending","~":"in_progress",x:"completed"};
+function parsePlan(text) {
+  const [head,...lines]=String(text||"").split("\n");
+  const title=/^План(?:: (.+))?$/.exec(head);
+  const steps=lines.map(line=>/^\[([ ~x])\] (.+)$/.exec(line));
+  if (!title || !steps.length || steps.some(step=>!step)) return null;
+  return {note:title[1]||"",steps:steps.map(step=>({text:step[2],state:planMarks[step[1]]}))};
+}
+const planCount=steps=>steps.filter(step=>step.state==="completed").length+" из "+steps.length;
+function planStateName(state,live) {
+  if (state==="completed") return "Готово";
+  if (state==="in_progress") return live?"Выполняется":"Не закончено";
+  return live?"Ожидает":"Не начато";
+}
+function planNode() {
+  const box=node("section","agent-plan"),head=node("div","plan-head"),list=node("div","plan-steps");
+  box.setAttribute("aria-label","План агента");
+  list.setAttribute("role","list");
+  head.append(node("strong","plan-note"),node("span","plan-count"));
+  box.append(head,list);
+  return box;
+}
+// Строки обновляются на месте: кружок текущего шага крутится без рывков, а прокрутка не прыгает.
+function paintPlan(box,plan,live) {
+  const [note,count]=box.querySelectorAll(".plan-head > *"),list=box.querySelector(".plan-steps");
+  note.textContent=plan.note||"План";
+  count.textContent=planCount(plan.steps);
+  box.classList.toggle("is-live",live);
+  plan.steps.forEach((step,i)=>{
+    let row=list.children[i];
+    if (!row) {
+      row=node("div","plan-step");
+      row.setAttribute("role","listitem");
+      const mark=node("span","plan-mark");
+      mark.setAttribute("role","img");
+      row.append(mark,node("span","plan-text"));
+      list.append(row);
+    }
+    const [mark,text]=row.children,name=planStateName(step.state,live);
+    if (text.textContent!==step.text) text.textContent=step.text;
+    if (row.dataset.state!==step.state) row.dataset.state=step.state;
+    mark.setAttribute("aria-label",name);
+    mark.title=name;
+  });
+  while (list.children.length>plan.steps.length) list.lastElementChild.remove();
+  return box;
+}
+// В длинном плане виден текущий шаг. Список двигается только при смене шага, поэтому листать его можно.
+function followPlan(box,plan) {
+  const list=box.querySelector(".plan-steps"),running=plan.steps.findIndex(step=>step.state==="in_progress");
+  const at=running>=0?running:plan.steps.findLastIndex(step=>step.state==="completed");
+  // Пока карточка скрыта, высоты нет: прокрутим, когда она появится.
+  if (at<0 || !list.clientHeight || list.dataset.at===String(at)) return;
+  list.dataset.at=at;
+  const row=list.children[at];
+  list.scrollTop=row.offsetTop-(list.clientHeight-row.offsetHeight)/2;
+}
+
 // «↳ » в начале ставит ядро: действие выполнил помощник агента.
 function describeActivity(raw, starting=false) {
   const full=String(raw || "").trim();
   if (full.startsWith("↳ ")) return {...describeActivity(full.slice(2),starting),helper:true};
+  const plan=parsePlan(full);
+  if (plan) return {label:"План",detail:planCount(plan.steps),kind:"plan"};
   const value=full;
   const lines = value.split(/\r?\n/);
   const first = lines[0];
@@ -70,7 +131,7 @@ function describeActivity(raw, starting=false) {
 
 // Фазы, о которых сообщает ядро, пока действие ещё не началось.
 const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл",
-  "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Сжимает контекст","Сжимает контекст…"]);
+  "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Обновляет план","Сжимает контекст","Сжимает контекст…"]);
 
 function activityBasename(value) {
   return String(value||"").trim().split(/[\\/]+/).filter(Boolean).pop()||"";
@@ -87,6 +148,7 @@ function activityPreview(raw, starting=false) {
   const label=String(info.label||"");
   const detail=String(info.detail||"").trim();
   if (info.kind==="think") return {text:"Размышление",think:true,failed:false};
+  if (info.kind==="plan") return {text:"План · "+detail,think:false,failed:false};
   if (info.kind==="hidden") return {text:"Действие с закрытыми данными",think:false,failed:false};
   if (info.kind==="command") {
     const name=info.note||commandPurpose(detail,true)||"Команда "+shortCommand(detail);
@@ -278,7 +340,7 @@ function refreshLiveTurns(){
       const recent=node("details","turn-recent");
       recent.append(node("summary"),node("ol"));
       const log=node("ol","turn-log");log.setAttribute("aria-label","Последние шаги");
-      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),log,recent);
+      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),planNode(),log,recent);
       mount.append(card);
     }
     const state=liveTurn(room,agent),entry=turnEntry(room.id,agent);
@@ -297,15 +359,25 @@ function refreshLiveTurns(){
     if(ask)ask.hidden=!busy;
     set(".turn-queued",busy && room.queued?.includes(agent)?"Следующее сообщение в очереди до конца текущей задачи":"");
     card.classList.toggle("turn-failed",!!state.failed);
+    const plan=entry?.plan?.steps?.length?entry.plan:null,planBox=card.querySelector(".agent-plan");
+    planBox.hidden=!plan;
+    if(plan&&planBox.shown!==plan){
+      planBox.shown=plan;
+      paintPlan(planBox,plan,true);
+    }
+    if(plan)followPlan(planBox,plan);
     const details=card.querySelector("details"),log=card.querySelector(".turn-log");
     // Текущее действие уже стоит в заголовке, в списке только законченные.
     const steps=(entry?.recent||[]).filter(step=>step.took!==undefined);
-    const mark=(entry?.lastAction||0)+":"+steps.length;
+    const mark=(entry?.lastAction||0)+":"+steps.length+":"+!!plan;
     if(card.dataset.changes!==mark){
       card.dataset.changes=mark;
-      const rows=groupSteps(steps),shown=rows.slice(-VISIBLE_STEPS);
+      // План важнее отдельных действий: они остаются под «Все шаги».
+      const rows=groupSteps(steps),shown=plan?[]:rows.slice(-VISIBLE_STEPS);
+      const known=log.lastElementChild?.textContent;
       log.replaceChildren(...shown.map(step=>stepRow(step)));
-      const earlier=rows.slice(0,-VISIBLE_STEPS);
+      if(shown.length&&log.lastElementChild.textContent!==known)uiMotion.arrive(log.lastElementChild,4);
+      const earlier=plan?rows:rows.slice(0,-VISIBLE_STEPS);
       details.querySelector("summary").textContent="Все шаги · "+(entry?.steps||steps.length);
       details.querySelector("ol").replaceChildren(...(earlier.length?rows.map(step=>stepRow(step,true)):[]));
       details.hidden=!earlier.length;

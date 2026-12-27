@@ -3,6 +3,8 @@ const companionComposer = document.getElementById("composer");
 const companionConversation = companionComposer.closest(".conversation");
 const companionDock = companionComposer.querySelector(".composer-companions");
 let companionDrag;
+// Масштаб интерфейса меняет размеры на экране, а сдвиг задаётся в точках стилей.
+const companionZoom = () => Number(document.documentElement.style.zoom) || 1;
 
 companionDock.addEventListener("pointerdown", (event) => {
   const companion = event.target.closest(".composer-companion");
@@ -10,23 +12,32 @@ companionDock.addEventListener("pointerdown", (event) => {
   const frame = companionComposer.getBoundingClientRect();
   const bounds = companion.getBoundingClientRect();
   const previous = Number(companion.dataset.offset || 0);
+  // В новогоднем оформлении короткое нажатие запускает сцену, поэтому рисунок трогается с места только после порога.
+  const winter = document.documentElement.hasAttribute("data-holiday");
+  const ratio = companionZoom();
   companionDrag = {
     companion, id: event.pointerId, x: event.clientX, y: event.clientY,
-    previous, offset: previous,
-    min: previous + frame.left - bounds.left + 5,
-    max: previous + frame.right - bounds.right - 5,
+    previous, offset: previous, ratio, winter, moved: false,
+    min: previous + (frame.left - bounds.left) / ratio + 5,
+    max: previous + (frame.right - bounds.right) / ratio - 5,
   };
   companion.setPointerCapture(event.pointerId);
-  companion.classList.add("dragging");
+  companion.classList.toggle("dragging", !winter);
   event.preventDefault();
 });
+// Нажатие на персонажа не забирает курсор из поля ввода.
+companionDock.addEventListener("mousedown", (event) => event.preventDefault());
 
 companionDock.addEventListener("pointermove", (event) => {
   const drag = companionDrag;
   if (!drag || drag.id !== event.pointerId) return;
-  drag.offset = Math.max(drag.min, Math.min(drag.max, drag.previous + event.clientX - drag.x));
+  const dx = (event.clientX - drag.x) / drag.ratio, dy = (event.clientY - drag.y) / drag.ratio;
+  drag.moved ||= Math.hypot(dx, dy) >= 5;
+  if (drag.winter && !drag.moved) return;
+  drag.companion.classList.add("dragging");
+  drag.offset = Math.max(drag.min, Math.min(drag.max, drag.previous + dx));
   drag.companion.style.setProperty("--companion-x", `${drag.offset}px`);
-  drag.companion.style.setProperty("--companion-y", `${Math.min(16, event.clientY - drag.y)}px`);
+  drag.companion.style.setProperty("--companion-y", `${Math.min(16, dy)}px`);
 });
 
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
@@ -39,6 +50,9 @@ for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     drag.companion.style.setProperty("--companion-x", `${offset}px`);
     drag.companion.classList.remove("dragging");
     drag.companion.style.removeProperty("--companion-y");
+    if (!drag.winter) return;
+    if (drag.moved) holiday?.moved();
+    else if (type === "pointerup") holiday?.meet();
   });
 }
 
@@ -47,8 +61,9 @@ new ResizeObserver(() => {
   for (const companion of companionDock.children) {
     if (companion === companionDrag?.companion || !companion.dataset.offset) continue;
     const bounds = companion.getBoundingClientRect();
-    const correction = Math.max(0, frame.left + 5 - bounds.left)
-      - Math.max(0, bounds.right - frame.right + 5);
+    const ratio = companionZoom();
+    const correction = Math.max(0, (frame.left - bounds.left) / ratio + 5)
+      - Math.max(0, (bounds.right - frame.right) / ratio + 5);
     if (!bounds.width || !correction) continue;
     const offset = Number(companion.dataset.offset) + correction;
     companion.dataset.offset = String(offset);

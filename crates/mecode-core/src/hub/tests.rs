@@ -2254,6 +2254,76 @@ for raw in sys.stdin:
         Ok(())
     }
 
+    const PLANNING_SERVER: &str = r#"
+import json, os, sys, time
+HERE = os.path.dirname(sys.argv[0])
+def send(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def plan(note, *steps): send({"method":"turn/plan/updated","params":{"threadId":"s","turnId":"t","explanation":note,"plan":[{"step":s,"status":k} for s, k in steps]}})
+for raw in sys.stdin:
+    m = json.loads(raw); i = m.get("id"); method = m.get("method")
+    if method == "initialize": send({"id":i,"result":{}})
+    elif method in ("thread/start", "thread/resume"):
+        p = m["params"]
+        kind = {"read-only":"readOnly","workspace-write":"workspaceWrite","danger-full-access":"dangerFullAccess"}[p["sandbox"]]
+        send({"id":i,"result":{"thread":{"id":"s"},"sandbox":{"type":kind},"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":p["approvalsReviewer"]}})
+    elif method == "turn/start":
+        send({"id":i,"result":{"turn":{"id":"t"}}})
+        if "PLAN" in m["params"]["input"][-1]["text"].split("---")[-1]:
+            plan("Сначала читаю", ("Прочитать", "inProgress"), ("Проверить", "pending"))
+            while not os.path.exists(os.path.join(HERE, "go")): time.sleep(.02)
+            plan(None, ("Прочитать", "completed"), ("Проверить", "completed"))
+        send({"method":"item/completed","params":{"threadId":"s","turnId":"t","item":{"type":"agentMessage","id":"m","text":"Готово"}}})
+        send({"method":"turn/completed","params":{"threadId":"s","turn":{"id":"t","status":"completed"}}})
+"#;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn plan_is_live_during_the_turn_and_stays_in_the_chat() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, account) = (dir.join("project"), dir.join("account"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&account)?;
+        std::fs::write(account.join("server.py"), PLANNING_SERVER)?;
+        std::fs::write(account.join("codex.cmd"), "@chcp 65001 >nul\r\n@python -X utf8 -I \"%~dp0server.py\"\r\n")?;
+        let mut config = Config::default();
+        config.codex.bin = account.join("codex.cmd").to_string_lossy().into_owned();
+        config.codex.account_home = Some(account.clone());
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("План", &workspace.to_string_lossy())?;
+        let settings = AgentSettings { permission: Permission::Full, ..Default::default() };
+        hub.set_agent(&room.id, AgentId::Codex, settings)?;
+        let mut events = hub.subscribe();
+        hub.send(&room.id, "@codex PLAN", SendOptions::default())?;
+        let plan = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Event::AgentPlan { plan, .. } = events.recv().await? { return anyhow::Ok(plan); }
+            }
+        }).await??;
+        assert_eq!((plan.note.as_str(), plan.steps.len()), ("Сначала читаю", 2));
+        // Окно, открытое посреди хода, получает план вместе с историей.
+        let page = serde_json::to_value(hub.history_page(&room.id, None, false)?)?;
+        assert_eq!(page["plans"]["codex"]["steps"][0], serde_json::json!({"text":"Прочитать","state":"in_progress"}));
+
+        std::fs::write(account.join("go"), "")?;
+        settle(&hub, &room.id).await;
+        let page = serde_json::to_value(hub.history_page(&room.id, None, false)?)?;
+        assert!(page["plans"].is_null(), "после хода живого плана нет");
+        let said = |hub: &Hub| -> Vec<(MessageKind, String)> {
+            hub.messages(&room.id).unwrap().into_iter().filter(|m| m.author == Author::Codex).map(|m| (m.kind, m.text)).collect()
+        };
+        assert_eq!(said(&hub), [(MessageKind::Chat, "Готово".into()), (MessageKind::Activity, "План\n[x] Прочитать\n[x] Проверить".into())]);
+
+        hub.send(&room.id, "@codex ещё", SendOptions::default())?;
+        settle(&hub, &room.id).await;
+        assert_eq!(said(&hub).len(), 3, "старый план не повторяется после хода без плана");
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
+
     /// Запасной `codex exec` о картинках молчит: он только складывает их в папку сессии.
     #[cfg(windows)]
     const DRAWING_EXEC: &str = r#"

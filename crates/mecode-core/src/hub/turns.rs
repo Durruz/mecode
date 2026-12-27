@@ -440,6 +440,37 @@ impl Hub {
         }
     }
 
+    /// Разговор мог начаться заново: номера шагов прежнего больше ничего не значат.
+    fn begin_plan(&self, st: &RoomState, agent: AgentId) {
+        let mut plans = self.plans.lock().unwrap();
+        let key = (st.room.id.clone(), agent);
+        if !st.room.sessions.contains_key(&agent) {
+            plans.remove(&key);
+        } else if let Some(plan) = plans.get_mut(&key) {
+            plan.next_turn();
+        }
+    }
+
+    fn change_plan(&self, room_id: &str, agent: AgentId, change: crate::plan::PlanChange, redact: &impl Fn(String) -> String) {
+        let mut plans = self.plans.lock().unwrap();
+        let plan = plans.entry((room_id.to_owned(), agent)).or_default();
+        if plan.apply(change, redact) {
+            self.emit(Event::AgentPlan { room_id: room_id.to_owned(), agent, plan: plan.clone() });
+        }
+    }
+
+    /// Ход закончен: план остаётся в чате таким, каким его оставил агент.
+    fn keep_plan(&self, st: &mut RoomState, agent: AgentId) {
+        let entry = self.plans.lock().unwrap().get_mut(&(st.room.id.clone(), agent)).and_then(|plan| {
+            let entry = plan.entry();
+            plan.shown = false;
+            entry
+        });
+        if let Some(entry) = entry {
+            self.push(st, agent.into(), MessageKind::Activity, entry);
+        }
+    }
+
     /// Закрывает запись запуска: статус, длительность, причина сбоя и сообщение с ответом.
     pub(crate) fn end_run(&self, st: &mut RoomState, agent: AgentId, status: crate::runs::RunStatus, error: Option<String>, first_text_ms: Option<u64>) {
         let Some(id) = st.run_ids.remove(&agent) else { return };
@@ -717,6 +748,7 @@ impl Hub {
         };
         let token = CancellationToken::new();
         st.running.insert(agent, token.clone());
+        self.begin_plan(st, agent);
         self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: true });
         if let Some(started) = st.workflow_turn.as_mut().and_then(|signals| signals.started.take()) {
             let _ = started.send(());
@@ -1050,6 +1082,7 @@ impl Hub {
                 AgentEvent::Progress(a) => {
                     self.emit(Event::AgentProgress { room_id: room_id.clone(), agent, text: redact(a) });
                 }
+                AgentEvent::Plan(change) => self.change_plan(&room_id, agent, change, &redact),
                 AgentEvent::Activity(a) => {
                     let a = redact(a);
                     self.note_activity(st, agent, &a);
@@ -1217,6 +1250,7 @@ impl Hub {
         if let Some(f) = failure.as_ref().filter(|_| !shown) {
             self.push(st, agent.into(), MessageKind::Error, f.clone());
         }
+        self.keep_plan(st, agent);
         self.emit(Event::AgentStatus { room_id: st.room.id.clone(), agent, busy: false });
         // Переданное, но не прочитанное сообщение не теряется: ему достаётся следующий ход.
         let read = st.room.cursors.get(&agent).copied().unwrap_or(0);

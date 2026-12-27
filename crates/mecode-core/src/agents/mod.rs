@@ -95,6 +95,8 @@ pub enum AgentEvent {
     Activity(String),
     /// Live tool status, never appended as a second history entry.
     Progress(String),
+    /// Агент завёл или изменил свой список шагов.
+    Plan(crate::plan::PlanChange),
     /// Local inspection only. Never include shell output in chat or prompts.
     Terminal(crate::hub::console::ShellEvent),
     /// Non-fatal provider diagnostic, never a failed workflow step.

@@ -45,13 +45,13 @@
   grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:10px;
 }
 #settings-dialog .design-choice {
-  display:grid; grid-template-columns:46px minmax(0,1fr); grid-template-rows:auto auto;
-  align-content:center; align-items:start; gap:2px 9px; padding:8px;
+  display:grid; grid-template-columns:96px minmax(0,1fr); grid-template-rows:auto 1fr;
+  align-content:center; align-items:start; gap:3px 13px; padding:9px;
   overflow-wrap:anywhere; cursor:pointer;
 }
 #settings-dialog .design-choice .design-preview {
   grid-column:1; grid-row:1 / span 2; align-self:center;
-  height:36px; width:100%; pointer-events:none;
+  height:64px; width:100%; pointer-events:none;
 }
 #settings-dialog .design-choice :is(strong,small) { grid-column:2; min-width:0; }
 #settings-dialog .design-choice strong { line-height:1.25; }
@@ -79,7 +79,7 @@
 #settings-dialog #settings-content :is(.bb-button,.plugin-action,select,input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea) {
   border:1px solid var(--prefs-line);border-radius:9px;background:var(--prefs-fill);color:var(--text);min-height:35px;max-width:100%;font-size:13px;line-height:1.4;
 }
-#settings-dialog #settings-content :is(.bb-button,.plugin-action) {padding:7px 12px;font-weight:550;white-space:normal;overflow-wrap:anywhere}
+#settings-dialog #settings-content :is(.bb-button,.plugin-action) {padding:7px 12px;font-weight:550;white-space:normal;overflow-wrap:break-word;text-align:center}
 #settings-dialog #settings-content :is(.bb-button,.plugin-action):hover:enabled {border-color:var(--selected-border);background:var(--selected)}
 #settings-dialog .bb-switch {width:38px;height:22px;margin:0;background:var(--line-strong);border:0;border-radius:30px}
 #settings-dialog .bb-switch::after {width:16px;height:16px;background:var(--text)}
@@ -273,6 +273,8 @@
 #settings-dialog .pref-detail :is(.settings-note,p,.review-feedback,.settings-status,.bb-card-body,.bb-shortcut-actions):empty {display:none}
 #settings-dialog .pref-detail :is(.settings-fields,.bb-card)>.bb-card:only-child {margin:0}
 #settings-dialog .pref-detail .settings-fields>.bb-card {margin-bottom:0}
+#settings-dialog .pref-detail > :is(button,.bb-button,.icon-button) {margin:0 0 14px}
+#settings-dialog .pref-detail > h4 {margin:18px 2px 9px}
 #settings-dialog .pref-detail .settings-fields .bb-card-body {border:0;background:transparent}
 #settings-dialog .pref-detail .settings-fields .bb-row {padding:10px 0;min-height:44px}
 #settings-dialog .pref-detail :is(.bb-card-title,h4) {line-height:1.5}
@@ -386,3 +388,8 @@
 #settings-dialog .settings-nav-item:focus-visible { outline-offset:-2px; }
 #settings-dialog .bb-row { border-color:var(--line); }
 #settings-dialog .bb-select { max-width:100%; color:var(--body); background:var(--raised); border:1px solid var(--line-strong); border-radius:7px; padding:6px 9px; }
+/* Одинаковый воздух между пояснениями и карточками во всех разделах. */
+#settings-dialog #settings-content :is(p,.settings-note,.fh-warning,.fh-note) + .bb-card:has(> .bb-card-title) {margin-top:18px}
+#settings-dialog #settings-content .bb-card + :is(p,.settings-note) {margin-top:12px}
+#settings-dialog .pref-detail .settings-list li:has(> .settings-item) .settings-item {padding:11px 16px}
+#settings-dialog #settings-content .bb-card > .bb-card-title + .settings-form,#settings-dialog #settings-content .bb-card > .bb-card-body > form {border-top:0}

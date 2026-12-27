@@ -83,7 +83,7 @@ window.codexPrompt = (() => {
     const heading = node("h2","","Что получит Codex");
     heading.id = "cp-title";
     dlg.setAttribute("aria-labelledby","cp-title");
-    const close = settingsButton("Закрыть",() => dlg.close(),"ca-button");
+    const close = closeButton(() => dlg.close());
     const header = node("header");
     header.append(heading,close);
     const info = node("p","cp-meta","Готовим предпросмотр…");

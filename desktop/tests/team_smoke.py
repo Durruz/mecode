@@ -147,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix='mecode-team-qa-',ignore_cleanup_errors=
             board.get_by_text('Перенесено · просмотр',exact=True).wait_for()
             assert (folder/'a.txt').read_text()=='alpha' and (folder/'b.txt').read_text()=='beta'
             print('PASS: parallel, pause, resume, handoff, preview, apply',flush=True)
-            board.get_by_text('Закрыть',exact=True).click()
+            board.get_by_role("button", name="Закрыть").click()
             def start(instructions, **options):
                 plan={'goal':'Test', 'tasks':[dict(role='Agent '+str(i),target='acp',instruction=x) for i,x in enumerate(instructions)],**options}
                 return page.evaluate("team=>settingInvoke('start_team',{roomId:activeId,team})",plan)['id']

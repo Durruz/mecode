@@ -126,21 +126,22 @@
 
 /* ---- Terminal ---- */
 :root[data-design=terminal][data-mode][data-palette] {
-  --page: #050a07;
-  --panel: #040806;
-  --raised: #0a140d;
-  --hover: #0f2216;
-  --line: #14301d;
-  --line-strong: #22553a;
-  --text: #d6ffe0;
-  --body: #b6e8c4;
-  --muted: #8cc19e;
-  --accent: #57e08a;
-  --accent-hover: #7bf0a4;
-  --accent-ink: #03150a;
-  --selected: #0e2d1b;
-  --selected-border: #2b8f55;
-  --warning: #f0c674;
+  /* Зелёный приглушён: на ярком LED-мониторе насыщенный фосфорный цвет режет глаза. */
+  --page: #060a08;
+  --panel: #050807;
+  --raised: #0d1310;
+  --hover: #141e18;
+  --line: #1c2a21;
+  --line-strong: #2c4737;
+  --text: #dbe9df;
+  --body: #b7cdbe;
+  --muted: #8ca896;
+  --accent: #73c290;
+  --accent-hover: #92d3a8;
+  --accent-ink: #07150c;
+  --selected: #15261c;
+  --selected-border: #41785a;
+  --warning: #e3c07c;
   --reading-width: 860px;
   font-family: var(--mono);
   caret-color: var(--accent);
@@ -156,7 +157,7 @@
 }
 /* Terminal: стартовый экран — чистый консольный фон с приглашением «>». */
 :root[data-design=terminal] main.conversation:has(.home-idle) {
-  background: radial-gradient(110% 80% at 50% 0%, #0c1a11 0%, var(--page) 58%);
+  background: radial-gradient(110% 80% at 50% 0%, #0e1612 0%, var(--page) 58%);
   overflow-y: auto;
 }
 :root[data-design=terminal] main.conversation:has(.home-idle)::after,
@@ -191,7 +192,7 @@
 }
 :root[data-design=terminal] .conversation .composer-area .composer:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 24px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 :root[data-design=terminal] .composer .composer-routing { border-bottom: 1px dashed var(--line); }
 :root[data-design=terminal] .composer textarea { caret-color: var(--accent); }
@@ -265,41 +266,10 @@
 :root[data-design=terminal] .conversation:not(:has(.start-screen)) .conversation-header { border-bottom: 1px solid var(--line-strong); }
 :root[data-design=terminal] .conversation-header #room-title { letter-spacing: 0; }
 :root[data-design=terminal] .statusbar #open-limits { color: var(--accent); }
+:root[data-design=terminal] :is(.syntax-string, .syntax-added) { color: #a9c9b4; }
 :root[data-design=terminal] .markdown .code-heading { border-bottom: 1px solid var(--line); }
 :root[data-design=terminal] .home-links button { color: var(--body); }
 :root[data-design=terminal] .home-links button:hover { color: var(--accent); }
-
-/* Превью для выбора дизайна в настройках и мастере. */
-[data-design-choice=focus] .design-preview {
-  background: radial-gradient(120% 130% at 50% 0%, #3b2b20 0%, #1a1614 62%);
-  color: #f2a65f;
-}
-[data-design-choice=focus] .design-preview:before { display: none; }
-[data-design-choice=focus] .design-preview:after {
-  inset: 54% 16% 12%;
-  background: #241e1b;
-  border: 1px solid #7d5a3a;
-  border-radius: 6px;
-}
-[data-design-choice=terminal] .design-preview {
-  background: linear-gradient(#0b160e, #050a07);
-  color: #57e08a;
-}
-[data-design-choice=terminal] .design-preview:before {
-  inset: 18% 22% auto 12%;
-  width: 46%;
-  height: 4px;
-  box-shadow: 0 10px currentColor, 0 20px #2b8f55;
-  background: currentColor;
-  opacity: .9;
-}
-[data-design-choice=terminal] .design-preview:after {
-  inset: auto 12% 12% 12%;
-  height: 15px;
-  background: #0a140d;
-  border: 1px solid #22553a;
-  border-radius: 2px;
-}
 
 /* Shared theme polish: AA contrast for secondary text, semantic status and links
    on the actual page, raised, hover and selected surfaces. Keep palette hues. */

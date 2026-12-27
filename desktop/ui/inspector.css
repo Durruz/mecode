@@ -8,7 +8,7 @@
   --ins-good: #72d6b0; --ins-bad: #ff9a9f;
   --ins-focus: color-mix(in srgb,var(--accent) 23%,transparent);
   font-size:13px; line-height:1.45; color:var(--body); overscroll-behavior:contain;
-  scrollbar-width:thin; scroll-padding-block-start:118px;
+  scroll-padding-block-start:118px;
 }
 [data-mode=light] #inspector {--ins-good:#18775b;--ins-bad:#b3323d;--ins-card:color-mix(in srgb,var(--panel) 22%,white);--ins-fill:color-mix(in srgb,var(--line) 26%,white)}
 [data-fade-inactive=true] #inspector:not(:hover):not(:focus-within):not([aria-hidden=true]) {opacity:1;filter:saturate(.88)}

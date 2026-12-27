@@ -6,6 +6,7 @@ use tokio::process::Command;
 use chrono::Utc;
 
 use super::{AgentEvent, TurnSpec, clip};
+use crate::plan::{PlanChange, PlanStep, StepState};
 use crate::hub::console::ShellEvent;
 use crate::config::AgentConfig;
 use crate::model::{LimitWindow, Limits, Permission};
@@ -109,6 +110,10 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if !denied.is_empty() {
         cmd.args(["--disallowedTools", &denied.join(",")]);
     }
+    // Без явного разрешения Claude Code в этом режиме не даёт модели список задач (проверено на 2.1.356).
+    if spec.task != super::Task::Aside || spec.session.is_some() {
+        cmd.args(["--allowedTools", &PLAN_TOOLS.join(",")]);
+    }
     let empty_aside = spec.task == super::Task::Aside && spec.session.is_none();
     cmd.arg(if o.claude_chrome && !empty_aside { "--chrome" } else { "--no-chrome" });
     if spec.agent == crate::AgentId::Claude && s.fast {
@@ -132,6 +137,47 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     }
     cmd.args(&cfg.extra_args);
     cmd
+}
+
+/// Список задач Claude Code: новые инструменты и один прежний.
+const PLAN_TOOLS: [&str; 5] = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"];
+
+/// Работа со списком задач. В ленте вместо неё виден сам план.
+fn is_plan_call(block: &Value) -> bool {
+    let name = block["name"].as_str().unwrap_or_default();
+    PLAN_TOOLS.contains(&name)
+        || name == "ToolSearch" && block["input"]["query"].as_str().and_then(|query| query.strip_prefix("select:"))
+            .is_some_and(|list| list.split(',').all(|tool| PLAN_TOOLS.contains(&tool.trim())))
+}
+
+/// Изменение плана из вызова инструмента. Номер нового шага известен только из ответа, см. `plan_added`.
+fn plan_change(block: &Value) -> Option<PlanChange> {
+    let input = &block["input"];
+    match block["name"].as_str()? {
+        "TodoWrite" => Some(PlanChange::All {
+            note: String::new(),
+            steps: input["todos"].as_array()?.iter().filter_map(|todo| {
+                Some(PlanStep::new(todo["content"].as_str()?, StepState::parse(todo["status"].as_str()?)?))
+            }).collect(),
+        }),
+        "TaskUpdate" => {
+            let id = input["taskId"].as_str()?.to_owned();
+            if input["status"] == "deleted" { return Some(PlanChange::Remove { id }); }
+            Some(PlanChange::Set {
+                id,
+                text: input["subject"].as_str().map(str::to_owned),
+                state: input["status"].as_str().and_then(StepState::parse),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn plan_added(v: &Value) -> Option<PlanChange> {
+    let task = &v["tool_use_result"]["task"];
+    let text = v["message"]["content"][0]["content"].as_str()?;
+    if !text.starts_with("Task #") { return None; }
+    Some(PlanChange::Add { id: task["id"].as_str()?.into(), text: task["subject"].as_str()?.into() })
 }
 
 pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
@@ -206,6 +252,10 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                             out.push(AgentEvent::Text(t.to_string()));
                         }
                     }
+                    // План помощника свой, в чате он только запутает.
+                    Some("tool_use") if is_plan_call(block) => {
+                        out.extend(plan_change(block).filter(|_| !helper).map(AgentEvent::Plan));
+                    }
                     Some("tool_use") => {
                         let summary = tool_summary(block);
                         out.push(AgentEvent::Activity(if helper { format!("{HELPER}{summary}") } else { summary }));
@@ -221,6 +271,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             }
         }
         Some("user") => {
+            out.extend(plan_added(v).filter(|_| !helper).map(AgentEvent::Plan));
             for block in v["message"]["content"].as_array().into_iter().flatten() {
                 if block["type"] != "tool_result" { continue; }
                 let Some(id) = block["tool_use_id"].as_str() else { continue };
@@ -322,6 +373,7 @@ fn preparing(tool: Option<&str>) -> &'static str {
         Some("Grep" | "Glob") => "Ищет по проекту",
         Some("WebSearch" | "WebFetch") => "Ищет в интернете",
         Some("Agent" | "Task") => "Готовит задание помощнику",
+        Some("TaskCreate" | "TaskUpdate" | "TodoWrite") => "Обновляет план",
         _ => "Готовит вызов инструмента",
     }
 }
@@ -421,6 +473,7 @@ mod tests {
         let args: Vec<_> = turn.as_std().get_args().collect();
         assert!(!args.iter().any(|a| *a == "--strict-mcp-config"), "серверы из настроек Claude Code по умолчанию остаются");
         assert!(!args.iter().any(|a| *a == "--disallowedTools"));
+        assert!(args.windows(2).any(|pair| pair[0] == "--allowedTools" && pair[1].to_str().unwrap().contains("TaskCreate")), "без разрешения у Claude нет списка задач");
         spec.options.claude_mecode_servers_only = true;
         let (only, _) = command(&cfg, &spec);
         for flag in ["--strict-mcp-config", "--mcp-config"] {
@@ -514,6 +567,31 @@ mod tests {
         assert_eq!(parse_line(&start), parse_line(&progress));
         let next = json!({"type":"system","subtype":"status","status":"requesting"});
         assert_eq!(parse_line(&next), [AgentEvent::Progress("Ждёт ответа модели".into())]);
+    }
+
+    #[test]
+    fn task_list_becomes_a_plan() {
+        let call = |name: &str, input: Value| json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":name,"input":input}]}});
+        let set = |id: &str, state| AgentEvent::Plan(PlanChange::Set { id: id.into(), text: None, state: Some(state) });
+        // Строки сняты с Claude Code 2.1.356. Номер шага приходит только в ответе.
+        assert_eq!(parse_line(&call("TaskCreate", json!({"subject":"Прочитать файлы","description":"d","activeForm":"Читаю"}))), []);
+        let mut created = json!({"type":"user","message":{"content":[{"tool_use_id":"t","type":"tool_result",
+            "content":"Task #1 created successfully: Прочитать файлы"}]},"tool_use_result":{"task":{"id":"1","subject":"Прочитать файлы"}}});
+        assert_eq!(parse_line(&created)[0], AgentEvent::Plan(PlanChange::Add { id: "1".into(), text: "Прочитать файлы".into() }));
+        assert_eq!(parse_line(&call("TaskUpdate", json!({"taskId":"1","status":"in_progress"}))), [set("1", StepState::InProgress)]);
+        assert_eq!(parse_line(&call("TaskUpdate", json!({"taskId":"1","status":"deleted"}))), [AgentEvent::Plan(PlanChange::Remove { id: "1".into() })]);
+        assert_eq!(parse_line(&call("TodoWrite", json!({"todos":[{"content":"Раз","status":"completed","activeForm":"a"},{"content":"Два","status":"pending"}]}))),
+            [AgentEvent::Plan(PlanChange::All { note: String::new(), steps: vec![PlanStep::new("Раз", StepState::Completed), PlanStep::new("Два", StepState::Pending)] })]);
+        // Поиск самих инструментов плана не действие. Обычный поиск и поручение помощнику остаются в ленте.
+        assert_eq!(parse_line(&call("ToolSearch", json!({"query":"select:TaskCreate,TaskUpdate"}))), []);
+        assert_eq!(parse_line(&call("ToolSearch", json!({"query":"select:TaskCreate,CronList"}))).len(), 1);
+        assert_eq!(parse_line(&call("Task", json!({"description":"Проверить"}))), [AgentEvent::Activity("Task: Проверить".into())]);
+        // План помощника в чат не попадает.
+        created["parent_tool_use_id"] = json!("p");
+        assert!(!parse_line(&created).iter().any(|event| matches!(event, AgentEvent::Plan(_))));
+        let mut helper = call("TaskUpdate", json!({"taskId":"1","status":"completed"}));
+        helper["parent_tool_use_id"] = json!("p");
+        assert_eq!(parse_line(&helper), []);
     }
 
     #[test]

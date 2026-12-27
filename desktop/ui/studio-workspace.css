@@ -19,12 +19,12 @@
 :root[data-studio=yes] #sidebar .room-row .room-name {letter-spacing:-.01em}
 :root[data-studio=yes] #sidebar .room-row .room-button[aria-current=true] .room-name {color:var(--accent)}
 :root[data-studio=yes] #sidebar .sidebar-search {border-radius:8px}
-.ms-tabs {display:flex;align-items:center;gap:4px;overflow:auto hidden;scrollbar-width:thin;min-width:0;padding:5px 12px;border-bottom:1px solid var(--line);flex:none;min-height:38px}
+.ms-tabs {display:flex;align-items:center;gap:4px;overflow:auto hidden;scrollbar-width:none;min-width:0;padding:5px 12px;border-bottom:1px solid var(--line);flex:none;min-height:38px}
 .ms-tab {display:flex;align-items:center;flex:none;max-width:215px;min-width:0;border-radius:7px;border:1px solid transparent}
 .ms-tab:has([aria-current]) {background:var(--selected);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
 .ms-tabs button {font-size:12px;border-radius:6px;min-height:26px}
 .ms-tabs .ms-tab-title {padding:4px 8px;max-width:174px}
-.ms-tab-title svg {vertical-align:middle;margin-right:6px;color:var(--accent)}
+.ms-tab-title svg {vertical-align:-3.5px;margin-right:6px;color:var(--accent)}
 .ms-tab-title[aria-current=page]{color:var(--accent);font-weight:620}
 .ms-tabs .ms-tab-close {padding:0 6px;flex:none;font-size:16px;min-width:25px;color:var(--muted)}
 .ms-tabs button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px}

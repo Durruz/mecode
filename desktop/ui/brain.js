@@ -24,7 +24,7 @@ function memoryButton(label, fn, primary=false) {
 function brainDialog(title) {
   const dlg=node("dialog", "brain");dlg.setAttribute("aria-label",title);
   const head=node("div", "brain-head");
-  head.append(node("h2","", title),memoryButton("Закрыть",()=>dlg.close()));
+  head.append(node("h2","", title),closeButton(()=>dlg.close()));
   dlg.append(head);document.body.append(dlg);dlg.addEventListener("close",()=>dlg.remove(),{once:true});dlg.showModal();return dlg;
 }
 function openProjectMemory(roomId=activeId,message=null) {

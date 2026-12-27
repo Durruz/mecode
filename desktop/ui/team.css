@@ -67,3 +67,4 @@
   .team-dialog .team-grid {grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:620px){.team-dialog .brain-actions{gap:4px}}
+#team-dialog .bb-button:has(> svg:only-child):not(.icon-label) {display:inline-grid;place-items:center}

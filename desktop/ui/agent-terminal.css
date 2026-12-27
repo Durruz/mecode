@@ -5,7 +5,7 @@
 .terminal-modes button[aria-pressed=true] {background:var(--selected); color:var(--text); font-weight:600}
 #inspector .terminal-modes ~ .terminal-host {height:calc(100dvh - 296px)}
 .agent-console {position:relative; min-width:0}
-.shell-log {height:calc(100dvh - 224px); min-height:220px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; background:var(--page); border:1px solid var(--ins-hair); border-radius:10px; user-select:text}
+.shell-log {height:calc(100dvh - 224px); min-height:220px; overflow:auto; overscroll-behavior:contain; background:var(--page); border:1px solid var(--ins-hair); border-radius:10px; user-select:text}
 .shell-entry {padding:12px 12px 14px; min-width:0}
 .shell-entry + .shell-entry {border-top:1px solid var(--line)}
 .shell-entry:last-child {padding-bottom:28px}

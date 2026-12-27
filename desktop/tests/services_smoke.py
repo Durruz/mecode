@@ -82,7 +82,8 @@ def check(page, folder, _url):
     page.locator("#draft").fill("Начало")
     errors=[]
     page.on("pageerror",lambda e: errors.append(str(e)))
-    page.locator("#open-services").click()
+    page.locator(".topbar .orbit-more").click()
+    page.locator("#orbit-more-menu").get_by_role("button",name="Локальные сервисы").click()
     for _ in range(100):
         windows=[p for ctx in page.context.browser.contexts for p in ctx.pages if "services.html" in p.url]
         if windows:

@@ -23,7 +23,7 @@ test("Сразу уходит только сообщение занятому �
   const sent=[];
   const rooms=new Map([["busy",{busy:["claude"]}],["free",{busy:[]}],["flow",{busy:["claude"],workflow:true}]]);
   const env=vm.createContext({rooms,pendingFiles:new Map(),plannedRooms:new Set(),sending:new Set(),drafts:new Map(),activeId:null,
-    settingsPreferences:{followup:"queue"},showChatError(_,e){if(e)throw e;},renderControls(){},renderDraftFiles(){},paneFor:()=>null,
+    settingsPreferences:{followup:"queue"},showChatError(_,e){if(e)throw e;},renderControls(){},renderDraftFiles(){},paneFor:()=>null,holiday:null,
     roomPath:id=>id,window:{},pairRunning:room=>Boolean(room.pair),pairMode:()=>false,request:async(id,_,body)=>sent.push([id,body.steer===true])});
   vm.runInContext(cut("function sendsNow(","\nfunction showChatError(")+cut("async function sendChatMessage(","\n$(\"stop\")"),env);
   for(const id of rooms.keys())await env.sendChatMessage(id,"текст",true);

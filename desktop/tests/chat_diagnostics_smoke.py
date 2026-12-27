@@ -106,7 +106,7 @@ def check(page, folder, _url):
         assert card.is_visible()
     page.set_viewport_size({"width": 720, "height": 620})
     card.locator("summary").click()
-    assert card.locator("pre").is_visible()
+    card.locator("pre").wait_for(state="visible")  # блок раскрывается плавно
     assert card.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     page.screenshot(path="target/chat-diagnostics-narrow.png")
     assert not errors, errors

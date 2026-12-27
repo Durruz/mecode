@@ -6,8 +6,20 @@ const workDesigns = {
   studio:['Studio','Инструменты и изменения Git'],
   paper:['Paper','Светлая тема и вкладки чатов'],
   focus:['Focus','Тёплый спокойный фон и янтарный акцент'],
-  terminal:['Terminal','Консоль с фосфорно-зелёным акцентом']
+  terminal:['Terminal','Консоль с мягким зелёным акцентом']
 };
+// Оба вида есть не у всех: Paper всегда светлый, Studio и Terminal — тёмные.
+const designModes = {paper:['light'],studio:['dark'],terminal:['dark']};
+function designPreview(key) {
+  const box=node('span','design-preview');
+  box.setAttribute('aria-hidden','true');
+  for(const mode of designModes[key] || ['light','dark']) {
+    const half=node('span','design-half'), shot=node('span','design-shot');
+    shot.dataset.look=`${key}-${mode}`;
+    half.append(shot); box.append(half);
+  }
+  return box;
+}
 function savedDesign() {
   const key=localStorage.getItem('mecode.design');
   if(Object.hasOwn(workDesigns,key)) return key;
@@ -40,7 +52,24 @@ function chooseDesign(key) {
   else if(!$('inspector').inert) renderContext();
   updatePaperTabs();
   window.dispatchEvent(new Event('resize'));
-  document.querySelectorAll('[data-design-choice]').forEach(b=>b.setAttribute('aria-pressed',String(key===b.dataset.designChoice)));
+  document.querySelectorAll('[data-design-choice]').forEach(b=>markDesign(b,key===b.dataset.designChoice));
+}
+// Нажатие на другую тему ставит её, нажатие на выбранную меняет светлый вид на тёмный и обратно.
+function pickDesign(key) {
+  if(savedDesign()!==key) return chooseDesign(key);
+  if(designModes[key]) return;
+  setDesktopPreference('colorMode',document.documentElement.dataset.mode==='light'?'dark':'light');
+  for(const select of document.querySelectorAll('[data-preference=colorMode]')) select.value=settingsPreferences.colorMode;
+}
+// Вид, который даст настройка «Тема», даже если у открытого дизайна он только один.
+function preferredMode() {
+  const mode=settingsPreferences.colorMode;
+  return mode!=='system' ? mode : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+// Подсказка на выбранной карточке: что сделает следующее нажатие.
+function markDesign(card,selected) {
+  card.setAttribute('aria-pressed',String(selected));
+  card.title=selected && !designModes[card.dataset.designChoice] ? 'Нажмите ещё раз, чтобы сменить светлый и тёмный вид' : '';
 }
 function readOrbitPins() {
   try {
@@ -249,13 +278,15 @@ function renderOrbitRecent(candidates) {
 function designPicker() {
   const row=node('div','design-options');
   for(const [key,[name,label]] of Object.entries(workDesigns)) {
-    const b=settingsButton('',()=>chooseDesign(key),'design-choice');
+    const b=settingsButton('',()=>{
+      if(savedDesign()!==key || !designModes[key]) uiMotion.reveal(()=>pickDesign(key));
+    },'design-choice');
     b.dataset.designChoice=key;
-    b.setAttribute('aria-pressed',String(savedDesign()===key));
-    b.append(node('span','design-preview'),node('strong','',name),node('small','',label));
+    markDesign(b,savedDesign()===key);
+    b.append(designPreview(key),node('strong','',name),node('small','',label));
     row.append(b);
   }
-  return bbCard('Рабочее пространство',row,node('p','design-hint','Для своей темы и палитры выберите Mecode. Смена дизайна не сбрасывает ваши цвета.'));
+  return bbCard('Рабочее пространство',row,node('p','design-hint','Нажмите на выбранную тему ещё раз, и светлый вид сменится тёмным или наоборот. Для своей палитры выберите Mecode: смена дизайна не сбрасывает ваши цвета.'));
 }
 function readPaperTabs() {
   try {const ids=JSON.parse(localStorage.getItem('mecode.paper.tabs'));if(Array.isArray(ids))return [...new Set(ids.filter(id=>typeof id==='string'))];} catch {}
@@ -309,7 +340,7 @@ function initWorkDesigns(){
     const title=source.title || source.getAttribute('aria-label') || source.textContent.trim();
     button.title=title;button.setAttribute('aria-label',title);button.dataset.command=id;
     const icon=source.querySelector('svg');
-    if(icon)button.append(icon.cloneNode(true));else button.textContent=terminal?'>_':'⚙';
+    if(icon)button.append(icon.cloneNode(true));else setLabel(button,terminal?'>_':'⚙');
     const refresh=()=>{button.disabled=source.disabled;button.setAttribute('aria-pressed',source.getAttribute('aria-expanded')||source.getAttribute('aria-pressed')||'false');};
     new MutationObserver(refresh).observe(source,{attributes:true,attributeFilter:['disabled','aria-expanded','aria-pressed']});refresh();tools.append(button);
   }

@@ -169,7 +169,7 @@
   --effort-shine: repeating-linear-gradient(transparent 0 2px, #0000002e 2px 3px);
   --effort-mask: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 9px);
   --effort-knob: var(--accent-hover);
-  --effort-knob-shadow: 0 0 0 2px var(--panel), 0 0 12px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  --effort-knob-shadow: 0 0 0 2px var(--panel), 0 0 10px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 /* Persistent: уровень закреплён, шкала залита целиком и без ручки. */

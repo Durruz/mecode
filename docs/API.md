@@ -203,6 +203,11 @@ interface Limits { plan: string | null; account: string | null;
 ```ts
 { type: "message",      room_id: string, message: Message }
 { type: "agent_status", room_id: string, agent: AgentId, busy: boolean }
+
+// План агента изменился. Приходит целиком. После хода сохраняется сообщением kind: "activity" вида
+// "План: пояснение\n[x] готово\n[~] выполняется\n[ ] ожидает". Планы идущих ходов есть в /history, поле plans.
+{ type: "agent_plan",   room_id: string, agent: AgentId,
+  plan: { note?: string, steps: { text: string, state: "pending" | "in_progress" | "completed" }[] } }
 { type: "agent_queued", room_id: string, agent: AgentId, queued: boolean }
 { type: "message_passed", room_id: string, agent: AgentId, seq: number, read: boolean } // сообщение передано в идущий ход; read — агент его прочитал
 { type: "room_updated", room: Room }

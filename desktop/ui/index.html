@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mecode</title>
   <link rel="stylesheet" href="styles.css">
+  <script src="icons.js" defer></script>
   <link rel="stylesheet" href="settings.css">
   <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="icons.css">
   <script src="vendor/markdown-it.min.js" defer></script>
   <script src="code-blocks.js" defer></script>
   <script src="editor.js" defer></script>
@@ -14,9 +16,9 @@
   <script src="vendor/xterm.js" defer></script>
   <script src="vendor/xterm-addon-fit.js" defer></script>
   <link rel="stylesheet" href="layouts.css">
+  <link rel="stylesheet" href="design-preview.css">
   <link rel="stylesheet" href="inspector.css">
   <link rel="stylesheet" href="sidebar.css">
-  <link rel="stylesheet" href="motion.css">
   <script src="motion.js" defer></script>
   <script src="sidebar.js" defer></script>
   <script src="inspector.js" defer></script>
@@ -103,10 +105,14 @@
   <link rel="stylesheet" href="project-preview.css">
   <link rel="stylesheet" href="workspace-review.css">
   <link rel="stylesheet" href="work-views.css">
+  <link rel="stylesheet" href="holiday.css">
+  <link rel="stylesheet" href="motion.css">
   <script src="model-viewer.js" defer></script>
   <script src="workspace-review.js" defer></script>
   <script src="project-preview.js" defer></script>
   <script src="work-views.js" defer></script>
+  <script src="critter.js" defer></script>
+  <script src="holiday.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -133,8 +139,8 @@
       <button class="icon-button layout-toggle" id="open-preview" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Браузер проекта" title="Браузер проекта и визуальное редактирование"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V5q0-2 2-2ZM2 8h20M6 5.5h.2M9 5.5h.2M8 22h8"/></svg></button>
       <button class="icon-button layout-toggle" id="open-run-review" type="button" aria-controls="inspector" aria-expanded="false" aria-label="План, изменения и проверка" title="План · Изменения · Проверка"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H5q-1 0-1 1v14q0 1 1 1h14q1 0 1-1V6q0-1-1-1h-4M9 3h6v4H9zM8 13l3 3 5-5"/></svg></button>
       <button class="icon-button layout-toggle" id="open-changes" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Изменения Git" title="Изменения Git" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12M6 15a3 3 0 100 6 3 3 0 000-6ZM18 3a3 3 0 100 6 3 3 0 000-6ZM18 9q0 7-9 9"/></svg></button>
-      <button class="icon-button layout-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Контекст" title="Панель контекста"><span class="layout-icon layout-icon-end" aria-hidden="true"></span></button>
       <button type="button" class="orbit-more" popovertarget="orbit-more-menu">Ещё</button>
+      <button class="icon-button layout-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Контекст" title="Панель контекста"><span class="layout-icon layout-icon-end" aria-hidden="true"></span></button>
       <div id="orbit-more-menu" popover aria-label="Ещё"></div>
     </div>
   </header>
@@ -219,7 +225,7 @@
             <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
           </button>
           <div class="room-actions" id="room-actions" hidden>
-            <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом">···</button>
+            <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом"><svg class="glyph glyph-more" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></svg></button>
             <div class="room-action-list" id="room-action-list" hidden>
               <button type="button" id="rename-room">Переименовать</button>
               <button type="button" id="continue-room">Продолжить в новом чате</button>
@@ -246,8 +252,8 @@
             <p class="projects-view-hint">Папка, чаты, память и файлы контекста в одном месте.</p>
           </div>
           <div class="header-actions">
-            <button type="button" class="icon-button" id="projects-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
-            <button type="button" class="new-room projects-create" id="projects-create">＋ Создать проект</button>
+            <button type="button" class="icon-button" id="projects-close" aria-label="Вернуться к чатам" title="Вернуться к чатам"><svg class="glyph glyph-left" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+            <button type="button" class="new-room projects-create icon-label" id="projects-create"><svg class="glyph glyph-plus" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Создать проект</button>
           </div>
         </header>
         <div class="projects-scroll">
@@ -261,7 +267,7 @@
           <div class="feed" id="feed" role="log" aria-label="История чата" aria-live="polite"></div>
           <div class="live-drafts feed" id="live-drafts"></div>
         </div>
-        <button id="jump-latest" type="button" title="К последним сообщениям" hidden>↓ К последним</button>
+        <button id="jump-latest" class="icon-label" type="button" title="К последним сообщениям" hidden><svg class="glyph glyph-down" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>К последним</button>
         <nav id="chat-timeline" class="chat-timeline" aria-label="Переход к сообщениям" hidden></nav>
       </div>
 
@@ -320,32 +326,32 @@
             </div>
             <div class="message-actions">
               <button type="button" class="permission-control" id="permission-toggle" aria-controls="composer-permission-panel" aria-expanded="false"><span id="permission-current"></span><span class="menu-chevron" aria-hidden="true"></span></button>
-              <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true">◌</span><span id="context-value" hidden></span></button>
+              <button type="button" class="context-control" id="context-toggle" aria-controls="composer-context-panel" aria-expanded="false" aria-label="Контекст модели" title="Контекст модели"><span id="context-ring" aria-hidden="true"></span><span id="context-value" hidden></span></button>
               <button type="button" class="icon-button composer-icon" id="voice-input" title="Диктовка · правой кнопкой — выбрать микрофон" aria-label="Диктовка" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
               <button class="send-now" type="button" id="send-now" aria-label="Отправить сразу" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 11 6-6 6 6M6 19l6-6 6 6"/></svg><span>Отправить сразу</span></button>
-              <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden>■</button>
+              <button class="stop composer-icon" type="button" id="stop" aria-label="Стоп" title="Стоп" hidden><svg class="glyph glyph-stop" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z"/></svg></button>
               <button class="send composer-icon" type="submit" id="send" aria-label="Отправить" title="Отправить" disabled><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </div>
           </div>
           <input type="file" id="attachments-picker" multiple hidden>
           <section class="composer-popover tools-popover" id="composer-tools-panel" aria-label="Инструменты сообщения" hidden>
-            <button type="button" id="attach-files"><i aria-hidden="true">↗</i> Прикрепить файлы</button>
-            <button type="button" id="attach-folder" hidden><i aria-hidden="true">▤</i> Прикрепить папки по пути</button>
-            <button type="button" id="open-team" hidden><i aria-hidden="true">▥</i> Команда · роли и задачи</button>
-            <button type="button" id="open-brain" hidden><i aria-hidden="true">◇</i> Память и карта проекта</button>
-            <button type="button" id="attach-project-context" hidden><i aria-hidden="true">◎</i> Контекст проекта</button>
-            <button type="button" id="open-skills"><i aria-hidden="true">◇</i> Навыки…</button>
-            <button type="button" id="toggle-plan" aria-pressed="false"><i aria-hidden="true">≡</i> План</button>
-            <button type="button" id="open-automations"><i aria-hidden="true">◷</i> Автоматизация…</button>
-            <button type="button" id="open-speech"><i aria-hidden="true">◉</i> Настройка диктовки…</button>
-            <button type="button" id="open-prompts"><i aria-hidden="true">›_</i> Промпты…</button>
-            <button type="button" id="preview-codex" hidden><i aria-hidden="true">≡</i> Что получит Codex</button>
-            <button type="button" id="open-plugins"><i aria-hidden="true">⊞</i> Плагины для ИИ…</button>
+            <button type="button" id="attach-files"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 13 8-8a3.5 3.5 0 0 1 5 5L11 20a5.5 5.5 0 0 1-8-8l10-10"/></svg> Прикрепить файлы</button>
+            <button type="button" id="attach-folder" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h7l3 3h8v11zM12 11v5m-2.5-2.500h5"/></svg> Прикрепить папки по пути</button>
+            <button type="button" id="open-team" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.5 3-5.5 6.5-5.500s6.5 2 6.5 5.500M16 4.500a3.5 3.5 0 0 1 0 6.500m2 3.800c2.2.7 3.5 2.5 3.5 5.2"/></svg> Команда · роли и задачи</button>
+            <button type="button" id="open-brain" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M20.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M14.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M8.5 7h7M7.3 9.1l3.4 5.7M16.7 9.1l-3.4 5.7"/></svg> Память и карта проекта</button>
+            <button type="button" id="attach-project-context" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h7l3 3h8v11zM8 13h8M8 16h5"/></svg> Контекст проекта</button>
+            <button type="button" id="open-skills"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 6.500L21 12l-6.5 2.500L12 21l-2.5-6.500L3 12l6.5-2.500z"/></svg> Навыки…</button>
+            <button type="button" id="toggle-plan" aria-pressed="false"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg> План</button>
+            <button type="button" id="open-automations"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2"/></svg> Автоматизация…</button>
+            <button type="button" id="open-speech"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.500V21"/></svg> Настройка диктовки…</button>
+            <button type="button" id="open-prompts"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l5 5-5 5M12 18h8"/></svg> Промпты…</button>
+            <button type="button" id="preview-codex" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0"/></svg> Что получит Codex</button>
+            <button type="button" id="open-plugins"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13.500v6m-3-3h6"/></svg> Плагины для ИИ…</button>
             <div class="plugin-commands" id="plugin-commands" hidden></div>
           </section>
           <section class="composer-popover model-popover" id="composer-model-panel" aria-label="Модель и рассуждение" hidden>
             <div class="picker-mode" id="handoff-mode" hidden>
-              <button type="button" id="cancel-handoff" aria-label="Назад к выбору модели">‹</button>
+              <button type="button" id="cancel-handoff" aria-label="Назад к выбору модели"><svg class="glyph glyph-back" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.75 6.5 9.25 12l5.5 5.5"/></svg></button>
               <strong>Продолжить в новом чате</strong>
             </div>
             <div class="picker-agents" role="group" aria-label="Провайдер модели">
@@ -357,7 +363,7 @@
             <div class="picker-models">
               <div class="model-list-head">
                 <span id="model-list-title" role="status">Модели</span>
-                <button type="button" id="model-refresh" title="Загрузить модели FreeHand заново" hidden>↻ Обновить</button>
+                <button type="button" id="model-refresh" class="icon-label" title="Загрузить модели FreeHand заново" hidden><svg class="glyph glyph-reload" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12a7 7 0 1 1-2-4.9M19.2 4.3v4.2H15"/></svg>Обновить</button>
               </div>
               <div id="model-options" class="model-options" role="group" aria-label="Модели"></div>
             </div>
@@ -388,8 +394,8 @@
               </div>
             </div>
             <p id="model-error" class="inline-error" role="alert" hidden></p>
-            <button type="button" id="handoff" class="picker-handoff"><span aria-hidden="true">↗</span> Продолжить в новом чате</button>
-            <button type="button" id="confirm-handoff" class="picker-handoff" hidden>Создать чат <span aria-hidden="true">↗</span></button>
+            <button type="button" id="handoff" class="picker-handoff icon-label"><svg class="glyph glyph-open" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg> Продолжить в новом чате</button>
+            <button type="button" id="confirm-handoff" class="picker-handoff icon-label" hidden>Создать чат <svg class="glyph glyph-open" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg></button>
           </section>
           <section class="composer-popover pair-popover" id="composer-pair-panel" aria-labelledby="pair-panel-title" hidden>
             <h2 class="section-label" id="pair-panel-title">Сделать и проверить</h2>
@@ -434,7 +440,7 @@
               <div id="widget-servers"><span>Локальные серверы</span><button type="button" id="orbit-servers"></button></div>
               <div id="widget-usage"><span>За сегодня</span><button type="button" id="orbit-usage"></button></div>
             </div>
-            <details><summary>Настроить виджеты</summary><div id="orbit-options"></div></details>
+            <details><summary class="fold">Настроить виджеты</summary><div id="orbit-options"></div></details>
           </section>
           <div class="home-links">
           <div class="orbit-only" id="orbit-views" role="group" aria-label="На главном экране">
@@ -485,7 +491,7 @@
             <label class="split-model-field"><span class="orbit-only routing-caption" aria-hidden="true">Модель</span><select id="split-model" aria-label="Модель"></select></label>
             <select id="split-permission" aria-label="Разрешения"></select>
             <button type="button" class="send-now" id="split-now" aria-label="Отправить сразу" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 11 6-6 6 6M6 19l6-6 6 6"/></svg><span>Отправить сразу</span></button>
-            <button type="button" class="stop composer-icon" id="split-stop" title="Остановить ответ" aria-label="Остановить ответ" hidden>■</button>
+            <button type="button" class="stop composer-icon" id="split-stop" title="Остановить ответ" aria-label="Остановить ответ" hidden><svg class="glyph glyph-stop" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7h7A1.5 1.5 0 0 1 17 8.5v7a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 15.5v-7A1.5 1.5 0 0 1 8.5 7z"/></svg></button>
             <button type="submit" class="send composer-icon" id="split-send" aria-label="Отправить во второй чат" title="Отправить" disabled>
               <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>
@@ -500,7 +506,7 @@
         <div class="header-actions">
           <button type="button" class="icon-button cloud-action" id="cloud-panel-reload" title="Открыть агента заново">Обновить</button>
           <button type="button" class="icon-button cloud-action" id="cloud-panel-browser" title="Открыть агента в браузере">В браузере</button>
-          <button type="button" class="icon-button" id="cloud-panel-close" aria-label="Вернуться к чатам" title="Вернуться к чатам">←</button>
+          <button type="button" class="icon-button" id="cloud-panel-close" aria-label="Вернуться к чатам" title="Вернуться к чатам"><svg class="glyph glyph-left" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
         </div>
       </header>
       <p class="inline-error" id="cloud-panel-error" role="alert" hidden></p>
@@ -539,7 +545,7 @@
     </aside>
   </div>
   <footer class="statusbar" aria-label="Состояние Mecode">
-    <button class="icon-button settings-toggle" id="settings-toggle" type="button" aria-label="Настройки" title="Настройки" aria-controls="settings-dialog" aria-haspopup="dialog"><span aria-hidden="true">⚙︎</span></button>
+    <button class="icon-button settings-toggle" id="settings-toggle" type="button" aria-label="Настройки" title="Настройки" aria-controls="settings-dialog" aria-haspopup="dialog"><svg class="glyph glyph-tune" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h5m5 0h6M4 16h9m5 0h2M14 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M18 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0"/></svg></button>
     <button type="button" id="open-limits" aria-controls="sidebar-limits" title="Показать слева и обновить лимиты">Лимиты <span id="status-limits"></span> ↻</button>
     <span class="connection-label" id="connection" role="status"><span class="status-dot"></span><span id="connection-text">Подключение…</span></span>
     <span class="status-context claude" hidden><i class="agent-dot claude"></i> Claude <span id="status-claude">—</span></span>
@@ -549,7 +555,7 @@
     <form id="room-form">
       <div class="dialog-header">
         <h2 id="room-dialog-title">Новый чат</h2>
-        <button class="icon-button" id="cancel-room" type="button" aria-label="Закрыть">×</button>
+        <button class="icon-button dialog-close icon-only" id="cancel-room" type="button" aria-label="Закрыть"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <label>Название <input name="title" autocomplete="off" maxlength="100" placeholder="Например, Разбор проекта"></label>
       <p id="delete-warning" hidden>История чата будет удалена. Работа агентов в этом чате остановится.</p>
@@ -561,7 +567,7 @@
     <form id="compact-form">
       <div class="dialog-header">
         <h2 id="compact-dialog-title">Сжать контекст</h2>
-        <button class="icon-button" id="cancel-compact" type="button" aria-label="Закрыть">×</button>
+        <button class="icon-button dialog-close icon-only" id="cancel-compact" type="button" aria-label="Закрыть"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <p>Сводка заменит агентам прошлый разговор. История останется в чате, сессии агентов начнутся заново со сводки. Проверьте и поправьте текст.</p>
       <label>Сводка <textarea id="compact-summary" rows="12" maxlength="20000" required></textarea></label>
@@ -572,7 +578,7 @@
   <dialog id="tokens-dialog" aria-labelledby="tokens-title">
     <div class="dialog-header">
       <h2 id="tokens-title">Расход токенов</h2>
-      <button class="icon-button" id="close-tokens" type="button" aria-label="Закрыть расход токенов">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-tokens" type="button" aria-label="Закрыть расход токенов"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <p>Оценка по тексту — примерно три символа на токен. Сравнение «до» и «после» показывает среднюю оценку запроса на ход, по нему сравнивают одинаковые задачи.</p>
     <div id="tokens-summary" class="tokens-summary"></div>
@@ -582,7 +588,7 @@
   <dialog id="code-dialog" aria-labelledby="code-title">
     <div class="dialog-header">
       <h2 id="code-title">Code Mode</h2>
-      <button class="icon-button" id="close-code" type="button" aria-label="Закрыть Code Mode">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-code" type="button" aria-label="Закрыть Code Mode"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <p>Короткая программа на Python обрабатывает файлы папки проекта. Выполняется в изолированном процессе: без сети и без доступа за пределы папки. Доступны <code>list_files</code>, <code>read_file</code>, <code>search</code>, <code>count_lines</code>; всё напечатанное и переменная <code>result</code> попадают в итог.</p>
     <fieldset id="code-ops" class="code-ops"><legend>Разрешённые операции</legend></fieldset>
@@ -598,7 +604,7 @@
   <dialog id="runs-dialog" aria-labelledby="runs-title">
     <div class="dialog-header">
       <h2 id="runs-title">Журнал запусков</h2>
-      <button class="icon-button" id="close-runs" type="button" aria-label="Закрыть журнал запусков">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-runs" type="button" aria-label="Закрыть журнал запусков"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <p>Каждый ход агента: состояние, длительность и причина сбоя. Сбойный ход можно повторить — агент получит те же сообщения.</p>
     <div id="runs-list" class="runs-list"></div>
@@ -607,7 +613,7 @@
   <dialog id="checkpoints-dialog" aria-labelledby="checkpoints-title">
     <div class="dialog-header">
       <h2 id="checkpoints-title">Снимки файлов</h2>
-      <button class="icon-button" id="close-checkpoints" type="button" aria-label="Закрыть снимки">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-checkpoints" type="button" aria-label="Закрыть снимки"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <p>Снимок копирует файлы проекта. Откат вернёт выбранные файлы, не трогая те, что изменены после последнего хода агента; текущие версии сохраняются в резервной копии.</p>
     <div class="checkpoint-actions">
@@ -624,7 +630,7 @@
   <dialog id="artifacts-dialog" aria-labelledby="artifacts-title">
     <div class="dialog-header">
       <h2 id="artifacts-title">Результаты</h2>
-      <button class="icon-button" id="close-artifacts" type="button" aria-label="Закрыть результаты">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-artifacts" type="button" aria-label="Закрыть результаты"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <p>Markdown и CSV с версиями. Экспорт кладёт выбранную версию в папку <code>results/</code> проекта.</p>
     <div class="artifacts-layout">
@@ -652,7 +658,7 @@
   <dialog id="research-dialog" aria-labelledby="research-title">
     <div class="dialog-header">
       <h2 id="research-title">Веб-поиск</h2>
-      <button class="icon-button" id="close-research" type="button" aria-label="Закрыть веб-поиск">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-research" type="button" aria-label="Закрыть веб-поиск"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <form id="research-form">
       <label>Запрос <input id="research-query" type="search" maxlength="300" required placeholder="Что найти в интернете"></label>
@@ -668,14 +674,14 @@
   <dialog id="skills-dialog" aria-labelledby="skills-title">
     <div class="dialog-header">
       <h2 id="skills-title">Навыки агентов</h2>
-      <button class="icon-button" id="close-skills" type="button" aria-label="Закрыть навыки">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-skills" type="button" aria-label="Закрыть навыки"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <input type="search" id="skills-search" class="room-search" placeholder="Поиск навыков…" aria-label="Поиск навыков" autocomplete="off">
     <div id="skills-list"></div>
     <p class="inline-error" id="skills-error" role="alert" hidden></p>
   </dialog>
   <dialog id="speech-dialog" aria-labelledby="speech-title">
-    <div class="dialog-header"><h2 id="speech-title">Диктовка</h2><button type="button" class="icon-button" id="speech-close" aria-label="Закрыть">×</button></div>
+    <div class="dialog-header"><h2 id="speech-title">Диктовка</h2><button type="button" class="icon-button dialog-close icon-only" id="speech-close" aria-label="Закрыть"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <section class="mic-preview">
       <label for="speech-device">Микрофон для записи в Mecode</label>
       <select id="speech-device"><option value="">По умолчанию</option></select>
@@ -684,7 +690,7 @@
       <p>Проверка звука идёт на устройстве. После закрытия окна микрофон отключится. Win + H и Claude Desktop используют собственные настройки микрофона.</p>
     </section>
     <p>Нажмите микрофон, продиктуйте сообщение и нажмите ещё раз. Текст появится в поле ввода.</p>
-    <details id="speech-offline"><summary>На этом компьютере · рекомендуется</summary>
+    <details id="speech-offline"><summary class="fold">На этом компьютере · рекомендуется</summary>
       <p>Работает без интернета, ключей и других программ. Модель нужно скачать один раз.</p>
       <div id="speech-models"></div>
     </details>
@@ -716,7 +722,7 @@
   </dialog>
 
   <dialog id="cloud-dialog" aria-labelledby="cloud-title">
-    <div class="dialog-header"><h2 id="cloud-title">Облачные агенты</h2><button type="button" class="icon-button" id="cloud-close" aria-label="Закрыть">×</button></div>
+    <div class="dialog-header"><h2 id="cloud-title">Облачные агенты</h2><button type="button" class="icon-button dialog-close icon-only" id="cloud-close" aria-label="Закрыть"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <p>Эти агенты работают на своих сайтах. Войдите в аккаунт при первом открытии, Mecode запомнит вход. Они не видят этот чат и файлы проекта.</p>
     <p>Dot и Claude Duet открываются на месте чата. Их кнопки есть и в левой панели. Агент остаётся в работе, когда вы возвращаетесь к чатам. Чтобы получать уведомления, не закрывайте Mecode.</p>
     <div class="cloud-list">
@@ -743,7 +749,7 @@
   <dialog id="prompts-dialog" aria-labelledby="prompts-title">
     <div class="dialog-header">
       <h2 id="prompts-title">Сохранённые промпты</h2>
-      <button class="icon-button" id="close-prompts" type="button" aria-label="Закрыть промпты">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-prompts" type="button" aria-label="Закрыть промпты"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <div id="prompt-list"></div>
     <form id="prompt-form">
@@ -755,7 +761,7 @@
   <dialog id="project-dialog" aria-labelledby="project-dialog-title">
     <div class="dialog-header">
       <h2 id="project-dialog-title">Новый проект</h2>
-      <button class="icon-button" id="close-project-dialog" type="button" aria-label="Закрыть создание проекта">×</button>
+      <button class="icon-button dialog-close icon-only" id="close-project-dialog" type="button" aria-label="Закрыть создание проекта"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </div>
     <form id="project-form">
       <div class="project-form-fields">
@@ -803,7 +809,7 @@
         </div>
       </section>
     </div>
-    <button type="button" id="settings-close" class="icon-button" aria-label="Закрыть настройки" title="Закрыть настройки">×</button>
+    <button type="button" id="settings-close" class="icon-button dialog-close icon-only" aria-label="Закрыть настройки" title="Закрыть настройки"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   </dialog>
   <section id="update-pop" role="dialog" aria-label="Обновления Mecode" class="update-box" hidden></section>
 </body>

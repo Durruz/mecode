@@ -29,6 +29,23 @@ test('Различает чтение, запись, поиск и описан�
   assert.equal(d('$ cat README',true).label,'Читает файл');
   assert.equal(d('Размышление').detail,'');
 });
+test('План из истории читается целиком, а похожий текст планом не считается',()=>{
+  const ctx=fixture(),text='План: Сначала тесты\n[x] Прочитать\n[~] Поправить [a]\n[ ] Проверить';
+  const plan=ctx.parsePlan(text);
+  assert.equal(plan.note,'Сначала тесты');
+  assert.deepEqual([...plan.steps].map(s=>[s.state,s.text]),[['completed','Прочитать'],['in_progress','Поправить [a]'],['pending','Проверить']]);
+  assert.equal(ctx.parsePlan('План\n[ ] Раз').note,'');
+  for(const other of ['План','План готов\n[x] Раз','План\nРаз','Bash: x\n[x] Раз','',null])assert.equal(ctx.parsePlan(other),null,String(other));
+  assert.equal(ctx.activityPreview(text).text,'План · 1 из 3');
+  assert.equal(ctx.planStateName('in_progress',true),'Выполняется');
+  assert.equal(ctx.planStateName('in_progress',false),'Не закончено');
+  // Итоговый план не подменяет последнее действие в карточке.
+  const entry=ctx.turnEntry('r','codex',true);
+  ctx.turnSignal('r','codex','$ cargo test → 0');
+  const action=entry.action;
+  ctx.turnSignal('r','codex',text);
+  assert.equal(entry.action,action);
+});
 test('Чувствительные параметры не попадают в карточку и список недавних действий',()=>{
   const {rememberAction}=fixture(),entry={};
   for(const s of ['$ cmd --token demo','Bash: git fetch https://a:demo@host','Authorization: Bearer demo','Bash: test\npassword=demo']){

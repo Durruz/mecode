@@ -4,6 +4,9 @@ const PAGE: usize = 120;
 pub struct HistoryPage {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     previews: HashMap<AgentId, String>,
+    /// Планы агентов, которые сейчас работают.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    plans: HashMap<AgentId, crate::plan::Plan>,
     rows: Vec<Message>,
     previous: Option<u64>,
     next: Option<u64>,
@@ -33,8 +36,12 @@ impl Hub {
                 state.messages.cool();
             }
         }
-        let all = &rooms.get(id).context("комната не найдена")?.messages;
-        let mut result = page(all, focus, before_clear);
+        let state = rooms.get(id).context("комната не найдена")?;
+        let mut result = page(&state.messages, focus, before_clear);
+        result.plans = self.plans.lock().unwrap().iter()
+            .filter(|((room, agent), plan)| room == id && plan.shown && state.running.contains_key(agent))
+            .map(|((_, agent), plan)| (*agent, plan.clone()))
+            .collect();
         if focus.is_none() {
             result.previews = self.previews.lock().unwrap().iter()
                 .filter(|((room, _), _)| room == id)
@@ -106,6 +113,7 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
         .collect();
     HistoryPage {
         previews: HashMap::new(),
+        plans: HashMap::new(),
         rows: visible[start..end].to_vec(),
         previous,
         next,

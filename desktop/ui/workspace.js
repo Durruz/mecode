@@ -136,6 +136,15 @@ function syncChatTimeline() {
   }
 }
 
+// Коды Git вроде «.M» и «?» словами: их читает не только программист.
+function gitChangeName(code) {
+  if (/[?A]/.test(code)) return "новый";
+  if (/U/.test(code)) return "конфликт";
+  if (/D/.test(code)) return "удалён";
+  if (/[RC]/.test(code)) return "переименован";
+  return "изменён";
+}
+
 function workspaceButton(label, action, style = "workspace-link") {
   const button = node("button", style, label);
   button.type = "button";
@@ -271,7 +280,7 @@ function workspaceFileSection(label, group, openFile) {
     const row = workspaceButton("", () => openFile(file), "workspace-file");
     const name = node("span", "workspace-item-name", file.path);
     row.title = file.path;
-    row.append(node("span", "workspace-file-status", file.status), name, changeNumbers(file.lines, true));
+    row.append(node("span", "workspace-file-status", gitChangeName(file.status)), name, changeNumbers(file.lines, true));
     return row;
   }));
   if (group.truncated) section.append(node("p", "empty-panel", "Показана часть файлов."));

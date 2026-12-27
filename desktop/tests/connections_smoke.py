@@ -152,7 +152,7 @@ def check(page, folder, _url):
     board.locator(".team-done").nth(1).wait_for()
     state=page.evaluate("async()=> (await settingInvoke('list_workflow_runs'))[0]")
     assert state["team"]["tasks"][1]["result"]["answer"]=="COMPLETE"
-    board.get_by_text("Закрыть",exact=True).click()
+    board.get_by_role("button",name="Закрыть").click()
     result=page.evaluate("""async id=>settingInvoke('start_team',{roomId:activeId,team:{goal:'Review',
        tasks:[{target:id,role:'Review',instruction:'PHASE_A'},{target:id,role:'Report',instruction:'PHASE_B'}]}})""",pid)
     for _ in range(160):

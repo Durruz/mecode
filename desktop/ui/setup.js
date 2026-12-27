@@ -166,7 +166,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     review: ["Подтверждение", "Проверьте свой выбор", review]
   };
   const flow = only ? [start] : Object.keys(pages);
-  let page = flow.indexOf(start), design = savedDesign(), busy = false, done = false;
+  let page = flow.indexOf(start), design = savedDesign(), look = preferredMode(), busy = false, done = false;
   const at = name => flow[page] === name;
   const last = () => page === flow.length - 1;
   let inventory, outdated = false, loading = false, scanError = "", mcpError = "", registered = [], serversReady = false;
@@ -232,19 +232,19 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
       const missing = setupMissing(items).length, newer = setupUpdatable().length;
       count.textContent = items ? `Готово ${items.length - missing} из ${items.length}` : "";
       // «Далее» не меняет смысл под курсором: обновление без недостающих программ запускает отдельная кнопка.
-      next.textContent = checking ? "Проверяем…" : installing ? "Устанавливаем…" : !installs() ? last() ? "Готово" : "Далее →"
-        : newer ? `Установить и обновить · ${missing + newer}` : `Установить недостающее · ${missing}`;
+      setLabel(next, checking ? "Проверяем…" : installing ? "Устанавливаем…" : !installs() ? last() ? "Готово" : "Далее →"
+        : newer ? `Установить и обновить · ${missing + newer}` : `Установить недостающее · ${missing}`);
       return;
     }
     if (at("agents")) {
       const ready = Object.keys(cliNames).filter(id => agentState(id) === "ready").length;
       count.textContent = agentSetup.items ? `Готово ${ready} из ${Object.keys(cliNames).length}` : "";
-      next.textContent = last() ? "Готово" : "Далее →";
+      setLabel(next, last() ? "Готово" : "Далее →");
       return;
     }
     const n = selected().length + plugins.size;
     count.textContent = at("design") ? `Шаг ${page+1} из ${flow.length}` : n ? `Выбрано: ${n}` : "Без установки";
-    next.textContent = !last() ? "Далее →" : n ? "Подтвердить и применить" : "Сохранить дизайн";
+    setLabel(next, !last() ? "Далее →" : n ? "Подтвердить и применить" : "Сохранить дизайн");
   }
   function needRow(key, item) {
     const [name, use, link] = setupEssentials[key];
@@ -356,16 +356,19 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     if (dialog.open && at("mcp") && !busy) render();
   }
   function appearance() {
-    body.append(sub("Выберите рабочее пространство. После настройки его можно сменить в любой момент."));
+    body.append(sub("Выберите рабочее пространство. Нажмите на выбранное ещё раз, чтобы сменить светлый и тёмный вид. Позже всё это можно поменять."));
     const grid = node("div", "design-options");
+    grid.dataset.shown = look;
     for (const [key,[name,label]] of Object.entries(workDesigns)) {
       const b = settingsButton("", () => {
+        // Как в настройках: повторное нажатие меняет светлый вид на тёмный и обратно.
+        if (design === key && !designModes[key]) grid.dataset.shown = look = look === "light" ? "dark" : "light";
         design = key;
-        for (const item of grid.children) item.setAttribute("aria-pressed", String(item === b));
+        for (const item of grid.children) markDesign(item, item === b);
       }, "design-choice");
       b.dataset.designChoice = key;
-      b.setAttribute("aria-pressed", String(key === design));
-      b.append(node("span", "design-preview"), node("strong", "", name), node("small", "", label));
+      markDesign(b, key === design);
+      b.append(designPreview(key), node("strong", "", name), node("small", "", label));
       grid.append(b);
     }
     body.append(grid, sub("Далее Mecode сверит программы Windows с каталогом WinGet. Ничего не установится без подтверждения. Вернуться сюда: Настройки → Мастер настройки."));
@@ -424,7 +427,7 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
     body.append(list,sub("Если не хватает uv или Node.js, вернитесь на шаг «Основа». При первом запуске агент скачает выбранный пакет. Подключайте только доверенные инструменты: они могут открывать сайты и работать с данными браузера."));
   }
   function review() {
-    body.append(sub(`Оформление: ${workDesigns[design][0]}`));
+    body.append(sub(`Оформление: ${workDesigns[design][0]}${designModes[design] ? "" : look === "light" ? ", светлый вид" : ", тёмный вид"}`));
     for (const t of selected()) body.append(node("p", "setup-plan", `${t.update ? "Обновить" : "Установить"} · ${setupTools[t.key][0]} — ${t.package}${t.update ? ` → ${t.update}` : ""}`));
     for (const p of selectedPlugins()) body.append(node("p", "setup-plan", `Подключить MCP · ${p.name} — ${p.command} ${p.args.join(" ")}`));
     if (selected().length) body.append(sub("Подтверждая установку, вы соглашаетесь с условиями источника WinGet и лицензиями выбранных пакетов. Windows может запросить права администратора."));
@@ -472,7 +475,11 @@ function openSetupWizard(start = "check", {only = false, checked = false} = {}) 
       try { await fn(); line.textContent=`✓ ${label}`; }
       catch(e) {failed.add(label);line.textContent=`${label} · ${String(e)}`;line.classList.add("setup-error");}
     };
-    await run(`Дизайн: ${workDesigns[design][0]}`, () => chooseDesign(design));
+    await run(`Дизайн: ${workDesigns[design][0]}`, () => {
+      chooseDesign(design);
+      // «Системная» остаётся, пока вид не выбрали явно.
+      if (!designModes[design] && preferredMode() !== look) setDesktopPreference("colorMode", look);
+    });
     // Два установщика сразу Windows не запустит.
     if (selected().length && setupPrograms.installing) await run("Обязательные программы", () => setupPrograms.installing);
     for(const t of selected()) await run(setupTools[t.key][0], () => settingInvoke("setup_tool", {key:t.key, upgrade:!!t.update}));

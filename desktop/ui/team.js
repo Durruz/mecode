@@ -102,7 +102,7 @@ function openTeam(room,pilot=false) {
     const el=node('input');el.type='checkbox';el.checked=checked;
     const label=node('label','team-check');label.append(el,document.createTextNode(text));return [label,el];
   }
-  head.append(title,btn('Закрыть',()=>dialog.close()));
+  head.append(title,closeButton(()=>dialog.close()));
   dialog.append(head,node('p','brain-scope',room.workspace),error,body,actions);document.body.append(dialog);
   let boardId='',poll,busy=false,refreshing=false,revision=0,providers=[],last='',finished=false,journal=false;
   function fail(e){error.textContent=e.message||String(e);}

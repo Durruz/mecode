@@ -206,7 +206,10 @@ pub(crate) fn system_prompt(agent: AgentId) -> String {
         "For status and plan questions, answer from the conversation first when possible. \
 Before long builds or checks, briefly tell the user what you are starting. \
 Use background execution when safe to continue independent work. Avoid long blocking polling loops. Verify results before reporting success.\n\
-- Write command descriptions and helper task names in the language the user writes in: the user follows your work by them.\n- "
+- Write command descriptions and helper task names in the language the user writes in: the user follows your work by them.\n\
+- For work of three or more steps keep a task list with TaskCreate and TaskUpdate, or TodoWrite if you have it. \
+Load them with ToolSearch when they are deferred. Write short steps in the user's language, mark a step in_progress when you start it and completed right after. \
+The user sees this list as a live plan, so do not repeat it in your messages. Skip it for questions and small edits.\n- "
     } else { "" };
     format!(
         "You are {me}, a coding agent inside Mecode — a shared group chat with a human user and another AI coding agent, {other}. \

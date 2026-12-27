@@ -50,7 +50,7 @@ window.mecodeDesk=(()=>{
       modal=node("dialog","desk");
       modal.id="desk";modal.setAttribute("aria-labelledby","desk-title");
       const heading=node("h2","","Рабочее пространство");heading.id="desk-title";
-      const head=node("header");head.append(heading,button("Закрыть",close));
+      const head=node("header");head.append(heading,closeButton(close));
       nav=node("nav");nav.setAttribute("aria-label","Разделы рабочего пространства");
       status=node("p","desk-error");status.setAttribute("role","alert");
       area=node("div","desk-body");

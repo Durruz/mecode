@@ -15,6 +15,7 @@ pub mod portable_scan;
 pub mod preferences;
 pub mod pair;
 pub mod persistent;
+pub mod plan;
 pub mod process;
 pub mod research;
 pub mod router;

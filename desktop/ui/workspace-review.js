@@ -199,7 +199,8 @@ function renderWorkspaceReview(container, roomId) {
         folders.set(dir, folder);
       }
       const button = workspaceButton("", () => selectFile(file), "wr-file");
-      const state = node("span", "wr-file-status", file.status);
+      const state = node("span", "wr-file-status", gitChangeName(file.status));
+      state.dataset.kind = state.textContent;
       state.setAttribute("aria-hidden", "true");
       button.append(state, inspectorGlyph("accept"), node("span", "wr-name", file.path.slice(slash + 1)), changeNumbers(file.lines));
       buttons.set(file, button);
@@ -214,7 +215,7 @@ function renderWorkspaceReview(container, roomId) {
       const checked = reviewed(file);
       const label = file.path + (checked ? " · просмотрено" : "");
       entry.classList.toggle("is-viewed", checked);
-      entry.title = file.status + " · " + label;
+      entry.title = label + " · " + gitChangeName(file.status);
       entry.setAttribute("aria-label", label);
       option.textContent = label;
     }

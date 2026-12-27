@@ -149,6 +149,8 @@ function turnSignal(roomId, agent, activity) {
   const entry = turnEntry(roomId, agent);
   if (!entry) return;
   entry.last = Date.now();
+  // Итоговый план приходит в самом конце хода и действием не считается.
+  if (activity && parsePlan(activity)) return;
   entry.writing = activity === undefined;
   if (activity) rememberAction(entry,activity,false);
   else if(activity==="")entry.action=null;
@@ -296,7 +298,12 @@ markdown.renderer.rules.image = (tokens, index) => {
 function node(tag, className, value) {
   const element = document.createElement(tag);
   if (className) element.className = className;
-  if (value !== undefined) element.textContent = value;
+  // Простая раскрывающаяся строка: её шеврон рисует icons.css.
+  if (tag === "summary" && value !== undefined && !className) element.className = "fold";
+  if (value !== undefined) {
+    if (tag === "button") setLabel(element, value);
+    else element.textContent = value;
+  }
   return element;
 }
 
@@ -489,7 +496,13 @@ function openStepBlock(group, content, message) {
 
 function appendReplyPart(article, group, message) {
   const content = article.querySelector(".message-content");
-  if (message.kind === "activity") {
+  const plan = message.kind === "activity" && parsePlan(message.text);
+  if (plan) {
+    const box = paintPlan(planNode(), plan, false);
+    box.dataset.seq = message.seq;
+    content.append(box);
+    group.steps = null;
+  } else if (message.kind === "activity") {
     if (!group.steps) openStepBlock(group, content, message);
     const item = activityItem(message, previousMessageTs(message));
     item.title = clock.format(new Date(message.ts));
@@ -601,6 +614,20 @@ function messagesFor(id) {
 function updateJumpButton() {
   $("jump-latest").hidden = !activeId || (historyPages.get(activeId)?.next == null && nearBottom());
 }
+// Лента держится конца, пока человек сам не отлистал вверх. Карточка хода, очередь и растущее поле ввода
+// уменьшают высоту ленты: события прокрутки при этом нет, поэтому это не считается отлистыванием.
+function followEnd(scroll) {
+  const state = {end: true};
+  const update = () => {
+    if (scroll.clientHeight) state.end = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80;
+  };
+  scroll.addEventListener("scroll", update, { passive: true });
+  // Раскрыли длинные шаги в конце ленты — значит, их читают.
+  scroll.addEventListener("toggle", update, true);
+  new ResizeObserver(() => { if (state.end) scroll.scrollTop = scroll.scrollHeight; }).observe(scroll);
+  return state;
+}
+const feedFollow = followEnd(feedScroll);
 feedScroll.addEventListener("scroll", updateJumpButton, { passive: true });
 $("jump-latest").addEventListener("click", () => {
   if (historyPages.get(activeId)?.next != null) void navigateHistory(null, "bottom");
@@ -609,7 +636,7 @@ $("jump-latest").addEventListener("click", () => {
 new ResizeObserver(updateJumpButton).observe(feed);
 
 function nearBottom() {
-  return feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
+  return feedFollow.end || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
 }
 
 function renderFeed(scrollToEnd = false, focus = null) {
@@ -637,6 +664,7 @@ function renderFeed(scrollToEnd = false, focus = null) {
   renderStreams();
   if (!messages.length) feedScroll.scrollTop = 0;
   else if (scrollToEnd) feedScroll.scrollTop = feedScroll.scrollHeight;
+  feedFollow.end = !messages.length || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
   updateJumpButton();
 }
 
@@ -1644,7 +1672,8 @@ function paintProjects() {
   if (!projectViews.length) {
     const empty = node("div", "projects-empty");
     empty.append(
-      node("p", "", "Проектов пока нет."),
+      icon("folder", 40),
+      node("p", "", "Проектов пока нет"),
       node("small", "", "Создайте проект: выберите существующую папку или оставьте поле пустым — Mecode подготовит отдельную папку.")
     );
     const create = node("button", "send", "＋ Создать проект");
@@ -2486,6 +2515,7 @@ async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket 
     if (historyRequest !== pending || activeId !== id || !rooms.has(id)) return false;
     if (restoreSocket && restoreSocket.readyState !== WebSocket.OPEN) return false;
     if (restoreSocket && page.previews) streams.set(id, new Map(Object.entries(page.previews)));
+    if (page.plans) restorePlans(id, page.plans, restoreSocket);
     storeHistory(id, page, pending.updates);
     return true;
   } finally {
@@ -2500,8 +2530,20 @@ async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket 
   }
 }
 
+// Окно открыли посреди хода: план пришёл вместе с историей. После обрыва связи он новее известного,
+// а при простом переходе между чатами новее может быть уже полученное событие.
+function restorePlans(id, plans, reconnected) {
+  for (const [agent, plan] of Object.entries(plans)) {
+    if (!rooms.get(id)?.busy?.includes(agent)) continue;
+    const entry = turnEntry(id, agent, true);
+    if (reconnected || !entry.plan) entry.plan = plan;
+  }
+  refreshLiveTurns();
+}
+
 function storeHistory(id, page, updates) {
   delete page.previews;
+  delete page.plans;
   const messages = new Map(page.rows.map(m => [m.seq,m]));
   delete page.rows;
   for (const m of updates) {
@@ -2601,6 +2643,11 @@ function applyEvent(event) {
     rememberAction(entry,event.text,true);
     refreshLiveTurns();
     if (activeId === id) renderContextPopover(room);
+  } else if (event.type === "agent_plan" && room) {
+    const entry = turnEntry(id, event.agent, true);
+    entry.last = Date.now();
+    entry.plan = event.plan;
+    refreshLiveTurns();
   } else if (event.type === "context_updated" && room) {
     room.context = { ...room.context, [event.agent]: event.usage };
     if (event.report) keepContextReport(id, event.usage, event.report);
@@ -2773,7 +2820,10 @@ function applyEvent(event) {
         } else if (renderedMessages >= 240) {
           renderFeed(true);
         } else if (last < message.seq) {
+          const before = feed.lastElementChild;
           appendMessage(message);
+          // Появляется только то, что пришло сейчас: новое сообщение целиком или новая часть ответа.
+          if (follow || message.author === "user") uiMotion.arrive(feed.lastElementChild === before ? before?.querySelector(".message-content")?.lastElementChild : feed.lastElementChild);
           if (message.kind === "chat") renderChatTimeline();
         } else renderFeed();
       }
@@ -3052,6 +3102,11 @@ async function sendChatMessage(id, raw, now, text = raw) {
   const steer = busy && (now || pairRunning(rooms.get(id)));
   const pair = !steer && !plan && id === activeId && pairMode(id) ? pairChoice() : null;
   sending.add(id);
+  if (activeId === id) uiMotion.launch($("send").querySelector("svg"));
+  holiday?.shed(activeId === id ? $("composer") : paneFor(id)?.root.querySelector(".composer"));
+  // Своё сообщение видно всегда, даже если лента была отлистана вверх.
+  if (activeId === id && !$("jump-latest").hidden) $("jump-latest").click();
+  else if (paneFor(id) && historyPages.get(id)?.next == null) paneFor(id).toEnd();
   if (activeId === id) renderDraftFiles();
   showChatError(id, null);
   renderControls();

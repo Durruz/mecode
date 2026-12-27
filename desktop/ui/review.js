@@ -121,7 +121,7 @@ function renderCommitBox(roomId, overview, onDone) {
       if (check.checked) picked.add(file.path); else picked.delete(file.path);
       submit.disabled = picked.size === 0;
     });
-    label.append(check, node("span", "", `${file.status} ${file.path}`));
+    label.append(check, node("span", "", file.path), node("span", "change-kind", gitChangeName(file.status)));
     list.append(label);
   }
   const message = node("textarea", "commit-message");
@@ -294,7 +294,7 @@ function renderChangeReview(roomId, overview) {
     const rows = [...cards.querySelectorAll("details")];
     const canOpen = rows.some((row) => !row.open);
     expand.disabled = !rows.length;
-    expand.textContent = canOpen ? "⌄" : "⌃";
+    setLabel(expand, canOpen ? "⌄" : "⌃");
     expand.title = canOpen ? "Развернуть видимые файлы" : "Свернуть видимые файлы";
     expand.setAttribute("aria-label", expand.title);
   };
@@ -302,7 +302,7 @@ function renderChangeReview(roomId, overview) {
   function createCard(file) {
     const card = node("article", "review-card");
     const detail = node("details");
-    const title = node("summary", "review-file-title", file.path);
+    const title = node("summary", "review-file-title fold", file.path);
     title.title = file.path;
     const diffView = node("div", "review-detail");
     detail.append(title, diffView);

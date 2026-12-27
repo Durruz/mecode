@@ -389,6 +389,7 @@ impl Hub {
         self.store.delete_room(&st.room.id)?;
         crate::artifacts::remove(self, &st.room.id);
         crate::checkpoints::remove(self, &st.room.id);
+        self.plans.lock().unwrap().retain(|(room, _), _| *room != st.room.id);
         self.emit(Event::RoomDeleted { room_id: st.room.id });
         Ok(())
     }

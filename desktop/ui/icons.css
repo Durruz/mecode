@@ -1,0 +1,51 @@
+/* Значки. Рисунки в разметке и здесь — одна сетка 24×24 и одна толщина линии. */
+:root {
+  --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.3l4.7 4.7L19 7.3'/%3E%3C/svg%3E");
+  --i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  --i-folder: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 18.5v-13h6l2.5 2.5H20v10.5z'/%3E%3C/svg%3E");
+  --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0M15.3 15.3 20 20'/%3E%3C/svg%3E");
+  --i-panel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M9.5 5v14'/%3E%3C/svg%3E");
+  --i-grid: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5h5.5v5.5H5zM13.5 5H19v5.5h-5.5zM5 13.5h5.5V19H5zM13.5 13.5H19V19h-5.5z'/%3E%3C/svg%3E");
+}
+.glyph { flex: none; display: block; }
+.icon-only { display: inline-grid; place-items: center; padding: 0; min-width: 28px; min-height: 28px; }
+.icon-label { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.picker-handoff.icon-label { justify-content: flex-start; }
+.dialog-close { width: 32px; height: 32px; border-color: transparent; border-radius: 9px; flex: none; }
+.dialog-close > .glyph { width: 18px; height: 18px; }
+.dialog-close:hover:enabled { background: var(--hover); color: var(--text); }
+
+/* Нарисованные рамками значки были тоньше остальных и сбивались при масштабе Windows. */
+.folder-icon, .layout-icon, .menu-chevron, .design-icon, .picker-search > span {
+  flex: none; display: block; box-sizing: border-box; border: 0; border-radius: 0; box-shadow: none; transform: none;
+  background: currentColor; mask: var(--i-folder) center / contain no-repeat;
+}
+:is(.folder-icon, .layout-icon, .picker-search > span)::before, .picker-search > span::after { content: none; }
+.folder-icon { width: 16px; height: 16px; }
+.layout-icon { width: 18px; height: 18px; mask-image: var(--i-panel); }
+.layout-icon-end { transform: scaleX(-1); }
+.design-icon { width: 18px; height: 18px; mask-image: var(--i-grid); }
+.picker-search > span { width: 16px; height: 16px; color: var(--muted); mask-image: var(--i-search); }
+.menu-chevron { width: 11px; height: 11px; opacity: .85; mask-image: var(--i-chevron); }
+button[aria-expanded=true] > .menu-chevron, .profile-overflow[open] > summary .menu-chevron { transform: rotate(180deg); }
+.settings-search-field::after { content: none; }
+.settings-search-field::before { width: 16px; height: 16px; top: calc(50% - 8px); left: 11px; border: 0; border-radius: 0; background: currentColor; mask: var(--i-search) center / contain no-repeat; }
+:is(.design-choice[aria-pressed=true] strong, .fh-option[aria-pressed=true], #chat-mode-menu button[aria-checked=true], .chat-tools .copied, .turn-card li:not(.is-failed))::after { mask: var(--i-check) center / contain no-repeat; }
+.design-choice[aria-pressed=true] strong::after, #chat-mode-menu button[aria-checked=true]::after, .chat-tools .copied::after { content: ""; width: 15px; height: 15px; background: currentColor; }
+.design-choice[aria-pressed=true] strong::after { background: var(--accent); }
+.fh-option[aria-pressed=true]::after { content: ""; background: var(--accent); }
+.turn-card li:not(.is-failed)::before { content: ""; width: 12px; height: 12px; background: var(--accent); mask: var(--i-check) center / contain no-repeat; }
+.turn-card li:not(.is-failed)::after { content: none; }
+
+/* Раскрывающиеся строки: один шеврон вместо системного треугольника. */
+.fold { list-style: none; cursor: pointer; }
+.fold::-webkit-details-marker { display: none; }
+.fold::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; background: currentColor; opacity: .75; mask: var(--i-chevron) center / contain no-repeat; transform: rotate(-90deg); }
+details[open] > .fold::before { transform: none; }
+.reply-steps > summary::after, .review-section > summary::after { width: 11px; height: 11px; border: 0; background: currentColor; opacity: .75; mask: var(--i-chevron) center / contain no-repeat; transform: rotate(-90deg); }
+:is(.reply-steps, .review-section)[open] > summary::after { transform: none; }
+.monitor-row summary::after { content: ""; width: 12px; height: 12px; justify-self: center; background: var(--muted); mask: var(--i-chevron) center / contain no-repeat; transform: rotate(-90deg); }
+.monitor-row[open] summary::after { transform: none; }
+
+/* Кольцо контекста до первого ответа: пустая окружность, а не символ шрифта. */
+#context-ring:not(.known) { border: 1.8px dotted var(--muted); border-radius: 50%; box-sizing: border-box; width: 14px; height: 14px; }

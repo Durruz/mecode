@@ -86,7 +86,7 @@ function openMonitor() {
     periods.append(tab);
   }
   toolbar.append(node("h3","","Расходы по агентам"),periods,refresh);
-  head.append(node("h2","","Ресурсы и расходы"),btn("Закрыть",()=>dialog.close()));
+  head.append(node("h2","","Ресурсы и расходы"),closeButton(()=>dialog.close()));
   body.append(grid,status,queue,feedback,toolbar,error,report);
   dialog.append(head,body);
   document.body.append(dialog);

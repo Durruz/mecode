@@ -117,7 +117,7 @@ def check(page, folder, _url):
         if missing:
             send.click()
             deadline = time.monotonic() + 600
-            while time.monotonic() < deadline and send.inner_text() != "Далее →":
+            while time.monotonic() < deadline and send.inner_text() != "Далее":
                 assert "Установить" not in send.inner_text(), wizard.inner_text()
                 page.wait_for_timeout(500)
             shot("installed")
@@ -323,7 +323,7 @@ def check(page, folder, _url):
     # Без WinGet кнопки установки нет, но видно, где взять каждую программу.
     setup(winget=False, missing=["node", "uv"])
     page.evaluate("openSetupWizard()")
-    until(lambda: send.inner_text() == "Далее →", "без WinGet")
+    until(lambda: send.inner_text() == "Далее", "без WinGet")
     assert wizard.get_by_role("button", name="Скачать", exact=True).count() == 2
     assert button("Скачать App Installer").is_visible()
     page.set_viewport_size({"width": 430, "height": 760})

@@ -41,11 +41,16 @@ const preferenceGlyphs = {
   updates:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
   guide:'M3 4q6-2 9 1 4-3 9-1v15q-6-2-9 1-4-3-9-1zM12 5v15',
   providers:'M3 4h18v6H3zM3 14h18v6H3zM7 7h.1M7 17h.1',
+  connections:'M9 15l6-6M10.5 6.5l1.7-1.7a4 4 0 0 1 5.7 5.7l-1.7 1.7M13.5 17.5l-1.7 1.7a4 4 0 0 1-5.7-5.7l1.7-1.7',
+  accounts:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20c0-3.7 3.3-5.5 7.5-5.5s7.5 1.8 7.5 5.5',
+  'claude-code':'M12 4v16M5.1 8l13.8 8M18.900 8 5.1 16',
+  'codex-provider':'M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14',
+  'pull-requests':'M6 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5m0 0v12M18 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5m0 0V9q0-3-3-3h-3m2.5-2.5L12 6l2.5 2.5',
   agents:'M4 7h16v13H4zM12 3v4M9 12v2M15 12v2M2 12h2M20 12h2',
   'ai-services':'M11 3q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9M19 2v5m-2-3h4',
   'acp-agent':'M2 5h20v14H2zM6 9l3 3-3 3m6 0h5',
   usage:'M4 20V9M10 20V4M16 20v-7M22 20V7',
-  concurrency:'M4 5h16M4 12h16M4 19h16m-4-4 4 4-4 4',
+  concurrency:'M4 4.5h16M4 10h16M4 16h16m-3.5-3.5 3.5 3.5-3.5 3.5',
   projects:'M3 5h7l2 3h9v12H3zM3 11h18',
   files:'M9 3h11v14H9zM5 7H3v14h12v-1',
   git:'M6 3v13m0 0a3 3 0 1 0 .1 0M18 3a3 3 0 1 0 .1 0M18 9q0 7-12 7',
@@ -62,14 +67,13 @@ const preferenceGlyphs = {
   questions:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.1',
   'provider-retry':'M4 10a8 8 0 1 1 0 5M4 4v6h6',
   workflows:'M4 3h6v6H4zM14 15h6v6h-6zM7 9v9h7',
-  "ai-skills":"M12 5Q7 2 2 5v15q5-3 10 0 5-3 10 0V5q-5-3-10 0v15",
+  "ai-skills":"M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z",
   "ai-plugins":'M3 10h18l-3-6H6zM5 10v10h14V10M10 20v-6h4v6'
 };
 function preferenceIcon(id) {
-  const alias = {'claude-code':'ai-services', 'codex-provider':'acp-agent', 'pull-requests':'git'};
   const svg = sidebarGlyph('more');
   svg.setAttribute('stroke-width', '1.7');
-  svg.firstChild.setAttribute('d', preferenceGlyphs[alias[id] || id] || preferenceGlyphs.general);
+  svg.firstChild.setAttribute('d', preferenceGlyphs[id] || preferenceGlyphs.general);
   return svg;
 }
 function initPreferenceNavigation() {

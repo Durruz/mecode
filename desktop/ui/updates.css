@@ -10,6 +10,7 @@
 #sidebar #update-chip:is(:hover,[aria-expanded=true]) {background:var(--hover);border-color:var(--line-strong)}
 #sidebar #update-chip strong {min-width:0;white-space:normal;overflow-wrap:anywhere;font-weight:650}
 #sidebar #update-chip span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-design=terminal] #sidebar #update-chip strong {font-size:12px;letter-spacing:-.04em;white-space:nowrap}
 #update-status {color:var(--side-muted,var(--muted));font-size:12px;font-weight:500}
 #update-chip[data-ready=yes] #update-status {color:color-mix(in srgb,var(--accent) 74%,var(--text))}
 #sidebar #update-chip:not([hidden]) + #sidebar-settings-toggle {flex:1 0 auto;width:auto}

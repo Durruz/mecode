@@ -27,7 +27,9 @@ const settingsPreferences = {
   shortcutMap: {},
   followup: "queue",
   collapseClaude: true,
-  collapseCodex: true
+  collapseCodex: true,
+  toolbarMenu: true,
+  holiday: false
 };
 let settingsPage = "general";
 let settingsRevision = 0;
@@ -46,7 +48,7 @@ const settingsSections = [
   ["providers", "Провайдеры", "Providers Claude Codex", renderProviderSettings],
   ["accounts", "Аккаунты", "Codex Claude Code переключение пороги резерв подписки логин лимиты", (page) => cliAccounts.render(page), true],
   ["ai-services", "Сервисы ИИ", "AI services заголовки", renderAiSettings],
-  ["appearance", "Внешний вид", "Appearance палитра тема шрифт дизайн Orbit Studio Paper тёмная светлая", renderAppearanceSettings],
+  ["appearance", "Внешний вид", "Appearance палитра тема шрифт дизайн Orbit Studio Paper тёмная светлая новый год новогоднее оформление праздник снег снеговик", renderAppearanceSettings],
   ["appearance-editor", "Оформление и панели", "Graphic config темы шрифты размеры анимации анимация уменьшить движение панели кнопки", (page) => renderUiConfigEditor(page), true],
   ["keyboard", "Клавиатура", "Keyboard клавиши", renderKeyboardSettings],
   ["browser", "Браузер", "Browser ссылки localhost", renderBrowserSettings],
@@ -115,7 +117,7 @@ function setDesktopPreference(key, value) {
 function applyUiPreferencesRecord(saved) {
   if (!saved || typeof saved !== "object") return;
   if (typeof saved.branchPrefix === "string") settingsPreferences.branchPrefix = saved.branchPrefix;
-  for (const key of ["shortcuts", "showActivity", "navigateOnCreate", "rewriteLocalhost", "streamerMode", "fadeInactive", "keyHints", "allowFast", "archiveConfirm", "copyOnSelect", "showBeforeClear", "summarizeShell", "commandDescriptions", "collapseClaude", "collapseCodex"]) {
+  for (const key of ["holiday", "toolbarMenu", "shortcuts", "showActivity", "navigateOnCreate", "rewriteLocalhost", "streamerMode", "fadeInactive", "keyHints", "allowFast", "archiveConfirm", "copyOnSelect", "showBeforeClear", "summarizeShell", "commandDescriptions", "collapseClaude", "collapseCodex"]) {
     if (typeof saved[key] === "boolean") settingsPreferences[key] = saved[key];
   }
   if (["graphite", "slate", "warm"].includes(saved.theme)) settingsPreferences.theme = saved.theme;
@@ -407,7 +409,7 @@ async function renderAiSettings(page) {
   autoTitle.setAttribute("aria-label", "Заполнять заголовки других чатов без названия");
   settingsForm(page, [
     bbCard("Заголовки чатов",
-      bbRow("Источник заголовка", "MeCode формирует заголовок локально из первого сообщения.", null),
+      bbRow("Источник заголовка", "Mecode формирует заголовок локально из первого сообщения.", null),
       bbRow("Заполнять заголовки других чатов без названия", "Для чатов, созданных кнопкой «Новый чат», заголовок из первого сообщения включён автоматически.", autoTitle)),
   ], "Сохранить", () => saveCoreSettings({ auto_title_rooms: autoTitle.checked }));
 }
@@ -528,7 +530,7 @@ function renderBrowserSettings(page) {
   });
   page.append(
     bbCard("Ссылки из чата",
-      bbToggle("rewriteLocalhost", "Переписывать ссылки localhost", "Подставлять адрес, по которому открыт MeCode, в ссылки на локальный сервер.")),
+      bbToggle("rewriteLocalhost", "Переписывать ссылки localhost", "Подставлять адрес, по которому открыт Mecode, в ссылки на локальный сервер.")),
     node("h4", "", "Открыть страницу"),
     form);
 }
@@ -674,7 +676,7 @@ async function renderWorkspaceFiles(page, directory = "", reportError = (error) 
     } else {
       item.textContent = entry.name + " · ссылка";
     }
-    if (inSettings && item.firstElementChild) item.firstElementChild.prepend(preferenceIcon(entry.kind==='directory'?'projects':'files'));
+    if (item.firstElementChild) item.firstElementChild.prepend(preferenceIcon(entry.kind==='directory'?'projects':'files'));
     list.append(item);
   }
   if(inSettings && listing.entries.length) {
@@ -1308,7 +1310,10 @@ async function renderExtensionsSettings(page, catalogPage, openCatalog) {
 }
 
 function renderCommunitySettings(page) {
-  page.append(settingsButton("Предложить улучшение или сообщить об ошибке", () => void openMecodeUrl("https://github.com/Durruz/mecode/issues")));
+  const link = (label, path) => settingsButton(label, () => void openMecodeUrl("https://github.com/Durruz/mecode/" + path), "bb-button");
+  page.append(bbCard("Mecode на GitHub",
+    bbRow("Сообщить об ошибке", "Опишите, что вы делали и что пошло не так. Снимок экрана поможет.", link("Открыть ↗", "issues")),
+    bbRow("Выпуски", "Что нового в каждой версии и установщики.", link("Открыть ↗", "releases"))));
 }
 
 function renderQuestionSettings(page) {
@@ -1389,11 +1394,16 @@ async function renderGitSettings(page, roomId) {
     page.append(settingsHint("Git недоступен", status.message || "Выберите папку с Git-репозиторием.",prefsLink("Инструменты","first-setup")));
     return;
   }
-  page.append(settingsHint(status.branch || "Detached HEAD",settingsPath(status.repository), node("span","pref-badge", `↑ ${status.ahead}  ↓ ${status.behind} · ${status.changes.length} изм.`)));
+  const changed = status.changes.length ? `${status.changes.length} изм.` : "Без изменений";
+  // Счётчиков нет, пока ветка не связана с удалённой.
+  const remote = [status.ahead && `отправить ${status.ahead}`, status.behind && `получить ${status.behind}`].filter(Boolean);
+  page.append(settingsHint(status.branch ? `Ветка ${status.branch}` : "Без ветки",
+    status.ahead == null ? "Ветка пока не связана с удалённым репозиторием." : remote.length ? `Коммиты: ${remote.join(", ")}.` : "Совпадает с удалённой веткой.",
+    node("span","pref-badge", changed)));
   const list = node("ul", "settings-list");
   for (const change of status.changes) {
     const item = node("li", "settings-code");
-    item.append(settingsButton(`${change.status} ${change.path}`, async () => {
+    item.append(settingsButton(change.path, async () => {
       try {
         const diff = await settingInvoke("workspace_git_diff", { roomId, path: change.path });
         if (!page.isConnected) return;
@@ -1411,6 +1421,7 @@ async function renderGitSettings(page, roomId) {
         if (page.isConnected) showError("settings-error", error);
       }
     }, "icon-button settings-item"));
+    item.firstElementChild.append(node("span", "change-kind", gitChangeName(change.status)));
     list.append(item);
   }
   page.append(status.changes.length ? list : node("p", "settings-empty", "Рабочая копия чистая"));

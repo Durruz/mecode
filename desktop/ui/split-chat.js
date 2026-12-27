@@ -12,6 +12,7 @@ class SplitChat {
     this.input = this.el("split-draft");
     this.feed = this.el("split-feed");
     this.scroll = this.el("split-scroll");
+    this.follow = followEnd(this.scroll);
     this.picker = this.el("split-room");
 
     if (!suffix) $("split-toggle").onclick = () => {
@@ -185,6 +186,7 @@ class SplitChat {
     if (page.next != null) this.more(page.next);
     this.paintStreams();
     this.scroll.scrollTop = bottom ? this.scroll.scrollHeight : 0;
+    this.follow.end = bottom;
   }
 
   more(next) {
@@ -222,8 +224,13 @@ class SplitChat {
     }
   }
 
+  toEnd() {
+    this.follow.end = true;
+    this.scroll.scrollTop = this.scroll.scrollHeight;
+  }
+
   nearBottom() {
-    return this.scroll.scrollHeight - this.scroll.clientHeight - this.scroll.scrollTop < 80;
+    return this.follow.end || this.scroll.scrollHeight - this.scroll.clientHeight - this.scroll.scrollTop < 80;
   }
 
   paintStreams() {

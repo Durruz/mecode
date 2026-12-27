@@ -9,6 +9,7 @@ function inspectorGlyph(name) {
     note:'M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3zM8 8h8M8 12h5',
     plan:'M9 6h11M9 12h11M9 18h11M3 6l1 1 2-3M3 12l1 1 2-3M3 18l1 1 2-3',
     accept:'M4 13l5 5L20 6', edit:'M14 5l5 5M4 20l5-1L21 7l-4-4L5 15z',
+    palette:'M12 3a9 9 0 1 0 0 18c1.6 0 2-1 1.6-2.2-.5-1.6.5-2.8 2.2-2.8H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10zM7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01',
     check:'M9 3h6v4H9zM8 5H5v16h14V5h-3M8 13l3 3 5-6',
     terminal:'M4 5l7 7-7 7m9-1h7', changes:'M6 3v12m0 0a3 3 0 1 0 .01 0M18 3a3 3 0 1 0 .01 0M18 9q0 7-10 7',
   };

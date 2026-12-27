@@ -40,7 +40,7 @@ function saveInbox(){
 }
 function pushNotice(item) {
   const next=addNotice(notices,item);
-  if(next!==notices) {notices=next;saveInbox();}
+  if(next!==notices) {notices=next;saveInbox();uiMotion.ring($("open-inbox").querySelector("svg"));}
 }
 function noteTurn(room,agent,message) {
   const kind=turnKind(message);
@@ -80,7 +80,7 @@ function openInbox(){
   const btn=(title,fn)=>settingsButton(title,fn,"bb-button");
   const mark=btn("Прочитать все",()=>{for(const n of notices)n.read=true;saveInbox();});
   controls.append(filter,mark);
-  head.append(node("h2","","Уведомления"),btn("Закрыть",()=>dialog.close()));
+  head.append(node("h2","","Уведомления"),closeButton(()=>dialog.close()));
   dialog.append(head,controls,list);
   document.body.append(dialog);
   function draw(){

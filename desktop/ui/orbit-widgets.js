@@ -133,9 +133,23 @@ document.addEventListener("DOMContentLoaded", () => {
     more.append(entry);
     entries.push([action, entry]);
   }
+  // Кнопки, которые спокойная панель убирает целиком: выбор дизайна и шестерёнка из строки состояния.
+  const gear = $("sidebar-settings-toggle").querySelector("svg");
+  for (const [action, label] of [[bar.querySelector(".design-switch"), "Дизайн"], [$("settings-toggle"), "Настройки"]]) {
+    if (!action) continue;
+    const entry = document.createElement("button");
+    entry.type = "button";
+    entry.dataset.calm = "";
+    const icon = label === "Настройки" ? gear?.cloneNode(true) : inspectorGlyph("palette");
+    if (icon) entry.append(icon);
+    entry.append(label);
+    entry.onclick = () => { more.hidePopover(); action.click(); };
+    more.append(entry);
+    entries.push([action, entry]);
+  }
   function refreshMore() {
     for (const [action,entry] of entries) {
-      entry.hidden = getComputedStyle(action).display !== "none";
+      entry.hidden = action.checkVisibility() || ("calm" in entry.dataset && !bar.hasAttribute("data-calm"));
       entry.disabled = action.disabled;
     }
   }
@@ -158,17 +172,23 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   // Media queries use the unzoomed viewport; available layout pixels do not.
   function fitToolbar(width) {
-    bar.toggleAttribute("data-compact", width < 800 || document.documentElement.hasAttribute("data-minimal"));
+    const root = document.documentElement;
+    const compact = width < 800 || root.hasAttribute("data-minimal");
+    // В Clay редкие инструменты всегда лежат в меню с подписями, если их не вернули в настройках.
+    const calm = root.dataset.design === "clay" && root.dataset.toolbar !== "all";
+    bar.toggleAttribute("data-compact", compact);
+    bar.toggleAttribute("data-calm", calm);
     bar.toggleAttribute("data-mini", width < 400);
+    moreTrigger.textContent = calm && !compact ? "Инструменты" : "Ещё";
     if (more.matches(":popover-open")) {
-      if (!bar.hasAttribute("data-compact")) more.hidePopover();
+      if (!compact && !calm) more.hidePopover();
       else refreshMore();
     }
   }
   fitToolbar(bar.clientWidth);
   new ResizeObserver(([entry])=>fitToolbar(entry.contentRect.width)).observe(bar);
   new MutationObserver(() => fitToolbar(bar.clientWidth)).observe(document.documentElement,
-    {attributes:true, attributeFilter:["data-minimal"]});
+    {attributes:true, attributeFilter:["data-minimal","data-design","data-toolbar"]});
   $("orbit-idle-toggle").onclick = event => {
     const button = event.currentTarget;
     button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));

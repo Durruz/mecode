@@ -19,6 +19,14 @@ window.mecodeStudio=(()=>{
     if(paneFor(id)) {paneFor(id).input.focus();return;}
     selectRoom(id);
   }
+  // Открытая вкладка не прячется за краем полосы. Саму страницу это не прокручивает.
+  function reveal(){
+    const current=tabs.querySelector("[aria-current]")?.parentElement;
+    if(!current)return;
+    const strip=tabs.getBoundingClientRect(),tab=current.getBoundingClientRect();
+    if(tab.left<strip.left)tabs.scrollLeft-=strip.left-tab.left;
+    else if(tab.right>strip.right)tabs.scrollLeft+=Math.min(tab.right-strip.right,tab.left-strip.left);
+  }
   function sync(){
     if(!tabs)return;
     const busy=[...rooms.values()].filter(r=>r.busy?.length||r.queued?.length).length;
@@ -35,6 +43,8 @@ window.mecodeStudio=(()=>{
       ids.push(activeId);
       put("tabsOpen",ids);
     }
+    // В Clay вкладки занимают место заголовка, поэтому одна вкладка ничего не добавляет.
+    if(savedDesign()==="clay"&&ids.length<2){tabs.hidden=true;return;}
     const sig=JSON.stringify([activeId,ids.map(id=>[id,rooms.get(id).title,!!rooms.get(id).busy?.length])]);
     if(sig===signature)return;
     signature=sig;
@@ -58,6 +68,7 @@ window.mecodeStudio=(()=>{
     const plus=button("+",()=>openNewChatDraft(),"ms-tab-close");
     plus.setAttribute("aria-label","Открыть новый чат во вкладке");
     tabs.replaceChildren(fragment,plus);tabs.scrollLeft=old;
+    reveal();
     if(activeId!==activeTab){
       activeTab=activeId;
       const item=tabs.querySelector("[aria-current]")?.parentElement;
@@ -160,7 +171,7 @@ window.mecodeStudio=(()=>{
     const modes=group();
     for(const [key,label] of [["system","Системная"],["light","Светлая"],["dark","Тёмная"]]){
       const b=button(label,()=>{
-        setDesktopPreference("colorMode",key);
+        uiMotion.reveal(()=>setDesktopPreference("colorMode",key));
         for(const x of modes.children)x.setAttribute("aria-pressed",String(x===b));
       });
       b.setAttribute("aria-pressed",String(settingsPreferences.colorMode===key));modes.append(b);
@@ -198,6 +209,7 @@ window.mecodeStudio=(()=>{
     document.querySelector("#sidebar .history-tools").append(view);
     tabs=node("nav","ms-tabs");tabs.setAttribute("aria-label","Открытые чаты");
     document.querySelector("main.conversation .conversation-header").after(tabs);
+    new ResizeObserver(reveal).observe(tabs);
     apply();
   },{once:true});
   return {sync};

@@ -35,9 +35,13 @@ test('Превью новых дизайнов и стили подключен�
   const layouts = read('layouts.js');
   assert.match(layouts, /focus:\['Focus'/);
   assert.match(layouts, /terminal:\['Terminal'/);
-  const css = read('design-variants.css');
-  assert.match(css, /\[data-design-choice=focus\] \.design-preview/);
-  assert.match(css, /\[data-design-choice=terminal\] \.design-preview/);
+  assert.match(html, /<link rel="stylesheet" href="design-preview\.css">/);
+  // Рисунок есть для каждого вида каждого дизайна: светлый и тёмный стоят рядом только там, где есть выбор.
+  const css = read('design-preview.css'), ctx = {};
+  vm.runInNewContext(layouts.slice(layouts.indexOf('const workDesigns'), layouts.indexOf('function designPreview(')) + ';this.all=workDesigns;this.modes=designModes', ctx);
+  for (const key of Object.keys(ctx.all)) for (const mode of ctx.modes[key] || ['light', 'dark']) {
+    assert.ok(css.includes(`[data-look=${key}-${mode}]`), `${key}-${mode}`);
+  }
 });
 
 test('Текст обоих новых дизайнов сохраняет контраст не ниже 4.5:1', () => {

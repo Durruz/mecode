@@ -1,5 +1,5 @@
 //! Claude Code control requests only. No user messages, model calls or tools.
-use super::info::{ModelInfo, claude_models};
+use super::info::{ModelInfo, PREVIOUS, claude_models};
 use crate::config::AgentConfig;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -92,39 +92,44 @@ fn catalog(reply: &Value) -> Result<Vec<ModelInfo>> {
     let enabled = matches!(reply["fast_mode_state"].as_str(), Some("off" | "on"))
         && (reply["fast_mode_disabled_reason"].is_null()
             || reply["fast_mode_disabled_reason"] == "sdk_opt_in_required");
-    let mut models = claude_models();
+    let known = claude_models();
+    let mut models: Vec<ModelInfo> = known.iter().filter(|m| m.is_default).cloned().collect();
     for row in rows {
         let Some(alias) = row["value"].as_str() else {
             continue;
         };
         let id = row["resolvedModel"].as_str().unwrap_or(alias);
         let default = alias == "default";
-        let key = if default { "" } else { id };
-        if !default && !models.iter().any(|m| m.id == id) {
-            if !id.starts_with("claude-")
-                || id.len() > 100
-                || !id
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._:-[]/".contains(c))
+        let key = if default { "" } else { undated(id) };
+        // Порядок задаёт CLI: сначала нынешние модели, потом прежние.
+        if !models.iter().any(|m| m.id == key) {
+            if let Some(model) = known.iter().find(|m| m.id == key) {
+                models.push(model.clone());
+            } else if id.starts_with("claude-")
+                && id.len() <= 100
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || "._:-[]/".contains(c))
             {
-                continue;
+                models.push(ModelInfo {
+                    id: key.into(),
+                    name: row["displayName"].as_str().unwrap_or(id).into(),
+                    description: family(&known, key).map_or(id, |m| &m.description).into(),
+                    efforts: vec![],
+                    default_effort: None,
+                    is_default: false,
+                    fast: false,
+                    fast_speed: None,
+                    persistent: false,
+                });
             }
-            models.push(ModelInfo {
-                id: id.into(),
-                name: row["displayName"].as_str().unwrap_or(id).into(),
-                description: id.into(),
-                efforts: vec![],
-                default_effort: None,
-                is_default: false,
-                fast: false,
-                fast_speed: None,
-                persistent: false,
-            });
         }
         if let Some(model) = models.iter_mut().find(|m| m.id == key) {
             model.fast = enabled && row["supportsFastMode"] == true;
             if default && id != "default" {
                 model.description = format!("Модель из настроек Claude Code · {id}");
+            }
+            // Вышла модель новее: прежняя больше не «для сложных задач».
+            if row["overflow"] == true && !model.id.contains("fable") {
+                model.description = PREVIOUS.into();
             }
             if row["supportsEffort"] == false {
                 model.efforts.clear();
@@ -138,5 +143,81 @@ fn catalog(reply: &Value) -> Result<Vec<ModelInfo>> {
             }
         }
     }
+    // Старый CLI называет не все модели. Остальные встают на свои места из запасного списка, а не в конец.
+    for (index, model) in known.iter().enumerate().skip(1) {
+        if !models.iter().any(|m| m.id == model.id) {
+            let before = models.iter().position(|m| m.id == known[index - 1].id).unwrap_or(0);
+            models.insert(before + 1, model.clone());
+        }
+    }
     Ok(models)
+}
+
+/// `claude-haiku-4-5-20251001` и `claude-haiku-4-5` — одна модель.
+fn undated(id: &str) -> &str {
+    match id.rsplit_once('-') {
+        Some((name, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => id,
+    }
+}
+
+/// Нынешняя модель того же семейства: её описание подходит и более новой.
+fn family<'a>(known: &'a [ModelInfo], id: &str) -> Option<&'a ModelInfo> {
+    let name = id.split('-').nth(1)?;
+    known.iter().find(|m| m.id.split('-').nth(1) == Some(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(value: &str, id: &str, name: &str, overflow: bool) -> Value {
+        json!({"value":value,"resolvedModel":id,"displayName":name,"overflow":overflow,"supportedEffortLevels":["low","high"]})
+    }
+    fn names(rows: Vec<Value>) -> Vec<String> {
+        catalog(&json!({"models":rows})).unwrap().into_iter().map(|m| m.name).collect()
+    }
+
+    #[test]
+    fn models_follow_the_order_of_claude_code() {
+        // Каталог Claude Code 2.1.356.
+        let rows = vec![
+            row("default", "claude-opus-5-6", "Default (recommended)", false),
+            row("opus", "claude-opus-5-6", "Opus 5.6", false),
+            row("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", false),
+            row("fable", "claude-fable-5-2", "Fable 5.2", false),
+            row("haiku", "claude-haiku-5-5", "Haiku 5.5", false),
+            row("claude-opus-5-5", "claude-opus-5-5", "Opus 5.5", true),
+            row("claude-sonnet-5-5", "claude-sonnet-5-5", "Sonnet 5.5", true),
+            row("claude-fable-5-1", "claude-fable-5-1", "Fable 5.1", true),
+            row("claude-haiku-4-5-20251001", "claude-haiku-4-5-20251001", "Haiku 4.5", true),
+            row("claude-sonnet-5", "claude-sonnet-5", "Sonnet 5", true),
+            row("claude-opus-5", "claude-opus-5", "Opus 5", true),
+            row("claude-fable-5", "claude-fable-5", "Fable 5", true),
+            row("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8", true),
+        ];
+        assert_eq!(names(rows.clone()), ["По умолчанию", "Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 5.5", "Opus 5.5", "Sonnet 5.5",
+            "Fable 5.1", "Haiku 4.5", "Sonnet 5", "Opus 5", "Fable 5", "Opus 4.8"], "Haiku 4.5 не повторяется");
+        let models = catalog(&json!({"models":rows})).unwrap();
+        let about = |id: &str| models.iter().find(|m| m.id == id).unwrap().description.as_str();
+        assert_eq!((about("claude-opus-5-6"), about("claude-opus-5-5"), about("claude-opus-4-8")), ("Сложные задачи и большой код", PREVIOUS, PREVIOUS));
+    }
+
+    #[test]
+    fn a_newer_model_stands_first_without_code_changes() {
+        let rows = vec![row("opus", "claude-opus-6", "Opus 6", false), row("sonnet", "claude-sonnet-5-6", "Sonnet 5.6", false),
+            row("claude-opus-5-6", "claude-opus-5-6", "Opus 5.6", true), row("bad", "claude-x y", "Плохой ID", false)];
+        assert_eq!(names(rows.clone())[..4], ["По умолчанию", "Opus 6", "Sonnet 5.6", "Fable 5.2"]);
+        let models = catalog(&json!({"models":rows})).unwrap();
+        assert_eq!(models[1].description, "Сложные задачи и большой код");
+        assert_eq!(models.iter().find(|m| m.id == "claude-opus-5-6").unwrap().description, PREVIOUS);
+        assert!(models.iter().all(|m| m.name != "Плохой ID"));
+    }
+
+    #[test]
+    fn missing_models_keep_their_places() {
+        let expected: Vec<_> = claude_models().into_iter().map(|m| m.name).collect();
+        assert_eq!(names(vec![]), expected);
+        assert_eq!(names(vec![row("haiku", "claude-haiku-5-5", "Haiku 5.5", false)]), expected, "новые модели не уходят в конец");
+    }
 }

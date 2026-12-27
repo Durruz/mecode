@@ -149,7 +149,7 @@ def check(page, repo, ids):
     click("Просмотреть изменения")
     assert not dialog.get_by_text("Применить к проекту").count()
     click("Назад")
-    click("+ Перед ревью")
+    click("Перед ревью")
     dialog.get_by_label("Роль 4",exact=True).fill("Исправление")
     dialog.get_by_label("Задание 4",exact=True).fill("fix-one")
     dialog.get_by_label("Агент 4",exact=True).select_option(ids["one"])

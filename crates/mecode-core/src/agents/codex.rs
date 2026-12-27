@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 
 use super::{AgentEvent, TurnSpec, clip};
+use crate::plan::{PlanChange, PlanStep, StepState};
 use crate::hub::console::ShellEvent;
 use crate::config::AgentConfig;
 use crate::model::{LimitWindow, Limits, Permission};
@@ -302,6 +303,14 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
             if let Some(id) = v["thread_id"].as_str() {
                 out.push(AgentEvent::Session(id.to_string()));
             }
+        }
+        // `codex exec` знает только «готово или нет», текущий шаг он не называет.
+        Some("item.started" | "item.updated" | "item.completed") if v["item"]["type"] == "todo_list" => {
+            let steps = v["item"]["items"].as_array().into_iter().flatten()
+                .filter_map(|item| Some(PlanStep::new(item["text"].as_str()?,
+                    if item["completed"] == true { StepState::Completed } else { StepState::Pending })))
+                .collect();
+            out.push(AgentEvent::Plan(PlanChange::All { note: String::new(), steps }));
         }
         Some("item.started") => {
             let item=&v["item"];
@@ -684,6 +693,15 @@ mod tests {
     fn permission_flags() {
         assert_eq!(permission_args(Permission::Full), vec!["--dangerously-bypass-approvals-and-sandbox"]);
         assert!(permission_args(Permission::Auto).contains(&"approvals_reviewer=\"auto_review\"".to_string()));
+    }
+
+    #[test]
+    fn exec_todo_list_is_a_plan() {
+        for kind in ["item.started", "item.updated", "item.completed"] {
+            let line = json!({"type":kind,"item":{"id":"p","type":"todo_list","items":[{"text":"Раз","completed":true},{"text":"Два","completed":false}]}});
+            assert_eq!(parse_line(&line), [AgentEvent::Plan(PlanChange::All { note: String::new(),
+                steps: vec![PlanStep::new("Раз", StepState::Completed), PlanStep::new("Два", StepState::Pending)] })], "{kind}");
+        }
     }
 
     #[test]

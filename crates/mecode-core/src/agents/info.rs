@@ -33,19 +33,24 @@ pub struct ModelInfo {
 
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// У Claude Code нет команды со списком моделей. Все ID проверены запросом к CLI 2026-11-20.
+pub(super) const PREVIOUS: &str = "Предыдущее поколение";
+
+/// Запасной список: порядок и новые модели сообщает сам Claude Code, см. `claude_catalog`.
+/// ID сверены с каталогом CLI 2.1.356 27 декабря 2026 года.
 pub fn claude_models() -> Vec<ModelInfo> {
     const CREDITS: &str = "На Pro нужны дополнительные кредиты";
     [
         ("", "По умолчанию", "Модель из настроек Claude Code"),
-        ("claude-opus-5-5", "Opus 5.5", "Сложные задачи и большой код"),
-        ("claude-sonnet-5-5", "Sonnet 5.5", "Баланс скорости и качества"),
+        ("claude-opus-5-6", "Opus 5.6", "Сложные задачи и большой код"),
+        ("claude-sonnet-5-6", "Sonnet 5.6", "Баланс скорости и качества"),
         ("claude-fable-5-2", "Fable 5.2", CREDITS),
         ("claude-haiku-5-5", "Haiku 5.5", "Быстрая и экономная"),
+        ("claude-opus-5-5", "Opus 5.5", PREVIOUS),
+        ("claude-sonnet-5-5", "Sonnet 5.5", PREVIOUS),
         ("claude-fable-5-1", "Fable 5.1", CREDITS),
-        ("claude-haiku-4-5", "Haiku 4.5", "Предыдущее поколение"),
-        ("claude-sonnet-5", "Sonnet 5", "Предыдущее поколение"),
-        ("claude-opus-5", "Opus 5", "Предыдущее поколение"),
+        ("claude-haiku-4-5", "Haiku 4.5", PREVIOUS),
+        ("claude-sonnet-5", "Sonnet 5", PREVIOUS),
+        ("claude-opus-5", "Opus 5", PREVIOUS),
         ("claude-fable-5", "Fable 5", CREDITS),
     ]
     .iter()

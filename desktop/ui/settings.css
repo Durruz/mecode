@@ -75,7 +75,11 @@
 .settings-row button { margin: 0; }
 .settings-list { padding: 0; list-style: none; }
 .settings-list li { border-top: 1px solid var(--line); padding: 7px 0; overflow-wrap: anywhere; }
-.settings-list .settings-item { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.settings-list .settings-item { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; overflow-wrap: anywhere; }
+#panel-content .settings-list li:has(> .settings-item) { border: 0; padding: 1px 0; }
+#panel-content .settings-list .settings-item { border-color: transparent; padding: 7px 8px; }
+#panel-content .settings-list .settings-item svg { flex: none; color: var(--muted); }
+.change-kind { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; font-weight: 400; }
 .settings-empty { color: var(--muted); }
 .settings-code { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings-status { color: var(--accent); font-size: 12px; }
@@ -105,6 +109,7 @@
 .bb-card-body { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .bb-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 16px; }
 .bb-row + .bb-row { border-top: 1px solid var(--line); }
+.bb-card-body:empty { display: none; }
 .bb-row-text { display: grid; gap: 3px; min-width: 0; }
 .bb-row-text strong { font-weight: 500; font-size: 13px; color: var(--text); }
 .bb-row-text small { color: var(--muted); font-size: 12px; line-height: 1.4; }
@@ -141,7 +146,8 @@
 :root[data-mode="dark"][data-palette="catppuccin"] { --page:#1e1e2e; --panel:#181825; --raised:#313244; --hover:#45475a; --line:#313244; --line-strong:#585b70; --text:#cdd6f4; --body:#bac2de; --muted:#a6adc8; --accent:#cba6f7; --accent-hover:#e0c8fb; --accent-ink:#1e1e2e; --selected:#3a3454; --selected-border:#7c6aa8; }
 :root[data-mode="light"] .inline-error, :root[data-mode="light"] .settings-main .inline-error { color: #b3261e; }
 :root[data-mode="light"] .room-action-list #delete-room { color: #b3261e; }
-:root[data-mode="light"] .markdown code { color: #9a3d1f; }
+:root[data-mode=light] { --danger: #ab3227; }
+:root[data-mode="light"] .markdown :not(pre) > code { color: #9a3d1f; }
 :root[data-mode="light"] .avatar.claude { background: #f5e1d8; color: #a24a24; }
 :root[data-mode="light"] .avatar.codex { background: #e0e4fa; color: #3a4bb5; }
 :root[data-mode="light"] .message.system .avatar { background: #e7e8e6; color: var(--muted); }
@@ -199,8 +205,6 @@ dialog.settings-dialog {
   min-height: 0;
   overflow: auto;
   padding: 2px 3px 8px 1px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .settings-nav-group { display: grid; gap: 2px; }
 .settings-nav-group + .settings-nav-group { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -220,8 +224,8 @@ dialog.settings-dialog {
   font-weight: 600;
 }
 .settings-nav-label { margin: 0 10px 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.settings-empty { margin: 4px 10px; font-size: 13px; }
-.settings-main { min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.settings-empty { margin: 4px 0; font-size: 13px; }
+.settings-main { min-width: 0; min-height: 0; overflow: auto; }
 .settings-page { max-width: 900px; padding: 44px clamp(24px, 4vw, 56px) 36px; margin-inline: auto; }
 .settings-page-header { margin-bottom: 30px; }
 #settings-page-group { color: var(--accent); font-size: 12px; font-weight: 600; margin: 0 0 8px; }
@@ -235,7 +239,7 @@ dialog.settings-dialog {
 .settings-page .bb-row-text { flex: 1 1 auto; overflow-wrap: anywhere; }
 .settings-page .bb-row-text strong { font-weight: 600; }
 .settings-page .bb-row > :is(.bb-select, .bb-input) { width: clamp(108px, 32%, 200px); max-width: 100%; }
-.settings-page .bb-row > .bb-button { flex: 0 1 auto; max-width: 42%; }
+.settings-page .bb-row > .bb-button { flex: 0 0 auto; max-width: 58%; }
 .settings-page .bb-row > :is(.bb-select, .bb-input, .bb-button, .bb-switch):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -407,7 +411,7 @@ dialog.settings-dialog {
 #settings-content .fh-profile input.fh-search { padding: 9px 12px; border-radius: 9px; width: 100%; }
 .fh-list {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 6px;
-  max-height: clamp(150px, 30vh, 300px); overflow: auto; padding: 4px; margin: -4px; scrollbar-width: thin;
+  max-height: clamp(150px, 30vh, 300px); overflow: auto; padding: 4px; margin: -4px;
 }
 .fh-option {
   text-align: left; min-height: 42px; display: flex; align-items: center; gap: 10px; justify-content: space-between;

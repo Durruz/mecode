@@ -1,0 +1,107 @@
+/* Новогоднее оформление (holiday.js). Всё ниже действует только с data-holiday на корне. */
+:root {
+  --flake: #fff; --snow-top: #f8fafc; --snow-low: #dbe2ea; --snow-edge: transparent; --snow-lump: #f8fafc; --snow-shadow: #0005; --twig: #8b7a6c;
+}
+:root[data-mode=light] {
+  --flake: #8aaccf; --snow-top: #fff; --snow-low: #e0e9f2; --snow-edge: #bccbda; --snow-lump: #dbe7f2; --snow-shadow: #3c5b7c40; --twig: #7a6656;
+}
+:root[data-holiday] {
+  /* Снег лежит под содержимым панели, поэтому текст он не перекрывает. */
+  & #chat-panes > .conversation { position: relative; isolation: isolate; }
+  & .snowfall { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; color: var(--flake); pointer-events: none; }
+
+  /* Сугроб занимает место над полем, а не поверх карточек. */
+  & #chat-panes { --snow-room: 21px; }
+  & #chat-panes .composer { z-index: 3; margin-top: var(--snow-room); }
+  & .snow-cap { position: absolute; top: -1px; left: -1px; overflow: visible; pointer-events: none; filter: drop-shadow(0 1px 1.5px var(--snow-shadow)); }
+  & .snow-cap path { stroke: var(--snow-edge); stroke-width: .75; }
+  & .snow-top { stop-color: var(--snow-top); }
+  & .snow-low { stop-color: var(--snow-low); }
+  /* Снег берут мышью за невидимую полосу строго над полем. Она первая в поле: персонаж, меню и подсказки выше неё. */
+  & .snow-grip { position: absolute; top: -1px; left: -1px; overflow: visible; pointer-events: none; }
+  & .snow-grip path { pointer-events: fill; cursor: grab; touch-action: none; }
+  & .snow-grip path.is-held { cursor: grabbing; }
+  &:is([data-animations=false], [data-animations=off]) .snow-grip path { pointer-events: none; }
+
+  /* Зимняя сцена стартового экрана: на месте краба стоит пиксельный персонаж. Видна во всех дизайнах. */
+  & main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .pair-progress:not([hidden]))) .composer-companions {
+    display: flex; gap: 0; right: 14px; margin: 0; pointer-events: none;
+  }
+  & .composer-companion.cat, & .companion-face { display: none; }
+  & .composer-companion.crab { bottom: var(--critter-lift, 6px); width: 40px; height: 22px; }
+  & .composer-companion.crab:is(*, :hover, .dragging) { animation: none; transform: none; }
+  & .composer-companion.crab::before, & .composer-companion.crab::after { display: none; }
+  & .critter { display: block; width: 100%; height: 100%; overflow: visible; shape-rendering: crispEdges; filter: drop-shadow(0 1px 1px var(--snow-shadow)); }
+  & .critter path { pointer-events: auto; }
+
+  /* Снеговик стоит на верхней из видимых полок: на поле ввода или на карточке хода. */
+  & #composer { anchor-name: --shelf-composer; }
+  & #turn-activity { anchor-name: --shelf-turn; }
+  & #pair-progress { anchor-name: --shelf-pair; }
+  & .snowman {
+    position: absolute; z-index: 2; position-anchor: --shelf-composer; right: anchor(right); bottom: anchor(top);
+    width: 58px; aspect-ratio: 64 / 60; margin: 0 var(--man-right, 58px) calc(var(--man-lift, 7px) - 6px) 0; pointer-events: none; transform-origin: 50% 100%;
+    filter: drop-shadow(0 1px 1.5px var(--snow-shadow));
+  }
+  & .snowman > svg { width: 100%; height: 100%; overflow: visible; }
+  & .snowman-pixels { display: none; shape-rendering: crispEdges; }
+  /* На стартовом экране он пиксельный и стоит слева от персонажа. */
+  & main:has(.home-idle) .snowman { width: 32px; aspect-ratio: 16 / 23; margin: 0 var(--man-right, 56px) calc(var(--man-lift, 7px) - 3px) 0; }
+  & main:has(.home-idle) .snowman-soft { display: none; }
+  & main:has(.home-idle) .snowman-pixels { display: block; }
+  /* Берётся за сам рисунок: пустые углы пропускают нажатия к чату. */
+  & main > .snowman > * { pointer-events: auto; cursor: grab; touch-action: none; }
+  & main > .snowman.is-held { z-index: 4; transition: rotate 130ms ease-out; }
+  & main > .snowman.is-held > * { cursor: grabbing; }
+  /* Снежки и осыпающийся снег летят поверх чата и ничему не мешают. */
+  & .snowplay { position: fixed; z-index: 40; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  & #chat-panes > main:has(#turn-activity:not([hidden])) .snowman { position-anchor: --shelf-turn; margin-bottom: -1px; }
+  & #chat-panes > main:has(#pair-progress:not([hidden])) .snowman { position-anchor: --shelf-pair; margin-bottom: -1px; }
+  & .projects-open .snowman { display: none; }
+  /* В конце ленты последняя строка не прячется за снеговиком. */
+  & main.conversation:not(:has(.home-idle)) #feed-scroll::after { content: ""; display: block; height: 46px; }
+  & .custom-actions { padding-right: 118px; }
+
+  /* Карточка в настройках показывает то же самое сразу. */
+  & .holiday-card .bb-card-body { position: relative; overflow: visible; margin-top: 24px; }
+  & .holiday-card .snow-cap { z-index: 1; }
+  & .holiday-card .snowman { z-index: 0; position-anchor: auto; right: 0; bottom: 100%; margin: 0 58px 1px 0; }
+}
+/* В узкой панели снеговик меньше и ближе к краю: заголовок нового чата почти во всю ширину. */
+@container chats (max-width: 520px) {
+  :root[data-holiday] .snowman { width: 46px; margin-right: var(--man-right, 16px); }
+  /* Клетка рисунка — полторы точки вместо двух. */
+  :root[data-holiday] main:has(.home-idle) .snowman { width: 24px; margin-right: var(--man-right, 41px); }
+  :root[data-holiday] main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .pair-progress:not([hidden]))) .composer-companions { right: 10px; }
+  :root[data-holiday] .composer-companion.crab { width: 30px; height: 16.5px; }
+}
+.snowman-body { fill: var(--snow-top); stroke: var(--snow-edge); stroke-width: 1; }
+.snowman-twigs { fill: none; stroke: var(--twig); stroke-width: 1.7; stroke-linecap: round; }
+.snowman-eyes { fill: #2b3038; transform-box: fill-box; transform-origin: center; }
+.snowman-nose { fill: #e8793f; }
+.snowman-scarf { fill: #dd7350; }
+.snowman-tail { fill: #c45c3c; }
+
+/* Цвета пикселей: буквы из critter.js. */
+.px-o { fill: #d97757; } .px-l { fill: #e8916f; } .px-d { fill: #b85c3e; } .px-k { fill: #2b1712; }
+.px-a { fill: #6aa9f2; } .px-b { fill: #3576d6; } .px-c { fill: #17489b; } .px-s { fill: #8f84b8; }
+.px-w { fill: #eef5ff; } .px-g { fill: #9fb0c6; } .px-i { fill: #cfe2f7; }
+.px-h { fill: #fff; } .px-x { fill: #4b4a45; } .px-y { fill: #b0563c; } .px-n { fill: #e8793f; }
+.snowman-pixels .px-w { fill: #e6f0fd; } .snowman-pixels .px-b { fill: #b9cfee; }
+:root[data-mode=light] {
+  & .px-g { fill: #7f92ab; } & .px-i { fill: #93b3d6; } & .critter .px-w { fill: #fff; }
+  & .snowman-pixels .px-w { fill: #d9e7f8; } & .snowman-pixels .px-h { fill: #f2f8ff; } & .snowman-pixels .px-b { fill: #a3bfe3; }
+}
+
+@supports not (left: anchor(left)) { .snowman { display: none; } }
+
+@keyframes snow-settle { from { opacity: 0; translate: 0 -9px; } }
+@keyframes snow-start { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .snowfall { animation: snow-start 1.2s ease-out; }
+  .snow-cap { animation: snow-settle 520ms var(--glide); }
+  .snowman { animation: snow-settle 520ms var(--glide) 180ms backwards; }
+}
+/* Без движения снег не идёт: замершие точки похожи на пыль на экране. Сугроб и снеговик остаются. */
+:root:is([data-animations=false], [data-animations=off]) .snowfall { display: none; }
+@media (prefers-reduced-motion: reduce) { .snowfall { display: none; } }

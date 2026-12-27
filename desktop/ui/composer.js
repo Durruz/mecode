@@ -1075,7 +1075,7 @@ function pruneDraftPreviewUrls() {
 function attachmentChip(file, remove, roomId = activeId) {
   const image = !file.local && isImageAttachment(file);
   const chip = node("span", "attachment-chip");
-  const icon = node("span", "", "↗");
+  const mark = icon(file.local === "folder" ? "folder" : "open", 14);
   const name = node("span", "file-name", file.name);
   name.title = file.name;
   let thumb = null;
@@ -1092,25 +1092,24 @@ function attachmentChip(file, remove, roomId = activeId) {
       thumb.addEventListener("error", () => {
         thumb.remove();
         chip.classList.remove("has-image");
-        chip.prepend(icon);
+        chip.prepend(mark);
       });
       chip.classList.add("has-image");
       chip.append(thumb);
     }
   }
-  if (!thumb) chip.append(icon);
+  if (!thumb) chip.append(mark);
   if (file.local) {
     chip.classList.add("local-reference");
     chip.title = name.title = `Оригинал на компьютере, без копирования: ${file.path}`;
-    icon.textContent = file.local === "folder" ? "▤" : "↗";
   }
   const size = file.local === "folder" ? "Папка" : fileSize(file.size);
   chip.append(name, node("span", "file-size", file.local ? `${size} · По пути` : size));
   if (file.local) {
     const copy = messageTool("⧉", `Копировать путь: ${file.name}`, async (button) => {
       await navigator.clipboard.writeText(file.path);
-      button.textContent = "✓";
-      setTimeout(() => { button.textContent = "⧉"; }, 1400);
+      setLabel(button, "✓");
+      setTimeout(() => setLabel(button, "⧉"), 1400);
     });
     chip.append(copy);
   }

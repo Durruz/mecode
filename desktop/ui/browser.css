@@ -33,7 +33,6 @@
 .browser-empty strong {color:var(--text); font-size:13px}
 #inspector .project-browser .preview-viewport {
   border-radius:10px; border:1px solid var(--line); background:var(--ins-fill);
-  scrollbar-width:thin;
 }
 #inspector .project-browser .preview-frame {
   height:clamp(280px,54vh,780px); border:0; border-radius:0;

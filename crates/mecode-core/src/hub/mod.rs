@@ -224,6 +224,8 @@ pub struct Hub {
     store: Store,
     rooms: Mutex<HashMap<String, RoomState>>,
     previews: Mutex<HashMap<(String, AgentId), String>>,
+    // Берём после rooms.
+    plans: Mutex<HashMap<(String, AgentId), crate::plan::Plan>>,
     console: Mutex<console::Console>,
     // Когда нужны оба замка, сперва берём rooms, затем turns.
     turns: Mutex<TurnQueue>,
@@ -341,6 +343,7 @@ impl Hub {
             store,
             rooms: Mutex::new(rooms),
             previews: Mutex::default(),
+            plans: Mutex::default(),
             console: Mutex::default(),
             turns: Mutex::new(TurnQueue::default()),
             limits: Mutex::new(limits),

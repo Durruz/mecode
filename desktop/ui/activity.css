@@ -30,3 +30,22 @@
 .composer-area:has(.turn-activity:not([hidden])) .composer-companions{display:none}
 .turn-card .turn-phase,.turn-card .turn-name{font-size:13px}
 
+/* План агента: в карточке хода и под ответом. */
+.agent-plan{min-width:0;color:var(--text);font-size:13px;line-height:1.45}
+.plan-head{display:flex;align-items:baseline;gap:10px;margin-bottom:7px}
+.plan-note{min-width:0;font-weight:600;overflow-wrap:anywhere}
+.plan-count{flex:none;margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.plan-steps{display:grid;gap:6px}
+.plan-step{display:flex;align-items:flex-start;gap:10px;min-width:0;color:var(--muted)}
+.plan-text{min-width:0;overflow-wrap:anywhere}
+.plan-step[data-state=in_progress]{color:var(--text)}
+.plan-mark{flex:none;box-sizing:border-box;width:14px;height:14px;margin-top:calc((1.45em - 14px)/2);border:1.5px dashed color-mix(in srgb,var(--muted) 75%,transparent);border-radius:50%}
+.plan-step[data-state=in_progress] .plan-mark{border:1.5px solid color-mix(in srgb,var(--accent) 60%,transparent)}
+.is-live .plan-step[data-state=in_progress] .plan-mark{border-color:var(--line-strong,var(--line));border-top-color:var(--accent);animation:agent-spin .9s linear infinite}
+.plan-step[data-state=completed] .plan-mark{border:0;border-radius:0;background:var(--accent);mask:var(--i-check) center/contain no-repeat}
+.turn-card .agent-plan{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.turn-card .plan-steps{position:relative;max-height:132px;overflow:auto;overscroll-behavior:contain}
+.message-content>.agent-plan{width:fit-content;max-width:100%;min-width:min(260px,100%);margin-top:12px;padding:11px 14px;border:1px solid var(--line);border-radius:12px}
+.message-content>.agent-plan:has(+ .reply-steps,+ .reply-part){margin-bottom:12px}
+:root:is([data-animations=false],[data-animations=off]) .plan-mark{animation:none!important}
+@media(prefers-reduced-motion:reduce){.is-live .plan-step[data-state=in_progress] .plan-mark{animation-duration:3s}}

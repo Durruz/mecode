@@ -30,7 +30,6 @@
   --orbit-surface: #191d2b;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   caret-color: var(--accent);
-  scrollbar-color: var(--line-strong) transparent;
 }
 :root[data-design=orbit][data-mode=light][data-palette] {
   --page: #f6f7fc; --panel: #eef0f8; --raised: #fff; --hover: #e7e9f6;
@@ -57,7 +56,6 @@
     background: var(--hover); color: var(--text);
   }
   & .top-actions > .icon-button[aria-expanded=true] { background: var(--selected); color: var(--accent); }
-  & #open-inbox { margin-right: 10px; }
   & .topbar .brand { font-size: 18px; letter-spacing: -.5px; }
   & #sidebar .sidebar-inner { padding-top: 16px; }
   & #sidebar .new-room { border-radius: var(--orbit-radius); box-shadow: none; }
@@ -118,7 +116,7 @@
     & #orbit-actions:not([hidden]) { display: flex; gap: var(--space-2); flex-wrap: wrap; padding-top: 6px; }
     & :is(#orbit-work,#orbit-projects):not([hidden]) {
       display: block; max-height: min(212px, 26dvh); overflow-y: auto;
-      overscroll-behavior: contain; scrollbar-width: thin; scroll-padding: 5px;
+      overscroll-behavior: contain; scroll-padding: 5px;
     }
     & .orbit-project, & .orbit-resume, & .orbit-open {
       display: flex; align-items: center; gap: 13px; min-width: 0; background: none;
@@ -232,7 +230,6 @@
     & .topbar { gap: var(--space-1); padding-inline: 8px; }
     & .topbar .brand { display: none; }
     & .top-actions { gap: 2px; }
-    & .topbar #open-inbox { margin-right: 0; }
     & .topbar .workspace-launcher { margin-right: 1px; padding-right: 3px; }
     & .topbar .icon-button:not(.launch-split button) { width: 32px; min-width: 0; padding: 4px; }
   }
@@ -286,14 +283,15 @@
   & .topbar[data-compact] { gap:4px; padding-inline:8px; }
   & .topbar[data-compact] .brand { display:none; }
   & .topbar[data-compact] .top-actions { display:flex; flex:1; min-width:0; justify-content:flex-end; gap:2px; }
-  & .topbar[data-compact] .top-actions > .orbit-secondary,
+  & .topbar:is([data-compact],[data-calm]) .top-actions > .orbit-secondary,
+  & .topbar[data-calm] .top-actions > :is(#open-project-files,#open-monitor),
   & .topbar[data-mini] .top-actions > .orbit-extra { display:none; }
-  & .topbar[data-compact] .orbit-more {
+  & .topbar:is([data-compact],[data-calm]) .orbit-more {
     flex:none; display:inline-flex; align-items:center; justify-content:center;
     min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:8px;
     color:var(--body); background:transparent; font:inherit;
   }
-  & .topbar[data-compact] .orbit-more:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
+  & .topbar:is([data-compact],[data-calm]) .orbit-more:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
   & #orbit-more-menu:popover-open {
     display:grid; gap:2px; position:fixed; inset:var(--topbar-height) 8px auto auto;
     margin:4px 0 0; min-width:min(200px,88%); max-width:90%; max-height:60dvh; overflow:auto;
@@ -323,4 +321,9 @@
   & #orbit-idle-toggle[aria-expanded=true]::before { transform:rotate(45deg); }
   & main.conversation:has(.home-idle) .orbit-more { display:inline-flex; }
   & :is(.orbit-recent-row,.orbit-open,.orbit-resume):focus-visible { outline-offset:-2px; }
+}
+/* Виджеты стоят поверх пейзажа: без подложки мелкий текст терялся на закате. */
+:root[data-design=orbit] main.conversation:has(.home-idle) #orbit-dashboard {
+  border: 1px solid color-mix(in srgb, var(--line-strong) 60%, transparent); border-radius: 14px; padding: 12px 16px;
+  background: color-mix(in srgb, var(--page) 78%, transparent); backdrop-filter: blur(10px);
 }

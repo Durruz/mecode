@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use super::door::{Inbox, Note};
 use super::running::Running;
 use super::{AgentEvent, Task, TurnSpec, codex};
+use crate::plan::{PlanChange, PlanStep, StepState};
 use crate::config::AgentConfig;
 use crate::model::{AgentSettings, Permission};
 use crate::process::ProcessTree;
@@ -663,6 +664,12 @@ fn turn_events(method: &str, params: &Value) -> Vec<AgentEvent> {
             .map(|delta| AgentEvent::Delta(delta.to_owned()))
             .into_iter()
             .collect(),
+        "turn/plan/updated" => {
+            let steps = params["plan"].as_array().into_iter().flatten()
+                .filter_map(|item| Some(PlanStep::new(item["step"].as_str()?, StepState::parse(item["status"].as_str()?)?)))
+                .collect();
+            vec![AgentEvent::Plan(PlanChange::All { note: params["explanation"].as_str().unwrap_or_default().into(), steps })]
+        }
         "thread/tokenUsage/updated" => {
             let usage = &params["tokenUsage"];
             codex::context_event(&usage["last"], usage["modelContextWindow"].as_u64())
