@@ -1,0 +1,51 @@
+<!--{"title":"Mecode, что нового","w":1440,"h":2375,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="news" data-page="news">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="news" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section style="position: relative; overflow: clip; padding: 96px 0 clamp(56px, 6vw, 88px); background: var(--green); color: #14171a; --t: #14171a">
+<div class="lead" style="max-width: calc(1400px + 2 * var(--pad)); margin: 0 auto; padding: 0 var(--pad)"><h1 class="big" style="margin-left: -.05em; font-size: clamp(54px, 9.4vw, 140px)">[[Что нового||What’s new]]</h1><p class="sub">[[Первый код появился 20 ноября. Двигайте рукоятку по проводу и смотрите, как росла программа.||The first code appeared on November 20. Slide the handle along the cord and watch the app grow.]]</p></div>
+
+<div class="line" ref="{{ r.line }}">
+<canvas class="lay" ref="{{ r.cv }}" aria-hidden="true"></canvas>
+<b class="grip" ref="{{ r.grip }}" aria-hidden="true"></b>
+<input type="range" min="0" max="9" step="1" value="{{ i }}" onInput="{{ slide }}" aria-label="{{ w.version }}" aria-valuetext="{{ now }}">
+</div>
+<div class="marks" aria-hidden="true"><sc-for list="{{ marks }}" as="m" hint-placeholder-count="10"><button type="button" tabindex="-1" onClick="{{ m.go }}" data-on="{{ m.on }}">{{ m.v }}</button></sc-for></div>
+
+<div class="ver" aria-live="polite">
+<div class="vnum" aria-label="{{ now }}"><span aria-hidden="true">0.</span><span class="col" aria-hidden="true" style="width: {{ tensW }}"><i style="transform: translateY({{ tens }})"><b></b><b>1</b></i></span><span class="col" aria-hidden="true"><i style="transform: translateY({{ ones }})"><b>0</b><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b><b>6</b><b>7</b><b>8</b><b>9</b></i></span><span class="patch" aria-hidden="true" style="opacity: {{ patch }}">.1</span><em>{{ date }}</em></div>
+<div class="vtext">
+<sc-if value="{{ v0 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Копии и длинные переписки||Backups and long conversations]]</h2><ul><li>[[Резервные копии чатов и настроек, отдельно по каждому чату||Backups of chats and settings, separate for each chat]]</li><li>[[Длинная лента открывается сразу, с последних записей||A long feed opens at once, from the latest entries]]</li></ul></div></sc-if>
+<sc-if value="{{ v1 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Общая память агентов||Shared memory for agents]]</h2><ul><li>[[«Запомнить» под сообщением, и заметку увидит любой агент проекта||“Remember” below a message, and any agent of the project sees the note]]</li><li>[[Карта рабочей папки||A map of the working folder]]</li><li>[[Встроенный агент FreeHand||The built-in FreeHand agent]]</li></ul></div></sc-if>
+<sc-if value="{{ v2 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Телефон и первые команды||A phone and the first teams]]</h2><ul><li>[[Чат с телефона в домашней сети, вход по QR-коду||Chat from a phone on the home network, sign-in by QR code]]</li><li>[[Несколько агентов в отдельных копиях проекта||Several agents in separate copies of the project]]</li></ul></div></sc-if>
+<sc-if value="{{ v3 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Локальные модели и параллельная работа||Local models and parallel work]]</h2><ul><li>[[Ollama, LM Studio, llama.cpp и vLLM рядом с облачными агентами||Ollama, LM Studio, llama.cpp and vLLM next to cloud agents]]</li><li>[[Задания команды идут одновременно, проверка повторяется||Team tasks run at the same time, the review repeats]]</li><li>[[Терминал агента: команды и их вывод||The agent’s terminal: commands and output]]</li></ul></div></sc-if>
+<sc-if value="{{ v4 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Два чата рядом||Two chats side by side]]</h2><ul><li>[[Несколько аккаунтов Codex и Claude Code с порогами лимита||Several Codex and Claude Code accounts with limit thresholds]]</li><li>[[Видно, что получит Codex, ещё до отправки||See what Codex receives before you send]]</li><li>[[Обновление прямо из программы||Updates right inside the app]]</li></ul></div></sc-if>
+<sc-if value="{{ v5 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Рабочее пространство||The workspace]]</h2><ul><li>[[Вкладки и поиск по сообщениям всех чатов||Tabs and search across messages of all chats]]</li><li>[[Видно, чем занят контекст Claude и Codex||See what fills the context of Claude and Codex]]</li><li>[[Кнопка «Ускорение» у поля ввода||A Fast mode button at the message field]]</li></ul></div></sc-if>
+<sc-if value="{{ v6 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Картинки и диктовка||Pictures and dictation]]</h2><ul><li>[[Картинки, которые нарисовал Codex, стоят прямо в чате||Pictures drawn by Codex appear right in the chat]]</li><li>[[Claude Duet открывается внутри Mecode||Claude Duet opens inside Mecode]]</li><li>[[Сообщения можно диктовать||You can dictate messages]]</li></ul></div></sc-if>
+<sc-if value="{{ v7 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Видно, что делает агент||You see what the agent is doing]]</h2><ul><li>[[План с отметками о готовом||A plan that marks what is done]]</li><li>[[Один агент проверяет другого||One agent reviews another]]</li><li>[[Сообщение во время работы, без остановки||A message during the work, without stopping]]</li><li>[[Нужные программы ставятся одной кнопкой||One button installs the programs you need]]</li></ul></div></sc-if>
+<sc-if value="{{ v8 }}" hint-placeholder-val="{{ true }}"><div class="fresh"><h2 class="h3">[[Доска чатов||The chat canvas]]</h2><ul><li>[[Чаты, заметки и сайты на одном холсте, соединённые проводами||Chats, notes and sites on one surface, connected by wires]]</li><li>[[Mecode на английском||Mecode in English]]</li><li>[[Агенты тратят меньше лимита: правила приходят один раз||Agents use less of the limit: rules are sent once]]</li></ul></div></sc-if>
+<sc-if value="{{ v9 }}" hint-placeholder-val="{{ false }}"><div class="fresh"><h2 class="h3">[[Три режима сделаны заново||Three modes, rebuilt]]</h2><ul><li>[[«С проверкой», «Команда» и «Автопилот» с карточками и проводами||With review, Team and Autopilot with cards and wires]]</li><li>[[Любая модель на любой роли, любая папка||Any model in any role, any folder]]</li><li>[[Точный расход токенов и настройки в одном стиле||Exact token usage and settings in one style]]</li></ul></div></sc-if>
+</div>
+<figure class="vpic" data-has="{{ pic }}"><sc-if value="{{ v6 }}" hint-placeholder-val="{{ false }}"><img class="pop" src="@@orbit@@" alt="{{ w.p6 }}"></sc-if><sc-if value="{{ v7 }}" hint-placeholder-val="{{ false }}"><img class="pop" src="/mecode/plan-0.13.webp" alt="{{ w.p7 }}"></sc-if><sc-if value="{{ v8 }}" hint-placeholder-val="{{ true }}"><img class="pop" lang="ru" src="@@board@@" alt="{{ w.p8 }}"><img class="pop" lang="en" src="@@board-en@@" alt="{{ w.p8 }}"></sc-if><sc-if value="{{ v9 }}" hint-placeholder-val="{{ false }}"><img class="pop" lang="ru" src="@@team@@" alt="{{ w.p9 }}"><img class="pop" lang="en" src="@@team-en@@" alt="{{ w.p9 }}"></sc-if></figure>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap have">
+<div>
+<h2 class="h2">[[Обновление в два нажатия||Two clicks to update]]</h2>
+<p class="sub" style="margin-top: 18px; max-width: 38ch">[[Нажмите номер версии внизу программы. Mecode проверит подпись, сохранит черновики и перезапустится. Если агент занят, установка подождёт.||Click the version number at the bottom of the app. Mecode verifies the signature, saves your drafts and restarts. If an agent is busy, the update waits.]]</p>
+<p style="margin-top: 22px"><a class="link" href="https://github.com/Durruz/mecode/releases">[[Все выпуски на GitHub||All releases on GitHub]]</a></p>
+</div>
+<div class="app upd">
+<div class="uside"><i></i><i></i><i></i><i style="width: 55%"></i><button type="button" onClick="{{ upOpen }}" aria-expanded="{{ upMenu }}">v{{ upNow }}</button></div>
+<div class="umain" aria-live="polite">
+<sc-if value="{{ up.idle }}" hint-placeholder-val="{{ true }}"><p style="margin: auto; color: #a5a399">[[Нажмите номер версии слева внизу||Click the version number at the bottom left]]</p></sc-if>
+<sc-if value="{{ up.found }}" hint-placeholder-val="{{ false }}"><div class="fresh ucard"><strong>[[Есть версия {{ rel.v }}||Version {{ rel.v }} is available]]</strong><p>[[Подписана, подходит для этого компьютера.||Signed, fits this computer.]]</p><button type="button" class="go" onClick="{{ upGo }}">[[Обновить||Update]]</button></div></sc-if>
+<sc-if value="{{ up.load }}" hint-placeholder-val="{{ false }}"><div class="ucard"><strong>{{ upText }}</strong><div class="uload"><i style="width: {{ upPart }}"></i></div></div></sc-if>
+<sc-if value="{{ up.done }}" hint-placeholder-val="{{ false }}"><div class="fresh ucard"><strong>[[Установлена {{ rel.v }}||{{ rel.v }} is installed]]</strong><p>[[Чаты, настройки и черновики на месте.||Chats, settings and drafts are in place.]]</p><button type="button" onClick="{{ upBack }}">[[Посмотреть ещё раз||Watch again]]</button></div></sc-if>
+</div>
+</div>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="news" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

@@ -1,0 +1,56 @@
+<!--{"title":"Mecode, подвал","w":1440,"h":1225,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="{{ page }}">
+<sc-if value="{{ finale }}" hint-placeholder-val="{{ true }}">
+<section ref="{{ r.start }}" style="position: relative; overflow: clip; background: var(--amber); color: #14171a; padding: clamp(64px, 7.4vw, 108px) var(--pad) clamp(72px, 7.6vw, 112px)">
+<div class="wrap" style="z-index: 1">
+<h2 class="big" style="margin-left: -.05em; font-size: clamp(42px, 11.7vw, 168px)">[[Подключайтесь||Get connected]]</h2>
+<ol style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 30px clamp(28px, 4vw, 64px); margin-top: clamp(34px, 3.8vw, 56px); list-style: none">
+<li><h3 class="h3" style="color: inherit">[[1. Скачайте установщик||1. Download the installer]]</h3><p style="margin-top: 10px; max-width: 36ch">{{ rel.mb }}. [[Если Windows предупредит об издателе, сверьте файл на странице «Скачать».||If Windows warns about the publisher, check the file on the Download page.]]</p></li>
+<li><h3 class="h3" style="color: inherit">[[2. Пройдите мастер||2. Follow the wizard]]</h3><p style="margin-top: 10px; max-width: 36ch">[[Он поставит недостающие программы, Claude Code и Codex и откроет вход в браузере.||It installs the programs you are missing, Claude Code and Codex, and opens the sign-in page.]]</p></li>
+<li><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><h3 class="h3" style="color: inherit">[[3. Дайте первую задачу||3. Give the first task]]</h3><p style="margin-top: 10px; max-width: 36ch">[[Откройте папку проекта, создайте чат и напишите, что сделать. Провода между чатами появятся в 0.14.||Open a project folder, create a chat and write what to do. Wires between chats arrive in 0.14.]]</p></sc-if><sc-if value="{{ rel.out }}" hint-placeholder-val="{{ false }}"><h3 class="h3" style="color: inherit">[[3. Протяните первый провод||3. Draw the first wire]]</h3><p style="margin-top: 10px; max-width: 36ch">[[Откройте папку проекта, создайте два чата, нажмите Alt+4 и соедините их.||Open a project folder, create two chats, press Alt+4 and connect them.]]</p></sc-if></li>
+</ol>
+<div class="gofinal"><a ref="{{ r.goal }}" href="Download.dc.html" onClick="{{ to.download }}" onPointerEnter="{{ spark }}" onFocus="{{ spark }}" class="btn" style="position: relative; min-height: clamp(84px, 7.8vw, 114px); padding: 0 clamp(36px, 4.4vw, 68px) 10px; border-radius: 28px; font-size: clamp(24px, 2.6vw, 38px); font-weight: 800; letter-spacing: -.03em"><span class="inlet"></span>[[Скачать для Windows||Download for Windows]]</a></div>
+</div>
+<canvas class="lay" ref="{{ r.startCanvas }}" aria-hidden="true" style="z-index: 2"></canvas>
+</section>
+</sc-if>
+
+<sc-if value="{{ band }}" hint-placeholder-val="{{ false }}">
+<a class="next" ref="{{ r.next }}" href="{{ nextHref }}" onPointerEnter="{{ lean }}" onPointerLeave="{{ away }}" onFocus="{{ lean }}" onBlur="{{ away }}" style="--n: {{ nextColor }}; --nt: {{ nextInk }}">
+<span class="wrap" style="display: block; z-index: 1">
+<span style="display: block; font-size: clamp(18px, 1.5vw, 22px); font-weight: 600">[[Дальше||Next]]</span>
+<span class="big" style="display: block; margin-top: 10px">
+<sc-if value="{{ n.modes }}" hint-placeholder-val="{{ true }}">[[Режимы||Modes]]</sc-if>
+<sc-if value="{{ n.why }}" hint-placeholder-val="{{ false }}">[[Преимущества||Why Mecode]]</sc-if>
+<sc-if value="{{ n.agents }}" hint-placeholder-val="{{ false }}">[[Агенты||Agents]]</sc-if>
+<sc-if value="{{ n.news }}" hint-placeholder-val="{{ false }}">[[Что нового||What’s new]]</sc-if>
+<sc-if value="{{ n.download }}" hint-placeholder-val="{{ false }}">[[Скачать||Download]]</sc-if>
+<sc-if value="{{ n.board }}" hint-placeholder-val="{{ false }}">[[Доска||Canvas]]</sc-if>
+<sc-if value="{{ n.codex }}" hint-placeholder-val="{{ false }}">Codex CLI</sc-if>
+<sc-if value="{{ n.harness }}" hint-placeholder-val="{{ false }}">[[Харнесс||Harness]]</sc-if>
+<sc-if value="{{ n.about }}" hint-placeholder-val="{{ false }}">[[Устройство||Inside]]</sc-if>
+</span>
+</span>
+<i ref="{{ r.hole }}" class="hole" aria-hidden="true"></i>
+<canvas class="lay" ref="{{ r.nextCanvas }}" aria-hidden="true" style="z-index: 2"></canvas>
+</a>
+</sc-if>
+
+<footer class="foot dark">
+<div class="wrap cols">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<p style="max-width: 34ch; color: #fafaf8; font-size: 19px; font-weight: 600; line-height: 1.4">[[Mecode соединяет ИИ-агентов на вашем компьютере. Бесплатно, с открытым кодом.||Mecode connects the AI agents on your computer. Free and open source.]]</p>
+<div><p style="margin-bottom: 8px; font-size: 16px">[[Провод на этом сайте||The cord on this site]]</p>
+<div class="spools" role="radiogroup" aria-label="{{ w.cord }}">
+<sc-for list="{{ spools }}" as="s" hint-placeholder-count="6"><button type="button" class="spool" role="radio" aria-checked="{{ s.on }}" aria-label="{{ s.name }}" title="{{ s.name }}" onClick="{{ s.pick }}" style="--c: {{ s.color }}"><i></i></button></sc-for>
+</div></div>
+<div class="fsnd"><button type="button" class="tap" onClick="{{ ear }}" aria-pressed="{{ sound }}" style="--c: var(--amber)"><i></i>[[Звук||Sound]]</button><label class="fader"><input type="range" min="0" max="100" step="5" value="{{ vol }}" onInput="{{ loud }}" aria-label="{{ w.loud }}"></label></div>
+</div>
+<nav aria-label="{{ w.pages }}"><a href="Board.dc.html" onClick="{{ to.board }}">[[Доска||Canvas]]</a><a href="Modes.dc.html" onClick="{{ to.modes }}">[[Режимы||Modes]]</a><a href="Why.dc.html" onClick="{{ to.why }}">[[Преимущества||Why Mecode]]</a><a href="Agents.dc.html" onClick="{{ to.agents }}">[[Агенты||Agents]]</a><a href="News.dc.html" onClick="{{ to.news }}">[[Что нового||What’s new]]</a><a href="Download.dc.html" onClick="{{ to.download }}">[[Скачать||Download]]</a></nav>
+<nav aria-label="{{ w.more }}"><a href="Claude.dc.html">Claude Code</a><a href="Codex.dc.html">Codex CLI</a><a href="Harness.dc.html">[[Что такое харнесс||What is a harness]]</a><a href="About.dc.html">[[Как устроен Mecode||How Mecode is built]]</a></nav>
+<nav aria-label="{{ w.project }}"><a href="https://github.com/Durruz/mecode">[[Код на GitHub||Code on GitHub]]</a><a href="{{ w.guideHref }}">[[Руководство||User guide]]</a><a href="https://github.com/Durruz/mecode/releases">[[Все выпуски||All releases]]</a><a href="https://github.com/Durruz/mecode/issues/new">[[Сообщить об ошибке||Report a bug]]</a></nav>
+<svg viewBox="180 178 664 674" width="104" height="106" fill="none" stroke="#fafaf8" stroke-width="84" aria-hidden="true" style="justify-self: end"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>
+</div>
+<p class="wrap" style="margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--soft)">[[Mecode — независимый проект, он не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI, Windows — товарный знак Microsoft.||Mecode is an independent project. It is not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic, Codex and ChatGPT are trademarks of OpenAI, Windows is a trademark of Microsoft.]]</p>
+</footer>
+</div>

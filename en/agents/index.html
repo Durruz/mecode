@@ -1,29 +1,198 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How to connect Codex CLI, Claude Code and local models to Mecode</title>
-<meta name="description" content="Set up agents in Mecode on Windows: CLI sign-in, a local model server, choosing a model and a first request that does not change files.">
-<link rel="canonical" href="https://durruz.github.io/mecode/en/agents/"><link rel="icon" href="../../mecode.ico"><link rel="apple-touch-icon" href="../../apple-touch-icon.png">
-<link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/agents/"><link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/agents/"><link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/agents/">
-<meta property="og:type" content="article"><meta property="og:site_name" content="Mecode"><meta property="og:locale" content="en_US"><meta property="og:title" content="How to connect Codex CLI, Claude Code and local models to Mecode"><meta property="og:description" content="Set up agents in Mecode on Windows: CLI sign-in, a local model server, choosing a model and a first request that does not change files."><meta property="og:url" content="https://durruz.github.io/mecode/en/agents/"><meta property="og:image" content="https://durruz.github.io/mecode/plan-en.png"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "How to connect Codex CLI, Claude Code and local models to Mecode", "description": "Set up agents in Mecode on Windows: CLI sign-in, a local model server, choosing a model and a first request that does not change files.", "url": "https://durruz.github.io/mecode/en/agents/", "inLanguage": "en", "author": {"@type": "Person", "name": "Durruz", "url": "https://github.com/Durruz"}, "about": {"@type": "SoftwareApplication", "name": "Mecode", "url": "https://durruz.github.io/mecode/", "sameAs": "https://github.com/Durruz/mecode"}}</script>
-<style>*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:0 5vw 60px;background:#101419;color:#f5f7fb;font:17px/1.55 system-ui}nav{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:24px 0;border-bottom:1px solid #35404b}nav span{display:flex;flex-wrap:wrap;gap:4px 16px}nav span a{white-space:nowrap}a{color:#92e9c4;text-underline-offset:5px}main{max-width:760px}h1{font-size:clamp(34px,6vw,60px);line-height:1.1;letter-spacing:-.04em;margin:48px 0 16px}h2{letter-spacing:-.03em;margin-top:42px}p,li{color:#c1ccd5}li{margin:12px 0}code{overflow-wrap:anywhere;color:#92e9c4}.download{display:inline-block;background:#92e9c4;color:#101419;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:650}footer{max-width:760px;margin-top:56px;padding-top:20px;border-top:1px solid #35404b}footer p{font-size:15px;color:#8f9ba5}main img{width:100%;height:auto;border-radius:14px;border:1px solid #41505c;margin:14px 0 6px}.note{font-size:15px;color:#8f9ba5;border-left:3px solid #35404b;padding-left:14px}</style></head>
-<body><nav><a href="../">← Mecode</a><span><a href="../codex/">Codex</a><a href="../claude-code/">Claude Code</a><a href="../harness/">Harness</a><a href="../about/">About</a><a href="../../agents/" lang="ru" hreflang="ru">Русский</a><a href="https://github.com/Durruz/mecode">GitHub ↗</a></span></nav>
-<main><h1>How to connect agents to Mecode</h1>
-<p>One agent is enough for your first chat. If you already use Codex or Claude Code in a terminal, the same Windows sign-in works here. For a model running on your computer you need the address of its API.</p>
-<p class="note">Button names below are from the English interface, which arrives in Mecode 0.14. The current release, 0.13, has a Russian interface.</p>
-<h2>Codex and Claude Code</h2>
-<ol><li>Start Mecode. The “Agents” step of the wizard installs Claude Code and Codex and opens the sign-in page in your browser. You can start with one. The wizard is also available later: Settings → Setup wizard.</li>
-<li>If you prefer to do it yourself, install <a href="https://developers.openai.com/codex/cli/">Codex CLI</a> or <a href="https://code.claude.com/docs/en/overview">Claude Code</a>. Run <code>codex</code> or <code>claude</code> in a new terminal and sign in. If Windows cannot find the command, check the installation and restart the terminal.</li>
-<li>Choose a project folder, create a chat and pick <code>@codex</code> or <code>@claude</code> as the recipient.</li></ol>
-<h2>Several accounts</h2>
-<p>Press <kbd>Ctrl+Shift+U</kbd>, choose Codex or Claude Code and click “Add account”. Each provider's profiles switch on their own. Before switching by hand, wait for running tasks to finish.</p>
+<meta name="description" content="Set up agents in Mecode on Windows: Claude Code, Codex, FreeHand, API and local models. Sign-in, several accounts, access levels and a first request.">
+<link rel="canonical" href="https://durruz.github.io/mecode/en/agents/">
+<link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/agents/">
+<link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/agents/">
+<link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/agents/">
+<link rel="icon" href="/mecode/mecode.ico">
+<link rel="apple-touch-icon" href="/mecode/apple-touch-icon.png">
+<meta name="theme-color" content="#f7936b">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mecode">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="How to connect Codex CLI, Claude Code and local models to Mecode">
+<meta property="og:description" content="Set up agents in Mecode on Windows: Claude Code, Codex, FreeHand, API and local models. Sign-in, several accounts, access levels and a first request.">
+<meta property="og:url" content="https://durruz.github.io/mecode/en/agents/">
+<meta property="og:image" content="https://durruz.github.io/mecode/img/og-en.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"How to connect Codex CLI, Claude Code and local models to Mecode","description":"Set up agents in Mecode on Windows: Claude Code, Codex, FreeHand, API and local models. Sign-in, several accounts, access levels and a first request.","inLanguage":"en","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/en/agents/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="/mecode/app/app.css?v=352e4476">
+<script src="/mecode/app/app.js?v=24ba1bc7" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="site" data-l="en" data-p="agents" data-k="agents">
+<div data-c="Top" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;agents&quot;}">
+<!--if rel.plain--><p class="soon"><i></i><span><!--if rel.soon-->This site already shows Mecode 0.14, which is coming soon. You can download <!--t rel.v-->0.13.0<!--/t--> now: it has no canvas or wires yet, and its interface is in Russian.<!--/if--><template data-if="rel.next">This site already shows Mecode 0.14.1, which is coming soon. You can download <!--t rel.v-->0.13.0<!--/t--> now: its modes look simpler.</template> <a href="/mecode/en/news/">What is there now</a></span></p><!--/if-->
+<div class="cap"><header class="top" data-float="0" style="--cord: rgb(226,222,210)" data-b="{&quot;data-float&quot;:&quot;{{ float }}&quot;,&quot;style&quot;:&quot;--cord: {{ cord }}&quot;}">
+<template data-if="open"><div class="sheet" data-open="1">
+<a class="row" href="/mecode/en/board/" style="--c: #8d979e"><i></i>Canvas</a>
+<a class="row" href="/mecode/en/modes/" style="--c: var(--violet)"><i></i>Modes</a>
+<a class="row" href="/mecode/en/why/" style="--c: #fafaf8"><i></i>Why Mecode</a>
+<a class="row" href="/mecode/en/agents/" style="--c: var(--coral)"><i></i>Agents</a>
+<a class="row" href="/mecode/en/news/" style="--c: var(--green)"><i></i>What’s new</a>
+<a class="row" href="/mecode/en/download/" style="--c: var(--amber)"><i></i>Download</a>
+<button type="button" class="row earrow" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><template data-if="sound">Sound is on</template><!--if mute-->Turn on sound<!--/if--></button>
+</div></template>
+<div class="topin" style data-b="{&quot;style&quot;:&quot;{{ inkOpen }}&quot;}">
+<a class="logo" href="/mecode/en/"><svg viewBox="180 178 664 674" width="32" height="32" fill="none" stroke="currentColor" stroke-width="84" aria-hidden="true"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>Mecode</a>
+<nav class="nav" aria-label="Pages" data-b="{&quot;aria-label&quot;:&quot;{{ w.nav }}&quot;}" data-r="r.nav">
+<a href="/mecode/en/board/" data-k="board" data-b="{&quot;aria-current&quot;:&quot;{{ cur.board }}&quot;}">Canvas</a>
+<a href="/mecode/en/modes/" data-k="modes" data-b="{&quot;aria-current&quot;:&quot;{{ cur.modes }}&quot;}">Modes</a>
+<a href="/mecode/en/why/" data-k="why" data-b="{&quot;aria-current&quot;:&quot;{{ cur.why }}&quot;}">Why Mecode</a>
+<a href="/mecode/en/agents/" data-k="agents" aria-current="page" data-b="{&quot;aria-current&quot;:&quot;{{ cur.agents }}&quot;}">Agents</a>
+<a href="/mecode/en/news/" data-k="news" data-b="{&quot;aria-current&quot;:&quot;{{ cur.news }}&quot;}">What’s new</a>
+<i class="navplug" data-hop="0" style="opacity: 1" data-b="{&quot;data-hop&quot;:&quot;{{ hop }}&quot;,&quot;style&quot;:&quot;opacity: {{ seated }}&quot;}" data-r="r.plug"></i>
+</nav>
+<div class="bar">
+<a class="rocker" data-on="en" href="/mecode/agents/" hreflang="ru" aria-label="Русская версия" data-b="{&quot;data-on&quot;:&quot;{{ l }}&quot;,&quot;href&quot;:&quot;{{ other }}&quot;,&quot;hreflang&quot;:&quot;{{ otherLang }}&quot;,&quot;aria-label&quot;:&quot;{{ w.lang }}&quot;}"><span>РУС</span><span>ENG</span></a>
+<button type="button" class="ear" aria-pressed="false" aria-label="Turn on sound" title="Turn on sound" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;,&quot;aria-label&quot;:&quot;{{ w.sound }}&quot;,&quot;title&quot;:&quot;{{ w.sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg></button>
+<a class="btn sm" href="/mecode/en/download/">Download</a>
+<button type="button" class="burger" aria-expanded="false" aria-label="Menu" data-b="{&quot;aria-expanded&quot;:&quot;{{ open }}&quot;,&quot;aria-label&quot;:&quot;{{ w.menu }}&quot;}" data-e="click:menu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path class="b1" d="M4 7.5h16M4 16.5h16"></path><path class="b2" d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+</div>
+</header></div>
+</div>
+<main id="main" tabindex="-1">
+<div data-page="agents" data-c="Agents" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;agents&quot;}">
+
+<div data-c="Panel" data-o="{&quot;inside&quot;:true,&quot;main&quot;:true}">
+<section id="agents" class="pan" data-main="1" data-b="{&quot;data-main&quot;:&quot;{{ main01 }}&quot;}" data-r="r.box">
+<div class="wrap" style="z-index: 1">
+<h1 class="big" style="max-width: 9em; font-size: clamp(46px, 6.6vw, 104px)">Plug in the one you have</h1>
+
+<p class="sub" style="margin-top: 20px; max-width: 40ch">Mecode does not sell access to models. It works with your accounts, keys and programs.</p>
+<div class="reach"></div>
+<div class="bay">
+<div class="ports" role="group" aria-label="Agents" data-b="{&quot;aria-label&quot;:&quot;{{ w.agents }}&quot;}">
+<button type="button" class="pt" aria-pressed="true" data-b="{&quot;aria-pressed&quot;:&quot;{{ a0 }}&quot;}" data-e="click:plug0"><i data-r="r.p0"></i><b></b><span>Claude Code</span></button>
+<button type="button" class="pt" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ a1 }}&quot;}" data-e="click:plug1"><i data-r="r.p1"></i><b></b><span>Codex</span></button>
+<button type="button" class="pt" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ a2 }}&quot;}" data-e="click:plug2"><i data-r="r.p2"></i><b></b><span>FreeHand</span></button>
+<button type="button" class="pt" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ a3 }}&quot;}" data-e="click:plug3"><i data-r="r.p3"></i><b></b><span>Claude by API</span></button>
+<button type="button" class="pt" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ a4 }}&quot;}" data-e="click:plug4"><i data-r="r.p4"></i><b></b><span>Local model</span></button>
+<button type="button" class="pt" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ a5 }}&quot;}" data-e="click:plug5"><i data-r="r.p5"></i><b></b><span>ACP agent</span></button>
+</div>
+<div aria-live="polite">
+<!--if a0--><div class="spec"><p class="say fresh">The same Claude Code as in your terminal, but next to files, Git and other chats.</p><div><h4>What you need</h4><p>The Claude Code CLI and a Claude account. The setup wizard installs it and opens the sign-in page.</p></div><div><h4>Where to connect</h4><p>Settings, Setup wizard, Agents step</p></div></div><!--/if-->
+<template data-if="a1"><div class="spec"><p class="say fresh">Codex with your ChatGPT subscription. The answer appears as the agent writes it.</p><div><h4>What you need</h4><p>The Codex CLI and a ChatGPT sign-in. If you already have the Codex app, there is nothing else to install.</p></div><div><h4>Where to connect</h4><p>Settings, Setup wizard, Agents step</p></div></div></template>
+<template data-if="a2"><div class="spec"><p class="say fresh">A built-in agent on the Microsoft FreeHand core. It runs commands without a sandbox, so use it in folders you trust.</p><div><h4>What you need</h4><p>Python 3.10 or newer, Git Bash, and a ChatGPT or API sign-in.</p></div><div><h4>Where to connect</h4><p>Settings, Experimental features</p></div></div></template>
+<template data-if="a3"><div class="spec"><p class="say fresh">Claude Code that talks to your Anthropic Messages address instead of the subscription.</p><div><h4>What you need</h4><p>The Claude Code CLI, the service URL and a key.</p></div><div><h4>Where to connect</h4><p>Settings, Model connections, Anthropic Messages</p></div></div></template>
+<template data-if="a4"><div class="spec"><p class="say fresh">A model on your computer, or any server with an OpenAI-compatible API: LM Studio, Ollama, DeepSeek.</p><div><h4>What you need</h4><p>A Chat Completions URL, the model name, and a key if the server asks for one.</p></div><div><h4>Where to connect</h4><p>Settings, Model connections, OpenAI Chat Completions</p></div></div></template>
+<template data-if="a5"><div class="spec"><p class="say fresh">Any program that speaks the Agent Client Protocol. It runs with your Windows user’s rights.</p><div><h4>What you need</h4><p>The start command, its arguments and a name to call the agent by.</p></div><div><h4>Where to connect</h4><p>Settings, ACP agent</p></div></div></template>
+</div>
+</div>
+</div>
+<canvas class="lay" aria-hidden="true" style="z-index: 2" data-r="r.cv"></canvas>
+</section>
+</div>
+<section class="sec">
+<div class="wrap have">
+<div>
+<h2 class="h2">What do you already have?</h2>
+<p class="sub" style="margin-top: 18px; max-width: 36ch">Switch on what you have, and the agents you can plug in today light up on the right.</p>
+<div class="taps">
+<button type="button" class="tap" aria-pressed="true" style="--c: var(--coral)" data-b="{&quot;aria-pressed&quot;:&quot;{{ has.claude }}&quot;}" data-e="click:h.claude"><i></i>A Claude subscription</button>
+<button type="button" class="tap" aria-pressed="true" style="--c: var(--violet)" data-b="{&quot;aria-pressed&quot;:&quot;{{ has.gpt }}&quot;}" data-e="click:h.gpt"><i></i>A ChatGPT subscription</button>
+<button type="button" class="tap" aria-pressed="false" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ has.key }}&quot;}" data-e="click:h.key"><i></i>An API key</button>
+<button type="button" class="tap" aria-pressed="false" style="--c: var(--teal)" data-b="{&quot;aria-pressed&quot;:&quot;{{ has.own }}&quot;}" data-e="click:h.own"><i></i>A model on my computer</button>
+</div>
+</div>
+<div class="lamps" aria-live="polite">
+<div data-on="1" data-b="{&quot;data-on&quot;:&quot;{{ ok.claude }}&quot;}"><b></b><strong>Claude Code</strong><span>the wizard installs it and opens the sign-in</span></div>
+<div data-on="1" data-b="{&quot;data-on&quot;:&quot;{{ ok.codex }}&quot;}"><b></b><strong>Codex</strong><span>installed from the wizard too</span></div>
+<div data-on="1" data-b="{&quot;data-on&quot;:&quot;{{ ok.free }}&quot;}"><b></b><strong>FreeHand</strong><span>built in, needs Python 3.10 and Git Bash</span></div>
+<div data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ ok.api }}&quot;}"><b></b><strong>Claude Code with a key</strong><span>an Anthropic Messages address and a key</span></div>
+<div data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ ok.open }}&quot;}"><b></b><strong>A model over the OpenAI API</strong><span>DeepSeek, LM Studio, Ollama and others</span></div>
+<p><!--t sum-->Two are enough for one to check the other.<!--/t--></p>
+</div>
+</div>
+</section>
+<section class="sec dark">
+<div class="wrap">
+<div class="lead"><h2 class="h2">How much freedom to give</h2><p class="sub">You choose access below the message field, separately for every chat. Move the lever.</p></div>
+<div class="acc">
+<div class="duo2" role="radiogroup" aria-label="Agent" data-b="{&quot;aria-label&quot;:&quot;{{ w.who }}&quot;}"><button type="button" role="radio" aria-checked="true" data-b="{&quot;aria-checked&quot;:&quot;{{ isC }}&quot;}" data-e="click:setC">Claude Code</button><button type="button" role="radio" aria-checked="false" data-b="{&quot;aria-checked&quot;:&quot;{{ isX }}&quot;}" data-e="click:setX">Codex</button></div>
+<label class="fader four"><input type="range" min="0" max="3" step="1" value="1" aria-label="Access level" data-b="{&quot;value&quot;:&quot;{{ lvl }}&quot;,&quot;aria-label&quot;:&quot;{{ w.level }}&quot;}" data-e="input:slide"></label>
+<div class="lv" aria-hidden="true"><button type="button" tabindex="-1" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ e0 }}&quot;}" data-e="click:g0">Read only</button><button type="button" tabindex="-1" data-on="1" data-b="{&quot;data-on&quot;:&quot;{{ e1 }}&quot;}" data-e="click:g1">Allow edits</button><button type="button" tabindex="-1" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ e2 }}&quot;}" data-e="click:g2">Auto-review</button><button type="button" tabindex="-1" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ e3 }}&quot;}" data-e="click:g3">Full access</button></div>
+<div class="perm" aria-live="polite"><template data-for="p perm"><div data-b="{&quot;data-on&quot;:&quot;{{ p.on }}&quot;}"><b></b><strong><!--t p.name--><!--/t--></strong><span><!--t p.note--><!--/t--></span></div></template><div data-on="yes"><b></b><strong><!--t p.name-->Reads files<!--/t--></strong><span><!--t p.note-->Code, documents, Git history<!--/t--></span></div><div data-on="yes"><b></b><strong><!--t p.name-->Changes files<!--/t--></strong><span><!--t p.note-->Only in the project folder<!--/t--></span></div><div data-on="no"><b></b><strong><!--t p.name-->Runs commands<!--/t--></strong><span><!--t p.note-->Declined<!--/t--></span></div><div data-on="no"><b></b><strong><!--t p.name-->Works without limits<!--/t--></strong><span><!--t p.note-->There are limits<!--/t--></span></div><!--/for--></div>
+</div>
+</div>
+</section>
+<section class="sec">
+<div class="wrap know">
+<div><h2 class="h2">How to connect agents to&nbsp;Mecode</h2><p class="sub" style="margin-top: 20px; max-width: 34ch">One agent is enough for your first chat. If you already use Codex or Claude Code in a terminal, the same Windows sign-in works here.</p><!--if rel.soon--><p class="note">Button names on this page are from the English interface, which arrives in Mecode 0.14.</p><!--/if--></div>
+<div>
+<details open><summary>Codex and Claude Code<i></i></summary><ol>
+<li>Start Mecode. The “Agents” step of the wizard installs Claude Code and Codex and opens the sign-in page in your browser. You can start with one. The wizard is also available later: Settings, Setup wizard.</li>
+<li>If you prefer to do it yourself, install <a class="link" href="https://developers.openai.com/codex/cli/">Codex CLI</a> or <a class="link" href="https://code.claude.com/docs/en/overview">Claude Code</a>. Run <code>codex</code> or <code>claude</code> in a new terminal and sign in. If Windows cannot find the command, check the installation and restart the terminal.</li>
+<li>Choose a project folder, create a chat and pick <code>@codex</code> or <code>@claude</code> as the recipient.</li></ol></details>
+<details><summary>Several accounts<i></i></summary>
+<p>Press <kbd>Ctrl+Shift+U</kbd>, choose Codex or Claude Code and click “Add account”. Each provider’s profiles switch on their own. Before switching by hand, wait for running tasks to finish.</p>
 <p>To keep a reserve on your main account, open “Thresholds” and choose “Keep 20% and 10%”. Other profiles can stay at zero. Turn on “Auto-switching” for the provider, and Mecode checks the other profiles when any threshold is reached. A request that is already running can still use part of the reserve.</p>
-<p>The lightning button for fast mode appears when support is confirmed. For GPT-6.3 Astra the ∞ button turns on Persistent if your Codex profile has this level. Both can use more of your limit.</p>
-<h2>A local model through an API</h2>
-<ol><li>Load a model on the server and turn on its OpenAI-compatible API. For example, the standard LM Studio address is <code>http://127.0.0.1:1234/v1</code>. Check the port in the server's settings.</li>
+<p>The lightning button for fast mode appears when support is confirmed. For GPT-6.3 Astra the ∞ button turns on Persistent if your Codex profile has this level. Both can use more of your limit.</p></details>
+<details><summary>A local model through an API<i></i></summary><ol>
+<li>Load a model on the server and turn on its OpenAI-compatible API. For example, the standard LM Studio address is <code>http://127.0.0.1:1234/v1</code>. Check the port in the server’s settings.</li>
 <li>In “Model connections” click “Add”. Choose LM Studio or “Your own server”, enter the base address and the OpenAI Chat Completions format.</li>
-<li>Click “Load models”, choose a model and save the profile. If the catalog is not available, enter the exact model ID yourself.</li></ol>
-<h2>First request</h2>
-<p>For an agent with read access try: “Find the entry point of this project and explain how to run it. Do not change files.” In “Text only” mode paste the piece of code you want to discuss into the chat.</p>
-<p><a href="../">Download Mecode for Windows</a> · <a href="https://github.com/Durruz/mecode/blob/main/docs/en/SETTINGS.md">Settings reference</a></p></main>
-<footer><p>Mecode is an independent open-source project by <a href="https://github.com/Durruz">Durruz</a>, <a href="https://github.com/Durruz/mecode/blob/main/LICENSE">MIT license</a>. It is not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI.</p></footer></body></html>
+<li>Click “Load models”, choose a model and save the profile. If the catalog is not available, enter the exact model ID yourself.</li></ol></details>
+<details><summary>First request<i></i></summary>
+<p>For an agent with read access try: “Find the entry point of this project and explain how to run it. Do not change files.” In “Text only” mode paste the piece of code you want to discuss into the chat.</p></details>
+<p class="golinks"><a class="btn sm" href="/mecode/en/claude-code/">About Claude Code</a><a class="btn sm" href="/mecode/en/codex/">About Codex CLI</a><a class="btn light sm" href="https://github.com/Durruz/mecode/blob/main/docs/en/SETTINGS.md">Settings reference</a></p>
+</div>
+</div>
+</section>
+
+</div>
+</main>
+<div data-c="Foot" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;agents&quot;}">
+
+
+<a class="next" href="/mecode/en/news/" style="--n: var(--green); --nt: #14171a" data-b="{&quot;href&quot;:&quot;{{ nextHref }}&quot;,&quot;style&quot;:&quot;--n: {{ nextColor }}; --nt: {{ nextInk }}&quot;}" data-e="pointerenter:lean pointerleave:away focus:lean blur:away" data-r="r.next">
+<span class="wrap" style="display: block; z-index: 1">
+<span style="display: block; font-size: clamp(18px, 1.5vw, 22px); font-weight: 600">Next</span>
+<span class="big" style="display: block; margin-top: 10px">
+
+
+
+What’s new
+
+
+
+
+
+</span>
+</span>
+<i class="hole" aria-hidden="true" data-r="r.hole"></i>
+<canvas class="lay" aria-hidden="true" style="z-index: 2" data-r="r.nextCanvas"></canvas>
+</a>
+
+<footer class="foot dark">
+<div class="wrap cols">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<p style="max-width: 34ch; color: #fafaf8; font-size: 19px; font-weight: 600; line-height: 1.4">Mecode connects the AI agents on your computer. Free and open source.</p>
+<div><p style="margin-bottom: 8px; font-size: 16px">The cord on this site</p>
+<div class="spools" role="radiogroup" aria-label="Cord color" data-b="{&quot;aria-label&quot;:&quot;{{ w.cord }}&quot;}">
+<template data-for="s spools"><button type="button" class="spool" role="radio" style="--c: " data-b="{&quot;aria-checked&quot;:&quot;{{ s.on }}&quot;,&quot;aria-label&quot;:&quot;{{ s.name }}&quot;,&quot;title&quot;:&quot;{{ s.name }}&quot;,&quot;style&quot;:&quot;--c: {{ s.color }}&quot;}" data-e="click:s.pick"><i></i></button></template><button type="button" class="spool" role="radio" aria-checked="true" aria-label="Ivory" title="Ivory" style="--c: rgb(226,222,210)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Graphite" title="Graphite" style="--c: rgb(40,45,50)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Amber" title="Amber" style="--c: rgb(212,154,39)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Teal" title="Teal" style="--c: rgb(27,144,158)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Violet" title="Violet" style="--c: rgb(126,88,199)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Coral" title="Coral" style="--c: rgb(208,88,59)"><i></i></button><!--/for-->
+</div></div>
+<div class="fsnd"><button type="button" class="tap" aria-pressed="false" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:ear"><i></i>Sound</button><label class="fader"><input type="range" min="0" max="100" step="5" value="0" aria-label="Volume" data-b="{&quot;value&quot;:&quot;{{ vol }}&quot;,&quot;aria-label&quot;:&quot;{{ w.loud }}&quot;}" data-e="input:loud"></label></div>
+</div>
+<nav aria-label="Pages" data-b="{&quot;aria-label&quot;:&quot;{{ w.pages }}&quot;}"><a href="/mecode/en/board/">Canvas</a><a href="/mecode/en/modes/">Modes</a><a href="/mecode/en/why/">Why Mecode</a><a href="/mecode/en/agents/">Agents</a><a href="/mecode/en/news/">What’s new</a><a href="/mecode/en/download/">Download</a></nav>
+<nav aria-label="More" data-b="{&quot;aria-label&quot;:&quot;{{ w.more }}&quot;}"><a href="/mecode/en/claude-code/">Claude Code</a><a href="/mecode/en/codex/">Codex CLI</a><a href="/mecode/en/harness/">What is a harness</a><a href="/mecode/en/about/">How Mecode is built</a></nav>
+<nav aria-label="Project" data-b="{&quot;aria-label&quot;:&quot;{{ w.project }}&quot;}"><a href="https://github.com/Durruz/mecode">Code on GitHub</a><a href="https://github.com/Durruz/mecode/blob/main/docs/en/USER-GUIDE.md" data-b="{&quot;href&quot;:&quot;{{ w.guideHref }}&quot;}">User guide</a><a href="https://github.com/Durruz/mecode/releases">All releases</a><a href="https://github.com/Durruz/mecode/issues/new">Report a bug</a></nav>
+<svg viewBox="180 178 664 674" width="104" height="106" fill="none" stroke="#fafaf8" stroke-width="84" aria-hidden="true" style="justify-self: end"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>
+</div>
+<p class="wrap" style="margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--soft)">Mecode is an independent project. It is not affiliated with Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic, Codex and ChatGPT are trademarks of OpenAI, Windows is a trademark of Microsoft.</p>
+</footer>
+</div>
+</div>
+</body>
+</html>

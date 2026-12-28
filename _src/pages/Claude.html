@@ -1,0 +1,67 @@
+<!-- Клиент для Claude Code: прежний адрес /claude-code/ -->
+<div>
+<section class="tale" ref="{{ r.box }}">
+<div class="wrap duet">
+<div>
+<h1 class="big">[[Клиент для Claude&nbsp;Code на&nbsp;Windows||Claude&nbsp;Code client for&nbsp;Windows]]</h1>
+<p class="sub">[[Claude Code (в поиске его часто пишут «клод код») — агент Anthropic, который работает с кодом из терминала. Mecode запускает установленный у вас Claude Code и показывает его работу в окне Windows: переписку, команды, изменения в Git и расход лимитов.||Claude Code is Anthropic’s agent that works with code from the terminal. Mecode runs the Claude Code installed on your computer and shows its work in a Windows app: the conversation, commands, Git changes and limits.]]</p>
+<div class="getit"><a class="btn" href="Download.dc.html">[[Скачать для Windows||Download for Windows]]</a><span>[[Бесплатно||Free]], {{ rel.mb }}, x64</span></div>
+</div>
+<div class="pair">
+<div class="term"><b>[[Терминал||Terminal]]</b><p><span>PS C:\shop&gt;</span> claude<i></i></p><u class="sock" ref="{{ r.from }}"></u></div>
+<div class="win" style="--tone: #d97757"><u class="sock" ref="{{ r.to }}"></u>
+<div class="wbar"><span class="led" style="background: {{ led }}"></span><strong>[[Чек со скидкой||Receipt with a discount]]</strong>Claude</div>
+<div class="pairin" aria-live="polite">
+<p class="bub">[[В чеке иногда расходится копейка. Найди и исправь.||The receipt is sometimes off by a cent. Find it and fix it.]]</p>
+<ol class="plan4"><sc-for list="{{ plan }}" as="p"><li data-s="{{ p.s }}"><b></b>{{ p.text }}</li></sc-for></ol>
+<p class="fin4" data-on="{{ ready }}"><strong>[[Готово.||Done.]]</strong> [[Сумма округлялась дважды. Оставил одно округление в конце.||The total was rounded twice. I kept one rounding at the end.]]</p>
+</div>
+<div class="ask"><span>[[Найди и исправь||Find it and fix it]]</span><button type="button" onClick="{{ go }}" aria-label="{{ w.go }}"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button></div>
+</div>
+</div>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 3"></canvas>
+</section>
+
+<section class="sec">
+<div class="wrap">
+<h2 class="h2">[[Как подключить Claude Code||How to connect Claude Code]]</h2>
+<ol class="three">
+<li><h3 class="h3">[[1. Запустите Mecode||1. Start Mecode]]</h3><p>[[Мастер первого запуска установит <a class="link" href="https://code.claude.com/docs/en/overview">Claude Code</a>, если его нет, и откроет вход в браузере.||The first-run wizard installs <a class="link" href="https://code.claude.com/docs/en/overview">Claude Code</a> if you do not have it and opens the sign-in page in your browser.]]</p></li>
+<li><h3 class="h3">[[2. Создайте чат||2. Create a chat]]</h3><p>[[Выберите папку проекта, создайте чат и укажите адресата <code>@claude</code>.||Choose a project folder, create a chat and pick <code>@claude</code> as the recipient.]]</p></li>
+<li><h3 class="h3">[[3. Есть свой ключ API?||3. Using your own API key?]]</h3><p>[[Откройте «Подключения моделей», «Добавить», «Anthropic Messages» и укажите адрес сервиса и ключ.||Open “Model connections”, “Add”, “Anthropic Messages” and enter the service address and key.]]</p></li>
+</ol>
+<p class="note">[[Подписка и ключи в Mecode не входят: нужен ваш собственный доступ к Claude.||Subscriptions and keys are not included: you need your own access to Claude.]]</p>
+[[||<sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><p class="note">Button names on this page are from the English interface, which arrives in Mecode 0.14.</p></sc-if>]]
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<h2 class="h2">[[Что Mecode добавляет к Claude Code||What Mecode adds to Claude Code]]</h2>
+<div class="addw">
+<figure class="shotf"><img src="{{ shot }}" width="1920" height="1200" loading="lazy" alt="[[Claude Code в окне Mecode: план работы с отметками о готовом, шаги и переписка||Claude Code in the Mecode window: a plan with finished steps checked off, actions and the conversation]]"></figure>
+<ul class="adds" style="--c: var(--coral)">
+<li><strong>[[План работы списком||A live plan]]</strong><p>[[Видно, какие шаги Claude закончил, чем занят и что впереди. После ответа план остаётся в чате.||See which steps Claude has finished, what it is doing now and what comes next. The plan stays in the chat after the answer.]]</p></li>
+<li><strong>[[Ответ без паузы||Answers without a pause]]</strong><p>[[Claude Code остаётся открытым между сообщениями, поэтому следующий ответ начинается сразу.||Claude Code stays open between messages, so the next answer starts right away.]]</p></li>
+<li><strong>[[Уточнение на ходу||Details on the go]]</strong><p>[[Нажмите «Отправить сразу» (Ctrl+Enter), и Claude прочтёт сообщение после текущего действия, не останавливая работу.||Click “Send now” (Ctrl+Enter), and Claude reads your message after the current action without stopping.]]</p></li>
+<li><strong>[[Несколько аккаунтов||Several accounts]]</strong><p>[[Нажмите Ctrl+Shift+U и добавьте профили. Для каждого можно задать порог пятичасового и недельного лимита, после которого Mecode переключится на другой профиль.||Press Ctrl+Shift+U and add profiles. Each can have a threshold for the 5-hour and weekly limits after which Mecode switches to another profile.]]</p></li>
+<li><strong>[[Окно контекста||Context window]]</strong><p>[[Нажмите на кружок у поля ввода: видно, сколько занимают переписка, инструменты, навыки, <code>CLAUDE.md</code> и правила. Порог сжатия контекста выбирается от 200 до 800 тысяч токенов.||Click the circle next to the message field to see how much the conversation, tools, skills, <code>CLAUDE.md</code> and rules take up. You can set the auto-compact threshold from 200K to 800K tokens.]]</p></li>
+<li><strong>[[Команды в чате||Chat commands]]</strong><p>[[<code>/compact</code>, <code>/review</code>, <code>/second</code>, <code>/btw</code> и другие. Незнакомые команды, например навыки Claude Code, передаются агенту без изменений.||<code>/compact</code>, <code>/review</code>, <code>/second</code>, <code>/btw</code> and others. Commands Mecode does not know, such as Claude Code skills, go to the agent unchanged.]]</p></li>
+<li><strong>[[«Стоп» завершает всё||“Stop” ends everything]]</strong><p>[[Вместе с агентом останавливаются запущенные им сборки, серверы и циклы.||Builds, servers and loops started by the agent stop with it.]]</p></li>
+<li><strong>Claude Duet</strong><p>[[Кнопка Duet открывает сайт Claude Duet прямо в окне Mecode. Для него нужен план Claude Pro, Max, Ultra или Team.||The Duet button opens the Claude Duet site inside Mecode. It needs a Claude Pro, Max, Ultra or Team plan.]]</p></li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">[[Claude Code вместе с&nbsp;Codex||Claude Code together with&nbsp;Codex]]</h2>
+<div class="prose">
+<p>[[В одном проекте можно поручить Codex найти причину ошибки, передать выводы Claude Code и проверить правки в Git. В режиме <a class="link" href="Modes.dc.html">«С проверкой»</a> один агент выполняет задачу, второй проверяет, первый исправляет замечания. Команда <code>/second</code> просит другого агента проверить последний ответ.||In one project you can ask Codex to find the cause of a bug, hand the findings to Claude Code and check the changes in Git. In <a class="link" href="Modes.dc.html">“With review”</a> mode one agent does the task, the other checks it and the first fixes the findings. The <code>/second</code> command asks another agent to check the last answer.]]</p>
+<p class="golinks"><a class="btn sm" href="Codex.dc.html">[[Клиент для Codex CLI||Codex CLI client]]</a><a class="btn light sm" href="Agents.dc.html">[[Настройка по шагам||Step-by-step setup]]</a><a class="btn light sm" href="[[https://github.com/Durruz/mecode/blob/main/docs/USER-GUIDE.md||https://github.com/Durruz/mecode/blob/main/docs/en/USER-GUIDE.md]]">[[Руководство||User guide]]</a></p>
+</div>
+</div>
+</section>
+</div>

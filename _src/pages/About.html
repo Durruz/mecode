@@ -1,0 +1,66 @@
+<!-- Как устроен Mecode: прежний адрес /about/ -->
+<div>
+<section class="tale" ref="{{ r.box }}">
+<div class="wrap duet">
+<div>
+<h1 class="big">[[Как устроен Mecode||How Mecode is built]]</h1>
+<p class="sub">[[Mecode — не модель и не замена агентам. Это приложение, которое запускает Codex, Claude Code, FreeHand и другие агенты, передаёт им задачи и собирает их работу в одном чате.||Mecode is not a model and does not replace agents. It is an app that runs Codex, Claude Code, FreeHand and other agents, gives them tasks and collects their work in one chat.]]</p>
+<p class="sub" style="margin-top: 14px">[[Что такое харнесс и где в нём место Mecode, объясняет <a class="link" href="Harness.dc.html">отдельная страница</a>.||What a harness is and where Mecode fits in is explained on <a class="link" href="Harness.dc.html">a separate page</a>.]]</p>
+<div class="getit"><button type="button" class="btn" onClick="{{ go }}">[[Отправить сообщение||Send a message]]</button><span aria-live="polite" class="trail">{{ trail }}</span></div>
+</div>
+<div class="layers" ref="{{ r.layers }}">
+<div class="lplate" data-on="{{ at.a0 }}"><b></b><strong>[[Окно||Window]]</strong><span>[[Tauri и WebView2, интерфейс без фреймворка||Tauri and WebView2, an interface without a framework]]</span></div>
+<div class="lplate" data-on="{{ at.a1 }}"><b></b><strong>[[Сервер||Server]]</strong><span>[[axum, слушает только 127.0.0.1||axum, listens on 127.0.0.1 only]]</span></div>
+<div class="lplate" data-on="{{ at.a2 }}"><b></b><strong>[[Ядро||Core]]</strong><span>[[Rust, крейт mecode-core: чаты, агенты, хранение||Rust, the mecode-core crate: chats, agents, storage]]</span></div>
+<div class="lplate ag" data-on="{{ at.a3 }}"><b></b><strong>[[Агент||Agent]]</strong><span>[[Claude Code, Codex, FreeHand или ваш||Claude Code, Codex, FreeHand or your own]]</span></div>
+<canvas class="lay" ref="{{ r.wires }}" aria-hidden="true"></canvas>
+</div>
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap side">
+<h2 class="h2">[[Что делает Mecode||What Mecode does]]</h2>
+<ul class="adds one" style="--c: var(--green)">
+<li><p>[[Разбирает <code>@упоминания</code> и отправляет сообщение нужному агенту.||Reads <code>@mentions</code> and sends the message to the right agent.]]</p></li>
+<li><p>[[Ведёт очередь ходов, сессии агентов, сжатие контекста и журнал запусков.||Keeps the queue of turns, agent sessions, context compaction and the run log.]]</p></li>
+<li><p>[[Показывает план агента, его команды, их вывод и изменения в Git.||Shows the agent’s plan, its commands and their output, and Git changes.]]</p></li>
+<li><p>[[Поручает работу одному агенту, а проверку другому и возвращает замечания на исправление.||Gives the work to one agent and the review to another, and returns the findings to be fixed.]]</p></li>
+<li><p>[[Подключает агентов по Agent Client Protocol, модели по OpenAI-совместимому API и сервисы с API Anthropic Messages.||Connects agents through Agent Client Protocol, models through an OpenAI-compatible API and services with the Anthropic Messages API.]]</p></li>
+</ul>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap plate">
+<b class="screw" style="left: 18px; top: 18px; --r: 24deg"></b><b class="screw" style="right: 18px; top: 18px; --r: -38deg"></b><b class="screw" style="left: 18px; bottom: 18px; --r: 72deg"></b><b class="screw" style="right: 18px; bottom: 18px; --r: 8deg"></b>
+<h2 class="h2">[[На чём написан: Rust и&nbsp;Tauri||Built with Rust and&nbsp;Tauri]]</h2>
+<table class="t plain"><tbody>
+<tr><th scope="row" style="width: 26%">[[Ядро||Core]]</th><td>[[Rust (раст): крейт <code>mecode-core</code> с чатами, агентами и хранением||Rust: the <code>mecode-core</code> crate with chats, agents and storage]]</td></tr>
+<tr><th scope="row">[[Сервер||Server]]</th><td>[[axum, слушает только 127.0.0.1||axum, listens on 127.0.0.1 only]]</td></tr>
+<tr><th scope="row">[[Окно||Window]]</th><td>[[Tauri и WebView2, интерфейс без фреймворка||Tauri and WebView2, an interface without a framework]]</td></tr>
+<tr><th scope="row">[[Данные||Data]]</th><td>[[Чаты и настройки хранятся на вашем компьютере в папке <code>%APPDATA%\mecode</code>. При обращении к агенту запрос и выбранный контекст уходят его провайдеру.||Chats and settings are stored on your computer in <code>%APPDATA%\mecode</code>. When you message an agent, your request and the selected context go to its provider.]]</td></tr>
+</tbody></table>
+</div>
+</section>
+
+<section class="sec" style="background: var(--amber)">
+<div class="wrap side">
+<h2 class="h2">[[Собрать из&nbsp;исходников||Build from source]]</h2>
+<div class="prose">
+<p>[[Нужен <a class="link" href="https://rustup.rs">Rust</a>, а для Windows ещё MSVC Build Tools, Windows SDK и WebView2.||You need <a class="link" href="https://rustup.rs">Rust</a>, and on Windows also MSVC Build Tools, the Windows SDK and WebView2.]]</p>
+<div class="cmd"><code>cargo run --manifest-path desktop/Cargo.toml</code><button type="button" class="btn light sm" onClick="{{ copy }}"><sc-if value="{{ copied }}" hint-placeholder-val="{{ false }}">[[Скопировано||Copied]]</sc-if><sc-if value="{{ fresh }}" hint-placeholder-val="{{ true }}">[[Скопировать||Copy]]</sc-if></button></div>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">[[Автор и&nbsp;лицензия||Author and&nbsp;license]]</h2>
+<div class="prose">
+<p>[[Mecode делает <a class="link" href="https://github.com/Durruz">Durruz</a>. Код открыт на <a class="link" href="https://github.com/Durruz/mecode">GitHub</a> под <a class="link" href="https://github.com/Durruz/mecode/blob/main/LICENSE">лицензией MIT</a>. Mecode — независимый проект и не связан с Anthropic и OpenAI.||Mecode is made by <a class="link" href="https://github.com/Durruz">Durruz</a>. The code is open on <a class="link" href="https://github.com/Durruz/mecode">GitHub</a> under the <a class="link" href="https://github.com/Durruz/mecode/blob/main/LICENSE">MIT license</a>. Mecode is an independent project, not affiliated with Anthropic or OpenAI.]]</p>
+<p class="golinks"><a class="btn sm" href="Download.dc.html">[[Скачать Mecode||Download Mecode]]</a></p>
+</div>
+</div>
+</section>
+</div>

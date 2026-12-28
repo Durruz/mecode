@@ -1,0 +1,74 @@
+<!--{"title":"Mecode, доска","w":1440,"h":4107,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="board" data-page="board">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="board" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section class="dark gridded" style="position: relative; overflow: clip; padding: 96px var(--pad) 40px">
+<div class="wrap lead" style="z-index: 1; margin-bottom: 8px">
+<h1 class="big" style="margin-left: -.05em; font-size: clamp(72px, 11.5vw, 172px); color: #fafaf8">[[Доска||Canvas]]</h1>
+<p class="sub" style="color: #c9cfd3"><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><b class="since">[[Появится в 0.14||Coming in 0.14]]</b> </sc-if>[[Чаты, заметки и сайты лежат на одном холсте. Протяните провод, и агент узнает ответ соседа. Попробуйте прямо здесь.||Chats, notes and sites lie on one surface. Draw a wire, and an agent learns what its neighbor answered. Try it right here.]]</p>
+</div>
+<div class="wrap" style="z-index: 1"><dc-import name="Playground" inside="{{ true }}" hint-size="100%,690px"></dc-import></div>
+</section>
+
+<section class="sec">
+<div class="wrap letter">
+<div>
+<h2 class="h2">[[Агент видит ровно то, что подключено||The agent sees exactly what is wired]]</h2>
+<p class="sub" style="margin-top: 20px; max-width: 42ch">[[Провод никого не запускает. Всё начинается с вашего сообщения, и вместе с ним уходит содержимое подключённых окон. Включите нужное и прочтите письмо.||A wire never starts anyone. Everything begins with your message, and the contents of the wired cards go along with it. Switch things on and read the letter.]]</p>
+<div class="taps">
+<button type="button" class="tap" onClick="{{ tapChat }}" aria-pressed="{{ inChat }}" style="--c: var(--teal)"><i></i>[[Ответ соседнего чата||A chat’s answer]]</button>
+<button type="button" class="tap" onClick="{{ tapNote }}" aria-pressed="{{ inNote }}" style="--c: var(--amber)"><i></i>[[Текст заметки||A note’s text]]</button>
+<button type="button" class="tap" onClick="{{ tapSite }}" aria-pressed="{{ inSite }}" style="--c: #fff"><i></i>[[Адрес сайта||A site’s address]]</button>
+</div>
+</div>
+<div class="sheetp" aria-live="polite">
+<p style="font-weight: 700">[[Кому: Codex||To: Codex]]</p>
+<p style="font-size: 22px; font-weight: 700; line-height: 1.3">[[Проверь, что получилось.||Check how it turned out.]]</p>
+<sc-if value="{{ inChat }}" hint-placeholder-val="{{ true }}"><div class="fresh" style="--c: var(--teal)"><strong>[[Чат «3D‑планета», последний ответ Claude||Chat “3D planet”, Claude’s latest answer]]</strong><p>[[Планета готова. Её можно вращать мышью, а «Облёт» запускает полёт камеры сквозь кольца.||The planet is ready. Drag to spin it. “Fly-through” sends the camera through the rings.]]</p></div></sc-if>
+<sc-if value="{{ inNote }}" hint-placeholder-val="{{ true }}"><div class="fresh" style="--c: var(--amber)"><strong>[[Заметка «План страницы»||Note “Page plan”]]</strong><p>[[1. Планета и кольца 2. Кнопка «Облёт» 3. Заголовок и подпись 4. Проверить на слабой видеокарте||1. Planet and rings 2. “Fly-through” button 3. Headline and tagline 4. Test on a weak graphics card]]</p></div></sc-if>
+<sc-if value="{{ inSite }}" hint-placeholder-val="{{ false }}"><div class="fresh" style="--c: #8d979e"><strong>[[Сайт||Site]]</strong><p class="mono" style="font-size: 15px">http://localhost:4173/</p></div></sc-if>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}"><p style="color: #5b6368">[[Больше ничего. Агент увидит только ваши слова.||Nothing else. The agent sees only your words.]]</p></sc-if>
+<p class="fine" style="margin-top: auto; padding-top: 16px; font-size: 15px; color: #4c5358">[[Показан смысл, а не точный текст запроса. Длинный ответ приходит отрывком, полный агент откроет сам.||This shows the idea, not the exact request. A long answer arrives as an excerpt, and the agent opens the full text itself.]]</p>
+</div>
+</div>
+</section>
+
+<section class="sec dark" style="overflow: clip">
+<div class="wrap tour">
+<div>
+<h2 class="h2">[[Так это выглядит в&nbsp;программе||This is how it looks in&nbsp;the app]]</h2>
+<div class="stops">
+<div><button type="button" onClick="{{ see0 }}" aria-pressed="{{ v0 }}" class="look"><i style="background: #b9bfc3"></i>[[Вся доска||The whole canvas]]</button><sc-if value="{{ v0 }}" hint-placeholder-val="{{ true }}"><p class="fresh">[[Холст без краёв. Издалека вместо переписки видны агент, название чата и чем он занят.||A surface without edges. From far away a card shows the agent, the title and what it is doing.]]</p></sc-if></div>
+<div><button type="button" onClick="{{ see1 }}" aria-pressed="{{ v1 }}" class="look"><i style="background: var(--teal)"></i>[[Настоящий чат||A real chat]]</button><sc-if value="{{ v1 }}" hint-placeholder-val="{{ false }}"><p class="fresh">[[В окне можно писать, прикреплять файлы, менять модель и доступ, останавливать агента.||You can type in a card, attach files, change the model and access, and stop the agent.]]</p></sc-if></div>
+<div><button type="button" onClick="{{ see2 }}" aria-pressed="{{ v2 }}" class="look"><i style="background: var(--amber)"></i>[[Заметка и сайт||A note and a site]]</button><sc-if value="{{ v2 }}" hint-placeholder-val="{{ false }}"><p class="fresh">[[План и открытый сайт проекта лежат рядом с чатами. Поправили заметку, и агент узнает об этом.||The plan and the open project site lie next to the chats. Edit the note, and the agent learns about it.]]</p></sc-if></div>
+<div><button type="button" onClick="{{ see3 }}" aria-pressed="{{ v3 }}" class="look"><i style="background: var(--violet)"></i>[[Общий разговор||A shared talk]]</button><sc-if value="{{ v3 }}" hint-placeholder-val="{{ false }}"><p class="fresh">[[Выделите несколько окон и нажмите «Обсудить вместе». В новом чате ответят все включённые агенты.||Select several cards and click “Discuss together”. All enabled agents answer in the new chat.]]</p></sc-if></div>
+</div>
+</div>
+<div class="screen tilt">
+<img class="cam" lang="ru" src="@@board@@" alt="{{ w.board }}" style="transform: {{ camBoard }}; opacity: {{ boardOn }}"><img class="cam" lang="en" src="@@board-en@@" alt="{{ w.board }}" style="transform: {{ camBoard }}; opacity: {{ boardOn }}">
+<img class="cam" lang="ru" src="@@talk@@" alt="{{ w.talk }}" style="transform: {{ camTalk }}; opacity: {{ talkOn }}"><img class="cam" lang="en" src="@@talk-en@@" alt="{{ w.talk }}" style="transform: {{ camTalk }}; opacity: {{ talkOn }}">
+</div>
+</div>
+</section>
+
+<section class="sec" style="background: var(--amber); overflow: clip">
+<div class="wrap kb">
+<div>
+<h2 class="h2">[[Клавиши доски||Canvas shortcuts]]</h2>
+<p class="sub" style="margin-top: 16px; max-width: 34ch" aria-live="polite"><sc-if value="{{ k.none }}" hint-placeholder-val="{{ true }}">[[Нажмите любую и посмотрите, что сделает доска.||Press any of them and see what the canvas does.]]</sc-if><sc-if value="{{ k.open }}" hint-placeholder-val="{{ false }}">[[<strong>Alt+4</strong> открывает доску из любого чата.||<strong>Alt+4</strong> opens the canvas from any chat.]]</sc-if><sc-if value="{{ k.all }}" hint-placeholder-val="{{ false }}">[[<strong>1</strong> показывает все окна сразу.||<strong>1</strong> shows all cards at once.]]</sc-if><sc-if value="{{ k.full }}" hint-placeholder-val="{{ false }}">[[<strong>0</strong> возвращает масштаб 100 %.||<strong>0</strong> returns to 100%.]]</sc-if><sc-if value="{{ k.sel }}" hint-placeholder-val="{{ false }}">[[<strong>Ctrl+A</strong> выделяет все окна. Дальше можно нажать «Обсудить вместе».||<strong>Ctrl+A</strong> selects all cards. Then you can click “Discuss together”.]]</sc-if><sc-if value="{{ k.del }}" hint-placeholder-val="{{ false }}">[[<strong>Delete</strong> убирает окно с доски. Сам чат остаётся в списке.||<strong>Delete</strong> removes the card from the canvas. The chat itself stays in the list.]]</sc-if><sc-if value="{{ k.undo }}" hint-placeholder-val="{{ false }}">[[<strong>Ctrl+Z</strong> возвращает всё как было.||<strong>Ctrl+Z</strong> puts everything back.]]</sc-if></p>
+<div class="keyrow">
+<button type="button" class="key" onClick="{{ kOpen }}" aria-label="Alt+4"><span>Alt</span><span>4</span></button>
+<button type="button" class="key" onClick="{{ kAll }}"><span>1</span></button>
+<button type="button" class="key" onClick="{{ kFull }}"><span>0</span></button>
+<button type="button" class="key" onClick="{{ kSel }}" aria-label="Ctrl+A"><span>Ctrl</span><span>A</span></button>
+<button type="button" class="key" onClick="{{ kDel }}"><span>Delete</span></button>
+<button type="button" class="key" onClick="{{ kUndo }}" aria-label="Ctrl+Z"><span>Ctrl</span><span>Z</span></button>
+</div>
+</div>
+<div class="toyb" data-v="{{ toy }}" data-sel="{{ sel }}" data-cut="{{ cutOne }}" aria-hidden="true">
+<div class="chatlist"><i></i><i></i><i></i><i></i></div>
+<div class="toyp"><svg viewBox="0 0 640 360" fill="none" stroke-width="5" stroke-linecap="round"><path class="wa1" d="M96 92C150 20 260 20 318 92" stroke="#e2ac42"></path><path class="wa2" d="M318 92C380 14 480 14 534 92" stroke="#40b2c0"></path></svg><b style="left: 5%; top: 26%; width: 20%; height: 32%; background: #6b5a2c"></b><b style="left: 5%; top: 66%; width: 20%; height: 26%; background: #55606a"></b><b style="left: 37%; top: 26%; width: 26%; height: 62%; background: #35686f"></b><b class="last" style="left: 71%; top: 26%; width: 25%; height: 62%; background: #5d4b7c"></b></div>
+</div>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="board" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

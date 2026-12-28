@@ -1,0 +1,68 @@
+<!-- Клиент для Codex CLI: прежний адрес /codex/ -->
+<div>
+<section class="tale" ref="{{ r.box }}">
+<div class="wrap duet">
+<div>
+<h1 class="big">[[Клиент для Codex&nbsp;CLI на&nbsp;Windows||Codex&nbsp;CLI client for&nbsp;Windows]]</h1>
+<p class="sub">[[Codex (по-русски часто «кодекс») — агент OpenAI для работы с кодом. Mecode запускает установленный у вас Codex CLI и показывает его ответы, команды и изменения в окне Windows рядом с перепиской.||Codex is OpenAI’s coding agent. Mecode runs the Codex CLI installed on your computer and shows its answers, commands and changes in a Windows app, next to the conversation.]]</p>
+<div class="getit"><a class="btn" href="Download.dc.html">[[Скачать для Windows||Download for Windows]]</a><span>[[Бесплатно||Free]], {{ rel.mb }}, x64</span></div>
+</div>
+<div class="pair">
+<div class="term"><b>[[Терминал||Terminal]]</b><p><span>PS C:\notes-app&gt;</span> codex<i></i></p><u class="sock" ref="{{ r.from }}"></u></div>
+<div class="win" style="--tone: oklch(.66 .15 295)"><u class="sock" ref="{{ r.to }}"></u>
+<div class="wbar"><span class="led" style="background: {{ led }}"></span><strong>[[Стартовый экран||Start screen]]</strong>Codex</div>
+<div class="pairin" aria-live="polite">
+<p class="bub">[[Нарисуй пиксельный закат для стартового экрана||Draw a pixel sunset for the start screen]]</p>
+<ol class="plan4"><sc-for list="{{ plan }}" as="p"><li data-s="{{ p.s }}"><b></b>{{ p.text }}</li></sc-for></ol>
+<div class="pic4" data-on="{{ ready }}"><img src="@@orbit@@" alt="[[Закат над озером в пиксельной графике, который нарисовал Codex||A pixel sunset over a lake drawn by Codex]]"></div>
+</div>
+<div class="ask"><span>[[Нарисуй закат||Draw a sunset]]</span><button type="button" onClick="{{ go }}" aria-label="{{ w.go }}"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button></div>
+</div>
+</div>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 3"></canvas>
+</section>
+
+<section class="sec">
+<div class="wrap">
+<h2 class="h2">[[Как подключить Codex||How to connect Codex]]</h2>
+<ol class="three">
+<li><h3 class="h3">[[1. Запустите Mecode||1. Start Mecode]]</h3><p>[[Мастер первого запуска установит <a class="link" href="https://developers.openai.com/codex/cli/">Codex CLI</a>, если его нет, и откроет вход в браузере. Если у вас стоит приложение Codex для Windows, Mecode найдёт Codex внутри него.||The first-run wizard installs <a class="link" href="https://developers.openai.com/codex/cli/">Codex CLI</a> if you do not have it and opens the sign-in page in your browser. If you have the Codex app for Windows, Mecode finds the Codex inside it.]]</p></li>
+<li><h3 class="h3">[[2. Создайте чат||2. Create a chat]]</h3><p>[[Выберите папку проекта, создайте чат и укажите адресата <code>@codex</code>.||Choose a project folder, create a chat and pick <code>@codex</code> as the recipient.]]</p></li>
+<li><h3 class="h3">[[3. Второй аккаунт — потом||3. Add a second account later]]</h3><p>[[Нажмите Ctrl+Shift+U, выберите Codex и «Добавить аккаунт».||Press Ctrl+Shift+U, choose Codex and “Add account”.]]</p></li>
+</ol>
+<p class="note">[[Codex можно использовать по подписке ChatGPT, своего доступа к модели Mecode не даёт.||You can use Codex with a ChatGPT subscription. Mecode does not provide access to the model itself.]]</p>
+[[||<sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><p class="note">Button names on this page are from the English interface, which arrives in Mecode 0.14.</p></sc-if>]]
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<h2 class="h2">[[Что Mecode добавляет к Codex||What Mecode adds to Codex]]</h2>
+<div class="addw">
+<figure class="shotf"><img src="@@orbit@@" width="1440" height="900" loading="lazy" alt="[[Codex в окне Mecode: нарисованный закат стоит прямо в чате, оформление Orbit||Codex in the Mecode window: the sunset it drew is right in the chat, Orbit design]]"></figure>
+<ul class="adds" style="--c: var(--violet)">
+<li><strong>[[План работы списком||A live plan]]</strong><p>[[Видно, какие шаги Codex закончил, чем занят и что впереди. После ответа план остаётся в чате.||See which steps Codex has finished, what it is doing now and what comes next. The plan stays in the chat after the answer.]]</p></li>
+<li><strong>[[Уточнение на ходу||Details on the go]]</strong><p>[[Нажмите «Отправить сразу» (Ctrl+Enter), и Codex прочтёт сообщение после текущего действия, не останавливая работу.||Click “Send now” (Ctrl+Enter), and Codex reads your message after the current action without stopping.]]</p></li>
+<li><strong>[[Сделать и проверить||Do and review]]</strong><p>[[Codex выполняет задачу, Claude Code проверяет, или наоборот. Замечания исправляет первый агент, пересылать ответы вручную не нужно.||Codex does the task and Claude Code checks it, or the other way round. The first agent fixes the findings, so you do not copy answers by hand.]]</p></li>
+<li><strong>[[Картинки в чате||Pictures in the chat]]</strong><p>[[Картинки, которые нарисовал Codex, видны под ответом и сохраняются вместе с чатом.||Pictures drawn by Codex appear below the answer and are saved with the chat.]]</p></li>
+<li><strong>[[Проверка контекста||Context preview]]</strong><p>[[В меню «+», «Что получит Codex» видно, какой текст уйдёт в запрос.||“+”, “What Codex receives” shows the text that goes into the request.]]</p></li>
+<li><strong>[[Несколько аккаунтов и лимиты||Several accounts and limits]]</strong><p>[[Отдельные профили и пороги переключения для каждого аккаунта.||Separate profiles with their own switching thresholds.]]</p></li>
+<li><strong>[[Ускорение||Fast mode]]</strong><p>[[Кнопка с молнией видна, если сам Codex подтвердил поддержку. Ускорение расходует больше лимита.||The lightning button is visible if Codex itself confirms support. It uses more of your limit.]]</p></li>
+<li><strong>[[Команда агентов||A team of agents]]</strong><p>[[Один агент пишет код, второй тесты, третий проверяет результат. Исполнители работают в отдельных копиях проекта.||One agent writes the code, another the tests, a third checks the result. Workers run in separate copies of the project.]]</p></li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">[[ChatGPT и Claude в&nbsp;одном окне||ChatGPT and Claude in&nbsp;one window]]</h2>
+<div class="prose">
+<p>[[Аккаунт ChatGPT подходит для Codex и для встроенного агента FreeHand. Кнопка Dot открывает агента ChatGPT на его сайте внутри Mecode, для этого нужен платный план ChatGPT. Рядом кнопка Duet открывает Claude Duet. Эти агенты не видят ваши чаты и файлы проекта в Mecode.||A ChatGPT account works for Codex and for the built-in FreeHand agent. The Dot button opens ChatGPT’s agent on its own site inside Mecode, which needs a paid ChatGPT plan. The Duet button next to it opens Claude Duet. These agents do not see your Mecode chats or project files.]]</p>
+<p>[[Claude Code подключается в тот же чат.||Claude Code joins the same chat.]]</p>
+<p class="golinks"><a class="btn sm" href="Claude.dc.html">[[Клиент для Claude Code||Claude Code client]]</a><a class="btn light sm" href="Agents.dc.html">[[Настройка по шагам||Step-by-step setup]]</a><a class="btn light sm" href="[[https://github.com/Durruz/mecode/blob/main/docs/USER-GUIDE.md||https://github.com/Durruz/mecode/blob/main/docs/en/USER-GUIDE.md]]">[[Руководство||User guide]]</a></p>
+</div>
+</div>
+</section>
+</div>

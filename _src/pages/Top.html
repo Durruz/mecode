@@ -1,0 +1,32 @@
+<!--{"title":"Mecode, шапка","w":1440,"h":84}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="{{ page }}" style="{{ box }}">
+<sc-if value="{{ rel.plain }}" hint-placeholder-val="{{ true }}"><p class="soon"><i></i><span><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}">[[Сайт уже показывает Mecode 0.14, она скоро выйдет. Сейчас можно скачать {{ rel.v }}: доски и проводов в ней ещё нет.||This site already shows Mecode 0.14, which is coming soon. You can download {{ rel.v }} now: it has no canvas or wires yet, and its interface is in Russian.]]</sc-if><sc-if value="{{ rel.next }}" hint-placeholder-val="{{ false }}">[[Сайт уже показывает Mecode 0.14.1, она скоро выйдет. Сейчас можно скачать {{ rel.v }}: режимы в ней выглядят проще.||This site already shows Mecode 0.14.1, which is coming soon. You can download {{ rel.v }} now: its modes look simpler.]]</sc-if> <a href="News.dc.html">[[Что есть сейчас||What is there now]]</a></span></p></sc-if>
+<div class="cap"><header class="top" data-float="{{ float }}" style="--cord: {{ cord }}">
+<sc-if value="{{ open }}" hint-placeholder-val="{{ false }}"><div class="sheet" data-open="1">
+<a class="row" href="Board.dc.html" onClick="{{ to.board }}" style="--c: #8d979e"><i></i>[[Доска||Canvas]]</a>
+<a class="row" href="Modes.dc.html" onClick="{{ to.modes }}" style="--c: var(--violet)"><i></i>[[Режимы||Modes]]</a>
+<a class="row" href="Why.dc.html" onClick="{{ to.why }}" style="--c: #fafaf8"><i></i>[[Преимущества||Why Mecode]]</a>
+<a class="row" href="Agents.dc.html" onClick="{{ to.agents }}" style="--c: var(--coral)"><i></i>[[Агенты||Agents]]</a>
+<a class="row" href="News.dc.html" onClick="{{ to.news }}" style="--c: var(--green)"><i></i>[[Что нового||What’s new]]</a>
+<a class="row" href="Download.dc.html" onClick="{{ to.download }}" style="--c: var(--amber)"><i></i>[[Скачать||Download]]</a>
+<button type="button" class="row earrow" onClick="{{ hush }}" aria-pressed="{{ sound }}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><sc-if value="{{ sound }}" hint-placeholder-val="{{ false }}">[[Звук включён||Sound is on]]</sc-if><sc-if value="{{ mute }}" hint-placeholder-val="{{ true }}">[[Включить звук||Turn on sound]]</sc-if></button>
+</div></sc-if>
+<div class="topin" style="{{ inkOpen }}">
+<a class="logo" href="Home.dc.html" onClick="{{ to.home }}"><svg viewBox="180 178 664 674" width="32" height="32" fill="none" stroke="currentColor" stroke-width="84" aria-hidden="true"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>Mecode</a>
+<nav class="nav" ref="{{ r.nav }}" aria-label="{{ w.nav }}">
+<a href="Board.dc.html" data-k="board" onClick="{{ to.board }}" aria-current="{{ cur.board }}">[[Доска||Canvas]]</a>
+<a href="Modes.dc.html" data-k="modes" onClick="{{ to.modes }}" aria-current="{{ cur.modes }}">[[Режимы||Modes]]</a>
+<a href="Why.dc.html" data-k="why" onClick="{{ to.why }}" aria-current="{{ cur.why }}">[[Преимущества||Why Mecode]]</a>
+<a href="Agents.dc.html" data-k="agents" onClick="{{ to.agents }}" aria-current="{{ cur.agents }}">[[Агенты||Agents]]</a>
+<a href="News.dc.html" data-k="news" onClick="{{ to.news }}" aria-current="{{ cur.news }}">[[Что нового||What’s new]]</a>
+<i ref="{{ r.plug }}" class="navplug" data-hop="{{ hop }}" style="opacity: {{ seated }}"></i>
+</nav>
+<div class="bar">
+<a class="rocker" data-on="{{ l }}" href="{{ other }}" hreflang="{{ otherLang }}" aria-label="{{ w.lang }}"><span>РУС</span><span>ENG</span></a>
+<button type="button" class="ear" onClick="{{ hush }}" aria-pressed="{{ sound }}" aria-label="{{ w.sound }}" title="{{ w.sound }}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg></button>
+<a class="btn sm" href="Download.dc.html" onClick="{{ to.download }}">[[Скачать||Download]]</a>
+<button type="button" class="burger" onClick="{{ menu }}" aria-expanded="{{ open }}" aria-label="{{ w.menu }}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path class="b1" d="M4 7.5h16M4 16.5h16"></path><path class="b2" d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+</div>
+</header></div>
+</div>

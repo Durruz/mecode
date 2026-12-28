@@ -1,29 +1,171 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Как устроен Mecode: Rust, Tauri и открытый код</title>
 <meta name="description" content="Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.">
-<link rel="canonical" href="https://durruz.github.io/mecode/about/"><link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/about/"><link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/about/"><link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/about/"><link rel="icon" href="../mecode.ico"><link rel="apple-touch-icon" href="../apple-touch-icon.png">
-<meta property="og:type" content="article"><meta property="og:site_name" content="Mecode"><meta property="og:locale" content="ru_RU"><meta property="og:title" content="Как устроен Mecode: Rust, Tauri и открытый код"><meta property="og:description" content="Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT."><meta property="og:url" content="https://durruz.github.io/mecode/about/"><meta property="og:image" content="https://durruz.github.io/mecode/plan-0.13.png"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900"><meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage", "name": "Как устроен Mecode: Rust, Tauri и открытый код", "description": "Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.", "url": "https://durruz.github.io/mecode/about/", "inLanguage": "ru", "author": {"@type": "Person", "name": "Durruz", "url": "https://github.com/Durruz"}, "about": {"@type": "SoftwareApplication", "name": "Mecode", "url": "https://durruz.github.io/mecode/", "sameAs": "https://github.com/Durruz/mecode"}}</script>
-<style>*{box-sizing:border-box}body{margin:auto;max-width:1180px;padding:0 5vw 60px;background:#101419;color:#f5f7fb;font:17px/1.55 system-ui}nav{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:24px 0;border-bottom:1px solid #35404b}nav span{display:flex;flex-wrap:wrap;gap:4px 16px}nav span a{white-space:nowrap}a{color:#92e9c4;text-underline-offset:5px}main{max-width:760px}h1{font-size:clamp(34px,6vw,60px);line-height:1.1;letter-spacing:-.04em;margin:48px 0 16px}h2{letter-spacing:-.03em;margin-top:42px}p,li{color:#c1ccd5}li{margin:12px 0}code{overflow-wrap:anywhere;color:#92e9c4}.download{display:inline-block;background:#92e9c4;color:#101419;padding:14px 20px;border-radius:10px;text-decoration:none;font-weight:650}footer{max-width:760px;margin-top:56px;padding-top:20px;border-top:1px solid #35404b}footer p{font-size:15px;color:#8f9ba5}</style></head>
-<body><nav><a href="../">← Mecode</a><span><a href="../codex/">Codex</a><a href="../claude-code/">Claude Code</a><a href="../harness/">Харнесс</a><a href="../about/">О проекте</a><a href="../en/about/" lang="en" hreflang="en">English</a><a href="https://github.com/Durruz/mecode">GitHub ↗</a></span></nav>
-<main><h1>Как устроен Mecode</h1>
-<p>Mecode — не модель и не замена агентам. Это приложение, которое запускает Codex, Claude Code, FreeHand и другие агенты, передаёт им задачи и собирает их работу в одном чате. Что такое харнесс и где в нём место Mecode, объясняет страница <a href="../harness/">что такое харнесс для ИИ-агентов</a>.</p>
-<h2>Что делает Mecode</h2>
-<ul><li>Разбирает <code>@упоминания</code> и отправляет сообщение нужному агенту.</li>
-<li>Ведёт очередь ходов, сессии агентов, сжатие контекста и журнал запусков.</li>
-<li>Показывает план агента, его команды, их вывод и изменения в Git.</li>
-<li>Поручает работу одному агенту, а проверку другому и возвращает замечания на исправление.</li>
-<li>Подключает агентов по Agent Client Protocol, модели по OpenAI-совместимому API и сервисы с API Anthropic Messages.</li></ul>
-<h2>На чём написан: Rust и Tauri</h2>
-<ul><li><strong>Ядро</strong> — Rust (раст): крейт <code>mecode-core</code> с чатами, агентами и хранением.</li>
-<li><strong>Сервер</strong> — axum, слушает только 127.0.0.1.</li>
-<li><strong>Окно</strong> — Tauri и WebView2, интерфейс без фреймворка.</li></ul>
-<p>Чаты и настройки хранятся на вашем компьютере в папке <code>%APPDATA%\mecode</code>. При обращении к агенту запрос и выбранный контекст уходят его провайдеру.</p>
-<h2>Собрать из исходников</h2>
-<p>Нужен <a href="https://rustup.rs">Rust</a>, а для Windows ещё MSVC Build Tools, Windows SDK и WebView2.</p>
-<p><code>cargo run --manifest-path desktop/Cargo.toml</code></p>
-<h2>Автор и лицензия</h2>
-<p>Mecode делает <a href="https://github.com/Durruz">Durruz</a>. Код открыт на <a href="https://github.com/Durruz/mecode">GitHub</a> под лицензией MIT. Mecode — независимый проект и не связан с Anthropic и OpenAI.</p>
-<p><a class="download" href="https://github.com/Durruz/mecode/releases/latest">Скачать Mecode для Windows x64 ↓</a></p></main>
-<footer><p>Mecode — независимый проект с открытым кодом. Автор — <a href="https://github.com/Durruz">Durruz</a>, лицензия <a href="https://github.com/Durruz/mecode/blob/main/LICENSE">MIT</a>. Проект не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI.</p></footer></body></html>
+<link rel="canonical" href="https://durruz.github.io/mecode/about/">
+<link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/about/">
+<link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/about/">
+<link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/about/">
+<link rel="icon" href="/mecode/mecode.ico">
+<link rel="apple-touch-icon" href="/mecode/apple-touch-icon.png">
+<meta name="theme-color" content="#80d79d">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mecode">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="Как устроен Mecode: Rust, Tauri и открытый код">
+<meta property="og:description" content="Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.">
+<meta property="og:url" content="https://durruz.github.io/mecode/about/">
+<meta property="og:image" content="https://durruz.github.io/mecode/img/og-ru.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Как устроен Mecode: Rust, Tauri и открытый код","description":"Mecode написан на Rust: ядро с агентами и чатами, сервер на axum, окно на Tauri. Чаты и настройки хранятся на вашем компьютере. Автор Durruz, лицензия MIT.","inLanguage":"ru","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/about/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="/mecode/app/app.css?v=352e4476">
+<script src="/mecode/app/app.js?v=24ba1bc7" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+<div class="site" data-l="ru" data-p="news" data-k="about">
+<div data-c="Top" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;about&quot;}">
+<!--if rel.plain--><p class="soon"><i></i><span><!--if rel.soon-->Сайт уже показывает Mecode 0.14, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.13.0<!--/t-->: доски и проводов в ней ещё нет.<!--/if--><template data-if="rel.next">Сайт уже показывает Mecode 0.14.1, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.13.0<!--/t-->: режимы в ней выглядят проще.</template> <a href="/mecode/news/">Что есть сейчас</a></span></p><!--/if-->
+<div class="cap"><header class="top" data-float="0" style="--cord: rgb(40,45,50)" data-b="{&quot;data-float&quot;:&quot;{{ float }}&quot;,&quot;style&quot;:&quot;--cord: {{ cord }}&quot;}">
+<template data-if="open"><div class="sheet" data-open="1">
+<a class="row" href="/mecode/board/" style="--c: #8d979e"><i></i>Доска</a>
+<a class="row" href="/mecode/modes/" style="--c: var(--violet)"><i></i>Режимы</a>
+<a class="row" href="/mecode/why/" style="--c: #fafaf8"><i></i>Преимущества</a>
+<a class="row" href="/mecode/agents/" style="--c: var(--coral)"><i></i>Агенты</a>
+<a class="row" href="/mecode/news/" style="--c: var(--green)"><i></i>Что нового</a>
+<a class="row" href="/mecode/download/" style="--c: var(--amber)"><i></i>Скачать</a>
+<button type="button" class="row earrow" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><template data-if="sound">Звук включён</template><!--if mute-->Включить звук<!--/if--></button>
+</div></template>
+<div class="topin" style data-b="{&quot;style&quot;:&quot;{{ inkOpen }}&quot;}">
+<a class="logo" href="/mecode/"><svg viewBox="180 178 664 674" width="32" height="32" fill="none" stroke="currentColor" stroke-width="84" aria-hidden="true"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>Mecode</a>
+<nav class="nav" aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.nav }}&quot;}" data-r="r.nav">
+<a href="/mecode/board/" data-k="board" data-b="{&quot;aria-current&quot;:&quot;{{ cur.board }}&quot;}">Доска</a>
+<a href="/mecode/modes/" data-k="modes" data-b="{&quot;aria-current&quot;:&quot;{{ cur.modes }}&quot;}">Режимы</a>
+<a href="/mecode/why/" data-k="why" data-b="{&quot;aria-current&quot;:&quot;{{ cur.why }}&quot;}">Преимущества</a>
+<a href="/mecode/agents/" data-k="agents" data-b="{&quot;aria-current&quot;:&quot;{{ cur.agents }}&quot;}">Агенты</a>
+<a href="/mecode/news/" data-k="news" data-b="{&quot;aria-current&quot;:&quot;{{ cur.news }}&quot;}">Что нового</a>
+<i class="navplug" data-hop="0" style="opacity: 0" data-b="{&quot;data-hop&quot;:&quot;{{ hop }}&quot;,&quot;style&quot;:&quot;opacity: {{ seated }}&quot;}" data-r="r.plug"></i>
+</nav>
+<div class="bar">
+<a class="rocker" data-on="ru" href="/mecode/en/about/" hreflang="en" aria-label="English version" data-b="{&quot;data-on&quot;:&quot;{{ l }}&quot;,&quot;href&quot;:&quot;{{ other }}&quot;,&quot;hreflang&quot;:&quot;{{ otherLang }}&quot;,&quot;aria-label&quot;:&quot;{{ w.lang }}&quot;}"><span>РУС</span><span>ENG</span></a>
+<button type="button" class="ear" aria-pressed="false" aria-label="Включить звук" title="Включить звук" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;,&quot;aria-label&quot;:&quot;{{ w.sound }}&quot;,&quot;title&quot;:&quot;{{ w.sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg></button>
+<a class="btn sm" href="/mecode/download/">Скачать</a>
+<button type="button" class="burger" aria-expanded="false" aria-label="Меню" data-b="{&quot;aria-expanded&quot;:&quot;{{ open }}&quot;,&quot;aria-label&quot;:&quot;{{ w.menu }}&quot;}" data-e="click:menu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path class="b1" d="M4 7.5h16M4 16.5h16"></path><path class="b2" d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+</div>
+</header></div>
+</div>
+<main id="main" tabindex="-1">
+<div data-c="Story" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;about&quot;}">
+<section class="tale" data-r="r.box">
+<div class="wrap duet">
+<div>
+<h1 class="big">Как устроен Mecode</h1>
+<p class="sub">Mecode — не модель и не замена агентам. Это приложение, которое запускает Codex, Claude Code, FreeHand и другие агенты, передаёт им задачи и собирает их работу в одном чате.</p>
+<p class="sub" style="margin-top: 14px">Что такое харнесс и где в нём место Mecode, объясняет <a class="link" href="/mecode/harness/">отдельная страница</a>.</p>
+<div class="getit"><button type="button" class="btn" data-e="click:go">Отправить сообщение</button><span aria-live="polite" class="trail"><!--t trail-->и проследить, как оно дойдёт до агента<!--/t--></span></div>
+</div>
+<div class="layers" data-r="r.layers">
+<div class="lplate" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ at.a0 }}&quot;}"><b></b><strong>Окно</strong><span>Tauri и WebView2, интерфейс без фреймворка</span></div>
+<div class="lplate" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ at.a1 }}&quot;}"><b></b><strong>Сервер</strong><span>axum, слушает только 127.0.0.1</span></div>
+<div class="lplate" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ at.a2 }}&quot;}"><b></b><strong>Ядро</strong><span>Rust, крейт mecode-core: чаты, агенты, хранение</span></div>
+<div class="lplate ag" data-on="0" data-b="{&quot;data-on&quot;:&quot;{{ at.a3 }}&quot;}"><b></b><strong>Агент</strong><span>Claude Code, Codex, FreeHand или ваш</span></div>
+<canvas class="lay" aria-hidden="true" data-r="r.wires"></canvas>
+</div>
+</div>
+</section>
+<section class="sec dark">
+<div class="wrap side">
+<h2 class="h2">Что делает Mecode</h2>
+<ul class="adds one" style="--c: var(--green)">
+<li><p>Разбирает <code>@упоминания</code> и отправляет сообщение нужному агенту.</p></li>
+<li><p>Ведёт очередь ходов, сессии агентов, сжатие контекста и журнал запусков.</p></li>
+<li><p>Показывает план агента, его команды, их вывод и изменения в Git.</p></li>
+<li><p>Поручает работу одному агенту, а проверку другому и возвращает замечания на исправление.</p></li>
+<li><p>Подключает агентов по Agent Client Protocol, модели по OpenAI-совместимому API и сервисы с API Anthropic Messages.</p></li>
+</ul>
+</div>
+</section>
+<section class="sec">
+<div class="wrap plate">
+<b class="screw" style="left: 18px; top: 18px; --r: 24deg"></b><b class="screw" style="right: 18px; top: 18px; --r: -38deg"></b><b class="screw" style="left: 18px; bottom: 18px; --r: 72deg"></b><b class="screw" style="right: 18px; bottom: 18px; --r: 8deg"></b>
+<h2 class="h2">На чём написан: Rust и&nbsp;Tauri</h2>
+<table class="t plain"><tbody>
+<tr><th scope="row" style="width: 26%">Ядро</th><td>Rust (раст): крейт <code>mecode-core</code> с чатами, агентами и хранением</td></tr>
+<tr><th scope="row">Сервер</th><td>axum, слушает только 127.0.0.1</td></tr>
+<tr><th scope="row">Окно</th><td>Tauri и WebView2, интерфейс без фреймворка</td></tr>
+<tr><th scope="row">Данные</th><td>Чаты и настройки хранятся на вашем компьютере в папке <code>%APPDATA%\mecode</code>. При обращении к агенту запрос и выбранный контекст уходят его провайдеру.</td></tr>
+</tbody></table>
+</div>
+</section>
+<section class="sec" style="background: var(--amber)">
+<div class="wrap side">
+<h2 class="h2">Собрать из&nbsp;исходников</h2>
+<div class="prose">
+<p>Нужен <a class="link" href="https://rustup.rs">Rust</a>, а для Windows ещё MSVC Build Tools, Windows SDK и WebView2.</p>
+<div class="cmd"><code>cargo run --manifest-path desktop/Cargo.toml</code><button type="button" class="btn light sm" data-e="click:copy"><template data-if="copied">Скопировано</template><!--if fresh-->Скопировать<!--/if--></button></div>
+</div>
+</div>
+</section>
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">Автор и&nbsp;лицензия</h2>
+<div class="prose">
+<p>Mecode делает <a class="link" href="https://github.com/Durruz">Durruz</a>. Код открыт на <a class="link" href="https://github.com/Durruz/mecode">GitHub</a> под <a class="link" href="https://github.com/Durruz/mecode/blob/main/LICENSE">лицензией MIT</a>. Mecode — независимый проект и не связан с Anthropic и OpenAI.</p>
+<p class="golinks"><a class="btn sm" href="/mecode/download/">Скачать Mecode</a></p>
+</div>
+</div>
+</section>
+</div>
+</main>
+<div data-c="Foot" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;about&quot;}">
+
+
+<a class="next" href="/mecode/download/" style="--n: var(--amber); --nt: #14171a" data-b="{&quot;href&quot;:&quot;{{ nextHref }}&quot;,&quot;style&quot;:&quot;--n: {{ nextColor }}; --nt: {{ nextInk }}&quot;}" data-e="pointerenter:lean pointerleave:away focus:lean blur:away" data-r="r.next">
+<span class="wrap" style="display: block; z-index: 1">
+<span style="display: block; font-size: clamp(18px, 1.5vw, 22px); font-weight: 600">Дальше</span>
+<span class="big" style="display: block; margin-top: 10px">
+
+
+
+
+Скачать
+
+
+
+
+</span>
+</span>
+<i class="hole" aria-hidden="true" data-r="r.hole"></i>
+<canvas class="lay" aria-hidden="true" style="z-index: 2" data-r="r.nextCanvas"></canvas>
+</a>
+
+<footer class="foot dark">
+<div class="wrap cols">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<p style="max-width: 34ch; color: #fafaf8; font-size: 19px; font-weight: 600; line-height: 1.4">Mecode соединяет ИИ-агентов на вашем компьютере. Бесплатно, с открытым кодом.</p>
+<div><p style="margin-bottom: 8px; font-size: 16px">Провод на этом сайте</p>
+<div class="spools" role="radiogroup" aria-label="Цвет провода" data-b="{&quot;aria-label&quot;:&quot;{{ w.cord }}&quot;}">
+<template data-for="s spools"><button type="button" class="spool" role="radio" style="--c: " data-b="{&quot;aria-checked&quot;:&quot;{{ s.on }}&quot;,&quot;aria-label&quot;:&quot;{{ s.name }}&quot;,&quot;title&quot;:&quot;{{ s.name }}&quot;,&quot;style&quot;:&quot;--c: {{ s.color }}&quot;}" data-e="click:s.pick"><i></i></button></template><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Белый" title="Белый" style="--c: rgb(226,222,210)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="true" aria-label="Чёрный" title="Чёрный" style="--c: rgb(40,45,50)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Жёлтый" title="Жёлтый" style="--c: rgb(212,154,39)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Бирюзовый" title="Бирюзовый" style="--c: rgb(27,144,158)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Сиреневый" title="Сиреневый" style="--c: rgb(126,88,199)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Коралловый" title="Коралловый" style="--c: rgb(208,88,59)"><i></i></button><!--/for-->
+</div></div>
+<div class="fsnd"><button type="button" class="tap" aria-pressed="false" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:ear"><i></i>Звук</button><label class="fader"><input type="range" min="0" max="100" step="5" value="0" aria-label="Громкость" data-b="{&quot;value&quot;:&quot;{{ vol }}&quot;,&quot;aria-label&quot;:&quot;{{ w.loud }}&quot;}" data-e="input:loud"></label></div>
+</div>
+<nav aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.pages }}&quot;}"><a href="/mecode/board/">Доска</a><a href="/mecode/modes/">Режимы</a><a href="/mecode/why/">Преимущества</a><a href="/mecode/agents/">Агенты</a><a href="/mecode/news/">Что нового</a><a href="/mecode/download/">Скачать</a></nav>
+<nav aria-label="Подробнее" data-b="{&quot;aria-label&quot;:&quot;{{ w.more }}&quot;}"><a href="/mecode/claude-code/">Claude Code</a><a href="/mecode/codex/">Codex CLI</a><a href="/mecode/harness/">Что такое харнесс</a><a href="/mecode/about/">Как устроен Mecode</a></nav>
+<nav aria-label="Проект" data-b="{&quot;aria-label&quot;:&quot;{{ w.project }}&quot;}"><a href="https://github.com/Durruz/mecode">Код на GitHub</a><a href="https://github.com/Durruz/mecode/blob/main/docs/USER-GUIDE.md" data-b="{&quot;href&quot;:&quot;{{ w.guideHref }}&quot;}">Руководство</a><a href="https://github.com/Durruz/mecode/releases">Все выпуски</a><a href="https://github.com/Durruz/mecode/issues/new">Сообщить об ошибке</a></nav>
+<svg viewBox="180 178 664 674" width="104" height="106" fill="none" stroke="#fafaf8" stroke-width="84" aria-hidden="true" style="justify-self: end"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>
+</div>
+<p class="wrap" style="margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--soft)">Mecode — независимый проект, он не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI, Windows — товарный знак Microsoft.</p>
+</footer>
+</div>
+</div>
+</body>
+</html>

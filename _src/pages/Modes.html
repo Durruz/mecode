@@ -1,0 +1,74 @@
+<!--{"title":"Mecode, режимы","w":1440,"h":3287,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="modes" data-page="modes">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="modes" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section style="position: relative; overflow: clip; padding: 96px var(--pad) clamp(56px, 6vw, 88px); background: var(--violet); color: #14171a">
+<div class="wrap">
+<div class="lead">
+<h1 class="big" style="margin-left: -.05em; font-size: clamp(60px, 9.4vw, 140px)">[[Три режима||Three modes]]</h1>
+<p class="sub">[[Выберите режим, смените агентов на карточках и запустите.||Pick a mode, change the agents on the cards and start.]] <sc-if value="{{ rel.plain }}" hint-placeholder-val="{{ true }}">[[В {{ rel.v }} эти режимы уже есть, а карточки и провода появятся в 0.14.1.||{{ rel.v }} already has these modes, and the cards and wires arrive in 0.14.1.]]</sc-if><sc-if value="{{ rel.cards }}" hint-placeholder-val="{{ false }}">[[Так же это работает в программе.||It works the same way in the app.]]</sc-if></p>
+</div>
+
+<div class="sel3" role="radiogroup" aria-label="{{ w.mode }}" data-m="{{ mode }}"><i aria-hidden="true"></i>
+<button type="button" role="radio" aria-checked="{{ is.pair }}" onClick="{{ toPair }}"><strong>[[С проверкой||With review]]</strong><span>[[Один делает, второй проверяет, первый исправляет||One does it, another reviews it, the first one fixes]]</span></button>
+<button type="button" role="radio" aria-checked="{{ is.team }}" onClick="{{ toTeam }}"><strong>[[Команда||Team]]</strong><span>[[Большую задачу делят на части и делают одновременно||A big task is split into parts done at the same time]]</span></button>
+<button type="button" role="radio" aria-checked="{{ is.auto }}" onClick="{{ toAuto }}"><strong>[[Автопилот||Autopilot]]</strong><span>[[Один агент идёт к цели шаг за шагом||One agent works towards the goal step by step]]</span></button>
+</div>
+
+<div class="app sim">
+<div class="simtop"><p class="bub" style="--w: #8d8a80; align-self: center; max-width: none"><sc-if value="{{ is.pair }}" hint-placeholder-val="{{ true }}">[[В чеке иногда расходится копейка. Найди и исправь.||The receipt is sometimes off by a cent. Find it and fix it.]]</sc-if><sc-if value="{{ is.team }}" hint-placeholder-val="{{ false }}">[[Добавь в магазин корзину: товары, сумма и скидка по промокоду||Add a cart to the shop: products, total and a promo code discount]]</sc-if><sc-if value="{{ is.auto }}" hint-placeholder-val="{{ false }}">[[Цель: все тесты проходят||Goal: all tests pass]]</sc-if></p></div>
+<div class="simhead"><h2 aria-live="polite">{{ head }}</h2><time>{{ clock }}</time>
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}"><button type="button" class="go" onClick="{{ start }}">[[Начать работу||Start work]]</button></sc-if>
+<sc-if value="{{ approve }}" hint-placeholder-val="{{ false }}"><button type="button" class="go" onClick="{{ next }}">[[Начать работу||Start work]]</button></sc-if>
+<sc-if value="{{ running }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ pause }}"><sc-if value="{{ paused }}" hint-placeholder-val="{{ false }}">[[Продолжить||Continue]]</sc-if><sc-if value="{{ live }}" hint-placeholder-val="{{ true }}">[[Пауза||Pause]]</sc-if></button><button type="button" onClick="{{ stop }}">[[Стоп||Stop]]</button></sc-if>
+<sc-if value="{{ over }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ start }}">[[Ещё раз||Run again]]</button></sc-if></div>
+<div class="strip" ref="{{ r.strip }}" data-n="{{ count }}">
+<div class="srow" style="--n: {{ count }}">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="3"><button type="button" class="acard" ref="{{ c.ref }}" data-state="{{ c.state }}" style="--w: {{ c.color }}" onClick="{{ c.swap }}" disabled="{{ c.locked }}" title="{{ c.tip }}"><b>{{ c.mark }}</b><strong>{{ c.name }}</strong><small>{{ c.sub }}</small><sc-if value="{{ c.now }}" hint-placeholder-val="{{ false }}"><i class="spin"></i></sc-if><sc-if value="{{ c.done }}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#7fdcab" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.6"></path></svg></sc-if><sc-if value="{{ c.badge }}" hint-placeholder-val="{{ false }}"><em>{{ c.badge }}</em></sc-if></button></sc-for>
+</div>
+<canvas class="lay" ref="{{ r.cv }}" aria-hidden="true"></canvas>
+</div>
+<div class="simbody">
+<sc-if value="{{ tipOn }}" hint-placeholder-val="{{ true }}"><p style="color: #a5a399">[[Нажмите на карточку, чтобы сменить агента. Предел виден заранее:||Click a card to change the agent. The limit is visible in advance:]] {{ limit }}.</p></sc-if>
+<sc-for list="{{ log }}" as="q" hint-placeholder-count="0"><p class="fresh logl"><b style="--w: {{ q.color }}">{{ q.who }}</b><span>{{ q.text }}</span></p></sc-for>
+<sc-if value="{{ approve }}" hint-placeholder-val="{{ false }}"><div class="fresh planl"><p>[[План на ваше утверждение||The plan is yours to approve]]</p><p><b>1</b><span>[[Корзина: товары и сумма||The cart: products and total]]</span><em>{{ w1name }}, cart.js</em></p><p><b>2</b><span>[[Скидка по промокоду||Promo code discount]]</span><em>{{ w2name }}, promo.js</em></p></div></sc-if>
+<sc-if value="{{ over }}" hint-placeholder-val="{{ false }}"><div class="fresh fin"><span class="okm"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.6 4.6L19 7.6"></path></svg></span><div style="flex: 1; min-width: 0"><strong style="display: block; font-size: 22px; line-height: 1.25">{{ finT }}</strong><span style="color: #bab8ad">{{ finS }}</span></div>
+<sc-if value="{{ canMove }}" hint-placeholder-val="{{ false }}"><button type="button" class="go" onClick="{{ moveIn }}">[[Перенести в проект||Move to the project]]</button></sc-if><sc-if value="{{ moved }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ moveOut }}">[[Вернуть как было||Undo the move]]</button></sc-if></div></sc-if>
+</div>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap">
+<div class="lead" style="margin-bottom: clamp(28px, 3vw, 44px)">
+<h2 class="h2">[[Сколько это тратит||What it costs]]</h2>
+<p class="sub">[[Замер на одной маленькой задаче с самыми лёгкими моделями, Claude Haiku и Codex Luna. Расход сравнивается с обычным чатом.||Measured on one small task with the lightest models, Claude Haiku and Codex Luna. Usage is compared with a regular chat.]]</p>
+</div>
+<div class="scrollx"><table class="t cost" style="min-width: 640px">
+<thead><tr><th scope="col" style="width: 21%">[[Режим||Mode]]</th><th scope="col" style="width: 43%">[[Расход||Usage]]</th><th scope="col" style="width: 21%">[[Ответов||Answers]]</th><th scope="col" style="width: 15%">[[Время||Time]]</th></tr></thead>
+<tbody>
+<tr><th scope="row">[[Обычный чат||Regular chat]]</th><td><div class="usebar" style="--v: 40%; --c: #9aa3a9"><b>1</b></div></td><td>1</td><td>[[9 с||9 s]]</td></tr>
+<tr><th scope="row">[[Автопилот||Autopilot]]</th><td><div class="usebar" style="--v: 40%; --c: var(--green)"><b>[[1 за шаг||1 per step]]</b></div></td><td>[[по одному на шаг||one per step]]</td><td>[[8 с||8 s]]</td></tr>
+<tr><th scope="row">[[С проверкой||With review]]</th><td><div class="usebar" style="--v: 60%; --c: var(--violet)"><b>[[в 1,5 раза больше||1.5 times more]]</b></div></td><td>[[от 2 до 4||2 to 4]]</td><td>[[25 с||25 s]]</td></tr>
+<tr><th scope="row">[[Команда||Team]]</th><td><div class="usebar" style="--v: 100%; --c: var(--amber)"><b>[[в 2,5 раза больше||2.5 times more]]</b></div></td><td>[[от 3||3 or more]]</td><td>[[43 с||43 s]]</td></tr>
+</tbody></table></div>
+<p style="margin-top: 26px; max-width: 74ch; color: var(--soft)">[[На большой задаче соотношение другое: проверка и план добавляют свои ответы, но не повторяют всю работу.||On a big task the ratio is different: the review and the plan add their own answers but do not repeat all the work.]]</p>
+</div>
+</section>
+
+<section class="sec dark" style="overflow: clip">
+<div class="wrap guard">
+<div>
+<h2 class="h2">[[Последнее слово за вами||You have the last word]]</h2>
+<ul>
+<li style="--c: var(--teal)"><i></i><p><strong>[[Проверяющий не трогает файлы.||The reviewer does not touch files.]]</strong> [[Он читает правки и пишет замечания.||It reads the changes and writes findings.]]</p></li>
+<li style="--c: var(--violet)"><i></i><p><strong>[[Команда работает в копиях проекта.||The team works in copies of the project.]]</strong> [[Файлы с ключами, например .env, в копии не попадают.||Files with keys, such as .env, are not copied.]]</p></li>
+<li style="--c: var(--amber)"><i></i><p><strong>[[Перенос только с вашего согласия.||Nothing moves without your consent.]]</strong> [[И его можно отменить одной кнопкой.||And one button takes it back.]]</p></li>
+<li style="--c: var(--coral)"><i></i><p><strong>[[Успех не пишется на веру.||Success is never assumed.]]</strong> [[Если проверяющий не открыл файлы или агенты не договорились, итог так и скажет.||If the reviewer did not open the files or the agents disagreed, the result says so.]]</p></li>
+</ul>
+</div>
+<figure class="shotf tilt"><img lang="ru" src="@@team@@" alt="{{ w.team }}"><img lang="en" src="@@team-en@@" alt="{{ w.team }}"></figure>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="modes" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

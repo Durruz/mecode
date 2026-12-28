@@ -1,0 +1,61 @@
+<!--{"title":"Mecode, преимущества","w":1440,"h":4926,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="why" data-page="why">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="why" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section style="position: relative; overflow: clip; padding: 100px var(--pad) clamp(56px, 6vw, 88px); background: #fafaf8; color: #14171a; --t: #14171a">
+<div class="wrap">
+<h1 class="big" style="max-width: 13em; font-size: clamp(44px, 6.6vw, 100px)">[[Хватит носить ответы из&nbsp;окна в&nbsp;окно||Stop carrying answers from window to&nbsp;window]]</h1>
+<div class="desk" ref="{{ r.desk }}" data-on="{{ on01 }}">
+<div class="dwin d1" style="--w: #d97757"><b><sc-if value="{{ off }}" hint-placeholder-val="{{ true }}">[[Терминал, Claude Code||Terminal, Claude Code]]</sc-if><sc-if value="{{ on }}" hint-placeholder-val="{{ false }}">[[Чат «3D‑планета», Claude||Chat “3D planet”, Claude]]</sc-if></b><p>[[Планета готова. Исправил rings.js.||The planet is ready. Fixed rings.js.]]</p></div>
+<div class="dwin d2" style="--w: oklch(.66 .15 295)"><b><sc-if value="{{ off }}" hint-placeholder-val="{{ true }}">[[Терминал, Codex||Terminal, Codex]]</sc-if><sc-if value="{{ on }}" hint-placeholder-val="{{ false }}">[[Чат «Проверка», Codex||Chat “Review”, Codex]]</sc-if></b><p><sc-if value="{{ off }}" hint-placeholder-val="{{ true }}">[[Жду, что проверить||Waiting for something to review]]</sc-if><sc-if value="{{ on }}" hint-placeholder-val="{{ false }}">[[Нашёл одну ошибку: кольца мерцают.||Found one bug: the rings flicker.]]</sc-if></p></div>
+<div class="dwin d3" style="--w: #7d8790"><b><sc-if value="{{ off }}" hint-placeholder-val="{{ true }}">[[Браузер||Browser]]</sc-if><sc-if value="{{ on }}" hint-placeholder-val="{{ false }}">[[Сайт проекта||Project site]]</sc-if></b><p class="mono" style="font-size: 13px">localhost:4173</p></div>
+<div class="dwin d4" style="--w: oklch(.72 .12 82)"><b><sc-if value="{{ off }}" hint-placeholder-val="{{ true }}">[[План в блокноте||Plan in Notepad]]</sc-if><sc-if value="{{ on }}" hint-placeholder-val="{{ false }}">[[Заметка «План»||Note “Plan”]]</sc-if></b><p>[[1. Планета 2. Кнопка||1. Planet 2. Button]]</p></div>
+<div class="dwin d5" style="--w: oklch(.68 .14 152)"><b>[[Изменения Git||Git changes]]</b><p>rings.js, +84 −6</p></div>
+<canvas class="lay" ref="{{ r.cv }}" aria-hidden="true" style="z-index: 3"></canvas>
+</div>
+<div class="flipbar">
+<button type="button" class="lever" role="switch" aria-checked="{{ on }}" onClick="{{ flip }}" aria-label="{{ w.lever }}"><span>[[Без Mecode||Without Mecode]]</span><i></i><span>[[С Mecode||With Mecode]]</span></button>
+<div aria-live="polite" class="steps2">
+<sc-if value="{{ off }}" hint-placeholder-val="{{ true }}"><p><strong>[[Чтобы Codex проверил Claude, нужно девять движений:||To have Codex review Claude, you make nine moves:]]</strong></p><p class="chain"><sc-for list="{{ chain }}" as="c" hint-placeholder-count="9"><b class="{{ c.cls }}">{{ c.text }}</b></sc-for></p></sc-if>
+<sc-if value="{{ on }}" hint-placeholder-val="{{ false }}"><p><strong>[[Осталось два:||Two are left:]]</strong></p><p class="chain"><b class="k">[[Протянуть провод||Draw a wire]]</b><b class="k">[[Написать «Проверь»||Write “Check this”]]</b></p><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><p style="margin-top: 14px; font-size: 16.5px">[[Доска выйдет в 0.14. В {{ rel.v }} без копирования работает режим <a class="link" href="Modes.dc.html">«С проверкой»</a>.||The canvas arrives in 0.14. In {{ rel.v }} the <a class="link" href="Modes.dc.html">“With review”</a> mode already works without copying.]]</p></sc-if></sc-if>
+</div>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap">
+<div class="lead" style="margin-bottom: clamp(30px, 3.4vw, 50px)"><h2 class="h2">[[Проверьте руками||Try them by hand]]</h2><p class="sub">[[Каждый модуль показывает то, что программа умеет на самом деле.||Each module shows something the app really does.]]</p></div>
+<dc-import name="Rack" inside="{{ true }}" full="{{ true }}" hint-size="100%,1240px"></dc-import>
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<h2 class="h2" style="max-width: 19ch">[[Честное сравнение с двумя терминалами||An honest comparison with two terminals]]</h2>
+<div class="scrollx" style="margin-top: clamp(30px, 3.4vw, 50px)"><table class="t vs" style="min-width: 700px">
+<thead><tr><th scope="col" style="width: 30%">[[Что нужно||What you need]]</th><th scope="col" style="width: 35%">Mecode</th><th scope="col" style="width: 35%">[[Два терминала рядом||Two terminals side by side]]</th></tr></thead>
+<tbody>
+<tr><th scope="row">[[Показать ответ другому агенту||Show an answer to another agent]]</th><td><div class="y1"><div>[[Провод на доске||A wire on the canvas]] <sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><b class="since">[[с 0.14||from 0.14]]</b></sc-if></div></div></td><td><div class="y2"><div>[[Копировать и вставлять||Copy and paste]]</div></div></td></tr>
+<tr><th scope="row">[[Проверка вторым агентом||A review by a second agent]]</th><td><div class="y1"><div>[[Режим «С проверкой», сам передаёт замечания||“With review” mode passes findings on its own]]</div></div></td><td><div class="y2"><div>[[Пересылать замечания самому||Pass the findings yourself]]</div></div></td></tr>
+<tr><th scope="row">[[Видеть план и ход работы||See the plan and the progress]]</th><td><div class="y1"><div>[[Карточка над полем ввода||A card above the message field]]</div></div></td><td><div class="y2"><div>[[Читать ленту каждого терминала||Read each terminal’s output]]</div></div></td></tr>
+<tr><th scope="row">[[Файлы, Git и сайт проекта||Files, Git and the project site]]</th><td><div class="y1"><div>[[В том же окне||In the same window]]</div></div></td><td><div class="y2"><div>[[В других программах||In other programs]]</div></div></td></tr>
+<tr><th scope="row">[[Два аккаунта с порогом лимита||Two accounts with a limit threshold]]</th><td><div class="y1"><div>[[Переключает сам||Switches by itself]]</div></div></td><td><div class="y3"><div>[[Следить и входить заново||Watch it and sign in again]]</div></div></td></tr>
+<tr><th scope="row">[[Работа на macOS и Linux||Running on macOS and Linux]]</th><td><div class="y3"><div>[[Нет, только Windows 10 и 11||No, only Windows 10 and 11]]</div></div></td><td><div class="y1"><div>[[Да||Yes]]</div></div></td></tr>
+<tr><th scope="row">[[Новые функции CLI в день выхода||New CLI features on day one]]</th><td><div class="y2"><div>[[Когда её поддержит Mecode||Once Mecode supports it]]</div></div></td><td><div class="y1"><div>[[Сразу после обновления||Right after an update]]</div></div></td></tr>
+</tbody></table></div>
+</div>
+</section>
+
+<section class="sec" style="background: var(--teal)">
+<div class="wrap know">
+<h2 class="h2">[[Что стоит знать заранее||Good to know in advance]]</h2>
+<div>
+<details open><summary>[[Почему Windows предупреждает об издателе?||Why does Windows warn about the publisher?]]<i></i></summary><p>[[У установщика нет платной подписи Authenticode. Обновления из программы подписаны, их Mecode проверяет сам. Скачанный файл можно сверить на странице <a class="link" href="Download.dc.html" onClick="{{ to.download }}">«Скачать»</a>.||The installer has no paid Authenticode signature. In-app updates are signed, and Mecode verifies them itself. You can check the downloaded file on the <a class="link" href="Download.dc.html" onClick="{{ to.download }}">Download</a> page.]]</p></details>
+<details><summary>[[Что уходит в интернет?||What goes to the internet?]]<i></i></summary><p>[[Запрос и выбранный контекст, причём только провайдеру агента, которому вы пишете. Чаты и настройки остаются в папке профиля на вашем компьютере.||The request and the selected context, and only to the provider of the agent you write to. Chats and settings stay in the profile folder on your computer.]]</p></details>
+<details><summary>[[Нужна ли подписка?||Do I need a subscription?]]<i></i></summary><p>[[Mecode бесплатный, но моделей внутри нет. Понадобится аккаунт Claude или ChatGPT, ключ API либо свой сервер с моделью.||Mecode is free, but there are no models inside. You need a Claude or ChatGPT account, an API key, or your own server with a model.]]</p></details>
+<details><summary>[[Кто работает без песочницы?||Who runs without a sandbox?]]<i></i></summary><p>[[FreeHand и внешние ACP-агенты: они действуют с правами вашего пользователя Windows. Включайте их в папках, которым доверяете.||FreeHand and external ACP agents: they act with your Windows user’s rights. Turn them on in folders you trust.]]</p></details>
+</div>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="why" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

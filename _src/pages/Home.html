@@ -1,0 +1,89 @@
+<!--{"title":"Mecode, главная","w":1440,"h":6331,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="home" data-page="home">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="home" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+
+<section class="hero" ref="{{ r.hero }}">
+<canvas class="lay" ref="{{ r.back }}" aria-hidden="true"></canvas>
+<div class="stage">
+<h1><span class="big l1">[[Соедините Claude&nbsp;Code и&nbsp;Codex||Connect Claude&nbsp;Code and&nbsp;Codex]]</span> <span class="word" ref="{{ r.word }}"><span lang="ru">проводом</span><span lang="en">by wire</span></span></h1>
+
+<div class="wa">
+<div class="win" style="--tone: #d97757">
+<div class="wbar"><span class="led"></span><strong>[[3D‑планета||3D planet]]</strong>Claude</div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px 0">
+<p class="bub">[[Сделай страницу с 3D‑планетой и кнопкой «Облёт».||Build a page with a 3D planet and a “Fly-through” button.]]</p>
+<p style="font-size: 13.5px; color: #bab8ad">[[С доски: заметка «План страницы»||From the canvas: note “Page plan”]]<br>[[Правка rings.js, +84 −6||Edit rings.js, +84 −6]]</p>
+<p><strong>[[Планета готова.||The planet is ready.]]</strong> [[Вращайте её мышью.||Drag to spin it.]]</p>
+<div class="peek"><img lang="ru" src="@@board@@" alt="{{ w.planet }}"><img lang="en" src="@@board-en@@" alt="{{ w.planet }}"></div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin: 12px; padding: 0 14px; min-height: 44px; border-radius: 13px; background: color-mix(in oklab, var(--w) 14%, #30302e); color: #bab8ad; font-size: 14px"><span>Opus 5.6</span><span>[[Разрешать правки||Allow edits]]</span></div>
+</div>
+<span ref="{{ r.sockA }}" class="sock"></span>
+</div>
+
+<div class="mid">
+<p class="sub" style="max-width: 32ch">[[Claude пишет код, Codex видит его ответ и проверяет. Копировать из окна в окно ничего не нужно.||Claude writes the code, Codex sees the answer and reviews it. Nothing to copy from window to window.]]</p>
+<a href="Download.dc.html" onClick="{{ to.download }}" class="btn">[[Скачать для Windows||Download for Windows]]</a>
+<p style="font-size: 15.5px; font-weight: 500; line-height: 1.4">[[Бесплатно||Free]], {{ rel.mb }}, [[Windows 10 и 11||Windows 10 and 11]]<sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><br>[[Сейчас {{ rel.v }}, провода появятся в 0.14||Now {{ rel.v }}, wires arrive in 0.14]]</sc-if></p>
+</div>
+
+<div class="wb">
+<div class="win" style="--tone: oklch(.66 .15 295)">
+<div class="wbar"><span class="led" style="background: {{ dot }}"></span><strong>[[Проверка кода||Code review]]</strong>Codex</div>
+<div aria-live="polite" style="flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 0">
+<p class="bub"><sc-if value="{{ q0 }}" hint-placeholder-val="{{ true }}">[[Проверь, что сделал Claude.||Check what Claude did.]]</sc-if><sc-if value="{{ q1 }}" hint-placeholder-val="{{ false }}">[[Напиши к этому тест.||Write a test for it.]]</sc-if><sc-if value="{{ q2 }}" hint-placeholder-val="{{ false }}">[[Коротко: что изменилось?||In short, what changed?]]</sc-if></p>
+<sc-if value="{{ s1 }}" hint-placeholder-val="{{ true }}"><p class="fresh" style="font-size: 13.5px; color: oklch(.86 .09 295)">[[С доски: чат «3D‑планета»||From the canvas: chat “3D planet”]]</p></sc-if>
+<sc-if value="{{ think }}" hint-placeholder-val="{{ false }}"><p style="display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: #bab8ad"><span class="spin"></span>[[Читает rings.js||Reading rings.js]]</p></sc-if>
+<sc-if value="{{ a0 }}" hint-placeholder-val="{{ true }}"><p class="fresh"><strong>[[Нашёл одну ошибку.||Found one bug.]]</strong> [[На слабых видеокартах кольца мерцают: у них та же глубина, что у планеты.||The rings flicker on weak graphics cards because they share depth with the planet.]]</p><pre class="code fresh">rings.material.depthWrite = false;</pre></sc-if>
+<sc-if value="{{ a1 }}" hint-placeholder-val="{{ false }}"><p class="fresh"><strong>[[Тест готов.||The test is ready.]]</strong> [[Он проверяет, что кольца не спорят с планетой за глубину. Сейчас проходит.||It checks that the rings do not fight the planet for depth. It passes.]]</p></sc-if>
+<sc-if value="{{ a2 }}" hint-placeholder-val="{{ false }}"><p class="fresh"><strong>[[Две вещи.||Two things.]]</strong> [[Появилась планета с кольцами и кнопка «Облёт», которая ведёт камеру сквозь них.||A planet with rings, and a “Fly-through” button that sends the camera through them.]]</p></sc-if>
+<sc-if value="{{ lost }}" hint-placeholder-val="{{ false }}"><p class="fresh"><strong>[[Не вижу ответа Claude.||I cannot see Claude’s answer.]]</strong> [[Пришлите его или скажите, какие файлы смотреть.||Send it to me or tell me which files to open.]]</p></sc-if>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px; padding: 0 0 0 14px; min-height: 46px; border-radius: 13px; background: color-mix(in oklab, var(--w) 14%, #30302e); color: #faf9f5; font-size: 14px"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><sc-if value="{{ d0 }}" hint-placeholder-val="{{ false }}">[[Проверь, что сделал Claude.||Check what Claude did.]]</sc-if><sc-if value="{{ d1 }}" hint-placeholder-val="{{ true }}">[[Напиши к этому тест.||Write a test for it.]]</sc-if><sc-if value="{{ d2 }}" hint-placeholder-val="{{ false }}">[[Коротко: что изменилось?||In short, what changed?]]</sc-if></span>
+<button type="button" onClick="{{ send }}" aria-label="{{ w.send }}" style="flex: none; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 13px; background: #faf9f5; color: #1f1e1d"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button></div>
+</div>
+<span ref="{{ r.sockB }}" class="sock" data-near="{{ near }}"></span>
+</div>
+</div>
+
+<div class="play">
+<button type="button" onClick="{{ toggle }}" class="btn light sm"><sc-if value="{{ plugged }}" hint-placeholder-val="{{ true }}">[[Вынуть провод||Unplug the cord]]</sc-if><sc-if value="{{ out }}" hint-placeholder-val="{{ false }}">[[Вставить провод||Plug it back in]]</sc-if></button>
+<span style="font-size: 17px; font-weight: 500"><sc-if value="{{ plugged }}" hint-placeholder-val="{{ true }}">[[и отправить Codex тот же вопрос||and ask Codex the same thing]]</sc-if><sc-if value="{{ out }}" hint-placeholder-val="{{ false }}">[[или спросить Codex без него||or ask Codex without it]]</sc-if></span>
+<div class="spools" role="radiogroup" aria-label="{{ w.cord }}">
+<sc-for list="{{ spools }}" as="s" hint-placeholder-count="5"><button type="button" class="spool" role="radio" aria-checked="{{ s.on }}" aria-label="{{ s.name }}" title="{{ s.name }}" onClick="{{ s.pick }}" style="--c: {{ s.color }}"><i></i></button></sc-for>
+</div>
+<button type="button" class="btn light sm earbig" onClick="{{ ear }}" aria-pressed="{{ sound }}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><sc-if value="{{ mute }}" hint-placeholder-val="{{ true }}">[[Включить звук||Turn on sound]]</sc-if><sc-if value="{{ sound }}" hint-placeholder-val="{{ false }}">[[Звук включён||Sound is on]]</sc-if></button>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 3"></canvas>
+<button ref="{{ r.plug }}" type="button" class="grab" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ plugKey }}" aria-label="{{ w.plug }}"></button>
+</section>
+
+<section id="board" class="sec dark gridded" style="padding-bottom: clamp(30px, 3.4vw, 52px); overflow: clip">
+<div class="wrap rise lead" style="z-index: 1; margin-bottom: 26px">
+<h2 class="h2">[[Все чаты на&nbsp;одной доске||All your chats on&nbsp;one canvas]]</h2>
+<p class="sub" style="color: #c9cfd3"><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><b class="since">[[Появится в 0.14||Coming in 0.14]]</b> </sc-if>[[Эта доска живая. Двигайте окна, тяните провода за точки и спросите Codex, что получилось. <a class="link" href="Board.dc.html" onClick="{{ to.board }}">Как она работает</a>||This canvas is live. Move the cards, drag wires from the dots and ask Codex how it turned out. <a class="link" href="Board.dc.html" onClick="{{ to.board }}">How it works</a>]]</p>
+</div>
+<div class="wrap" style="z-index: 1"><dc-import name="Playground" inside="{{ true }}" hint-size="100%,690px"></dc-import></div>
+</section>
+
+<section id="check" ref="{{ r.check }}" style="position: relative; overflow: clip; color: #14171a">
+<h2 class="over">[[Один делает, второй проверяет||One does it, another checks it]]</h2>
+<div class="plates">
+<div style="background: var(--amber)"><h3 class="h3" style="color: inherit; font-size: clamp(28px, 2.7vw, 40px)">[[Сделал||Done]]</h3><p>[[Вы ставите задачу в режиме «С&nbsp;проверкой». Первый агент меняет код и пишет, что готово.||You set a task in “With review” mode. The first agent changes the code and says it is ready.]]</p></div>
+<div style="background: var(--teal)"><h3 class="h3" style="color: inherit; font-size: clamp(28px, 2.7vw, 40px)">[[Проверил||Reviewed]]</h3><p>[[Второй читает правки и пишет замечания. Менять файлы ему нельзя, какой бы доступ ни был в чате.||The second one reads the changes and writes findings. It cannot change files, whatever access the chat has.]]</p></div>
+<div style="background: var(--violet)"><h3 class="h3" style="color: inherit; font-size: clamp(28px, 2.7vw, 40px)">[[Исправил||Fixed]]</h3><p>[[Первый разбирает замечания. <a class="link" href="Modes.dc.html" onClick="{{ to.modes }}">Запустить все три режима</a>||The first one works through them. <a class="link" href="Modes.dc.html" onClick="{{ to.modes }}">Run all three modes</a>]]</p></div>
+</div>
+<canvas ref="{{ r.checkCanvas }}" class="lay" aria-hidden="true"></canvas>
+</section>
+
+<section id="why" class="sec">
+<div class="wrap rise lead" style="margin-bottom: clamp(30px, 3.4vw, 50px)">
+<h2 class="h2">[[Преимущества можно потрогать||Reasons you can touch]]</h2>
+<p class="sub">[[Крутите, нажимайте, двигайте. <a class="link" href="Why.dc.html" onClick="{{ to.why }}">Все преимущества и честное сравнение</a>||Turn, press, slide. <a class="link" href="Why.dc.html" onClick="{{ to.why }}">All the reasons and an honest comparison</a>]]</p>
+</div>
+<div class="wrap"><dc-import name="Rack" inside="{{ true }}" hint-size="100%,822px"></dc-import></div>
+</section>
+
+<dc-import name="Panel" inside="{{ true }}" hint-size="100%,860px"></dc-import>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="home" inside="{{ true }}" hint-size="100%,1210px"></dc-import></sc-if>
+</div>

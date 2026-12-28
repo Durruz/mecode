@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Доска чатов: Claude Code и Codex на одном холсте — Mecode</title>
+<meta name="description" content="Чаты с Claude Code и Codex, заметки и сайт проекта лежат на одной доске. Провод передаёт ответ одного агента другому. Попробуйте прямо на странице.">
+<link rel="canonical" href="https://durruz.github.io/mecode/board/">
+<link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/board/">
+<link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/board/">
+<link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/board/">
+<link rel="icon" href="/mecode/mecode.ico">
+<link rel="apple-touch-icon" href="/mecode/apple-touch-icon.png">
+<meta name="theme-color" content="#15181b">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mecode">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="Доска чатов: Claude Code и Codex на одном холсте — Mecode">
+<meta property="og:description" content="Чаты с Claude Code и Codex, заметки и сайт проекта лежат на одной доске. Провод передаёт ответ одного агента другому. Попробуйте прямо на странице.">
+<meta property="og:url" content="https://durruz.github.io/mecode/board/">
+<meta property="og:image" content="https://durruz.github.io/mecode/img/og-ru.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Доска чатов: Claude Code и Codex на одном холсте — Mecode","description":"Чаты с Claude Code и Codex, заметки и сайт проекта лежат на одной доске. Провод передаёт ответ одного агента другому. Попробуйте прямо на странице.","inLanguage":"ru","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/board/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap">
+<link rel="stylesheet" href="/mecode/app/app.css?v=352e4476">
+<script src="/mecode/app/app.js?v=24ba1bc7" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+<div class="site" data-l="ru" data-p="board" data-k="board">
+<div data-c="Top" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;board&quot;}">
+<!--if rel.plain--><p class="soon"><i></i><span><!--if rel.soon-->Сайт уже показывает Mecode 0.14, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.13.0<!--/t-->: доски и проводов в ней ещё нет.<!--/if--><template data-if="rel.next">Сайт уже показывает Mecode 0.14.1, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.13.0<!--/t-->: режимы в ней выглядят проще.</template> <a href="/mecode/news/">Что есть сейчас</a></span></p><!--/if-->
+<div class="cap"><header class="top" data-float="0" style="--cord: rgb(212,154,39)" data-b="{&quot;data-float&quot;:&quot;{{ float }}&quot;,&quot;style&quot;:&quot;--cord: {{ cord }}&quot;}">
+<template data-if="open"><div class="sheet" data-open="1">
+<a class="row" href="/mecode/board/" style="--c: #8d979e"><i></i>Доска</a>
+<a class="row" href="/mecode/modes/" style="--c: var(--violet)"><i></i>Режимы</a>
+<a class="row" href="/mecode/why/" style="--c: #fafaf8"><i></i>Преимущества</a>
+<a class="row" href="/mecode/agents/" style="--c: var(--coral)"><i></i>Агенты</a>
+<a class="row" href="/mecode/news/" style="--c: var(--green)"><i></i>Что нового</a>
+<a class="row" href="/mecode/download/" style="--c: var(--amber)"><i></i>Скачать</a>
+<button type="button" class="row earrow" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><template data-if="sound">Звук включён</template><!--if mute-->Включить звук<!--/if--></button>
+</div></template>
+<div class="topin" style data-b="{&quot;style&quot;:&quot;{{ inkOpen }}&quot;}">
+<a class="logo" href="/mecode/"><svg viewBox="180 178 664 674" width="32" height="32" fill="none" stroke="currentColor" stroke-width="84" aria-hidden="true"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>Mecode</a>
+<nav class="nav" aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.nav }}&quot;}" data-r="r.nav">
+<a href="/mecode/board/" data-k="board" aria-current="page" data-b="{&quot;aria-current&quot;:&quot;{{ cur.board }}&quot;}">Доска</a>
+<a href="/mecode/modes/" data-k="modes" data-b="{&quot;aria-current&quot;:&quot;{{ cur.modes }}&quot;}">Режимы</a>
+<a href="/mecode/why/" data-k="why" data-b="{&quot;aria-current&quot;:&quot;{{ cur.why }}&quot;}">Преимущества</a>
+<a href="/mecode/agents/" data-k="agents" data-b="{&quot;aria-current&quot;:&quot;{{ cur.agents }}&quot;}">Агенты</a>
+<a href="/mecode/news/" data-k="news" data-b="{&quot;aria-current&quot;:&quot;{{ cur.news }}&quot;}">Что нового</a>
+<i class="navplug" data-hop="0" style="opacity: 1" data-b="{&quot;data-hop&quot;:&quot;{{ hop }}&quot;,&quot;style&quot;:&quot;opacity: {{ seated }}&quot;}" data-r="r.plug"></i>
+</nav>
+<div class="bar">
+<a class="rocker" data-on="ru" href="/mecode/en/board/" hreflang="en" aria-label="English version" data-b="{&quot;data-on&quot;:&quot;{{ l }}&quot;,&quot;href&quot;:&quot;{{ other }}&quot;,&quot;hreflang&quot;:&quot;{{ otherLang }}&quot;,&quot;aria-label&quot;:&quot;{{ w.lang }}&quot;}"><span>РУС</span><span>ENG</span></a>
+<button type="button" class="ear" aria-pressed="false" aria-label="Включить звук" title="Включить звук" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;,&quot;aria-label&quot;:&quot;{{ w.sound }}&quot;,&quot;title&quot;:&quot;{{ w.sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg></button>
+<a class="btn sm" href="/mecode/download/">Скачать</a>
+<button type="button" class="burger" aria-expanded="false" aria-label="Меню" data-b="{&quot;aria-expanded&quot;:&quot;{{ open }}&quot;,&quot;aria-label&quot;:&quot;{{ w.menu }}&quot;}" data-e="click:menu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path class="b1" d="M4 7.5h16M4 16.5h16"></path><path class="b2" d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+</div>
+</header></div>
+</div>
+<main id="main" tabindex="-1">
+<div data-page="board" data-c="Board" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;board&quot;}">
+
+<section class="dark gridded" style="position: relative; overflow: clip; padding: 96px var(--pad) 40px">
+<div class="wrap lead" style="z-index: 1; margin-bottom: 8px">
+<h1 class="big" style="margin-left: -.05em; font-size: clamp(72px, 11.5vw, 172px); color: #fafaf8">Доска</h1>
+<p class="sub" style="color: #c9cfd3"><!--if rel.soon--><b class="since">Появится в 0.14</b> <!--/if-->Чаты, заметки и сайты лежат на одном холсте. Протяните провод, и агент узнает ответ соседа. Попробуйте прямо здесь.</p>
+</div>
+<div class="wrap" style="z-index: 1"><div data-c="Playground" data-o="{&quot;inside&quot;:true}">
+<div class="bd" data-e="pointerdown:panDown pointermove:move pointerup:up pointercancel:up" data-r="r.stage">
+<div class="plane" data-far="0" data-b="{&quot;data-far&quot;:&quot;{{ far }}&quot;}" data-r="r.plane">
+<div class="bcard" data-mini="0" style="--tone: oklch(.72 .12 82)" data-b="{&quot;data-mini&quot;:&quot;{{ mini }}&quot;}" data-r="r.note">
+<button type="button" class="port" data-from="note" aria-label="Соединить заметку с проверкой" data-b="{&quot;aria-label&quot;:&quot;{{ w.pNote }}&quot;}" data-e="pointerdown:pull click:tapPort"><i></i></button>
+<div class="win"><div class="wbar" data-card="note" data-e="pointerdown:take"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v10l-5 5H5zM14 19v-5h5M8.5 8.5h7M8.5 12h4"></path></svg><strong>План страницы</strong></div>
+<div class="full" style="padding: 13px 16px 17px"><ol style="padding-left: 19px; line-height: 1.6"><li>Планета и кольца</li><li>Кнопка «Облёт»</li><li>Заголовок и подпись</li><li>Проверить на слабой видеокарте</li></ol></div>
+<div class="sum"><strong>План страницы</strong><span>Заметка, 4 пункта</span></div></div>
+</div>
+<div class="bcard" data-mini="0" style="--tone: #7d8790" data-b="{&quot;data-mini&quot;:&quot;{{ mini }}&quot;}" data-r="r.site">
+<button type="button" class="port" data-from="site" aria-label="Соединить сайт с проверкой" data-b="{&quot;aria-label&quot;:&quot;{{ w.pSite }}&quot;}" data-e="pointerdown:pull click:tapPort"><i></i></button>
+<!--if hint--><span class="tip">Потяните за точку к чату</span><!--/if-->
+<div class="win"><div class="wbar" data-card="site" data-e="pointerdown:take"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"></circle><path d="M3.8 12h16.4M12 3.8c-5 5.2-5 11.2 0 16.4M12 3.8c5 5.2 5 11.2 0 16.4"></path></svg><strong class="mono" style="font-size: 13px; font-weight: 400">localhost:4173</strong></div>
+<div class="full"><div class="peek" style="height: 190px; border-radius: 0 0 16px 16px"><img src="/mecode/img/board.webp" alt="Сайт проекта с планетой" data-b="{&quot;alt&quot;:&quot;{{ w.planet }}&quot;}"></div></div>
+<div class="sum"><strong>localhost:4173</strong><span>Сайт проекта</span></div></div>
+</div>
+<div class="bcard" data-mini="0" data-hot="0" style="--tone: oklch(.7 .1 205)" data-b="{&quot;data-mini&quot;:&quot;{{ mini }}&quot;,&quot;data-hot&quot;:&quot;{{ hotClaude }}&quot;}" data-r="r.claude">
+<button type="button" class="port" data-from="claude" aria-label="Соединить чат Claude с проверкой" data-b="{&quot;aria-label&quot;:&quot;{{ w.pClaude }}&quot;}" data-e="pointerdown:pull click:tapPort"><i></i></button>
+<div class="win"><div class="wbar" data-card="claude" data-e="pointerdown:take"><span class="led"></span><strong>3D‑планета</strong>Claude</div>
+<div class="full" style="display: flex; flex-direction: column; gap: 12px; padding: 16px">
+<p class="bub">Сделай страницу с 3D‑планетой и кнопкой «Облёт».</p>
+<p style="font-size: 13.5px; color: #bab8ad">С доски: заметка «План страницы»<br>Чтение scene.js<br>Правка rings.js, +84 −6</p>
+<p><strong>Планета готова.</strong> Её можно вращать мышью, а «Облёт» запускает полёт камеры сквозь кольца.</p>
+<pre class="code">scene.add(planet, rings);
+camera.follow(path);</pre></div>
+<div class="sum"><strong>3D‑планета</strong><span>Claude, закончил</span></div></div>
+</div>
+<div class="bcard" data-hot="0" style="--tone: oklch(.63 .17 300)" data-b="{&quot;data-hot&quot;:&quot;{{ hotCodex }}&quot;}" data-r="r.codex">
+<button type="button" class="port" data-from="codex" aria-label="Соединить проверку с чатом Claude" data-b="{&quot;aria-label&quot;:&quot;{{ w.pCodex }}&quot;}" data-e="pointerdown:pull click:tapPort"><i></i></button>
+<div class="win"><div class="wbar" data-card="codex" data-e="pointerdown:take"><span class="led" style="background: oklch(.76 .16 152)" data-b="{&quot;style&quot;:&quot;background: {{ dot }}&quot;}"></span><strong>Проверка</strong>Codex</div>
+<div class="full" aria-live="polite" style="display: flex; flex-direction: column; gap: 10px; min-height: 262px; padding: 16px">
+<!--if idle--><p style="margin: auto; max-width: 24ch; text-align: center; color: #bab8ad; text-wrap: balance">Агент получит всё, что подключено проводом. Нажмите стрелку.</p><!--/if-->
+<template data-if="asked"><p class="bub fresh">Проверь, что получилось.</p></template>
+<template data-if="g1"><p class="fresh" style="font-size: 13.5px; line-height: 1.55; color: oklch(.86 .08 300)">
+<template data-if="gClaude"><span style="display: block">С доски: чат «3D‑планета»</span></template>
+<template data-if="gNote"><span style="display: block">С доски: заметка «План страницы»</span></template>
+<template data-if="gSite"><span style="display: block">С доски: сайт localhost:4173</span></template></p></template>
+<template data-if="think"><p style="display: flex; align-items: center; gap: 9px; font-size: 13.5px; color: #bab8ad"><span class="spin"></span>Codex проверяет</p></template>
+<template data-if="nClaude"><p class="fresh"><strong>Нашёл ошибку в коде.</strong> Кольца мерцают на слабых видеокартах.</p></template>
+<template data-if="nNote"><p class="fresh"><strong>Сверил с планом.</strong> Не сделан пункт 4, проверка на слабой видеокарте.</p></template>
+<template data-if="nSite"><p class="fresh"><strong>Открыл сайт.</strong> Планета крутится, «Облёт» работает.</p></template>
+<template data-if="nothing"><p class="fresh"><strong>Не вижу, что проверять.</strong> Подключите чат, заметку или сайт.</p></template>
+<template data-if="same"><p class="fresh"><strong>Нового нет.</strong> Это я уже видел, второй раз Mecode не отправляет.</p></template>
+</div>
+<div class="full ask"><span>Проверь, что получилось.</span><button type="button" aria-label="Отправить Codex" data-b="{&quot;aria-label&quot;:&quot;{{ w.send }}&quot;}" data-e="click:send"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button></div>
+<div class="sum"><strong>Проверка</strong><span>Codex, ждёт вопроса</span></div></div>
+</div>
+<template data-if="talk"><div class="bcard" style="--tone: oklch(.68 .14 152)" data-r="r.talk">
+<button type="button" class="port" data-from="talk" aria-label="Соединить обсуждение с проверкой" data-b="{&quot;aria-label&quot;:&quot;{{ w.pTalk }}&quot;}" data-e="pointerdown:pull click:tapPort"><i></i></button>
+<div class="win pop"><div class="wbar" data-card="talk" data-e="pointerdown:take"><span class="led"></span><strong>Обсуждение</strong>Все</div>
+<div class="full" aria-live="polite" style="display: flex; flex-direction: column; gap: 12px; min-height: 250px; padding: 16px">
+<p class="bub">Что доделать до показа?</p>
+<template data-if="t1"><p class="fresh"><strong style="color: #e8957a">Claude</strong><br>Уберу мерцание колец и допишу подпись.</p></template>
+<template data-if="t2"><p class="fresh"><strong style="color: #a9b9f2">Codex</strong><br>Потом проверю на слабой видеокарте. Это пункт 4 плана.</p></template>
+</div>
+<div class="sum"><strong>Обсуждение</strong><span>Claude, Codex</span></div></div>
+</div></template>
+</div>
+<canvas class="lay" aria-hidden="true" style="z-index: 3" data-r="r.cv"></canvas>
+<template data-for="p pills"><button type="button" class="pill" style="--c: " data-b="{&quot;aria-label&quot;:&quot;{{ p.label }}&quot;,&quot;style&quot;:&quot;--c: {{ p.color }}&quot;}" data-e="click:p.cut" data-r="p.ref"><span><!--t p.what--><!--/t--></span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button></template><button type="button" class="pill" aria-label="Убрать провод от «План страницы» к «3D‑планета»" style="--c: rgb(226,172,66)"><span><!--t p.what-->текст заметки<!--/t--></span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button><button type="button" class="pill" aria-label="Убрать провод от «3D‑планета» к «Проверка»" style="--c: rgb(64,178,192)"><span><!--t p.what-->последний ответ<!--/t--></span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button><!--/for-->
+<template data-if="toast"><p class="toast fresh" role="status"><!--t toast--><!--/t--></p></template>
+<div class="tools" role="toolbar" aria-label="Панель доски" data-b="{&quot;aria-label&quot;:&quot;{{ w.tools }}&quot;}">
+<!--if wide--><button type="button" class="main" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ talk }}&quot;}" data-e="click:discuss">Обсудить вместе</button><!--/if-->
+<button type="button" data-e="click:tidy"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7v7H4zM13.5 4H20v7h-6.5zM4 13.5h7V20H4zM13.5 13.5H20V20h-6.5z"></path></svg>Разложить</button>
+<!--if wide--><span class="zoom"><button type="button" aria-label="Мельче" data-b="{&quot;aria-label&quot;:&quot;{{ w.less }}&quot;}" data-e="click:less">−</button><output><!--t percent-->100 %<!--/t--></output><button type="button" aria-label="Крупнее" data-b="{&quot;aria-label&quot;:&quot;{{ w.more }}&quot;}" data-e="click:more">+</button></span><!--/if-->
+<button type="button" disabled data-b="{&quot;disabled&quot;:&quot;{{ noUndo }}&quot;}" data-e="click:undo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5L4 9l4 4M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"></path></svg>Отменить</button>
+</div>
+</div>
+</div></div>
+</section>
+<section class="sec">
+<div class="wrap letter">
+<div>
+<h2 class="h2">Агент видит ровно то, что подключено</h2>
+<p class="sub" style="margin-top: 20px; max-width: 42ch">Провод никого не запускает. Всё начинается с вашего сообщения, и вместе с ним уходит содержимое подключённых окон. Включите нужное и прочтите письмо.</p>
+<div class="taps">
+<button type="button" class="tap" aria-pressed="true" style="--c: var(--teal)" data-b="{&quot;aria-pressed&quot;:&quot;{{ inChat }}&quot;}" data-e="click:tapChat"><i></i>Ответ соседнего чата</button>
+<button type="button" class="tap" aria-pressed="true" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ inNote }}&quot;}" data-e="click:tapNote"><i></i>Текст заметки</button>
+<button type="button" class="tap" aria-pressed="false" style="--c: #fff" data-b="{&quot;aria-pressed&quot;:&quot;{{ inSite }}&quot;}" data-e="click:tapSite"><i></i>Адрес сайта</button>
+</div>
+</div>
+<div class="sheetp" aria-live="polite">
+<p style="font-weight: 700">Кому: Codex</p>
+<p style="font-size: 22px; font-weight: 700; line-height: 1.3">Проверь, что получилось.</p>
+<!--if inChat--><div class="fresh" style="--c: var(--teal)"><strong>Чат «3D‑планета», последний ответ Claude</strong><p>Планета готова. Её можно вращать мышью, а «Облёт» запускает полёт камеры сквозь кольца.</p></div><!--/if-->
+<!--if inNote--><div class="fresh" style="--c: var(--amber)"><strong>Заметка «План страницы»</strong><p>1. Планета и кольца 2. Кнопка «Облёт» 3. Заголовок и подпись 4. Проверить на слабой видеокарте</p></div><!--/if-->
+<template data-if="inSite"><div class="fresh" style="--c: #8d979e"><strong>Сайт</strong><p class="mono" style="font-size: 15px">http://localhost:4173/</p></div></template>
+<template data-if="empty"><p style="color: #5b6368">Больше ничего. Агент увидит только ваши слова.</p></template>
+<p class="fine" style="margin-top: auto; padding-top: 16px; font-size: 15px; color: #4c5358">Показан смысл, а не точный текст запроса. Длинный ответ приходит отрывком, полный агент откроет сам.</p>
+</div>
+</div>
+</section>
+<section class="sec dark" style="overflow: clip">
+<div class="wrap tour">
+<div>
+<h2 class="h2">Так это выглядит в&nbsp;программе</h2>
+<div class="stops">
+<div><button type="button" aria-pressed="true" class="look" data-b="{&quot;aria-pressed&quot;:&quot;{{ v0 }}&quot;}" data-e="click:see0"><i style="background: #b9bfc3"></i>Вся доска</button><!--if v0--><p class="fresh">Холст без краёв. Издалека вместо переписки видны агент, название чата и чем он занят.</p><!--/if--></div>
+<div><button type="button" aria-pressed="false" class="look" data-b="{&quot;aria-pressed&quot;:&quot;{{ v1 }}&quot;}" data-e="click:see1"><i style="background: var(--teal)"></i>Настоящий чат</button><template data-if="v1"><p class="fresh">В окне можно писать, прикреплять файлы, менять модель и доступ, останавливать агента.</p></template></div>
+<div><button type="button" aria-pressed="false" class="look" data-b="{&quot;aria-pressed&quot;:&quot;{{ v2 }}&quot;}" data-e="click:see2"><i style="background: var(--amber)"></i>Заметка и сайт</button><template data-if="v2"><p class="fresh">План и открытый сайт проекта лежат рядом с чатами. Поправили заметку, и агент узнает об этом.</p></template></div>
+<div><button type="button" aria-pressed="false" class="look" data-b="{&quot;aria-pressed&quot;:&quot;{{ v3 }}&quot;}" data-e="click:see3"><i style="background: var(--violet)"></i>Общий разговор</button><template data-if="v3"><p class="fresh">Выделите несколько окон и нажмите «Обсудить вместе». В новом чате ответят все включённые агенты.</p></template></div>
+</div>
+</div>
+<div class="screen tilt">
+<img class="cam" src="/mecode/img/board.webp" alt="Доска Mecode: заметка с планом, чаты Claude и Codex, соединённые проводами, и сайт проекта" style="transform: scale(1) translate(0%, 0%); opacity: 1" data-b="{&quot;alt&quot;:&quot;{{ w.board }}&quot;,&quot;style&quot;:&quot;transform: {{ camBoard }}; opacity: {{ boardOn }}&quot;}">
+<img class="cam" src="/mecode/img/talk.webp" alt="Общий чат на доске: к нему подключены три окна, отвечают Claude и Codex" style="transform: scale(1) translate(0%, 0%); opacity: 0" data-b="{&quot;alt&quot;:&quot;{{ w.talk }}&quot;,&quot;style&quot;:&quot;transform: {{ camTalk }}; opacity: {{ talkOn }}&quot;}">
+</div>
+</div>
+</section>
+<section class="sec" style="background: var(--amber); overflow: clip">
+<div class="wrap kb">
+<div>
+<h2 class="h2">Клавиши доски</h2>
+<p class="sub" style="margin-top: 16px; max-width: 34ch" aria-live="polite"><!--if k.none-->Нажмите любую и посмотрите, что сделает доска.<!--/if--><template data-if="k.open"><strong>Alt+4</strong> открывает доску из любого чата.</template><template data-if="k.all"><strong>1</strong> показывает все окна сразу.</template><template data-if="k.full"><strong>0</strong> возвращает масштаб 100 %.</template><template data-if="k.sel"><strong>Ctrl+A</strong> выделяет все окна. Дальше можно нажать «Обсудить вместе».</template><template data-if="k.del"><strong>Delete</strong> убирает окно с доски. Сам чат остаётся в списке.</template><template data-if="k.undo"><strong>Ctrl+Z</strong> возвращает всё как было.</template></p>
+<div class="keyrow">
+<button type="button" class="key" aria-label="Alt+4" data-e="click:kOpen"><span>Alt</span><span>4</span></button>
+<button type="button" class="key" data-e="click:kAll"><span>1</span></button>
+<button type="button" class="key" data-e="click:kFull"><span>0</span></button>
+<button type="button" class="key" aria-label="Ctrl+A" data-e="click:kSel"><span>Ctrl</span><span>A</span></button>
+<button type="button" class="key" data-e="click:kDel"><span>Delete</span></button>
+<button type="button" class="key" aria-label="Ctrl+Z" data-e="click:kUndo"><span>Ctrl</span><span>Z</span></button>
+</div>
+</div>
+<div class="toyb" data-v="full" data-sel="0" data-cut="0" aria-hidden="true" data-b="{&quot;data-v&quot;:&quot;{{ toy }}&quot;,&quot;data-sel&quot;:&quot;{{ sel }}&quot;,&quot;data-cut&quot;:&quot;{{ cutOne }}&quot;}">
+<div class="chatlist"><i></i><i></i><i></i><i></i></div>
+<div class="toyp"><svg viewBox="0 0 640 360" fill="none" stroke-width="5" stroke-linecap="round"><path class="wa1" d="M96 92C150 20 260 20 318 92" stroke="#e2ac42"></path><path class="wa2" d="M318 92C380 14 480 14 534 92" stroke="#40b2c0"></path></svg><b style="left: 5%; top: 26%; width: 20%; height: 32%; background: #6b5a2c"></b><b style="left: 5%; top: 66%; width: 20%; height: 26%; background: #55606a"></b><b style="left: 37%; top: 26%; width: 26%; height: 62%; background: #35686f"></b><b class="last" style="left: 71%; top: 26%; width: 25%; height: 62%; background: #5d4b7c"></b></div>
+</div>
+</div>
+</section>
+
+</div>
+</main>
+<div data-c="Foot" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;board&quot;}">
+
+
+<a class="next" href="/mecode/modes/" style="--n: var(--violet); --nt: #14171a" data-b="{&quot;href&quot;:&quot;{{ nextHref }}&quot;,&quot;style&quot;:&quot;--n: {{ nextColor }}; --nt: {{ nextInk }}&quot;}" data-e="pointerenter:lean pointerleave:away focus:lean blur:away" data-r="r.next">
+<span class="wrap" style="display: block; z-index: 1">
+<span style="display: block; font-size: clamp(18px, 1.5vw, 22px); font-weight: 600">Дальше</span>
+<span class="big" style="display: block; margin-top: 10px">
+Режимы
+
+
+
+
+
+
+
+
+</span>
+</span>
+<i class="hole" aria-hidden="true" data-r="r.hole"></i>
+<canvas class="lay" aria-hidden="true" style="z-index: 2" data-r="r.nextCanvas"></canvas>
+</a>
+
+<footer class="foot dark">
+<div class="wrap cols">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<p style="max-width: 34ch; color: #fafaf8; font-size: 19px; font-weight: 600; line-height: 1.4">Mecode соединяет ИИ-агентов на вашем компьютере. Бесплатно, с открытым кодом.</p>
+<div><p style="margin-bottom: 8px; font-size: 16px">Провод на этом сайте</p>
+<div class="spools" role="radiogroup" aria-label="Цвет провода" data-b="{&quot;aria-label&quot;:&quot;{{ w.cord }}&quot;}">
+<template data-for="s spools"><button type="button" class="spool" role="radio" style="--c: " data-b="{&quot;aria-checked&quot;:&quot;{{ s.on }}&quot;,&quot;aria-label&quot;:&quot;{{ s.name }}&quot;,&quot;title&quot;:&quot;{{ s.name }}&quot;,&quot;style&quot;:&quot;--c: {{ s.color }}&quot;}" data-e="click:s.pick"><i></i></button></template><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Белый" title="Белый" style="--c: rgb(226,222,210)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Чёрный" title="Чёрный" style="--c: rgb(40,45,50)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="true" aria-label="Жёлтый" title="Жёлтый" style="--c: rgb(212,154,39)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Бирюзовый" title="Бирюзовый" style="--c: rgb(27,144,158)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Сиреневый" title="Сиреневый" style="--c: rgb(126,88,199)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Коралловый" title="Коралловый" style="--c: rgb(208,88,59)"><i></i></button><!--/for-->
+</div></div>
+<div class="fsnd"><button type="button" class="tap" aria-pressed="false" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:ear"><i></i>Звук</button><label class="fader"><input type="range" min="0" max="100" step="5" value="0" aria-label="Громкость" data-b="{&quot;value&quot;:&quot;{{ vol }}&quot;,&quot;aria-label&quot;:&quot;{{ w.loud }}&quot;}" data-e="input:loud"></label></div>
+</div>
+<nav aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.pages }}&quot;}"><a href="/mecode/board/">Доска</a><a href="/mecode/modes/">Режимы</a><a href="/mecode/why/">Преимущества</a><a href="/mecode/agents/">Агенты</a><a href="/mecode/news/">Что нового</a><a href="/mecode/download/">Скачать</a></nav>
+<nav aria-label="Подробнее" data-b="{&quot;aria-label&quot;:&quot;{{ w.more }}&quot;}"><a href="/mecode/claude-code/">Claude Code</a><a href="/mecode/codex/">Codex CLI</a><a href="/mecode/harness/">Что такое харнесс</a><a href="/mecode/about/">Как устроен Mecode</a></nav>
+<nav aria-label="Проект" data-b="{&quot;aria-label&quot;:&quot;{{ w.project }}&quot;}"><a href="https://github.com/Durruz/mecode">Код на GitHub</a><a href="https://github.com/Durruz/mecode/blob/main/docs/USER-GUIDE.md" data-b="{&quot;href&quot;:&quot;{{ w.guideHref }}&quot;}">Руководство</a><a href="https://github.com/Durruz/mecode/releases">Все выпуски</a><a href="https://github.com/Durruz/mecode/issues/new">Сообщить об ошибке</a></nav>
+<svg viewBox="180 178 664 674" width="104" height="106" fill="none" stroke="#fafaf8" stroke-width="84" aria-hidden="true" style="justify-self: end"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>
+</div>
+<p class="wrap" style="margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--soft)">Mecode — независимый проект, он не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI, Windows — товарный знак Microsoft.</p>
+</footer>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!--{"title":"Mecode, стойка преимуществ","w":1352,"h":1330}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="why" style="{{ box }}">
+<div class="rack">
+
+<article class="mod" style="--k: var(--amber); --span: 5"><b class="screw" style="--r: 24deg"></b><b class="screw" style="--r: -38deg"></b>
+<h3 class="h3">[[Первое слово через 0,7 с||The first word in 0.7 s]]</h3>
+<p>[[Claude Code остаётся открытым ещё 5 минут после ответа. Нажмите и сравните с новым запуском на каждое сообщение.||Claude Code stays open for 5 minutes after an answer. Press and compare it with a fresh start for every message.]]</p>
+<div class="race">
+<button type="button" class="puck" onClick="{{ race }}">[[Спросить||Ask]]</button>
+<div class="lanes">
+<div><span class="lamp" data-on="{{ lampA }}"></span><strong>Mecode</strong><output>{{ msA }}</output></div>
+<div><span class="lamp" data-on="{{ lampB }}"></span><strong>[[Новый запуск||Fresh start]]</strong><output>{{ msB }}</output></div>
+</div></div>
+<p class="fine">[[Замер с Claude Haiku. У нового запуска первое слово появлялось за <span style="white-space: nowrap">1,2–4,3 с.</span>||Measured with Claude Haiku. After a fresh start the first word took 1.2 to 4.3 s.]]</p>
+</article>
+
+<article class="mod dk" style="--k: #1b2023; --span: 4"><b class="screw" style="--r: 72deg"></b><b class="screw" style="--r: 8deg"></b>
+<h3 class="h3">[[Лимит под присмотром||Limits under control]]</h3>
+<p>[[Поверните ручку: столько лимита оставить в запасе. Дойдёт до порога, и Mecode сам возьмёт другой аккаунт.||Turn the knob: this much of the limit stays in reserve. At the threshold Mecode takes another account by itself.]]</p>
+<div class="gauge">
+<label class="knob" style="--a: {{ knobTurn }}"><i></i><input type="range" min="0" max="60" step="5" value="{{ keep }}" onInput="{{ turn }}" aria-label="{{ w.keep }}"></label>
+<div style="flex: 1; min-width: 0">
+<div class="meter" style="--left: {{ leftW }}; --keep: {{ keepW }}"><i></i><u></u></div>
+<p style="display: flex; justify-content: space-between; margin-top: 8px; font-size: 15px"><span>[[Осталось 35 %||35% left]]</span><strong style="color: #fff">[[Запас||Reserve]] {{ keep }} %</strong></p>
+<div class="accs"><span data-on="{{ acc1 }}">[[Основной||Main]]</span><span data-on="{{ acc2 }}">[[Запасной||Spare]]</span></div>
+</div></div>
+</article>
+
+<article class="mod" style="--k: var(--green); --span: 3"><b class="screw" style="--r: -12deg"></b><b class="screw" style="--r: 41deg"></b>
+<button type="button" class="tag" onClick="{{ price }}" aria-label="{{ w.price }}"><i></i><span>0 {{ money }}</span></button>
+<h3 class="h3" style="margin-top: auto">[[Бесплатно, код открыт||Free and open source]]</h3>
+<p>[[Лицензия MIT. За модели платите тому, чей аккаунт или ключ подключили.||MIT license. You pay for models to whoever your account or key belongs to.]]</p>
+</article>
+
+<article class="mod" style="--k: var(--teal); --span: 4"><b class="screw" style="--r: 60deg"></b><b class="screw" style="--r: -5deg"></b>
+<h3 class="h3">[[Пишите, пока агент занят||Write while the agent works]]</h3>
+<div class="beads" aria-hidden="true"><i data-s="ok"></i><i data-s="ok"></i><i data-s="now"></i><sc-if value="{{ msgNow }}" hint-placeholder-val="{{ false }}"><i class="pop" data-s="msg"></i></sc-if><i></i><i></i><sc-if value="{{ msgLate }}" hint-placeholder-val="{{ false }}"><i class="pop" data-s="msg"></i></sc-if></div>
+<p aria-live="polite" style="min-height: 4.4em"><sc-if value="{{ msgNone }}" hint-placeholder-val="{{ true }}">[[Идёт третий шаг из пяти, а вы вспомнили важное. Как отправить?||Step three of five is running, and you remember something important. How do you send it?]]</sc-if><sc-if value="{{ msgLate }}" hint-placeholder-val="{{ false }}">[[<strong>В очередь.</strong> Агент прочтёт сообщение, когда закончит все шаги.||<strong>Queued.</strong> The agent reads it when all the steps are done.]]</sc-if><sc-if value="{{ msgNow }}" hint-placeholder-val="{{ false }}">[[<strong>Сразу.</strong> Claude и Codex прочтут его после текущего действия, не останавливаясь.||<strong>Right away.</strong> Claude and Codex read it after the current action, without stopping.]]</sc-if></p>
+<div style="display: flex; flex-wrap: wrap; gap: 14px 22px; margin-top: auto"><button type="button" class="key" onClick="{{ sayLate }}" aria-pressed="{{ msgLate }}"><span>Enter</span></button><button type="button" class="key" onClick="{{ sayNow }}" aria-pressed="{{ msgNow }}"><span>Ctrl</span><span>Enter</span></button></div>
+</article>
+
+<article class="mod" style="--k: var(--violet); --span: 4"><b class="screw" style="--r: 15deg"></b><b class="screw" style="--r: 84deg"></b>
+<h3 class="h3">[[Любая модель на любой роли||Any model in any role]]</h3>
+<p><sc-if value="{{ rel.plain }}" hint-placeholder-val="{{ true }}"><b class="since">[[С 0.14.1||From 0.14.1]]</b> </sc-if>[[Работают Claude, Codex и модели через API, например DeepSeek. Крутите барабаны.||Claude, Codex and models connected through an API, such as DeepSeek. Spin the drums.]]</p>
+<div class="drums">
+<div><span>[[Делает||Does]]</span><div class="drum"><button type="button" onClick="{{ doNext }}" aria-label="{{ w.doer }}"><span class="reel" style="transform: translateY({{ reelA }})"><b>Claude</b><b>Codex</b><b>DeepSeek</b></span></button></div></div>
+<div><span>[[Проверяет||Reviews]]</span><div class="drum"><button type="button" onClick="{{ checkNext }}" aria-label="{{ w.checker }}"><span class="reel" style="transform: translateY({{ reelB }})"><b>Claude</b><b>Codex</b><b>DeepSeek</b></span></button></div></div>
+</div>
+<p aria-live="polite" style="margin-top: auto; font-weight: 700">{{ duo }}</p>
+</article>
+
+<article class="mod" style="--k: #fafaf8; --span: 4"><b class="screw" style="--r: -27deg"></b><b class="screw" style="--r: 33deg"></b>
+<h3 class="h3">[[Семь оформлений||Seven designs]]</h3>
+<div class="mini" style="--mp: {{ th.page }}; --mn: {{ th.panel }}; --mr: {{ th.raised }}; --mt: {{ th.text }}; --mm: {{ th.muted }}; --ma: {{ th.accent }}; --ml: {{ th.line }}" aria-hidden="true"><div class="ms"><b></b><i></i><i></i><i style="width: 52%"></i></div><div class="mb"><em></em><i></i><i style="width: 82%"></i><i style="width: 46%"></i><div class="mc"><span></span></div></div></div>
+<div class="names" role="radiogroup" aria-label="{{ w.look }}"><sc-for list="{{ looks }}" as="t" hint-placeholder-count="7"><button type="button" role="radio" aria-checked="{{ t.on }}" onClick="{{ t.pick }}">{{ t.name }}</button></sc-for></div>
+</article>
+
+<sc-if value="{{ full }}" hint-placeholder-val="{{ true }}">
+<article class="mod" style="--k: var(--coral); --span: 5"><b class="screw" style="--r: 52deg"></b><b class="screw" style="--r: -61deg"></b>
+<h3 class="h3">[[Файлы можно вернуть||Files can be restored]]</h3>
+<p>[[Включите снимки, и Mecode сохранит файлы перед каждым запросом. Потяните назад.||Turn on snapshots, and Mecode saves the files before every request. Pull it back.]]</p>
+<pre class="code" style="min-height: 104px; margin-top: 18px">def total(items, discount):
+    s = sum(i.price for i in items)
+<sc-if value="{{ v1 }}" hint-placeholder-val="{{ false }}">    return round(s) * discount</sc-if><sc-if value="{{ v2 }}" hint-placeholder-val="{{ false }}">    return round(round(s) * discount)</sc-if><sc-if value="{{ v3 }}" hint-placeholder-val="{{ true }}">    return round(s * discount, 2)</sc-if></pre>
+<label class="fader"><input type="range" min="1" max="3" step="1" value="{{ snap }}" onInput="{{ rewind }}" aria-label="{{ w.snap }}"></label>
+<p style="display: flex; justify-content: space-between; font-size: 15px; font-weight: 600"><span>[[До запроса||Before]]</span><span>[[Первая правка||First edit]]</span><span>[[Сейчас||Now]]</span></p>
+</article>
+
+<article class="mod dk" style="--k: #1b2023; --span: 4"><b class="screw" style="--r: 5deg"></b><b class="screw" style="--r: -44deg"></b>
+<h3 class="h3">[[Чаты лежат у вас||Your chats stay with you]]</h3>
+<p>[[На вашем диске, а не на чужом сервере. Провайдеру уходит только запрос и выбранный контекст.||On your disk, not on someone else’s server. The provider gets only the request and the selected context.]]</p>
+<button type="button" class="drawer" onClick="{{ open }}" aria-expanded="{{ opened }}"><span class="mono">%APPDATA%\mecode</span><i></i></button>
+<ul class="files" data-open="{{ opened01 }}"><li><span class="mono">rooms</span>[[переписка||conversations]]</li><sc-if value="{{ rel.out }}" hint-placeholder-val="{{ false }}"><li><span class="mono">canvas.json</span>[[доска||the canvas]]</li></sc-if><li><span class="mono">prompts.json</span>[[сохранённые запросы||saved prompts]]</li></ul>
+</article>
+
+<article class="mod" style="--k: var(--amber); --span: 3"><b class="screw" style="--r: 19deg"></b><b class="screw" style="--r: 77deg"></b>
+<p class="big" style="font-size: clamp(52px, 5.2vw, 76px)">{{ rel.mb }}</p>
+<h3 class="h3" style="font-size: 21px; margin-top: 10px">[[весит установщик||is the whole installer]]</h3>
+<label class="fader" style="margin-top: auto"><input type="range" min="0" max="5" step="1" value="{{ net }}" onInput="{{ speed }}" aria-label="{{ w.net }}"></label>
+<p><strong>{{ mbit }}</strong> [[и готово за||and it takes]] <strong>{{ secs }}</strong></p>
+</article>
+</sc-if>
+</div>
+</div>

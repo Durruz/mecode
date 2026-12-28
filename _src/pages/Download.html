@@ -1,0 +1,65 @@
+<!--{"title":"Mecode, скачать","w":1440,"h":3814,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="download" data-page="download">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="download" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section class="get" ref="{{ r.box }}">
+<canvas class="lay" ref="{{ r.back }}" aria-hidden="true"></canvas>
+<h1 class="word" ref="{{ r.word }}" style="z-index: 1; position: relative; margin: 0"><span lang="ru">Скачать</span><span lang="en">Download</span></h1>
+<div class="wrap getrow">
+<div><p class="h3" style="letter-spacing: -.02em">Mecode {{ rel.v }} [[для Windows 10 и 11||for Windows 10 and 11]]</p><p style="margin-top: 8px; font-size: 19px">{{ rel.mb }}, [[x64, бесплатно. Ставится для текущего пользователя.||x64, free. Installs for the current user.]] <a class="link" style="white-space: nowrap" href="https://github.com/Durruz/mecode/releases/latest">[[Выпуск на GitHub||Release on GitHub]]</a></p></div>
+<a ref="{{ r.goal }}" href="{{ rel.url }}" class="btn" onPointerEnter="{{ spark }}" onFocus="{{ spark }}" style="position: relative; min-height: 96px; padding: 0 48px 10px; border-radius: 28px; font-size: clamp(22px, 2.2vw, 32px); font-weight: 800; letter-spacing: -.03em"><span class="inlet"></span>[[Скачать установщик||Get the installer]]</a>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 2"></canvas>
+</section>
+
+<section class="sec">
+<div class="wrap have" style="align-items: stretch">
+<div>
+<h2 class="h2">[[Сверьте файл прямо здесь||Check the file right here]]</h2>
+<p class="sub" style="margin-top: 18px; max-width: 40ch">[[У установщика нет подписи Authenticode, поэтому Windows может предупредить о неизвестном издателе. Бросьте скачанный файл в окно: страница посчитает SHA‑256 в вашем браузере и сравнит с выпуском. Файл никуда не отправится.||The installer has no Authenticode signature, so Windows may warn about an unknown publisher. Drop the file into the box: the page computes its SHA‑256 in your browser and compares it with the release. The file is not sent anywhere.]]</p>
+<label class="field"><span>[[Другая версия? Вставьте SHA‑256 из её выпуска||Another version? Paste the SHA‑256 from its release]]</span><input type="text" spellcheck="false" autocomplete="off" value="{{ want }}" onInput="{{ typeHash }}" placeholder="c0ffee…"></label>
+</div>
+<div class="drop" data-hot="{{ hot }}" onDragOver="{{ over }}" onDragLeave="{{ leave }}" onDrop="{{ dropFile }}">
+<sc-if value="{{ d.none }}" hint-placeholder-val="{{ true }}"><svg viewBox="0 0 24 24" width="54" height="54" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.8L12 15.2l4.5-4.4M4.5 16v3.5h15V16"></path></svg><p style="font-size: 21px; font-weight: 700"><span style="overflow-wrap: anywhere">[[Бросьте сюда||Drop here]] {{ rel.file }}</span></p><div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px"><label class="btn sm">[[Выбрать файл||Choose a file]]<input type="file" onChange="{{ pickFile }}" style="position: absolute; opacity: 0; width: 1px; height: 1px"></label><button type="button" class="btn light sm" onClick="{{ demo }}">[[Показать на примере||Show an example]]</button></div></sc-if>
+<sc-if value="{{ d.busy }}" hint-placeholder-val="{{ false }}"><span class="spin" style="width: 34px; height: 34px; --w: var(--amber); border-width: 4px; border-radius: 20px"></span><p style="font-size: 20px; font-weight: 700">[[Считаю||Computing]]</p></sc-if>
+<sc-if value="{{ d.done }}" hint-placeholder-val="{{ false }}"><div class="fresh hashout"><p style="font-weight: 700; overflow-wrap: anywhere">{{ fname }}</p><p class="mono hash">{{ hash }}</p><p class="verdict" data-on="{{ verdict }}"><b></b><span>{{ verdictText }}</span></p><button type="button" class="btn light sm" onClick="{{ again }}">[[Проверить другой||Check another]]</button></div></sc-if>
+</div>
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<div class="lead" style="margin-bottom: clamp(28px, 3.2vw, 46px)"><h2 class="h2">[[Мастер сделает остальное||The wizard does the rest]]</h2><p class="sub">[[Он открывается при первом запуске. Пройдите его здесь: любой шаг можно пропустить.||It opens on the first launch. Try it here: you can skip any step.]]</p></div>
+<div class="app wiz" style="{{ skinWiz }}">
+<ol><sc-for list="{{ stepsL }}" as="q" hint-placeholder-count="6"><li><button type="button" onClick="{{ q.go }}" data-on="{{ q.on }}"><b>{{ q.mark }}</b>{{ q.name }}</button></li></sc-for></ol>
+<div class="wpage" aria-live="polite">
+<h3>{{ title }}</h3>
+<sc-if value="{{ p.lang }}" hint-placeholder-val="{{ true }}"><div class="wrow2"><button type="button" class="opt" onClick="{{ ruOn }}" aria-pressed="{{ isRu }}">Русский</button><button type="button" class="opt" onClick="{{ enOn }}" aria-pressed="{{ isEn }}">English</button></div><p><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}">[[Этот шаг появится в 0.14, а на сайте кнопки уже работают.||This step arrives in 0.14, but the buttons already work on this site.]]</sc-if><sc-if value="{{ rel.out }}" hint-placeholder-val="{{ false }}">[[Mecode предлагает язык Windows. На этом сайте кнопки тоже работают.||Mecode suggests the language of Windows. The buttons work on this site too.]]</sc-if></p></sc-if>
+<sc-if value="{{ p.base }}" hint-placeholder-val="{{ false }}"><div class="wlist"><sc-for list="{{ progs }}" as="g" hint-placeholder-count="5"><div data-s="{{ g.s }}"><b></b><strong>{{ g.name }}</strong><span>{{ g.what }}</span><em>{{ g.state }}</em></div></sc-for></div><sc-if value="{{ needs }}" hint-placeholder-val="{{ true }}"><button type="button" class="go" onClick="{{ install }}">[[Установить недостающее||Install missing]]</button></sc-if></sc-if>
+<sc-if value="{{ p.agents }}" hint-placeholder-val="{{ false }}"><div class="wlist"><sc-for list="{{ ags }}" as="g" hint-placeholder-count="2"><div data-s="{{ g.s }}"><b></b><strong>{{ g.name }}</strong><span>{{ g.what }}</span><button type="button" onClick="{{ g.act }}" disabled="{{ g.off }}">{{ g.label }}</button></div></sc-for></div><p>[[Одного агента достаточно. Второй пригодится, чтобы проверять работу первого.||One agent is enough. The second is useful for checking the first one's work.]]</p></sc-if>
+<sc-if value="{{ p.look }}" hint-placeholder-val="{{ false }}"><div class="wrow2"><sc-for list="{{ looks }}" as="t" hint-placeholder-count="6"><button type="button" class="opt" onClick="{{ t.pick }}" aria-pressed="{{ t.on }}"><i style="background: {{ t.c }}"></i>{{ t.name }}</button></sc-for></div></sc-if>
+<sc-if value="{{ p.tools }}" hint-placeholder-val="{{ false }}"><div class="wrow2"><sc-for list="{{ tools }}" as="t" hint-placeholder-count="6"><button type="button" class="opt" onClick="{{ t.flip }}" aria-pressed="{{ t.on }}">{{ t.name }}</button></sc-for></div><p>[[Ничего не установится без вашего подтверждения.||Nothing is installed without your confirmation.]]</p></sc-if>
+<sc-if value="{{ p.end }}" hint-placeholder-val="{{ false }}"><p class="wbig">[[Над чем работаем?||What are we working on?]]</p><div class="wask"><span>[[Расскажи, что в этой папке||Tell me what is in this folder]]</span><b><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></b></div><p>{{ total }}</p></sc-if>
+<div class="wfoot"><button type="button" onClick="{{ prev }}" disabled="{{ first }}">[[Назад||Back]]</button><sc-if value="{{ more }}" hint-placeholder-val="{{ true }}"><button type="button" class="go" onClick="{{ fwd }}">[[Далее||Next]]</button></sc-if></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap plate">
+<b class="screw" style="left: 18px; top: 18px; --r: 24deg"></b><b class="screw" style="right: 18px; top: 18px; --r: -38deg"></b><b class="screw" style="left: 18px; bottom: 18px; --r: 72deg"></b><b class="screw" style="right: 18px; bottom: 18px; --r: 8deg"></b>
+<h2 class="h2">[[Паспорт Mecode||Mecode data plate]]</h2>
+<table class="t plain">
+<tbody>
+<tr><th scope="row" style="width: 28%">[[Система||System]]</th><td style="width: 72%">[[Windows 10 и 11, x64||Windows 10 and 11, x64]]</td></tr>
+<tr><th scope="row">[[Цена||Price]]</th><td>[[Бесплатно. Понадобится аккаунт Claude или ChatGPT, ключ API либо свой сервер с моделью||Free. You need a Claude or ChatGPT account, an API key, or your own server with a model]]</td></tr>
+<tr><th scope="row">[[Где хранит чаты||Where chats are kept]]</th><td>[[На вашем компьютере, в папке||On your computer, in]] <code class="mono" style="font-size: .92em">%APPDATA%\mecode</code></td></tr>
+<tr><th scope="row">[[Обновления||Updates]]</th><td>[[Подписаны, ставятся из программы, проверяются раз в шесть часов. Проверку можно выключить||Signed, installed inside the app, checked every six hours. You can turn the check off]]</td></tr>
+<tr><th scope="row">[[Язык окна||Interface language]]</th><td><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}">[[Русский, английский появится в 0.14||Russian, English arrives in 0.14]]</sc-if><sc-if value="{{ rel.out }}" hint-placeholder-val="{{ false }}">[[Русский или английский||English or Russian]]</sc-if></td></tr>
+<tr><th scope="row">[[Устройство||Built with]]</th><td>[[Ядро на Rust, окно на Tauri. Код открыт под лицензией MIT||A Rust core and a Tauri window. Open source under the MIT license]]</td></tr>
+<tr><th scope="row">[[Кто делает||Made by]]</th><td><a class="link" href="https://github.com/Durruz">Durruz</a></td></tr>
+</tbody></table>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="download" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

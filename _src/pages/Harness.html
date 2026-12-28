@@ -1,0 +1,58 @@
+<!-- Что такое харнесс: прежний адрес /harness/ -->
+<div>
+<section class="tale" ref="{{ r.box }}" style="padding-bottom: clamp(48px, 5vw, 76px)">
+<canvas class="lay" ref="{{ r.back }}" aria-hidden="true"></canvas>
+<div class="wrap lead" style="z-index: 1; align-items: flex-start">
+<h1 class="big" style="flex: 1 1 520px; max-width: 11em">[[Что такое харнесс для&nbsp;ИИ‑агентов||What is an AI&nbsp;agent harness?]]</h1>
+<p class="sub" style="flex: 1 1 380px; max-width: 46ch; margin-top: 10px">[[Харнесс (harness, иногда пишут «харнес») — это программа вокруг языковой модели, которая делает из неё агента. Модель только пишет текст и решает, что делать дальше. Всё остальное делает харнесс: даёт ей инструменты, выполняет команды, следит за контекстом и правами.||A harness is the program around a language model that makes it an agent. The model only writes text and decides what to do next. The harness does the rest: it gives the model tools, runs commands and keeps track of context and permissions.]]</p>
+</div>
+<p class="word hword" ref="{{ r.word }}" aria-hidden="true"><span>[[модель||model]]</span></p>
+<div class="wrap harn" style="z-index: 3">
+<button type="button" class="lever" role="switch" aria-checked="{{ on }}" onClick="{{ flip }}" aria-label="{{ w.lever }}"><span>[[Одна модель||Model alone]]</span><i></i><span>[[С харнессом||With a harness]]</span></button>
+<div aria-live="polite">
+<sc-if value="{{ on }}" hint-placeholder-val="{{ true }}"><p class="h3">[[Агент = модель + харнесс||Agent = model + harness]]</p><p>[[Открыл cart.py, исправил округление, запустил тесты и показал, что изменилось.||Opened cart.py, fixed the rounding, ran the tests and showed what changed.]]</p></sc-if>
+<sc-if value="{{ off }}" hint-placeholder-val="{{ false }}"><p class="h3">[[Только слова||Only words]]</p><p>[[«Попробуйте поменять округление в cart.py». Открыть файл сама модель не может.||“Try changing the rounding in cart.py.” The model cannot open the file itself.]]</p></sc-if>
+</div>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 2"></canvas>
+</section>
+
+<section class="sec">
+<div class="wrap">
+<h2 class="h2">[[Из чего состоит харнесс||What a harness consists of]]</h2>
+<ul class="rack parts">
+<li class="mod" style="--k: var(--amber); --span: 6"><b class="screw" style="--r: 24deg"></b><b class="screw" style="--r: -38deg"></b><h3 class="h3">[[Цикл||The loop]]</h3><p>[[Харнесс вызывает модель, выполняет инструменты, которые она попросила, и возвращает ей результат, пока задача не закончена или не исчерпан лимит.||The harness calls the model, runs the tools it asked for and returns the result, until the task is done or a limit is reached.]]</p></li>
+<li class="mod" style="--k: var(--teal); --span: 6"><b class="screw" style="--r: 60deg"></b><b class="screw" style="--r: -5deg"></b><h3 class="h3">[[Инструменты||Tools]]</h3><p>[[Чтение и запись файлов, команды в терминале, поиск, внешние API.||Reading and writing files, terminal commands, search, external APIs.]]</p></li>
+<li class="mod" style="--k: var(--violet); --span: 4"><b class="screw" style="--r: 15deg"></b><b class="screw" style="--r: 84deg"></b><h3 class="h3">[[Контекст и память||Context and memory]]</h3><p>[[Что модель увидит в следующем ходе, а что сожмётся или выпадет, когда окно контекста заполнится.||What the model sees in the next turn, and what is compacted or dropped when the context window fills up.]]</p></li>
+<li class="mod" style="--k: var(--coral); --span: 4"><b class="screw" style="--r: 52deg"></b><b class="screw" style="--r: -61deg"></b><h3 class="h3">[[Права и песочница||Permissions and sandbox]]</h3><p>[[Что агенту можно делать без спроса, а что только после подтверждения.||What the agent may do on its own and what needs your confirmation.]]</p></li>
+<li class="mod" style="--k: var(--green); --span: 4"><b class="screw" style="--r: -12deg"></b><b class="screw" style="--r: 41deg"></b><h3 class="h3">[[Подагенты||Subagents]]</h3><p>[[Отдельные агенты со своим контекстом для частей задачи.||Separate agents with their own context for parts of the task.]]</p></li>
+</ul>
+<p class="note">[[Одна и та же модель в разных харнессах работает заметно по-разному: от харнесса зависит, что она видит и что может сделать.||The same model behaves quite differently in different harnesses, because the harness decides what it sees and what it can do.]]</p>
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<div class="side">
+<h2 class="h2">[[Примеры харнессов||Examples of harnesses]]</h2>
+<div class="prose"><p>[[<a class="link" href="Claude.dc.html">Claude Code</a> от Anthropic и <a class="link" href="Codex.dc.html">Codex CLI</a> от OpenAI — харнессы для работы с кодом: они ведут цикл, запускают команды и меняют файлы. Модели у них свои, а логика вокруг модели и есть харнесс.||<a class="link" href="Claude.dc.html">Claude Code</a> by Anthropic and <a class="link" href="Codex.dc.html">Codex CLI</a> by OpenAI are harnesses for coding: they run the loop, execute commands and change files. Each has its own models, and the logic around the model is the harness.]]</p></div>
+</div>
+<div class="side" style="margin-top: clamp(56px, 6.4vw, 96px)">
+<h2 class="h2">[[Где здесь Mecode||Where Mecode fits&nbsp;in]]</h2>
+<div class="prose">
+<p>[[Mecode работает уровнем выше и выполняет роль харнесса для нескольких агентов сразу. Он запускает Codex и Claude Code, отправляет сообщение нужному агенту по <code>@упоминанию</code>, ведёт очередь ходов и журнал запусков, показывает план агента, его команды и изменения в Git. В режиме <a class="link" href="Modes.dc.html">«С проверкой»</a> один агент делает, а второй проверяет. «Стоп» завершает агента вместе со всеми запущенными им процессами.||Mecode works one level higher, as a harness for several agents at once. It runs Codex and Claude Code, sends a message to the agent you <code>@mention</code>, keeps a queue of turns and a run log, and shows the agent’s plan, commands and Git changes. In <a class="link" href="Modes.dc.html">“With review”</a> mode one agent does the work and another checks it. “Stop” ends the agent together with every process it started.]]</p>
+<p>[[Для моделей, подключённых по OpenAI-совместимому API, Mecode сам становится харнессом. Если разрешить файлы проекта, он ведёт цикл и даёт модели читать и править их. С полным доступом работу берёт встроенное ядро FreeHand, портированное с Microsoft FreeHand: оно запускает ещё и команды через Git Bash. Доступ разрешается отдельно в каждом чате.||For models connected through an OpenAI-compatible API, Mecode itself becomes the harness. If you allow project files, it runs the loop and lets the model read and edit them. With full access the built-in FreeHand core takes over. It is ported from Microsoft FreeHand and also runs commands through Git Bash. Access is granted separately in each chat.]]</p>
+<p>[[Ядро Mecode написано на Rust, подробнее — на странице <a class="link" href="About.dc.html">«Как устроен Mecode»</a>.||The Mecode core is written in Rust. Read more on <a class="link" href="About.dc.html">how Mecode is built</a>.]]</p>
+<p class="golinks"><a class="btn light sm" href="Download.dc.html">[[Скачать Mecode||Download Mecode]]</a></p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="sec" style="padding-top: clamp(44px, 5vw, 72px); padding-bottom: clamp(44px, 5vw, 72px)">
+<div class="wrap side">
+<h2 class="h3">[[Источники||Sources]]</h2>
+<ul class="srcs"><li><a class="link" href="https://www.freecodecamp.org/news/what-is-an-agent-harness/">freeCodeCamp: What is an agent harness</a></li><li><a class="link" href="https://github.com/Durruz/mecode/blob/main/docs/ARCHITECTURE.md">[[Как работает Mecode: слои и ход агента||How Mecode works: layers and an agent’s turn]]</a>[[|| (in Russian)]]</li></ul>
+</div>
+</section>
+</div>

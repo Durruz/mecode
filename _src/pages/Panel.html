@@ -1,0 +1,30 @@
+<!--{"title":"Mecode, панель агентов","w":1440,"h":1072}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="agents">
+<section id="agents" ref="{{ r.box }}" class="pan" data-main="{{ main01 }}">
+<div class="wrap" style="z-index: 1">
+<sc-if value="{{ main }}" hint-placeholder-val="{{ false }}"><h1 class="big" style="max-width: 9em; font-size: clamp(46px, 6.6vw, 104px)">[[Подключите того, кто у&nbsp;вас&nbsp;есть||Plug in the one you have]]</h1></sc-if>
+<sc-if value="{{ part }}" hint-placeholder-val="{{ true }}"><h2 class="h2" style="max-width: 12ch">[[Подключите того, кто у&nbsp;вас&nbsp;есть||Plug in the one you have]]</h2></sc-if>
+<p class="sub" style="margin-top: 20px; max-width: 40ch">[[Mecode не продаёт доступ к моделям. Он работает с вашими аккаунтами, ключами и программами.||Mecode does not sell access to models. It works with your accounts, keys and programs.]]</p>
+<div class="reach"></div>
+<div class="bay">
+<div class="ports" role="group" aria-label="{{ w.agents }}">
+<button type="button" class="pt" onClick="{{ plug0 }}" aria-pressed="{{ a0 }}"><i ref="{{ r.p0 }}"></i><b></b><span>Claude Code</span></button>
+<button type="button" class="pt" onClick="{{ plug1 }}" aria-pressed="{{ a1 }}"><i ref="{{ r.p1 }}"></i><b></b><span>Codex</span></button>
+<button type="button" class="pt" onClick="{{ plug2 }}" aria-pressed="{{ a2 }}"><i ref="{{ r.p2 }}"></i><b></b><span>FreeHand</span></button>
+<button type="button" class="pt" onClick="{{ plug3 }}" aria-pressed="{{ a3 }}"><i ref="{{ r.p3 }}"></i><b></b><span>[[Claude по API||Claude by API]]</span></button>
+<button type="button" class="pt" onClick="{{ plug4 }}" aria-pressed="{{ a4 }}"><i ref="{{ r.p4 }}"></i><b></b><span>[[Локальная модель||Local model]]</span></button>
+<button type="button" class="pt" onClick="{{ plug5 }}" aria-pressed="{{ a5 }}"><i ref="{{ r.p5 }}"></i><b></b><span>[[ACP-агент||ACP agent]]</span></button>
+</div>
+<div aria-live="polite">
+<sc-if value="{{ a0 }}" hint-placeholder-val="{{ true }}"><div class="spec"><p class="say fresh">[[Тот же Claude Code, что и в терминале, но рядом с файлами, Git и другими чатами.||The same Claude Code as in your terminal, but next to files, Git and other chats.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Программа Claude Code и вход в аккаунт Claude. Мастер первого запуска поставит программу и откроет вход в браузере.||The Claude Code CLI and a Claude account. The setup wizard installs it and opens the sign-in page.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «Мастер настройки», шаг «Агенты»||Settings, Setup wizard, Agents step]]</p></div></div></sc-if>
+<sc-if value="{{ a1 }}" hint-placeholder-val="{{ false }}"><div class="spec"><p class="say fresh">[[Codex с вашей подпиской ChatGPT. Ответ появляется в чате по мере того, как агент его пишет.||Codex with your ChatGPT subscription. The answer appears as the agent writes it.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Codex CLI и вход через ChatGPT. Если приложение Codex уже стоит, отдельно ничего ставить не нужно.||The Codex CLI and a ChatGPT sign-in. If you already have the Codex app, there is nothing else to install.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «Мастер настройки», шаг «Агенты»||Settings, Setup wizard, Agents step]]</p></div></div></sc-if>
+<sc-if value="{{ a2 }}" hint-placeholder-val="{{ false }}"><div class="spec"><p class="say fresh">[[Встроенный агент на ядре Microsoft FreeHand. Команды выполняет без песочницы, поэтому включайте его в папках, которым доверяете.||A built-in agent on the Microsoft FreeHand core. It runs commands without a sandbox, so use it in folders you trust.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Python 3.10 или новее, Git Bash и вход через ChatGPT или ключ API.||Python 3.10 or newer, Git Bash, and a ChatGPT or API sign-in.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «Экспериментальные функции»||Settings, Experimental features]]</p></div></div></sc-if>
+<sc-if value="{{ a3 }}" hint-placeholder-val="{{ false }}"><div class="spec"><p class="say fresh">[[Claude Code, который обращается не к подписке, а к вашему адресу Anthropic Messages.||Claude Code that talks to your Anthropic Messages address instead of the subscription.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Программа Claude Code, адрес сервиса и ключ.||The Claude Code CLI, the service URL and a key.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «Подключения моделей», Anthropic Messages||Settings, Model connections, Anthropic Messages]]</p></div></div></sc-if>
+<sc-if value="{{ a4 }}" hint-placeholder-val="{{ false }}"><div class="spec"><p class="say fresh">[[Модель на вашем компьютере или любой другой сервер с OpenAI‑совместимым API: LM Studio, Ollama, DeepSeek.||A model on your computer, or any server with an OpenAI-compatible API: LM Studio, Ollama, DeepSeek.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Адрес Chat Completions, название модели и ключ, если сервер его просит.||A Chat Completions URL, the model name, and a key if the server asks for one.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «Подключения моделей», OpenAI Chat Completions||Settings, Model connections, OpenAI Chat Completions]]</p></div></div></sc-if>
+<sc-if value="{{ a5 }}" hint-placeholder-val="{{ false }}"><div class="spec"><p class="say fresh">[[Любая программа, которая понимает Agent Client Protocol. Работает с правами вашего пользователя Windows.||Any program that speaks the Agent Client Protocol. It runs with your Windows user’s rights.]]</p><div><h4>[[Что нужно||What you need]]</h4><p>[[Команда запуска, аргументы и имя, по которому вы будете звать агента.||The start command, its arguments and a name to call the agent by.]]</p></div><div><h4>[[Где подключить||Where to connect]]</h4><p>[[Настройки, «ACP-агент»||Settings, ACP agent]]</p></div></div></sc-if>
+</div>
+</div>
+</div>
+<canvas class="lay" ref="{{ r.cv }}" aria-hidden="true" style="z-index: 2"></canvas>
+</section>
+</div>

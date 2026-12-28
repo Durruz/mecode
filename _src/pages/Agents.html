@@ -1,0 +1,64 @@
+<!--{"title":"Mecode, агенты","w":1440,"h":3559,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="agents" data-page="agents">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="agents" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<dc-import name="Panel" inside="{{ true }}" main="{{ true }}" hint-size="100%,900px"></dc-import>
+
+<section class="sec">
+<div class="wrap have">
+<div>
+<h2 class="h2">[[Что у вас уже есть?||What do you already have?]]</h2>
+<p class="sub" style="margin-top: 18px; max-width: 36ch">[[Включите нужное, и справа загорятся агенты, которых можно подключить сегодня.||Switch on what you have, and the agents you can plug in today light up on the right.]]</p>
+<div class="taps">
+<button type="button" class="tap" onClick="{{ h.claude }}" aria-pressed="{{ has.claude }}" style="--c: var(--coral)"><i></i>[[Подписка Claude||A Claude subscription]]</button>
+<button type="button" class="tap" onClick="{{ h.gpt }}" aria-pressed="{{ has.gpt }}" style="--c: var(--violet)"><i></i>[[Подписка ChatGPT||A ChatGPT subscription]]</button>
+<button type="button" class="tap" onClick="{{ h.key }}" aria-pressed="{{ has.key }}" style="--c: var(--amber)"><i></i>[[Ключ API||An API key]]</button>
+<button type="button" class="tap" onClick="{{ h.own }}" aria-pressed="{{ has.own }}" style="--c: var(--teal)"><i></i>[[Модель на своём компьютере||A model on my computer]]</button>
+</div>
+</div>
+<div class="lamps" aria-live="polite">
+<div data-on="{{ ok.claude }}"><b></b><strong>Claude Code</strong><span>[[мастер поставит и откроет вход||the wizard installs it and opens the sign-in]]</span></div>
+<div data-on="{{ ok.codex }}"><b></b><strong>Codex</strong><span>[[тоже ставится из мастера||installed from the wizard too]]</span></div>
+<div data-on="{{ ok.free }}"><b></b><strong>FreeHand</strong><span>[[встроен, нужен Python 3.10 и Git Bash||built in, needs Python 3.10 and Git Bash]]</span></div>
+<div data-on="{{ ok.api }}"><b></b><strong>[[Claude Code по ключу||Claude Code with a key]]</strong><span>[[адрес Anthropic Messages и ключ||an Anthropic Messages address and a key]]</span></div>
+<div data-on="{{ ok.open }}"><b></b><strong>[[Модель через OpenAI API||A model over the OpenAI API]]</strong><span>[[DeepSeek, LM Studio, Ollama и другие||DeepSeek, LM Studio, Ollama and others]]</span></div>
+<p>{{ sum }}</p>
+</div>
+</div>
+</section>
+
+<section class="sec dark">
+<div class="wrap">
+<div class="lead"><h2 class="h2">[[Сколько свободы дать агенту||How much freedom to give]]</h2><p class="sub">[[Доступ выбирается под полем ввода, для каждого чата свой. Переключите рычаг.||You choose access below the message field, separately for every chat. Move the lever.]]</p></div>
+<div class="acc">
+<div class="duo2" role="radiogroup" aria-label="{{ w.who }}"><button type="button" role="radio" aria-checked="{{ isC }}" onClick="{{ setC }}">Claude Code</button><button type="button" role="radio" aria-checked="{{ isX }}" onClick="{{ setX }}">Codex</button></div>
+<label class="fader four"><input type="range" min="0" max="3" step="1" value="{{ lvl }}" onInput="{{ slide }}" aria-label="{{ w.level }}"></label>
+<div class="lv" aria-hidden="true"><button type="button" tabindex="-1" onClick="{{ g0 }}" data-on="{{ e0 }}">[[Только чтение||Read only]]</button><button type="button" tabindex="-1" onClick="{{ g1 }}" data-on="{{ e1 }}">[[Разрешать правки||Allow edits]]</button><button type="button" tabindex="-1" onClick="{{ g2 }}" data-on="{{ e2 }}">[[Автопроверка||Auto-review]]</button><button type="button" tabindex="-1" onClick="{{ g3 }}" data-on="{{ e3 }}">[[Полный доступ||Full access]]</button></div>
+<div class="perm" aria-live="polite"><sc-for list="{{ perm }}" as="p" hint-placeholder-count="4"><div data-on="{{ p.on }}"><b></b><strong>{{ p.name }}</strong><span>{{ p.note }}</span></div></sc-for></div>
+</div>
+</div>
+</section>
+
+<section class="sec">
+<div class="wrap know">
+<div><h2 class="h2">[[Как подключить агентов к&nbsp;Mecode||How to connect agents to&nbsp;Mecode]]</h2><p class="sub" style="margin-top: 20px; max-width: 34ch">[[Для первого чата достаточно одного агента. Если вы уже работаете с Codex или Claude Code в терминале, подойдёт тот же вход в Windows.||One agent is enough for your first chat. If you already use Codex or Claude Code in a terminal, the same Windows sign-in works here.]]</p>[[||<sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}"><p class="note">Button names on this page are from the English interface, which arrives in Mecode 0.14.</p></sc-if>]]</div>
+<div>
+<details open><summary>[[Codex и Claude Code||Codex and Claude Code]]<i></i></summary><ol>
+<li>[[Запустите Mecode. Шаг «Агенты» в мастере установит Claude Code и Codex и откроет вход в браузере. Начать можно с одного. Мастер открывается и позже: «Настройки», «Мастер настройки».||Start Mecode. The “Agents” step of the wizard installs Claude Code and Codex and opens the sign-in page in your browser. You can start with one. The wizard is also available later: Settings, Setup wizard.]]</li>
+<li>[[Если удобнее сделать это самому, установите <a class="link" href="https://developers.openai.com/codex/cli/">Codex CLI</a> или <a class="link" href="https://code.claude.com/docs/en/overview">Claude Code</a>. В новом терминале запустите <code>codex</code> или <code>claude</code> и войдите в аккаунт. Если Windows не находит команду, проверьте установку и перезапустите терминал.||If you prefer to do it yourself, install <a class="link" href="https://developers.openai.com/codex/cli/">Codex CLI</a> or <a class="link" href="https://code.claude.com/docs/en/overview">Claude Code</a>. Run <code>codex</code> or <code>claude</code> in a new terminal and sign in. If Windows cannot find the command, check the installation and restart the terminal.]]</li>
+<li>[[Выберите папку проекта, создайте чат и укажите <code>@codex</code> или <code>@claude</code> в качестве адресата.||Choose a project folder, create a chat and pick <code>@codex</code> or <code>@claude</code> as the recipient.]]</li></ol></details>
+<details><summary>[[Несколько аккаунтов||Several accounts]]<i></i></summary>
+<p>[[Нажмите <kbd>Ctrl+Shift+U</kbd>, выберите Codex или Claude Code и нажмите «Добавить аккаунт». Профили каждого провайдера переключаются независимо. Для смены вручную сначала дождитесь завершения задач.||Press <kbd>Ctrl+Shift+U</kbd>, choose Codex or Claude Code and click “Add account”. Each provider’s profiles switch on their own. Before switching by hand, wait for running tasks to finish.]]</p>
+<p>[[Чтобы оставить запас на основном аккаунте, откройте «Пороги» и выберите «Оставить 20% и 10%». У других профилей можно оставить оба значения на нуле. Включите «Автопереключение» у нужного провайдера. Mecode проверит другие профили при достижении любого порога. Уже запущенный запрос может затронуть запас.||To keep a reserve on your main account, open “Thresholds” and choose “Keep 20% and 10%”. Other profiles can stay at zero. Turn on “Auto-switching” for the provider, and Mecode checks the other profiles when any threshold is reached. A request that is already running can still use part of the reserve.]]</p>
+<p>[[Молния Fast появляется при подтверждённой поддержке ускорения. Для GPT-6.3 Astra кнопка ∞ включает Persistent, если этот уровень доступен профилю Codex. Оба режима могут расходовать больше лимита.||The lightning button for fast mode appears when support is confirmed. For GPT-6.3 Astra the ∞ button turns on Persistent if your Codex profile has this level. Both can use more of your limit.]]</p></details>
+<details><summary>[[Локальная модель через API||A local model through an API]]<i></i></summary><ol>
+<li>[[Загрузите модель на сервере и включите OpenAI-совместимый API. Например, стандартный адрес LM Studio — <code>http://127.0.0.1:1234/v1</code>. Сверьте порт с настройками сервера.||Load a model on the server and turn on its OpenAI-compatible API. For example, the standard LM Studio address is <code>http://127.0.0.1:1234/v1</code>. Check the port in the server’s settings.]]</li>
+<li>[[В разделе «Подключения моделей» нажмите «Добавить». Выберите LM Studio или «Свой сервер», укажите базовый адрес и формат OpenAI Chat Completions.||In “Model connections” click “Add”. Choose LM Studio or “Your own server”, enter the base address and the OpenAI Chat Completions format.]]</li>
+<li>[[Нажмите «Загрузить модели», выберите модель и сохраните профиль. Если каталог недоступен, введите точный ID модели вручную.||Click “Load models”, choose a model and save the profile. If the catalog is not available, enter the exact model ID yourself.]]</li></ol></details>
+<details><summary>[[Первый запрос||First request]]<i></i></summary>
+<p>[[Для агента с доступом на чтение попробуйте «Найди точку входа проекта и объясни, как запустить приложение. Файлы не меняй». В режиме «Только текст» вставьте в чат фрагмент кода, который хотите разобрать.||For an agent with read access try: “Find the entry point of this project and explain how to run it. Do not change files.” In “Text only” mode paste the piece of code you want to discuss into the chat.]]</p></details>
+<p class="golinks"><a class="btn sm" href="Claude.dc.html">[[Про Claude Code||About Claude Code]]</a><a class="btn sm" href="Codex.dc.html">[[Про Codex CLI||About Codex CLI]]</a><a class="btn light sm" href="[[https://github.com/Durruz/mecode/blob/main/docs/SETTINGS.md||https://github.com/Durruz/mecode/blob/main/docs/en/SETTINGS.md]]">[[Справочник настроек||Settings reference]]</a></p>
+</div>
+</div>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="agents" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>

@@ -1,0 +1,16 @@
+<!--{"title":"Mecode, страница не найдена","w":1440,"h":1802,"bg":"#15181b"}-->
+<div class="{{ shell }}" data-l="{{ l }}" data-p="lost" data-page="lost">
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Top" page="lost" inside="{{ true }}" hint-size="100%,84px"></dc-import></sc-if>
+<section class="lost gridded" ref="{{ r.box }}">
+<canvas class="lay" ref="{{ r.back }}" aria-hidden="true"></canvas>
+<p class="word n404" ref="{{ r.word }}">404</p>
+<div class="wrap" style="z-index: 1; text-align: center">
+<h1 class="h2" style="color: #fafaf8">[[Этот провод никуда не ведёт||This wire leads nowhere]]</h1>
+<p class="sub" style="margin: 14px auto 0; max-width: 44ch; color: #c9cfd3">[[Страницы по такому адресу нет. Возьмите штекер и воткните в гнездо, он вернёт вас на главную.||There is no page at this address. Take the plug and put it into the socket, and it brings you home.]]</p>
+<a ref="{{ r.home }}" class="btn light" href="Home.dc.html" onClick="{{ to.home }}" style="position: relative; margin-top: 30px"><i class="sock" ref="{{ r.sock }}" data-near="{{ near }}" style="left: 50%; bottom: -12px"></i>[[На главную||Go home]]</a>
+</div>
+<canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 2"></canvas>
+<button ref="{{ r.plug }}" type="button" class="grab" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ key }}" aria-label="{{ w.plug }}"></button>
+</section>
+<sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="lost" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
+</div>
