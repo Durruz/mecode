@@ -248,7 +248,7 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
 pub(super) fn prompt(spec: &TurnSpec) -> String {
     if spec.pair_review {
         // exec does not receive turn/start.outputSchema. Do not retry an already started turn.
-        return format!("{}\nJSON: {{\"summary\":\"…\",\"opened\":false,\"findings\":[{{\"file\":\"path:line\",\"text\":\"…\",\"n\":null}}]}}", spec.prompt);
+        return format!("{}{}", spec.prompt, crate::pair::REVIEW_SHAPE);
     }
     if (spec.inline_rules || spec.session.is_none()) && !spec.system.is_empty() {
         format!("{}\n\n---\n\n{}", spec.system, spec.prompt)

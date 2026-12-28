@@ -2878,6 +2878,155 @@ for raw in sys.stdin:
         Ok(())
     }
 
+    /// Сервер, совместимый с OpenAI: модель пользуется файлами, если ей их дали, и отвечает по просьбе Mecode.
+    async fn fake_chat_model(asked: Arc<Mutex<Vec<serde_json::Value>>>) -> anyhow::Result<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}/v1", listener.local_addr()?);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let asked = Arc::clone(&asked);
+                tokio::spawn(async move {
+                    let mut raw = Vec::new();
+                    let body = loop {
+                        let mut part = [0u8; 8192];
+                        let n = stream.read(&mut part).await.unwrap_or(0);
+                        if n == 0 { return; }
+                        raw.extend_from_slice(&part[..n]);
+                        let text = String::from_utf8_lossy(&raw).into_owned();
+                        let Some((head, _)) = text.split_once("\r\n\r\n") else { continue };
+                        let length: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+                        let at = head.len() + 4;
+                        if raw.len() >= at + length { break serde_json::from_slice::<serde_json::Value>(&raw[at..at + length]).unwrap(); }
+                    };
+                    let has = |name: &str| body["tools"].as_array().is_some_and(|t| t.iter().any(|t| t["function"]["name"] == name));
+                    let used = body["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+                    let prompt = body["messages"][1]["content"].as_str().unwrap_or("").to_owned();
+                    let last = prompt.rsplit("[system]:").next().unwrap_or("").to_owned();
+                    let call = |name: &str, args: serde_json::Value| serde_json::json!({"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":name,"arguments":args.to_string()}}]});
+                    let say = |text: String| serde_json::json!({"role":"assistant","content":text});
+                    let message = if last.contains("<mecode_review") {
+                        if has("read_file") && !used { call("read_file", serde_json::json!({"path":"total.js"})) }
+                        else if last.contains("round=\"1\"") { say("Смотрю.\n{\"summary\":\"Есть ошибка.\",\"opened\":true,\"findings\":[{\"file\":\"total.js:1\",\"text\":\"вычитает\",\"n\":null}]}".into()) }
+                        else { say("{\"summary\":\"Теперь верно.\",\"opened\":true,\"findings\":[]}".into()) }
+                    } else if last.contains("<mecode_persistent_round>") {
+                        let id = last.split("\"run_id\":\"").nth(1).and_then(|t| t.split('"').next()).unwrap().to_owned();
+                        let step = if last.contains("Шаг 1 из") { 1 } else { 2 };
+                        if has("write_file") && !used { call("write_file", serde_json::json!({"path":format!("step-{step}.txt"),"content":"ok"})) }
+                        else if step == 1 { say("Записал первый файл. Дальше второй.".into()) }
+                        else { say(format!("Оба файла на месте.\n```mecode-persistent\n{{\"run_id\":\"{id}\",\"status\":\"done\",\"summary\":\"Два файла готовы\"}}\n```")) }
+                    } else if has("write_file") && !used {
+                        call("write_file", serde_json::json!({"path":"total.js","content":if last.contains("<mecode_fix") {"a+b"} else {"a-b"}}))
+                    } else if last.contains("<mecode_fix") {
+                        say("Исправил.\n```mecode-fixes\n{\"items\":[{\"n\":1,\"status\":\"fixed\"}]}\n```".into())
+                    } else { say(if used { "Готово." } else { "Файлов не вижу." }.into()) };
+                    asked.lock().unwrap().push(body);
+                    let answer = serde_json::json!({"choices":[{"message":message,"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":10}}).to_string();
+                    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes()).await;
+                });
+            }
+        });
+        Ok(base)
+    }
+
+    /// «С проверкой» и «Автопилот» целиком на моделях через API: у исполнителя есть файлы, у проверяющего только чтение.
+    #[tokio::test]
+    async fn api_models_work_in_every_role() -> anyhow::Result<()> {
+        use crate::pair::{FindingState, PairStage, PairStart};
+        let dir = std::env::temp_dir().join(format!("mecode-api-modes-{}", uuid::Uuid::new_v4()));
+        let workspace = dir.join("project");
+        std::fs::create_dir_all(&workspace)?;
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let base = fake_chat_model(Arc::clone(&asked)).await?;
+        let hub = Hub::new(Config::default(), &dir.join("data"))?;
+        let (doer, reviewer) = (AgentId::AcpProfile(uuid::Uuid::new_v4()), AgentId::AcpProfile(uuid::Uuid::new_v4()));
+        let profile = |name: &str| serde_json::json!({"name":name,"alias":name.to_lowercase(),"launch":{"bin":"","args":[]},"chat_api":{"base_url":base,"models":["m"],"keyed":false}});
+        let outside = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        hub.patch_preferences(serde_json::json!({"acp_profiles":{"entries":{doer.name():profile("DeepSeek"),reviewer.name():profile("Qwen"),
+            outside.name():{"name":"Other","alias":"other","launch":{"bin":"agent.exe","args":[]}}}}}))?;
+        let room = hub.create_room("API", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        let task = || PairStart { task: "Напиши total.js".into(), doer, reviewer, max_rounds: 2, attachments: vec![] };
+        let refused = async |start: PairStart| hub.start_pair(id, start).await.unwrap_err().to_string();
+        let text = refused(task()).await;
+        assert!(text.contains("DeepSeek доступ «Только текст»"), "{text}");
+        let text = refused(PairStart { reviewer: outside, ..task() }).await;
+        assert!(text.contains("нельзя запретить правки"), "{text}");
+        hub.set_agent_access(id, doer, AgentSettings { permission: Permission::Edits, ..Default::default() }, true)?;
+
+        let wait = async |marker: &str| -> anyhow::Result<Message> {
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                loop {
+                    if let Some(found) = hub.messages(id)?.into_iter().rev().find(|m| m.text.contains(marker)) { return anyhow::Ok(found); }
+                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                }
+            }).await.with_context(|| format!("не дождались {marker}: {:?}", hub.messages(id)))?
+        };
+        hub.start_pair(id, task()).await?;
+        let last = wait("```mecode-pair").await?;
+        settle(&hub, id).await;
+        let run = hub.room(id)?.room.pair.unwrap();
+        assert_eq!((run.stage, run.round, run.approved), (PairStage::Done, 2, true), "{:?}", run.reason);
+        assert_eq!(run.findings[0].state, FindingState::Fixed);
+        assert!(last.text.starts_with("Qwen проверил работу DeepSeek.") && last.text.contains("\"files\":[\"total.js\"]"), "{}", last.text);
+        assert_eq!(std::fs::read_to_string(workspace.join("total.js"))?, "a+b");
+        assert!(!hub.room(id)?.room.chat_tools.contains(&reviewer), "проверка не меняет доступ чата");
+        for body in asked.lock().unwrap().iter().filter(|b| b["messages"][1]["content"].as_str().unwrap().contains("<mecode_review")) {
+            let tools: Vec<_> = body["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+            assert!(tools.contains(&"read_file") && !tools.contains(&"write_file"), "{tools:?}");
+            assert!(body["messages"][1]["content"].as_str().unwrap().contains("\"findings\":[{"), "без схемы модель получает образец ответа");
+        }
+
+        asked.lock().unwrap().clear();
+        let started = hub.start_autopilot(id, serde_json::from_value(serde_json::json!({"objective":"Сделай два файла","agent":doer}))?).await?;
+        let last = wait("```mecode-pilot").await?;
+        let run = hub.persistent_status(id)?.unwrap();
+        assert_eq!((run.status, run.rounds, run.reason.as_deref()), (crate::persistent::PersistentStatus::Done, 2, Some("Два файла готовы")));
+        assert!(workspace.join("step-1.txt").exists() && workspace.join("step-2.txt").exists());
+        assert!(last.text.contains("step-1.txt") && last.text.contains("step-2.txt") && !last.text.contains("total.js"), "{}", last.text);
+        let second = asked.lock().unwrap().iter().filter_map(|b| b["messages"][1]["content"].as_str().map(str::to_owned)).find(|p| p.contains("Шаг 2 из 50")).unwrap();
+        assert!(second.contains("Уже сделано:\n1. Записал первый файл."), "модель без памяти получает журнал: {second}");
+        assert!(hub.messages(id)?.iter().any(|m| m.seq == started.task_seq && m.author == Author::User && m.text == "Сделай два файла"), "цель видна в чате");
+        settle(&hub, id).await;
+        drop(hub);
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    /// «Отправить сразу» во время автопилота: агент читает сообщение посреди шага, и работа идёт дальше.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn autopilot_takes_a_message_in_the_middle_of_a_step() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let (workspace, cli) = (dir.join("project"), dir.join("cli"));
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::create_dir_all(&cli)?;
+        let mut config = Config::default();
+        config.claude.bin = fake_claude(&cli)?;
+        let hub = Hub::new(config, &dir.join("data"))?;
+        let room = hub.create_room("Автопилот", &workspace.to_string_lossy())?;
+        let id = room.id.as_str();
+        let begun = async |count: usize| tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while hub.messages(id).unwrap().iter().filter(|m| m.text == "Начал").count() < count { tokio::time::sleep(std::time::Duration::from_millis(15)).await; }
+        }).await;
+        hub.start_autopilot(id, serde_json::from_value(serde_json::json!({"objective":"ДОЛГО","agent":"claude"}))?).await?;
+        begun(1).await?;
+        hub.send(id, "и ещё вот это", SendOptions { steer: true, ..Default::default() })?;
+        assert!(hub.persistent_status(id)?.unwrap().active());
+        begun(2).await?;
+        let run = hub.persistent_status(id)?.unwrap();
+        assert!(run.active() && run.rounds == 2, "следующий шаг начался сам: {run:?}");
+        hub.stop(id)?;
+        settle(&hub, id).await;
+        assert_eq!(hub.persistent_status(id)?.unwrap().status, crate::persistent::PersistentStatus::Stopped);
+        drop(hub);
+        for _ in 0..100 {
+            if std::fs::remove_dir_all(&dir).is_ok() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
+    }
+
     /// Подключение по ключу тоже держит процесс открытым, и его адрес не попадает в подписку.
     #[cfg(windows)]
     #[tokio::test]

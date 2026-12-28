@@ -179,7 +179,6 @@
   & .composer :is(#tools-toggle, #voice-input, #split-attach):is(:hover:enabled, [aria-expanded=true]) { background: var(--hover); color: var(--text); }
   & .composer .targets input:checked + span { background: var(--selected); color: var(--text); }
   & .composer .targets label > span { border-radius: 8px; }
-  & .composer .pair-setup { background: var(--selected); color: var(--text); }
   & .stop { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
   & .stop:hover:enabled { background: var(--selected); }
   & .composer :is(.model-control, .permission-control, .context-control):hover:enabled { border-color: transparent; }

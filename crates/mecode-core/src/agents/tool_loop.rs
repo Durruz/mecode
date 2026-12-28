@@ -318,6 +318,17 @@ pub fn openai_tools() -> Vec<Value> {
         .collect()
 }
 
+/// Последний запрос хода идёт без инструментов: сделанное не должно пропасть из-за числа действий.
+fn wrap_up(messages: &mut Vec<Value>) {
+    const TEXT: &str = "You have used all the tool calls of this reply. Do not call tools now. Say briefly what is done and what is left.";
+    // Anthropic Messages не принимает два сообщения пользователя подряд: дописываем к результатам инструментов.
+    if let Some(blocks) = messages.last_mut().filter(|m| m["role"] == "user").and_then(|m| m["content"].as_array_mut()) {
+        blocks.push(json!({ "type": "text", "text": TEXT }));
+    } else {
+        messages.push(json!({ "role": "user", "content": TEXT }));
+    }
+}
+
 /// Итог хода: финальный текст и число использованных раундов.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AgentOutcome {
@@ -347,12 +358,15 @@ where
         if cancel.is_cancelled() {
             bail!("Запрос остановлен");
         }
+        let last = round + 1 == MAX_ROUNDS;
+        if last { wrap_up(&mut messages); }
         let mut body = json!({
             "model": model,
             "max_tokens": MAX_TOKENS,
             "messages": messages.clone(),
             "tools": tools.clone(),
         });
+        if last { body["tool_choice"] = json!({ "type": "none" }); }
         if let Some(system) = system {
             body["system"] = json!(system);
         }
@@ -420,12 +434,14 @@ where
         if cancel.is_cancelled() {
             bail!("Запрос остановлен");
         }
+        let last = round + 1 == MAX_ROUNDS;
+        if last { wrap_up(&mut messages); }
         let body = json!({
             "model": model,
             "max_tokens": MAX_TOKENS,
             "messages": messages.clone(),
             "tools": tools.clone(),
-            "tool_choice": "auto",
+            "tool_choice": if last { "none" } else { "auto" },
         });
         let response = send(body).await?;
         let message = response["choices"][0]["message"].clone();
@@ -571,6 +587,22 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.text, "Готово.");
         assert_eq!(outcome.rounds, 2);
+    }
+
+    #[tokio::test]
+    async fn a_long_turn_ends_with_a_report_instead_of_an_error() {
+        let outcome = run_openai_loop(
+            |body: Value| async move {
+                Ok(if body["tool_choice"] == "none" {
+                    assert!(body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("what is left"));
+                    json!({"choices": [{"message": {"content": "Осталось две страницы."}}]})
+                } else {
+                    json!({"choices": [{"message": {"content": null, "tool_calls": [{"id": "c", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]}}]})
+                })
+            },
+            &Silent, "m", vec![json!({"role": "user", "content": "x"})], openai_tools(), &CancellationToken::new(),
+        ).await.unwrap();
+        assert_eq!((outcome.text.as_str(), outcome.rounds), ("Осталось две страницы.", MAX_ROUNDS));
     }
 
     #[tokio::test]

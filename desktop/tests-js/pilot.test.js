@@ -1,38 +1,57 @@
 "use strict";
-require('./window-context.js');
-const {test}=require("node:test");
-const assert=require("node:assert/strict");
-const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
-const ctx=vm.createContext({document:{addEventListener(){}},splitAgentQuestion:()=>({})});
-for(const f of ["team","inbox"]) vm.runInContext(fs.readFileSync(path.join(__dirname,"../ui",f+".js"),"utf8"),ctx);
-test("Автопилот оставляет одного агента и копирует настройки для всех шагов",()=>{
-  const cfg={permission:"read"};
-  const steps=ctx.pilotSteps("\n first\nsecond \n","codex",cfg);
-  assert.equal(steps.length,2);
-  assert.equal(steps[0].target,"codex");
-  assert.equal(steps[1].instruction,"second");
-  cfg.permission="full";
-  assert.equal(steps[1].settings.permission,"read");
-  assert.throws(()=>ctx.pilotSteps("","codex",cfg));
-  assert.throws(()=>ctx.pilotSteps("step\n".repeat(9),"codex",cfg));
+const {test} = require("node:test");
+const assert = require("node:assert/strict");
+const {modesContext, plain} = require("./modes-context.js");
+
+const run = (values = {}) => ({id: "p", objective: "Все тесты проходят", agent: "acp-deep", status: "active", rounds: 2, max_rounds: 50, max_minutes: 120,
+  started_at: "2026-01-01T00:00:00Z", spent: 0, queue: [], steps: [], reason: null, hold: false, ...values});
+
+test("Автопилот: подходит любой включённый агент, пределы берутся из известных", () => {
+  const {ctx} = modesContext();
+  assert.equal(ctx.pilotSetup(["acp-deep"], {}).agent, "acp-deep");
+  assert.equal(ctx.pilotSetup([], {}), null);
+  assert.deepEqual(plain(ctx.pilotSetup(["claude", "codex"], {agent: "codex", minutes: 7, steps: 20, tokens: 500000}, "claude")), {agent: "codex", minutes: 120, steps: 20, tokens: 500000});
+  assert.equal(ctx.pilotSetup(["claude", "codex"], {agent: "ушёл"}, "codex").agent, "codex", "сначала тот, с кем говорят в чате");
+  assert.deepEqual(plain(ctx.pilotGoals("\n  Первая \r\n\nВторая  ")), ["Первая", "Вторая"]);
+  assert.deepEqual([30, 60, 120, 1440].map(ctx.pilotTime), ["30 минут", "1 часа", "2 часов", "24 часов"]);
 });
-test("Вопросы и ошибки не теряются среди завершённых ходов",()=>{
-  assert.equal(ctx.turnKind({kind:"chat",text:"Продолжать?"}),"input");
-  assert.equal(ctx.turnKind({kind:"error",text:"нет ответа"}),"error");
-  assert.equal(ctx.turnKind({kind:"chat",text:"Готово"}),"done");
-  const run={id:"a",room_id:"a",status:"running",team:{autopilot:true,awaiting:true},updated_at:123};
-  assert.equal(ctx.workflowNotice(run),null);
-  run.status="paused";
-  const item=ctx.workflowNotice(run);
-  assert.equal(item.source,"Автопилот");
-  assert.equal(item.label,"Нужен ответ");
-  assert.equal(item.kind,"input");
+
+test("Автопилот: запуск отправляет цель, пределы и очередь, а чат остаётся за тем же агентом", async () => {
+  const calls = [];
+  const {ctx, get} = modesContext({roomPath: (id, tail = "") => "/api/rooms/" + id + tail, request: async (url, method, body) => { calls.push([method, url, body]); }});
+  ctx.setChatMode("r1", "autopilot");
+  ctx.pilotPick({agent: "acp-deep", steps: 20});
+  get("pilotQueues").set("r1", "Документация\nСсылки");
+  await get("modes").autopilot.start("r1", "Все тесты проходят", ["a1"]);
+  assert.deepEqual(plain(calls), [
+    ["POST", "/api/rooms/r1/persistent", {agent: "acp-deep", objective: "Все тесты проходят", max_minutes: 120, max_rounds: 20, queue: ["Документация", "Ссылки"], attachments: ["a1"]}],
+    ["PUT", "/api/rooms/r1/target", {target: "acp-deep"}]]);
+  assert.equal(ctx.chatMode("r1"), "", "следующее сообщение — обычное");
+  assert.equal(get("pilotQueues").size, 0);
 });
-test("Уведомления упорядочены, ограничены и не дублируются",()=>{
-  let items=[];
-  for(let i=0;i<110;i++)items=ctx.addNotice(items,{id:"a"+i,at:i});
-  assert.equal(items.length,100);
-  assert.equal(items[0].at,109);
-  items[0].read=true;
-  assert.equal(ctx.addNotice(items,{id:"a109",at:109})[0].read,true);
+
+test("Автопилот: карточка хода называет причину остановки и предлагает нужное действие", () => {
+  const {ctx} = modesContext();
+  const view = values => ctx.pilotRunView({id: "r1", busy: [], persistent: run(values)}), labels = values => plain(view(values).buttons.map(button => button.label));
+  assert.equal(view({}).title, "DeepSeek идёт к цели");
+  assert.deepEqual(labels({}), ["Пауза", "Стоп"]);
+  const paused = {status: "paused", paused_at: "2026-01-01T00:10:00Z"};
+  assert.deepEqual(labels({...paused, reason: "Пауза пользователя"}), ["Продолжить", "Закончить"]);
+  assert.equal(view({...paused, reason: "Пауза пользователя"}).cards[1].text, "на паузе");
+  assert.equal(view({...paused, reason: "Достигнут лимит раундов"}).cards[1].text, "шаги кончились");
+  assert.equal(view({...paused, reason: "Три сбойных раунда подряд"}).cards[1].text, "три сбоя подряд");
+  assert.equal(view({...paused, reason: "Агент отключён"}).cards[1].text, "Агент отключён", "незнакомую причину показываем словами ядра");
+  assert.deepEqual(labels({...paused, reason: "Достигнут лимит раундов"}), ["Дать ещё столько же шагов", "Закончить"]);
+  assert.deepEqual(labels({...paused, reason: "Истёк лимит времени"}), ["Дать ещё столько же времени", "Закончить"]);
+  assert.deepEqual(labels({...paused, reason: "Достигнут бюджет токенов"}), ["Дать ещё столько же токенов", "Закончить"]);
+  assert.equal(view({...paused, hold: true, reason: "Агент ждёт вашего ответа"}).title, "DeepSeek ждёт вашего ответа");
+  assert.match(view({retry_at: new Date(Date.now() + 9500).toISOString()}).cards[1].text, /повтор через (9|10) с/);
+  assert.equal(view({queue: ["ещё", "две"]}).cards[2].text, "потом ещё 2 цели");
+});
+
+test("Автопилот: файлы считаются с начала работы, чужие и прочитанные не считаются", () => {
+  const messages = [[1, "acp-deep", "Write: old.js"], [6, "acp-deep", "Write: a.js"], [7, "acp-deep", "Write: a.js"], [8, "acp-deep", "Read: b.js"], [9, "claude", "Write: c.js"]]
+    .map(([seq, author, text]) => [seq, {seq, author, text, kind: "activity"}]);
+  const {ctx} = modesContext({history: new Map([["r1", new Map(messages)]])});
+  assert.equal(ctx.pilotFiles({id: "r1", persistent: run({task_seq: 5})}), 1);
 });

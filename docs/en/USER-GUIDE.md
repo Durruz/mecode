@@ -56,13 +56,55 @@ Data is stored in `%APPDATA%\mecode`. To open a separate profile run `mecode.exe
 
 Each agent has its own limit and context. To work in parallel, set how many agents can run at the same time. If agents address each other, **Agents replying to each other** under **Settings → General** stops an endless exchange.
 
+### Three modes: With review, Team, Autopilot
+
+Choose a mode in the list above the message field, next to the folder name. The message field shows who does what. Click an agent's card to change the agent, its model or access.
+
+| Mode | When to use it | How it works |
+| --- | --- | --- |
+| **With review** | A change that has to be right | One agent does it, another reviews it, the first one fixes the findings |
+| **Team** | A big task with independent parts | A lead splits the task, workers do the parts at the same time, a reviewer checks them together |
+| **Autopilot** | A clear goal with many steps | One agent decides what to do next until it reaches the goal or the limit |
+
+All three work with Claude, Codex and models connected through an API, such as DeepSeek. Such a model needs access to files. If it has none, an **Allow edits** button appears next to the warning.
+
+While a mode is working, a card above the message field shows who is doing what and how much has been spent, with **Pause** and **Stop**. The same card appears in a second chat and on the canvas. A chat that waits for your decision has a question mark in the list. The result stays in the chat.
+
 ### Do and review
 
-Choose **With review** in the mode list above the message field and send a task. One agent does it, the other checks it, and the first one fixes the findings. The button on the right shows who does what and how many reviews are allowed. The default is two reviews, which means at most four answers.
+Choose **With review** and send a task. The default is two reviews, which means at most four answers. The mode stays on for your next messages.
 
-The reviewer does not change files. It can still run commands you have allowed in Claude Code's own settings. A message sent during the work adds to the current turn, and **Stop** stops both agents. At the end you get a card with the changed files, what was fixed, what is left and where the agents disagreed. If the reviewer could not open the files, the card says the review is incomplete. **Fix the rest** starts another round.
+- **The reviewer** does not change files. Claude, Codex and API models can review. The reviewer can still run commands you have allowed in Claude Code's own settings.
+- **If the agent asks you something**, the work waits. Reply and it goes on by itself.
+- **Your message** during the work joins the current turn. **Stop** stops both agents.
+- **The result** shows what was fixed, what is left, where the agents disagreed and which files changed. If the reviewer did not open the files, the result says so. **Fix the rest** starts another round.
 
-In **Team** mode click **Assemble a team** to appoint a lead, two workers and a reviewer. [Runs, limits, file conflicts and repeated review](../RELEASE-0.9.16.md) (RU)
+### Team
+
+Choose **Team** and describe a big task.
+
+1. The lead opens the project and splits the task into parts. It does not change files.
+2. Read the plan. **Edit** lets you change any part. Work starts when you click **Start work**.
+3. The workers do the parts at the same time, each in its own copy of the project. If two of them changed the same place, the second one redoes its part on top of the other's changes.
+4. The reviewer looks at everything together. The workers fix the findings themselves, up to two times.
+5. Click **View changes**, then **Move to the project**. Your files do not change before that. **Undo the move** takes the changes back.
+
+The folder can be without Git or have unfinished changes: the team starts from what is there. Git only has to be installed. Files with keys and passwords, such as `.env`, are not copied unless you added them to Git yourself.
+
+**Details** on the card opens the tasks, reports, changes and the chat of every member. You can also stop one of them there. The chat stays free while the team works, so you can write about something else. The default limit is 16 replies for the whole team.
+
+### Autopilot
+
+Choose **Autopilot** and write the result you need, for example “All tests pass”. The agent takes a step, checks it and moves on to the next one.
+
+- **The limit** is 2 hours and 50 steps by default. You can limit tokens too. When the limit is reached, the work stops, and a button on the card gives the same amount again.
+- **Access.** With **Allow edits** Claude does not run commands, so it cannot run the tests itself. **Allow commands** switches it to **Auto-review**.
+- **You can write to the agent** at any time. It takes your message into account and goes on. If the agent asks you something, the work waits for your reply.
+- **Next goals** go into a queue. The agent takes them up when the first one is done.
+- **After a network or server failure** the agent tries again in 10 seconds, then in a minute. A third failure in a row pauses the work.
+- **“Goal reached”** is the agent's own conclusion. The result says how it was checked and what was done at every step.
+
+Autopilot is not the ∞ Persistent level in Codex. Mecode runs the steps, so the mode is the same for every model.
 
 ## Model, reasoning, access and limits
 

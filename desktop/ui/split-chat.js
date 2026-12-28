@@ -125,6 +125,7 @@ class SplitChat {
     this.pending = null;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
+    this.paintModes();
     this.feed.replaceChildren();
     this.el("split-live").replaceChildren();
     this.el("split-files").replaceChildren();
@@ -279,11 +280,17 @@ class SplitChat {
     for (const button of container.querySelectorAll("button")) button.disabled = sending.has(id);
   }
 
+  // Ход работы «С проверкой», «Команды» и «Автопилота»: план и вопросы видны и в этом чате.
+  paintModes() {
+    renderModeRuns(rooms.get(this.id), this.el("split-mode-run"));
+  }
+
   renderControls() {
     if (this === splitChat) $("split-toggle").disabled = !this.id && (!connected || creatingRoom);
     const id = this.id;
     const room = rooms.get(id);
     if (!id || !room) return;
+    this.paintModes();
     const target = savingTarget.get(id) || room.default_target || "all";
     const choices = [...agents, ...acpProfiles.map(profile => profile.id)].filter(agent => !disabledAgentMap[agent]);
     this.options(this.el("split-target"), [["all", tr("Всем")], ...choices.map(agent => [agent, names[agent]])], target);

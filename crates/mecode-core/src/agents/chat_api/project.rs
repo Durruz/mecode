@@ -190,22 +190,19 @@ impl Project<'_> {
 impl ToolExecutor for Project<'_> {
     async fn execute(&self, name: &str, input: &Value) -> Result<String, ToolError> {
         let result = self.apply(name, input).await;
-        let detail = input["path"]
-            .as_str()
-            .or_else(|| input["command"].as_str())
-            .unwrap_or(".");
-        let state = if result.is_ok() {
-            "Выполнено"
-        } else {
-            "Отклонено"
+        let detail = crate::agents::clip(
+            input["path"].as_str().or_else(|| input["command"].as_str()).unwrap_or("."),
+            180,
+        );
+        // Те же слова, что у Claude Code: окно узнаёт действие, а итог режима — изменённые файлы.
+        let line = match name {
+            _ if result.is_err() => format!("Отклонено · {name} {detail}"),
+            "read_file" => format!("Read: {detail}"),
+            "write_file" => format!("Write: {detail}"),
+            "list_files" => format!("Glob: {detail}"),
+            _ => format!("$ {detail}"),
         };
-        let _ = self
-            .events
-            .send(AgentEvent::Activity(format!(
-                "{state} · {name} {}",
-                crate::agents::clip(detail, 180)
-            )))
-            .await;
+        let _ = self.events.send(AgentEvent::Activity(line)).await;
         result
             .map(|s| crate::agents::clip(&s, tool_loop::MAX_TOOL_OUTPUT))
             .map_err(|e| ToolError::Spawn(e.to_string()))

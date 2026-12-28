@@ -30,8 +30,8 @@
 button[aria-expanded=true] > .menu-chevron, .profile-overflow[open] > summary .menu-chevron { transform: rotate(180deg); }
 .settings-search-field::after { content: none; }
 .settings-search-field::before { width: 16px; height: 16px; top: calc(50% - 8px); left: 11px; border: 0; border-radius: 0; background: currentColor; mask: var(--i-search) center / contain no-repeat; }
-:is(.design-choice[aria-pressed=true] strong, .fh-option[aria-pressed=true], #chat-mode-menu button[aria-checked=true], .chat-tools .copied, .turn-card li:not(.is-failed))::after { mask: var(--i-check) center / contain no-repeat; }
-.design-choice[aria-pressed=true] strong::after, #chat-mode-menu button[aria-checked=true]::after, .chat-tools .copied::after { content: ""; width: 15px; height: 15px; background: currentColor; }
+:is(.design-choice[aria-pressed=true] strong, .fh-option[aria-pressed=true], .chat-tools .copied, .turn-card li:not(.is-failed))::after { mask: var(--i-check) center / contain no-repeat; }
+.design-choice[aria-pressed=true] strong::after, .chat-tools .copied::after { content: ""; width: 15px; height: 15px; background: currentColor; }
 .design-choice[aria-pressed=true] strong::after { background: var(--accent); }
 .fh-option[aria-pressed=true]::after { content: ""; background: var(--accent); }
 .turn-card li:not(.is-failed)::before { content: ""; width: 12px; height: 12px; background: var(--accent); mask: var(--i-check) center / contain no-repeat; }

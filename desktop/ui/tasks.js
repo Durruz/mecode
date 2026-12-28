@@ -104,8 +104,8 @@ async function renderTasksPanel(content) {
   if (source) {
     const entry = node('div', 'team-launch');
     const text = node('div');
-    text.append(node('strong','',tr('Команда')), node('small','',tr('Роли, задания и прогресс')));
-    entry.append(text, settingsButton(tr('Открыть'), () => openTeam(source), 'bb-button'));
+    text.append(node('strong','',tr('Команда')), node('small','',modeTexts.team));
+    entry.append(text, settingsButton(tr('Выбрать'), () => pickChatMode('team'), 'bb-button'));
     page.append(entry, renderTaskBoard(source));
   }
   const create = settingsButton(tr("Создать рабочую копию"), async () => {

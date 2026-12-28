@@ -76,7 +76,8 @@ class CanvasChat extends SplitChat {
   // Чем агент занят прямо сейчас: строка над полем ввода.
   paintTurn() {
     const room = rooms.get(this.id);
-    const working = room && connected ? [...new Set([...room.busy, ...(room.queued || [])])] : [];
+    this.paintModes();
+    const working = room && connected ? [...new Set([...room.busy, ...(room.queued || [])])].filter(agent => !Object.values(modes).some(mode => mode.covers?.(room, room, agent))) : [];
     this.turn.hidden = !working.length;
     while (this.turn.children.length > working.length) this.turn.lastElementChild.remove();
     working.forEach((agent, i) => {
@@ -99,7 +100,9 @@ class CanvasChat extends SplitChat {
 function canvasWord(message) {
   const {text, question} = splitAgentQuestion(message.text || "");
   const agent = !["user", "system"].includes(message.author);
-  const body = message.kind === "pair" ? pairResult(message.text)?.head || "" : text;
+  // Просьбы агентам пропускаем, из итогов режимов берём слова без данных карточки.
+  const service = message.author === "system" && (message.kind === "pair" || message.kind === "persistent");
+  const body = !service ? text : /^<mecode_/.test(text) ? "" : text.replace(/\s*```mecode-[^]*$/, "");
   return {author: message.author, kind: message.kind, ts: message.ts, text: (question || body).trim().slice(0, 400),
     asks: agent && message.kind === "chat" && Boolean(question || /\?\s*$/.test(text))};
 }
@@ -118,6 +121,8 @@ function canvasFace(agent) {
 
 // Состояние чата одним словом. `rank` задаёт порядок столбцов в раскладке «По состоянию»: сначала то, что ждёт человека.
 function canvasState(room, word) {
+  const run = modeState(room);
+  if (run) return run.asks ? {key: "ask", rank: 0, label: tr("Ждут вас"), text: run.title} : {key: "work", rank: 2, label: tr("В работе"), text: run.title};
   const agent = room.busy?.[0];
   if (agent) return {key: "work", rank: 2, label: tr("В работе"), text: liveTurn(room, agent).label};
   if (room.queued?.length) return {key: "work", rank: 2, label: tr("В работе"), text: tr("В очереди")};

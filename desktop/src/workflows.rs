@@ -203,7 +203,7 @@ impl WorkflowRuns {
         Ok(history)
     }
 
-    fn cancel(&self, hub: &Hub, run_id: &str) -> Result<WorkflowRun, String> {
+    fn cancel(&self, hub: &Arc<Hub>, run_id: &str) -> Result<WorkflowRun, String> {
         let current = self.active.lock().unwrap().get(run_id).cloned();
         if let Some(current) = current {
             let mut run = current.lock().unwrap();
@@ -226,6 +226,12 @@ impl WorkflowRuns {
             .ok_or("Запуск не найден")?;
         if run.status.active() {
             Err("Остановите запуск в том экземпляре Mecode, из которого он был запущен".into())
+        } else if run.status == WorkflowStatus::Paused {
+            // На паузе никто не работает: «Закончить» только закрывает запуск.
+            let (_lock, mut run) = self.locked_team(run_id)?;
+            let completed = run.completed_steps;
+            self.transition(&mut run, WorkflowStatus::Canceled, completed, None)?;
+            Ok(run)
         } else {
             Ok(run)
         }
@@ -386,7 +392,12 @@ pub fn start_workflow(
 ) -> Result<WorkflowRun, String> {
     let (title, text) = library.workflow(&workflow_id)?;
     let steps = parse_steps(&text)?;
-    start_run(hub, workflows, room_id, RunPlan { workflow_id, title, target, steps, team: None })
+    start_run(hub.inner(), workflows.inner(), room_id, RunPlan { workflow_id, title, target, steps, team: None })
+}
+
+/// Git и ожидание файлов не должны останавливать окно: такие команды работают в отдельном потоке.
+async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|error| error.to_string())?
 }
 
 pub mod team;
@@ -396,9 +407,13 @@ pub use team::TeamPlan;
 use team::TeamTask;
 
 #[tauri::command]
-pub fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
-                  room_id: String, team: TeamPlan) -> Result<WorkflowRun, String> {
-    let mut team = team;
+pub async fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
+                        room_id: String, team: TeamPlan, attachments: Option<Vec<String>>) -> Result<WorkflowRun, String> {
+    let (hub, workflows) = (hub.inner().clone(), workflows.inner().clone());
+    apart(move || begin_team(&hub, &workflows, room_id, team, &attachments.unwrap_or_default())).await
+}
+
+fn begin_team(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, mut team: TeamPlan, attachments: &[String]) -> Result<WorkflowRun, String> {
     team.reset_runtime();
     let steps = team.steps()?;
     let source = hub.room(&room_id).map_err(|e| e.to_string())?.room;
@@ -406,7 +421,10 @@ pub fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRun
         return Err("Выберите обычный чат с доступной папкой проекта".into());
     }
     if team.isolated {
-        team.base = team_git::clean_base(&source.workspace)?;
+        workflows.sweep();
+        let repo = team_git::Repo::open(&source.workspace, &workflows.stores())?;
+        team.store = repo.store();
+        team.base = repo.base(&workflows.trees())?;
         team.head = team.base.clone();
     }
     let providers = hub.providers();
@@ -415,9 +433,20 @@ pub fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRun
             return Err(format!("Шаг {}: агент отключён или не настроен", i + 1));
         }
     }
+    let goal = team.goal.trim().to_owned();
+    team.attachments = hub.claim_uploads(&room_id, attachments).map_err(|e| e.to_string())?;
+    let files = team.attachments.clone();
     let title: String = team.goal.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
     let plan = RunPlan { workflow_id: String::new(), title, target: team.tasks[0].target, steps, team: Some(team) };
-    start_run(hub, workflows, room_id, plan)
+    let run = start_run(hub, workflows, room_id.clone(), plan)?;
+    // Задача и карточка запуска стоят в том чате, где человек их попросил. Агентам этого чата они не уходят.
+    let card = format!("Команда взялась за задачу.\n\n```mecode-team\n{}\n```", serde_json::json!({"run": run.id}));
+    for (author, text, files) in [(mecode_core::Author::User, goal, files), (mecode_core::Author::System, card, Vec::new())] {
+        if let Err(error) = hub.mode_message(&room_id, author, mecode_core::MessageKind::Pair, text, files) {
+            eprintln!("Не удалось записать запуск команды в чат: {error}");
+        }
+    }
+    Ok(run)
 }
 
 struct RunPlan {
@@ -428,8 +457,7 @@ struct RunPlan {
     team: Option<TeamPlan>,
 }
 
-fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
-             room_id: String, plan: RunPlan) -> Result<WorkflowRun, String> {
+fn start_run(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, plan: RunPlan) -> Result<WorkflowRun, String> {
     let RunPlan { workflow_id, title, target, steps, team } = plan;
     let prefix = match &team {
         Some(plan) if plan.autopilot => "Автопилот",
@@ -437,7 +465,7 @@ fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
         None => "Запуск",
     };
     let room = hub
-        .create_workflow_room(&format!("{prefix} · {title}"), &room_id, target)
+        .create_workflow_room(&format!("{prefix} · {title}"), &room_id, target, team.is_some())
         .map_err(|error| error.to_string())?;
     let timestamp = unix_time();
     let run = WorkflowRun {
@@ -476,8 +504,7 @@ fn start_run(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
         .lock()
         .unwrap()
         .insert(run.id.clone(), active.clone());
-    let hub = hub.inner().clone();
-    let workflows = workflows.inner().clone();
+    let (hub, workflows) = (hub.clone(), workflows.clone());
     let id = run.id.clone();
     tauri::async_runtime::spawn(async move {
         let is_team = active.lock().unwrap().team.is_some();
@@ -515,7 +542,7 @@ fn resume_index(completed: usize, from_step: Option<usize>, total: usize) -> Res
 }
 
 #[tauri::command]
-pub fn resume_workflow(
+pub async fn resume_workflow(
     hub: State<'_, Arc<Hub>>,
     library: State<'_, Library>,
     workflows: State<'_, Arc<WorkflowRuns>>,
@@ -534,7 +561,8 @@ pub fn resume_workflow(
         .map_err(|_| "Чат запуска удалён — повтор невозможен".to_string())?;
     if run.team.is_some() {
         if from_step.is_some() { return Err("Повтор команды доступен на доске".into()); }
-        return workflows.inner().resume_team(hub.inner(), &run.id);
+        let (hub, workflows) = (hub.inner().clone(), workflows.inner().clone());
+        return apart(move || workflows.resume_team(&hub, &run.id)).await;
     }
     let (title, steps) = {
         let (title, text) = library.workflow(&run.workflow_id)?;
@@ -590,12 +618,13 @@ pub fn list_workflow_runs(
 }
 
 #[tauri::command]
-pub fn cancel_workflow(
+pub async fn cancel_workflow(
     hub: State<'_, Arc<Hub>>,
     workflows: State<'_, Arc<WorkflowRuns>>,
     run_id: String,
 ) -> Result<WorkflowRun, String> {
-    workflows.cancel(&hub, &run_id)
+    let (hub, workflows) = (hub.inner().clone(), workflows.inner().clone());
+    apart(move || workflows.cancel(&hub, &run_id)).await
 }
 
 #[cfg(test)]

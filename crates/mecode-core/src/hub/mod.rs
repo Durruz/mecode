@@ -102,6 +102,16 @@ impl RoomState {
         self.messages.last().map_or(1, |m| m.seq + 1)
     }
 
+    /// Загруженные файлы для сообщения. Ошибка одного ID не забирает остальные из черновика:
+    /// из `uploads` они уходят, только когда сообщение сохранено.
+    fn take_uploads(&self, ids: &[String]) -> anyhow::Result<Vec<Attachment>> {
+        let mut unique = std::collections::HashSet::new();
+        ids.iter().map(|id| {
+            anyhow::ensure!(unique.insert(id), "вложение {id} указано дважды");
+            Ok(self.uploads.get(id).with_context(|| format!("вложение {id} не найдено"))?.attachment.clone())
+        }).collect()
+    }
+
     fn view(&self, turns: &TurnQueue, preferences: &Preferences) -> RoomView {
         let mut busy: Vec<AgentId> = self.running.keys().copied().collect();
         busy.sort_by_key(|a| a.name());
@@ -239,7 +249,7 @@ pub struct Hub {
     codex_servers: agents::codex_server::Pool,
     claude_live: agents::claude_live::Pool,
     /// Папка проекта перед каждым запуском «Сделать и проверить».
-    pair_files: Mutex<HashMap<String, pair::Baseline>>,
+    pair_files: Mutex<HashMap<String, changes::Baseline>>,
     models: [ModelCache; 2],
     /// Один подсчёт заполнения окна Claude за раз.
     context_probe: tokio::sync::Mutex<()>,
@@ -283,7 +293,7 @@ impl Hub {
             if let Some(run) = room.persistent.as_mut().filter(|run| run.active() || run.inflight) {
                 let agent = run.agent;
                 if run.active() {
-                    run.settle(crate::persistent::PersistentStatus::Paused, "Mecode перезапущен. Запустите режим заново вручную.");
+                    run.settle(crate::persistent::PersistentStatus::Paused, "Mecode был перезапущен. Нажмите «Продолжить».");
                     room.queued.retain(|id| *id != agent);
                 }
                 run.inflight = false;
@@ -1150,6 +1160,7 @@ impl Hub {
 
 mod accounts;
 mod canvas;
+mod changes;
 mod handoff;
 mod login_link;
 mod claude_prompt;

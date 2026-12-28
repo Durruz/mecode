@@ -242,10 +242,45 @@ impl Hub {
         }
         let mut room = self.new_room(title, workspace)?;
         room.workflow = true;
+        room.team_task = true;
         room.parent_id = Some(source.id);
         room.default_target = agent.into();
         room.agents.insert(agent, settings);
+        // Доступ к файлам человек выбрал в настройке команды. Без этой отметки модель через API получила бы только текст.
+        if self.preferences().acp_profiles.get(agent).is_some_and(|p| p.chat_api.is_some() || p.claude_api.is_some()) {
+            room.chat_tools.push(agent);
+        }
         self.insert_room(room)
+    }
+
+    /// Копия проекта удалена вместе с заданием: чат участника показывает файлы самого проекта.
+    pub fn rehome_team_task(&self, id: &str, workspace: &Path) -> anyhow::Result<()> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let state = rooms.get_mut(id).context("Командный чат не найден")?;
+        anyhow::ensure!(state.room.team_task, "Нет командного чата");
+        state.room.workspace = workspace.to_owned();
+        self.store.save_room(&state.room)?;
+        self.emit(Event::RoomUpdated { room: Box::new(state.room.clone()) });
+        Ok(())
+    }
+
+    /// Файлы, приложенные к задаче команды. Из черновика они уходят сразу: запуск дальше живёт своей жизнью.
+    pub fn claim_uploads(&self, id: &str, files: &[String]) -> anyhow::Result<Vec<Attachment>> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let state = rooms.get_mut(id).context("комната не найдена")?;
+        let attachments = state.take_uploads(files)?;
+        state.uploads.retain(|key, _| !files.contains(key));
+        Ok(attachments)
+    }
+
+    /// Запись режима в обычный чат: задача, начало работы, итог. Ответа ни от кого не ждёт.
+    pub fn mode_message(&self, id: &str, author: Author, kind: MessageKind, text: String, attachments: Vec<Attachment>) -> anyhow::Result<Message> {
+        let mut rooms = self.rooms.lock().unwrap();
+        let state = rooms.get_mut(id).context("комната не найдена")?;
+        let message = Message { seq: state.next_seq(), author, kind, text, ts: Utc::now(), attachments, plan: false, read_only: false, to: Vec::new() };
+        self.maybe_title_room(state, &message);
+        self.push_message(state, message.clone());
+        Ok(message)
     }
 
     /// Mirror the handoff without routing mentions or scheduling another turn.
@@ -257,12 +292,14 @@ impl Hub {
         Ok(())
     }
 
-    pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId) -> anyhow::Result<Room> {
+    /// `team` — служебный чат команды: в списке чатов его нет, всё видно в чате, где поставили задачу.
+    pub fn create_workflow_room(&self, title: &str, source_id: &str, agent: AgentId, team: bool) -> anyhow::Result<Room> {
         self.check_profile(agent)?;
         let source = self.room(source_id)?.room;
         let mut room = self.new_room(title, source.workspace)?;
         room.parent_id = Some(source.id);
         room.workflow = true;
+        room.team_task = team;
         room.agents = source.agents;
         room.default_target = agent.into();
         self.insert_room(room)
@@ -291,6 +328,7 @@ impl Hub {
             in_flight: Vec::new(),
             queued: Vec::new(),
             workflow: false,
+            team_task: false,
             workspace,
             created: Utc::now(),
             default_target: preferences.resolve_chat_target(preferences.default_target),
@@ -358,7 +396,7 @@ impl Hub {
     }
 
     /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
-    pub fn set_archived(&self, room_id: &str, archived: bool) -> anyhow::Result<Room> {
+    pub fn set_archived(self: &Arc<Self>, room_id: &str, archived: bool) -> anyhow::Result<Room> {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         if archived {
@@ -393,6 +431,10 @@ impl Hub {
         crate::checkpoints::remove(self, &st.room.id);
         self.plans.lock().unwrap().retain(|(room, _), _| *room != st.room.id);
         self.emit(Event::RoomDeleted { room_id: st.room.id });
+        // Чаты участников команды без своей задачи никому не нужны, а в списке их не видно.
+        let members: Vec<String> = self.rooms.lock().unwrap().values()
+            .filter(|st| st.room.team_task && st.room.parent_id.as_deref() == Some(room_id)).map(|st| st.room.id.clone()).collect();
+        for id in members { let _ = self.delete(&id); }
         Ok(())
     }
 

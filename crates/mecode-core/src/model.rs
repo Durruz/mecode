@@ -850,6 +850,9 @@ pub struct Room {
     /// Отдельный чат последовательного запуска, где ходы назначает сценарий.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workflow: bool,
+    /// Чат одного участника команды: он выполняет одну часть и ни с кем не переписывается.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team_task: bool,
     /// Чат убран из основного списка, но история сохранена.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,

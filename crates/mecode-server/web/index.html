@@ -321,6 +321,13 @@ historyQuery.addEventListener('input', () => {
   }, 200);
 });
 
+// Просьбы агентам и данные карточек понятны только окну на ПК. На телефоне остаётся обычный текст.
+function messageText(message){
+  const text=message.text.replace(/(?:^|\n)```mecode-(?:review|fixes|pair|persistent|pilot|team)\r?\n[\s\S]*?(?:\n```|$)/g,'').trim();
+  if(message.author!=='system'||!['pair','persistent'].includes(message.kind))return text||message.text;
+  const step=/^<mecode_(review|fix|persistent_round)/.exec(text)?.[1];
+  return {review:'Проверка работы',fix:'Исправление замечаний',persistent_round:'Следующий шаг'}[step]||text;
+}
 function render(message) {
   if (renderedMessages.has(message.seq)) return;
   renderedMessages.add(message.seq);
@@ -332,7 +339,7 @@ function render(message) {
   } else {
     item.innerHTML = '<div class="who"></div><div class="t"></div>';
     item.querySelector('.who').textContent = names[message.author] || message.author;
-    item.querySelector('.t').textContent = message.text;
+    item.querySelector('.t').textContent = messageText(message);
   }
   for(const file of message.attachments||[]) item.append(el('div','sent-file','▤ '+file.name));
   const log = $('#log');
@@ -344,7 +351,7 @@ function drawRooms(){
   const container=$('#rooms');container.replaceChildren();
   const dirs=new Set();
   for(const room of rooms){
-    if(room.archived)continue;
+    if(room.archived||room.team_task)continue; // чаты участников команды видны в панели «Команда»
     if(room.workspace)dirs.add(room.workspace);
     const button=el('button','room'+(room.id===cur?.id?' active':''),room.title+(room.busy?.length?' ●':''));
     button.title=room.workspace;button.append(el('small','',room.workspace?.split(/[\\/]/).pop()||''));

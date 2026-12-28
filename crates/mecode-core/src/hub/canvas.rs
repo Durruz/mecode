@@ -94,7 +94,9 @@ impl Links {
 
 fn last_word(history: &cache::History) -> Option<LastWord> {
     let rows = history.read();
-    let message = rows.iter().rev().find(|m| matches!(m.kind, MessageKind::Chat | MessageKind::Error | MessageKind::Pair))?;
+    // Просьбы Mecode агентам в режимах — не слова чата.
+    let message = rows.iter().rev().find(|m| matches!(m.kind, MessageKind::Chat | MessageKind::Error | MessageKind::Pair | MessageKind::Persistent)
+        && !(m.author == Author::System && m.text.starts_with("<mecode_")))?;
     let agent = !matches!(message.author, Author::User | Author::System);
     let question = workflow_question(&message.text);
     let body = message.text.split("\n```mecode-").next().unwrap_or_default();
@@ -393,6 +395,11 @@ mod tests {
         assert_eq!(view.boards[0].wires.len(), 2);
         let word = &view.words[&desk.rooms[1]];
         assert!(word.asks && word.text == "Лететь к луне?", "{word:?}");
+        // В режимах последнее слово — итог, а не просьба Mecode агенту и не данные карточки.
+        for (kind, text) in [(MessageKind::Persistent, "Цель достигнута.\n\n```mecode-pilot\n{}\n```"), (MessageKind::Pair, "<mecode_review round=\"1\" of=\"2\">")] {
+            desk.hub.mode_message(&desk.rooms[1], Author::System, kind, text.into(), Vec::new()).unwrap();
+        }
+        assert_eq!(desk.hub.canvas().words[&desk.rooms[1]].text, "Цель достигнута.");
         // Окно ещё не знает об удалении и присылает прежний набор.
         desk.hub.save_board("main", desk.draft(1)).unwrap();
         assert_eq!(desk.hub.canvas().boards[0].nodes.len(), 3);

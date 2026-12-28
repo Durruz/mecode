@@ -235,11 +235,7 @@ function renderKeyboardSettings(page) {
 }
 
 function renderExperimentalSettings(page) {
-  // Карточка «Непрерывная работа» живёт в отдельном файле (persistent.js) и подключается в index.html.
-  const freehand = renderFreehandSettings(page);
-  return typeof renderPersistentSettings === "function"
-    ? Promise.resolve(freehand).then(() => renderPersistentSettings(page))
-    : freehand;
+  return renderFreehandSettings(page);
 }
 
 function applyStreamerMode() {

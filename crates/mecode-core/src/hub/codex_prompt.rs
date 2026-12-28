@@ -23,6 +23,8 @@ fn workflow_rules() -> &'static str {
     say("\nВ этом чате сценария выполняй только шаг, который прислал пользователь.",
         "\nIn this workflow chat do only the step the user sent.")
 }
+/// Участник команды отвечает один раз и ни с кем не переписывается: правила общего чата ему только мешают.
+const TEAM: &str = "You are one member of an agent team run by Mecode. The message holds the goal, your part and the form of the answer. Do not address other agents.";
 pub(super) const PROJECT: &str = "Current project context (replaces previous project notes):\n";
 
 pub(super) fn fingerprint(s: &str) -> String {
@@ -173,6 +175,10 @@ impl Hub {
 
     /// Small role-specific system text for Claude, ACP and API adapters, without the project context.
     pub(super) fn agent_rules(&self, agent: AgentId, prefs: &Preferences, room: &Room, fresh: &[&Message]) -> String {
+        if room.team_task {
+            let steps = if agent == AgentId::Claude { "\nUse the report language for command descriptions and task names. For 3+ steps keep TaskCreate/TaskUpdate or TodoWrite current." } else { "" };
+            return format!("{TEAM}{steps}");
+        }
         let mut rules = format!("{LANGUAGE_RULE}\n{DECISION}");
         // Изменившиеся правила уходят агенту заново, поэтому раздел общего чата не пропадает,
         // пока в чате есть второй агент.
@@ -274,6 +280,8 @@ impl Hub {
         let group_rules = shared || old.is_some_and(|s| s.shared && s.mode == mode && mode == Mode::Smart);
         let mut base = if review || mode == Mode::Standard {
             String::new()
+        } else if room.team_task {
+            TEAM.into()
         } else if group_rules {
             format!("{SHARED}\n{LANGUAGE_RULE}\n{DECISION}")
         } else if mode == Mode::Smart || structured {
@@ -282,7 +290,7 @@ impl Hub {
             String::new()
         };
         let profiles = if group_rules && !review { self.profile_instructions(CODEX, prefs) } else { String::new() };
-        if room.workflow {
+        if room.workflow && !room.team_task {
             base.push_str(workflow_rules());
         }
         let mut state = State {

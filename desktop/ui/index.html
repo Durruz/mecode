@@ -38,8 +38,8 @@
   <script src="agent-terminal.js" defer></script>
   <link rel="stylesheet" href="agent-terminal.css">
   <script src="settings-bb.js" defer></script>
-  <script src="persistent.js" defer></script>
-  <link rel="stylesheet" href="pair.css">
+  <link rel="stylesheet" href="modes.css">
+  <script src="modes.js" defer></script>
   <script src="pair.js" defer></script>
   <script src="issues.js" defer></script>
   <script src="automations.js" defer></script>
@@ -55,8 +55,8 @@
   <script src="browser.js" defer></script>
   <script src="preview.js" defer></script>
   <script src="task-board.js" defer></script>
-  <link rel="stylesheet" href="team.css">
   <script src="team.js" defer></script>
+  <script src="pilot.js" defer></script>
   <script src="tasks.js" defer></script>
   <script src="project-files.js" defer></script>
   <script src="viewer.js" defer></script>
@@ -282,7 +282,7 @@
         <div class="orbit-welcome">
           <h2>Над чем работаем?</h2>
         </div>
-        <div id="pair-progress" class="pair-progress" role="group" aria-label="Сделать и проверить" hidden></div>
+        <div id="mode-run" class="mode-runs" hidden></div>
         <div id="turn-activity" class="turn-activity" aria-label="Сейчас работают" hidden></div>
         <div class="custom-actions" id="custom-actions" aria-label="Пользовательские действия" hidden></div>
         <form class="composer" id="composer">
@@ -295,13 +295,6 @@
             <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
             <div class="chat-mode-picker">
               <button type="button" id="chat-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span id="chat-mode-label">Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
-              <div id="chat-mode-menu" class="composer-popover" role="menu" aria-label="Режим чата" hidden>
-                <button type="button" role="menuitemradio" data-mode="single" tabindex="-1">Обычный</button>
-                <button type="button" role="menuitemradio" data-mode="all" tabindex="-1" data-short="Все">Все агенты</button>
-                <button type="button" role="menuitemradio" data-mode="pair" tabindex="-1">С проверкой</button>
-                <button type="button" role="menuitemradio" data-mode="team" tabindex="-1">Команда</button>
-                <button type="button" role="menuitemradio" data-mode="autopilot" tabindex="-1">Автопилот</button>
-              </div>
             </div>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span>
@@ -314,9 +307,9 @@
                 <div id="profile-overflow-options" class="profile-overflow-options"></div>
               </details>
             </fieldset>
-            <button type="button" class="pair-setup" id="pair-setup" aria-controls="composer-pair-panel" aria-expanded="false" hidden><span id="pair-setup-text"></span><span class="menu-chevron" aria-hidden="true"></span></button>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
           </div>
+          <div id="mode-setup" class="mode-setup" role="group" aria-label="Кто что делает" hidden></div>
           <div id="missing-target" class="inline-error" role="status" hidden>Подключение удалено. Выберите получателя сообщения.</div>
           <div class="draft-bar" id="draft-bar" hidden>
             <span id="draft-caption"></span>
@@ -341,10 +334,18 @@
             </div>
           </div>
           <input type="file" id="attachments-picker" multiple hidden>
+          <div id="chat-mode-menu" class="composer-popover mode-menu" role="menu" aria-label="Режим чата" hidden>
+            <button type="button" class="mode-option" role="menuitemradio" data-mode="single" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 46 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="23" cy="14" r="3.6" fill="currentColor" stroke="none"/></svg><strong>Обычный</strong><small>Отвечает один агент</small></button>
+            <button type="button" class="mode-option" role="menuitemradio" data-mode="all" tabindex="-1" data-short="Все"><svg aria-hidden="true" viewBox="0 0 46 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="14" r="3.6" fill="currentColor" stroke="none"/><circle cx="23" cy="14" r="3.6" fill="currentColor" stroke="none"/><circle cx="36" cy="14" r="3.6" fill="currentColor" stroke="none"/></svg><strong>Все агенты</strong><small>На сообщение отвечает каждый</small></button>
+            <hr>
+            <button type="button" class="mode-option" role="menuitemradio" data-mode="pair" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 46 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 15C13 4 33 4 33 15"/><circle cx="13" cy="19" r="3.6" fill="currentColor" stroke="none"/><circle cx="33" cy="19" r="3.6" fill="currentColor" stroke="none"/></svg><strong>С проверкой</strong><small>Один делает, второй проверяет, первый исправляет</small></button>
+            <button type="button" class="mode-option" role="menuitemradio" data-mode="team" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 46 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 15C7 7 18 7 18 15"/><path d="M7 15C7 0 29 0 29 15"/><path d="M18 15C18 0 40 0 40 15"/><path d="M29 15C29 7 40 7 40 15"/><circle cx="7" cy="19" r="3.6" fill="currentColor" stroke="none"/><circle cx="18" cy="19" r="3.6" fill="currentColor" stroke="none"/><circle cx="29" cy="19" r="3.6" fill="currentColor" stroke="none"/><circle cx="40" cy="19" r="3.6" fill="currentColor" stroke="none"/></svg><strong>Команда</strong><small>Большую задачу делят на части и делают одновременно</small></button>
+            <button type="button" class="mode-option" role="menuitemradio" data-mode="autopilot" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 46 28" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 15C10 3 32 3 32 11"/><path d="M32 23V11m0 .6h8l-2 2.9 2 2.9h-8"/><circle cx="10" cy="19" r="3.6" fill="currentColor" stroke="none"/></svg><strong>Автопилот</strong><small>Один агент работает сам, пока не дойдёт до цели</small></button>
+          </div>
+          <section class="composer-popover mode-role" id="composer-role-panel" aria-labelledby="mode-role-title" hidden></section>
           <section class="composer-popover tools-popover" id="composer-tools-panel" aria-label="Инструменты сообщения" hidden>
             <button type="button" id="attach-files"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 13 8-8a3.5 3.5 0 0 1 5 5L11 20a5.5 5.5 0 0 1-8-8l10-10"/></svg> Прикрепить файлы</button>
             <button type="button" id="attach-folder" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h7l3 3h8v11zM12 11v5m-2.5-2.500h5"/></svg> Прикрепить папки по пути</button>
-            <button type="button" id="open-team" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.5 3-5.5 6.5-5.500s6.5 2 6.5 5.500M16 4.500a3.5 3.5 0 0 1 0 6.500m2 3.800c2.2.7 3.5 2.5 3.5 5.2"/></svg> Команда · роли и задачи</button>
             <button type="button" id="open-brain" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M20.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M14.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M8.5 7h7M7.3 9.1l3.4 5.7M16.7 9.1l-3.4 5.7"/></svg> Память и карта проекта</button>
             <button type="button" id="attach-project-context" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h7l3 3h8v11zM8 13h8M8 16h5"/></svg> Контекст проекта</button>
             <button type="button" id="open-skills"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 6.500L21 12l-6.5 2.500L12 21l-2.5-6.500L3 12l6.5-2.500z"/></svg> Навыки…</button>
@@ -403,12 +404,6 @@
             <p id="model-error" class="inline-error" role="alert" hidden></p>
             <button type="button" id="handoff" class="picker-handoff icon-label"><svg class="glyph glyph-open" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg> Продолжить в новом чате</button>
             <button type="button" id="confirm-handoff" class="picker-handoff icon-label" hidden>Создать чат <svg class="glyph glyph-open" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8.5 7H17v8.5"/></svg></button>
-          </section>
-          <section class="composer-popover pair-popover" id="composer-pair-panel" aria-labelledby="pair-panel-title" hidden>
-            <h2 class="section-label" id="pair-panel-title">Сделать и проверить</h2>
-            <p>Первый агент делает. Второй проверяет, менять файлы он не может. Первый исправляет замечания.</p>
-            <div id="pair-fields"></div>
-            <p class="pair-cost" id="pair-cost"></p>
           </section>
           <section class="composer-popover permission-popover" id="composer-permission-panel" aria-labelledby="permission-title" hidden>
             <h2 class="section-label" id="permission-title">Разрешения</h2>
@@ -482,6 +477,7 @@
         </div>
       </div>
       <div class="composer-area">
+        <div class="mode-runs" id="split-mode-run" hidden></div>
         <form class="composer" id="split-form">
           <div class="mention-list" id="split-mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">

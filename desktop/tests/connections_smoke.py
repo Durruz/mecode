@@ -39,11 +39,12 @@ class Chat(BaseHTTPRequestHandler):
         calls.append((self.path,self.headers.get("Authorization"),payload))
         if self.path != "/v1/chat/completions" or payload["model"] not in ("Qwen Local","provider/demo:free"):
             return self.send({},404)
-        text=payload["messages"][-1]["content"]
+        # Участник команды видит и чужие части: своя стоит выше.
+        text=payload["messages"][-1]["content"].split("Это делают другие")[0]
         if "Reply with OK only" in text:
             answer="OK"
         elif "PHASE_B" in text:
-            answer="COMPLETE" if "PHASE_A_OK" in text else "NO_HANDOFF"
+            answer="COMPLETE" if "PHASE_A_OK" in payload["messages"][-1]["content"] else "NO_HANDOFF"
         elif "PHASE_A" in text:
             answer="PHASE_A_OK"
         elif "SECOND" in text:
@@ -140,19 +141,7 @@ def check(page, folder, _url):
     assert len(entries)==2 and all(t["profile"]==pid and t["exact"] and t["input_tokens"]==20
         and t["cache_read_tokens"]==30 and t["output_tokens"]==9 for t in entries)
     print("PASS model selector, conversation context and token accounting",flush=True)
-    page.locator("#draft").fill("Проверь передачу данных")
-    page.locator("#chat-mode").click()
-    page.locator('#chat-mode-menu [data-mode="autopilot"]').click()
-    board=page.locator("#team-dialog")
-    board.get_by_label("Агент автопилота").select_option(pid)
-    board.get_by_label("Шаги автопилота").fill("PHASE_A\nPHASE_B")
-    board.get_by_label("Изолировать в Git Worktree").uncheck()
-    board.get_by_text("Согласовать план",exact=True).click()
-    page.locator(".chat-confirm .send").click()
-    board.locator(".team-done").nth(1).wait_for()
-    state=page.evaluate("async()=> (await settingInvoke('list_workflow_runs'))[0]")
-    assert state["team"]["tasks"][1]["result"]["answer"]=="COMPLETE"
-    board.get_by_role("button",name="Закрыть").click()
+    # Отчёт первого участника команды доходит до второго. Режимы целиком проверяют pair, team и pilot.
     result=page.evaluate("""async id=>settingInvoke('start_team',{roomId:activeId,team:{goal:'Review',
        tasks:[{target:id,role:'Review',instruction:'PHASE_A'},{target:id,role:'Report',instruction:'PHASE_B'}]}})""",pid)
     for _ in range(160):
@@ -163,7 +152,7 @@ def check(page, folder, _url):
     assert run["status"]=="completed" and run["team"]["tasks"][1]["result"]["answer"]=="COMPLETE",run.get("error")
     assert all(c[1] is None for c in calls[2:] if c[2] is not None)
     assert not errors,errors
-    print("PASS team and autopilot handoff, no implicit credentials",flush=True)
+    print("PASS team handoff, no implicit credentials",flush=True)
 
 
 if __name__=="__main__":

@@ -80,7 +80,7 @@ window.mecodeStudio=(()=>{
   }
   add("live",tr("Агенты"),root=>{
     root.append(title(tr("Задачи во всех чатах")),text(tr("Откройте нужный чат или выведите его рядом с текущим.")),
-      group(button(tr("Задачи проекта"),()=>panelGo("tasks")),button(tr("Непрерывная работа"),()=>{close();openSettings("experiments");})));
+      group(button(tr("Задачи проекта"),()=>panelGo("tasks")),button(tr("Автопилот"),()=>{close();void pickChatMode("autopilot");})));
     const list=node("div","ms-live");root.append(list);
     function paint(){
       if(!root.isConnected)return;

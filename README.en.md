@@ -4,7 +4,7 @@
 
 **Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
-<a href="https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.0 for Windows x64"></a>
+<a href="https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.1 for Windows x64"></a>
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
@@ -24,10 +24,21 @@ Claude writes the code, Codex reviews it, and the plan and the project site are 
 
 Wires also pass notes and site addresses. A wire never starts anyone on its own. To ask everyone at once, select the cards and click **Discuss together**. [Everything you can do on the canvas](docs/en/USER-GUIDE.md#chat-canvas)
 
+## Three ways to work
+
+Choose a mode in the list above the message field. You see who does what and can change any agent.
+
+- **With review.** One agent does the task, another reviews it, the first one fixes the findings. No copying answers by hand.
+- **Team.** A lead splits a big task into parts, workers do them at the same time in copies of the project, a reviewer checks everything together. You approve the plan and decide when the changes move to the project.
+- **Autopilot.** Write a goal, for example “All tests pass”. The agent works towards it step by step until it gets there or reaches the time or step limit.
+
+![A team at work: Claude split the task, Codex and DeepSeek are doing their parts](docs/screenshots/team-en.png)
+
+All three work with Claude, Codex and models connected through an API. [How to use the modes](docs/en/USER-GUIDE.md#three-modes-with-review-team-autopilot)
+
 ## What else you can do
 
 - **See the agent's plan.** What Claude Code or Codex has finished, what it is doing now and what comes next. The plan stays in the chat after the answer.
-- **Have one agent check another.** In **With review** mode one agent does the task, the second reviews it and the first fixes the findings. No copying answers by hand.
 - **Add details while an agent works.** Claude and Codex read a message right after the current action, without stopping.
 - **Keep two chats side by side** to run two tasks in one window.
 - **Switch accounts by limit.** Press **Ctrl+Shift+U**. Codex and Claude Code have separate profiles and thresholds. For example, keep 20% of the 5-hour limit and 10% of the weekly one on your main account.
@@ -38,7 +49,7 @@ Wires also pass notes and site addresses. A wire never starts anyone on its own.
 
 ## First launch
 
-1. Download **[Mecode_0.14.0_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
+1. Download **[Mecode_0.14.1_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
 2. The wizard starts with the language. It installs the programs you are missing, including Claude Code and Codex, and helps you sign in. You can skip any step. If you are updating, back up important data and close Mecode first.
 3. Choose a project folder, create a chat and pick a recipient. Subscriptions and API keys are not included.
 
@@ -50,10 +61,10 @@ Wires also pass notes and site addresses. A wire never starts anyone on its own.
 For in-app updates Mecode verifies the Tauri signature itself. When you install manually, Windows may warn about an unknown publisher because the EXE has no Authenticode signature. Run this in the download folder:
 
 ```powershell
-Get-FileHash .\Mecode_0.14.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.14.1_x64-setup.exe -Algorithm SHA256
 ```
 
-Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.14.0/Mecode_0.14.0_x64-setup.exe.sha256). If they differ, do not run the file.
+Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe.sha256). If they differ, do not run the file.
 </details>
 
 **Updating.** From 0.10.1 on, click the version number next to settings, then **Check for updates** and **Update**. With 0.10.0 and older, finish your tasks, close Mecode and run the new installer over the current version. [Update settings](docs/en/SETTINGS.md#mecode-updates)

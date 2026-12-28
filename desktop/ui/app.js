@@ -564,7 +564,9 @@ function appendMessageFiles(parent, message, inText = new Set()) {
 function messageNode(message, day) {
   const agentReply = (message.kind === "chat" || message.kind === "activity")
     && (messageAgents.includes(message.author) || message.author.startsWith("acp-"));
-  const article = node("article", `message ${message.author} ${agentReply ? "agent-reply" : message.kind}`);
+  // Задача режима в ленте — обычное сообщение человека.
+  const kind = isModeTask(message) ? "chat" : message.kind;
+  const article = node("article", `message ${message.author} ${agentReply ? "agent-reply" : kind}`);
   const content = node("div", "message-content");
   const meta = node("div", "message-meta");
   const label = node("strong", "", names[message.author] || tr("Удалённое подключение"));
@@ -581,10 +583,9 @@ function messageNode(message, day) {
     divider.dataset.day = date.format(new Date(message.ts));
     return divider;
   }
-  if (message.kind === "persistent" && typeof persistentRoundNode === "function") {
-    return persistentRoundNode(message);
-  }
-  if (message.kind === "pair") return pairMessageNode(message);
+  if (kind === "persistent") return pilotMessageNode(message);
+  if (kind === "pair") return pairMessageNode(message);
+  if (teamNote(message)) return node("div", "context-clear mode-divider", teamNote(message));
   if (agentReply) {
     const group = {author:message.author, day};
     replyGroups.set(article, group);
@@ -598,8 +599,8 @@ function messageNode(message, day) {
     if (message.kind === "error" && !issue && message.author !== "system") appendIssueActions(content, {id: "other"}, message);
   }
   appendMessageFiles(content, message);
-  if (message.kind === "error" || (message.kind === "chat" && message.author === "user")) meta.append(messageTools(message));
-  else if (message.kind === "chat") content.append(messageTools(message));
+  if (kind === "error" || (kind === "chat" && message.author === "user")) meta.append(messageTools(message));
+  else if (kind === "chat") content.append(messageTools(message));
   return article;
 }
 
@@ -781,7 +782,7 @@ function renderStartScreen() {
 }
 
 function renderOverviewContent(area, period) {
-  const chats = [...rooms.values()].filter((room) => !room.archived);
+  const chats = [...rooms.values()].filter((room) => !room.archived && !room.team_task);
   const dayFormat = new Intl.DateTimeFormat(uiLocale, { day: "numeric", month: "short" });
   const dayKey = (day) => day.toDateString();
   const dayCounts = new Map();
@@ -1141,8 +1142,10 @@ function paintChatStreams(roomId, live, lastMessage) {
 
 let showArchive = false;
 async function notifyTurnFinished(roomId, agent, last) {
-  // Пока идёт проверка, важен только её итог.
-  if (last?.kind !== "pair" && pairRunning(rooms.get(roomId))) return;
+  const room = rooms.get(roomId), result = ["pair", "persistent"].includes(last?.kind);
+  // Пока работает режим, важны только его итог и вопрос человеку. О команде сообщает её запуск.
+  if (room?.team_task) return scheduleInboxScan();
+  if (last && !result && Object.values(modes).some(mode => mode.holds?.(room)) && !splitAgentQuestion(last.text).question) return;
   if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
   if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;
@@ -1152,7 +1155,7 @@ async function notifyTurnFinished(roomId, agent, last) {
   if (level === "input" && !needsInput) return;
   try {
     const title = rooms.get(roomId)?.title || "Mecode";
-    const said = last.kind === "pair" ? pairResult(last.text)?.head || "" : `${names[agent]}: ${splitPairBlock(last.text).text}`;
+    const said = result ? modeResultTitle(last) : `${names[agent]}: ${splitPairBlock(last.text).text}`;
     const body = said.replace(/\s+/g, " ").trim().slice(0, 140);
     if (/Windows/.test(navigator.userAgent)
         && await settingInvoke("show_windows_notification", { title, body, roomId })) return;
@@ -1547,11 +1550,13 @@ function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   button.append(copy);
   button.title = [room.title, room.workspace].filter(Boolean).join(' · ');
   button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + shortWorkspace(room.workspace));
-  if (room.busy.length || room.queued?.length) {
-    const state = node('span','room-working');
-    state.title = room.busy.length ? tr('Агент работает') : tr('В очереди');
+  // Команда работает в своих чатах, а ждать решения человека режим может и без единого занятого агента.
+  const run = modeState(room);
+  if (run || room.busy.length || room.queued?.length) {
+    const state = node('span', run?.asks ? 'room-working is-asking' : 'room-working');
+    state.title = run?.title || (room.busy.length ? tr('Агент работает') : tr('В очереди'));
     state.setAttribute('aria-label',state.title);
-    state.append(sidebarGlyph(room.busy.length ? 'busy' : 'clock'));
+    state.append(sidebarGlyph(run?.asks ? 'ask' : run || room.busy.length ? 'busy' : 'clock'));
     button.append(state);
   }
   if (unread) {
@@ -1607,6 +1612,8 @@ function hasRoomDraft(id) {
 }
 
 function isListedRoom(room) {
+  // Чаты участников команды открываются из карточки запуска.
+  if (room.team_task && room.id !== activeId) return false;
   return Boolean(room.id === activeId || pinnedRooms.has(room.id) || roomIsUnread(room) || room.last_activity || room.busy?.length || room.queued?.length || room.workflow || hasRoomDraft(room.id));
 }
 
@@ -2014,8 +2021,8 @@ function renderControls() {
   }
   renderProfileTargets(target, targetDisabled);
   if (!room && !activeId) renderOrbitWidgets();
-  renderChatMode(workflow?.team?.autopilot?"autopilot":workflow?.team?"team":pairMode(activeId)?"pair":target==="all"?"all":"single",targetDisabled);
-  renderPairControls(room);
+  renderChatMode(shownMode(room) || (workflow?.team ? "team" : target === "all" ? "all" : "single"), targetDisabled || Object.values(modes).some(mode => mode.holds?.(room)));
+  renderModes(room);
   const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
   $("missing-target").hidden = !missingTarget;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
@@ -2617,7 +2624,7 @@ function forgetRoom(id) {
   forgetReviewNotes(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
-  setPairMode(id, false);
+  setChatMode(id, "");
   if (pinnedRooms.delete(id)) savePinnedRooms();
   if (activeId === id) selectRoom([...rooms.values()].find((item) => isListedRoom(item) && Boolean(item.archived) === showArchive)?.id || null);
   else renderRooms();
@@ -2664,6 +2671,7 @@ function applyEvent(event) {
     const sameWorkspace = previous?.workspace === event.room.workspace;
     rooms.set(event.room.id, {
       ...event.room,
+      title: roomTitle(event.room),
       busy: previous?.busy || [],
       queued: previous?.queued || [],
       memory: previous?.memory || {},
@@ -2772,6 +2780,7 @@ function applyEvent(event) {
       }
     }
     if (message.kind === "pair" && pairResult(message.text)) void notifyTurnFinished(id, room.pair?.reviewer || "claude", message);
+    if (message.kind === "persistent" && pilotResult(message.text)) void notifyTurnFinished(id, pilotResult(message.text).agent, message);
     paneFor(id)?.receive(message);
     if (activeId !== id) { if(room.workflow && message.kind==="activity")refreshLiveTurns(); return; }
     if (historyRequest?.id === id) historyRequest.updates.push(message);
@@ -2871,7 +2880,7 @@ function connect() {
       rooms.clear();
       turnInfo.clear();
       for (const room of snapshot) {
-        rooms.set(room.id, room);
+        rooms.set(room.id, {...room, title: roomTitle(room)});
         restoreLiveTurns(room);
       }
       // Первый снимок задаёт стартовое состояние прочтения: неизвестные чаты считаются прочитанными.
@@ -3015,16 +3024,8 @@ composer.addEventListener("change", async (event) => {
 });
 
 async function changeChatMode(mode) {
-  if(mode==="autopilot"){renderControls();return openTeam(rooms.get(activeId),true);}
-  if(mode==='team'||workflowRunsByRoom.get(activeId)?.team){renderControls();return openTeam(rooms.get(activeId));}
-  if(mode==='pair'){
-    setPairMode(activeId,true);
-    renderControls();
-    // Первый раз показываем, кто что делает и сколько ответов это займёт.
-    if(!localStorage.getItem(pairChoiceKey))showComposerPopover("pair-setup");
-    return;
-  }
-  setPairMode(activeId,false);
+  if(modes[mode])return pickChatMode(mode);
+  setChatMode(activeId,"");
   const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
   if(mode==='single'&&!single){renderControls();return showError('inline-error',tr('Включите агента в настройках.'));}
   await changeComposerTarget(mode==='all'?'all':single);
@@ -3099,7 +3100,7 @@ async function sendChatMessage(id, raw, now, text = raw) {
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
   // Во время проверки сообщение дополняет текущий ход: иначе оно бы её закончило.
   const steer = busy && (now || pairRunning(rooms.get(id)));
-  const pair = !steer && !plan && id === activeId && pairMode(id) ? pairChoice() : null;
+  const mode = !plan && id === activeId ? modeLauncher(id) : null;
   sending.add(id);
   if (activeId === id) uiMotion.launch($("send").querySelector("svg"));
   holiday?.shed(activeId === id ? $("composer") : paneFor(id)?.root.querySelector(".composer"));
@@ -3118,7 +3119,7 @@ async function sendChatMessage(id, raw, now, text = raw) {
     if (plan) payload.plan = true;
     if (steer) payload.steer = true;
     await window.mecodeDesk?.before(id,busy);
-    if (pair) await request(roomPath(id, "/pair"), "POST", { ...pair, task: payload.text, attachments: payload.attachments || [] });
+    if (mode) await mode.start(id, payload.text, payload.attachments || []);
     else await request(roomPath(id, "/messages"), "POST", payload);
     pendingFiles.delete(id);
     if (plan) plannedRooms.delete(id);
@@ -3143,7 +3144,9 @@ async function stopChat(id) {
   stopping.add(id);
   renderControls();
   try {
-    if (rooms.get(id)?.workflow) {
+    const room = rooms.get(id), member = room && teamMember(room);
+    if (member) await teamChange(member.run, "stop", member.index);
+    else if (room?.workflow) {
       const run = await settingInvoke("cancel_workflow", { runId: id });
       workflowRunsByRoom.set(id, run);
     } else await request(roomPath(id, "/stop"), "POST");
@@ -3154,6 +3157,9 @@ async function stopChat(id) {
     renderControls();
   }
 }
+
+// Имя чата без сообщений приходит из ядра по-русски: показываем его на языке окна.
+function roomTitle(room) { return room.title === "Новый чат" ? tr("Новый чат") : room.title; } // i18n: слово ядра
 
 async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeId)?.workspace || "", reuseEmpty = null, { fromComposer = false, beside = false } = {}) {
   if (!connected || creatingRoom) return;
@@ -3178,7 +3184,10 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         pendingFiles.delete(null);
       }
       if (plannedRooms.delete(null)) plannedRooms.add(room.id);
-      if (pairRooms.has(null)) { setPairMode(null, false); setPairMode(room.id, true); }
+      if (chatModes.has(null)) {
+        setChatMode(room.id, chatModes.get(null));
+        setChatMode(null, "");
+      }
       newChatWorkspace = null;
     }
     applyEvent({ type: "room_updated", room });
@@ -3814,6 +3823,8 @@ roomForm.addEventListener("submit", async (event) => {
   showError("room-error", null);
   try {
     if (mode === "delete") {
+      // Команда работает отдельно от чата, поэтому её останавливаем сами.
+      for (const run of rooms.has(id) ? teamRunsFor(rooms.get(id)).filter(isActiveWorkflow) : []) await teamStop(run);
       await request(roomPath(id), "DELETE");
       forgetRoom(id);
     } else {

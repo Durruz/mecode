@@ -81,7 +81,7 @@ Open the model list below the message field. The slider changes the reasoning le
 
 - **Fast mode** (the lightning) is turned on for a chat with the button next to the model name or in the list. Models that support it are marked ⚡. If support is not confirmed, the button is hidden. Fast mode uses more of the limit or is billed separately. For Codex the shared setting **Allow Codex fast mode** applies too.
 - **∞ Persistent** appears for GPT-6.3 Astra when your Codex profile reports this level. Click ∞ and send a task. Click again to return to the previous level for the next messages. **Stop** ends the current task. This mode can use more of the limit.
-- The experimental **Continuous work** in settings starts a series of Mecode rounds and is separate from ∞.
+- **Autopilot** in the mode list is not the ∞ level: Mecode runs its steps, and it works with any model. [How to use it](USER-GUIDE.md#autopilot)
 
 ## Codex context optimization
 

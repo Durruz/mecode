@@ -1,11 +1,14 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--steps] [--board] [--plain] [--full] [--english] [--notes] [--swap] [--fake-codex]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--team] [--pilot] [--cost [--only=chat,pair,team,pilot]] [--steps] [--board] [--plain] [--full] [--english] [--notes] [--swap] [--fake-codex]
 
 Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
 Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
 --picture просит Codex нарисовать одну картинку: она тратит лимит изображений.
 --pair проверяет «Сделать и проверить»: Claude делает, Codex проверяет.
+--team проверяет «Команду»: Claude делит задачу и сверяет итог, Codex делает обе части, правки переносятся в папку без Git.
+--pilot проверяет «Автопилот»: выбранные агенты сами доходят до цели за несколько шагов.
+--cost сравнивает расход: одна задача в обычном чате, «С проверкой», «Командой» и «Автопилотом». --only=chat,team оставляет названные строки.
 --steps просит агента вести план и проверяет, что список шагов виден в карточке и в чате.
 --board проверяет доску: Codex узнаёт по проводу ответ Claude, указание из заметки не выполняется, в обсуждении отвечают оба.
 --plain включает обычную песочницу Codex: нужно, если его песочница с правами администратора не запускается.
@@ -61,7 +64,7 @@ fn main(){
         };
         send(&[r#"{"id":"#,&id,r#","result":"#,&result,"}"].concat());
         if method=="turn/start"{
-            let fixing=m.contains("<mecode_fix");
+            let fixing=m.contains("<mecode_fix") || m.contains("оставил замечания") || m.contains("left these findings");
             let code=if fixing {"export const total = (list) => list.reduce((sum, n) => sum + n, 0);\n"}
                 else {"export const total = (list) => list.reduce((sum, n) => sum - n, 0);\n"};
             fs::write("total.js",code).unwrap();
@@ -240,7 +243,7 @@ def check(page, folder, _url):
         light("claude", "edits")
         light("codex", PERMISSION["codex"])
         doer, reviewer = ("codex", "claude") if "--swap" in sys.argv else ("claude", "codex")
-        page.evaluate("([doer,reviewer])=>{localStorage.setItem(pairChoiceKey,JSON.stringify({doer,reviewer,max_rounds:2}));setPairMode(activeId,true);renderControls()}", [doer, reviewer])
+        page.evaluate("([doer,reviewer])=>{localStorage.setItem(pairChoiceKey,JSON.stringify({doer,reviewer,max_rounds:2}));setChatMode(activeId,'pair');renderControls()}", [doer, reviewer])
         started = time.monotonic()
         send(say("Создай файл total.js с функцией total(list): она складывает числа из списка. Больше ничего не добавляй.",
                  "Create total.js with a function total(list) that adds up the numbers in the list. Do not add anything else."))
@@ -261,6 +264,138 @@ def check(page, folder, _url):
         print("Вывод проверяющего:", *(said.split("```")[0].strip() for said in replies(reviewer)), sep="\n  ", flush=True)
         print(f"PASS «Сделать и проверить» за {time.monotonic() - started:.0f} с: {text.splitlines()[0]}", flush=True)
         agents = [name for name in LIGHT if name in sys.argv[1:]]
+    def team(goal, place):
+        """Claude делит и сверяет, Codex делает. Возвращает план после руководителя и законченный запуск."""
+        place.mkdir()
+        room = page.evaluate("folder=>createQuickChat(folder)", str(place))
+        choice = {}
+        for agent, permission in (("claude", "read"), ("codex", PERMISSION["codex"])):
+            light(agent, permission)
+            choice[agent] = page.evaluate("a=>rooms.get(activeId).agents[a]", agent)
+        task = lambda agent, role, permission: {"target": agent, "role": role, "instruction": "", "settings": {**choice[agent], "permission": permission}}
+        run = page.evaluate("async([roomId,team])=>(await settingInvoke('start_team',{roomId,team})).id", [room, {
+            "goal": goal, "isolated": True, "parallel": True, "leader": True, "review": True, "max_turns": 10, "max_tokens": 0, "minutes": 5,
+            "tasks": [task("claude", "Руководитель", "read"), task("codex", "Первая часть", PERMISSION["codex"]), task("codex", "Вторая часть", PERMISSION["codex"]), task("claude", "Проверяющий", "read")]}])
+
+        def rest(what):
+            return wait("async id=>{const r=(await settingInvoke('list_workflow_runs')).find(r=>r.id===id);return !['queued','running'].includes(r.status)&&r}", run, seconds=400, what=what)
+
+        plan = rest("план команды")
+        assert plan["status"] == "paused" and not plan.get("error"), (plan["status"], plan.get("error"), plan["team"]["tasks"][0]["result"]["answer"])
+        page.evaluate("id=>settingInvoke('resume_workflow',{runId:id})", run)
+        page.wait_for_timeout(500)
+        return plan, rest("итог команды")
+
+    if "--cost" in sys.argv:
+        # «Автопроверка»: в «Разрешать правки» Claude не запускает команды и просит разрешения.
+        task = say("Напиши total.js с функцией total(list), которая складывает числа из списка, и total.test.js с двумя проверками через node:test. Запусти проверки.",
+                   "Write total.js with a function total(list) that adds up the numbers in the list, and total.test.js with two checks using node:test. Run the checks.")
+        table = []
+
+        def spent(name, rooms, started):
+            entries = [e for room in rooms for e in page.evaluate("async id=>(await request('/api/tokens?limit=1000&room_id='+id)).entries", room)]
+            count = lambda key: sum(e.get(key) or 0 for e in entries)
+            fresh, written, cached, out = count("input_tokens"), count("cache_write_tokens"), count("cache_read_tokens"), count("output_tokens")
+            # Вес как в ценах API: повтор из кэша почти бесплатный, ответ дороже запроса. Лимит подписки считается похоже.
+            weight = fresh + 1.25 * written + .1 * cached + 5 * out
+            table.append((name, len(entries), fresh + written, cached, out, weight, time.monotonic() - started))
+            assert all(e["exact"] for e in entries), f"{name}: есть ходы без точного расхода"
+            if name.startswith("Команда"):
+                return
+            english()
+
+        only = next((arg.split("=")[1].split(",") for arg in sys.argv if arg.startswith("--only=")), ["chat", "pair", "team", "pilot"])
+        for agent in agents if "chat" in only else []:
+            place = folder / f"cost-chat-{agent}"
+            place.mkdir()
+            # Первый запрос дня платит за запись кэша. Чтобы он не достался обычному чату, сначала короткий разговор в стороне.
+            page.evaluate("folder=>createQuickChat(folder)", str(place))
+            light(agent, "auto")
+            send(f"@{agent} " + say("Ответь одним словом: готов?", "Answer with one word: ready?"))
+            wait("a=>[...messagesFor(activeId).values()].some(m=>m.author===a&&m.kind==='chat')", agent, seconds=120, what=f"{agent} не ответил")
+            idle(agent)
+            room = page.evaluate("folder=>createQuickChat(folder)", str(place))
+            light(agent, "auto")
+            started = time.monotonic()
+            send(f"@{agent} {task}")
+            wait("a=>[...messagesFor(activeId).values()].some(m=>m.author===a&&m.kind==='chat')", agent, seconds=300, what=f"{agent} не ответил")
+            idle(agent)
+            spent(f"обычный чат, {agent}", [room], started)
+        if len(agents) == 2 and "pair" in only:
+            place = folder / "cost-pair"
+            place.mkdir()
+            room = page.evaluate("folder=>createQuickChat(folder)", str(place))
+            light("claude", "auto")
+            light("codex", "auto")
+            started = time.monotonic()
+            page.evaluate("([id,task])=>request(roomPath(id,'/pair'),'POST',{task,doer:'claude',reviewer:'codex',max_rounds:2})", [room, task])
+            text = wait("()=>[...messagesFor(activeId).values()].find(m=>m.text.includes('```mecode-pair'))?.text", seconds=400, what="итог проверки")
+            page.wait_for_timeout(500)
+            spent("С проверкой, claude + codex", [room], started)
+            print("С проверкой:", text.splitlines()[0], flush=True)
+        if len(agents) == 2 and "team" in only:
+            started = time.monotonic()
+            _, run = team(task, folder / "cost-team")
+            spent("Команда, claude + codex", [t["result"]["room"] for t in run["team"]["tasks"]], started)
+            reports = [t["result"]["answer"] for t in run["team"]["tasks"]]
+            assert not ENGLISH or not any("а" <= c <= "я" for text in reports for c in text.lower()), reports
+            print("Команда:", run["status"], run.get("error"), "исполнителей", sum(not t.get("fix") for t in run["team"]["tasks"]) - 2, "исправлений", run["team"]["fixes"], flush=True)
+        for agent in agents if "pilot" in only else []:
+            place = folder / f"cost-pilot-{agent}"
+            place.mkdir()
+            room = page.evaluate("folder=>createQuickChat(folder)", str(place))
+            light(agent, "auto")
+            started = time.monotonic()
+            page.evaluate("([id,agent,objective])=>request(roomPath(id,'/persistent'),'POST',{agent,objective,max_rounds:8,max_minutes:10})", [room, agent, task])
+            run = wait("async id=>{const r=await request(roomPath(id,'/persistent'));return r.status!=='active'&&r}", room, seconds=400, what="итог автопилота")
+            page.wait_for_timeout(500)
+            spent(f"Автопилот, {agent}", [room], started)
+            print(f"Автопилот {agent}:", run["status"], "шагов", run["rounds"], run["reason"], *run["steps"], sep=" | ", flush=True)
+            if run["status"] != "done":
+                print(replies(agent)[-1][:800], flush=True)
+        base = table[0][5]
+        print(f"\n{'':30}{'ответов':>8}{'новых':>10}{'из кэша':>10}{'ответ':>8}{'расход':>8}{'время':>8}")
+        for name, turns, fresh, cached, out, weight, seconds in table:
+            print(f"{name:30}{turns:>8}{fresh:>10}{cached:>10}{out:>8}{weight / base:>7.1f}×{seconds:>6.0f} с", flush=True)
+        return
+    if "--team" in sys.argv:
+        started = time.monotonic()
+        shop = folder / "shop"
+        plan, ended = team(say("Напиши total.js с функцией total(list), которая складывает числа из списка. Больше ничего.",
+                               "Write total.js with a function total(list) that adds up the numbers in the list. Nothing else.") if FAKE else
+                           say("Напиши total.js с функцией total(list), которая складывает числа из списка, и описание этой функции в README.md. Больше ничего.",
+                               "Write total.js with a function total(list) that adds up the numbers in the list, and describe this function in README.md. Nothing else."), shop)
+        print("План:", *(f"{t['files']}: {t['instruction'][:160]}" for t in plan["team"]["tasks"][1:-1]), sep="\n  ", flush=True)
+        squad, run = ended["team"], ended["id"]
+        print("Отчёты:", *(f"{t['role']}: {t['result']['answer'][:220]!r}" for t in squad["tasks"][1:]), sep="\n  ", flush=True)
+        assert ended["status"] == "completed" and squad["approved"], (ended["status"], ended.get("error"), squad["log"][-4:])
+        assert not list(shop.iterdir()), "до согласия человека папка не меняется"
+        head = page.evaluate("async id=>(await settingInvoke('team_review',{runId:id,index:null})).head", run)
+        page.evaluate("([runId,head])=>settingInvoke('team_action',{runId,action:'apply',index:null,payload:{head}})", [run, head])
+        assert (shop / "total.js").is_file() and (FAKE or (shop / "README.md").is_file()), list(shop.iterdir())
+        assert not FAKE or squad["fixes"] == 1, "проверяющий обязан найти подставленную ошибку"
+        print(f"PASS «Команда» за {time.monotonic() - started:.0f} с, ходов {squad['turns']}, исправлений {squad['fixes']}", flush=True)
+        agents = [name for name in LIGHT if name in sys.argv[1:]]
+    if "--pilot" in sys.argv:
+        for agent in agents:
+            trip = folder / f"pilot-{agent}"
+            trip.mkdir()
+            room = page.evaluate("folder=>createQuickChat(folder)", str(trip))
+            light(agent, "edits" if agent == "claude" else PERMISSION[agent])
+            started = time.monotonic()
+            page.evaluate("([id,agent,objective])=>request(roomPath(id,'/persistent'),'POST',{agent,objective,max_rounds:6,max_minutes:10})", [room, agent,
+                say("Собери рассказ из трёх файлов: 1.txt, 2.txt, 3.txt, по одному предложению в каждом. За один ответ пиши только один файл. В конце перечитай все три.",
+                    "Write a story in three files: 1.txt, 2.txt, 3.txt, one sentence in each. Write only one file per answer. At the end reread all three.")])
+            result = wait("async id=>{const r=await request(roomPath(id,'/persistent'));return r.status!=='active'&&r}", room, seconds=400, what="итог автопилота")
+            assert result["status"] == "done" and all((trip / f"{n}.txt").is_file() for n in (1, 2, 3)), result
+            card = wait("()=>[...messagesFor(activeId).values()].find(m=>m.text.includes('```mecode-pilot'))?.text", what="карточка итога")
+            assert all(f"{n}.txt" in card for n in (1, 2, 3)), card
+            print(f"PASS «Автопилот» {agent} за {time.monotonic() - started:.0f} с, шагов {result['rounds']}: {result['reason']}", flush=True)
+            print("Журнал:", *result["steps"], sep="\n  ", flush=True)
+            english()
+        return
+    if "--team" in sys.argv:
+        return
     if "--notes" in sys.argv:
         for agent in agents:
             page.evaluate("folder=>createQuickChat(folder)", str(folder))

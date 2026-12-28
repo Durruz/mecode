@@ -24,7 +24,7 @@
   &:is([data-animations=false], [data-animations=off]) .snow-grip path { pointer-events: none; }
 
   /* Зимняя сцена стартового экрана: на месте краба стоит пиксельный персонаж. Видна во всех дизайнах. */
-  & main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .pair-progress:not([hidden]))) .composer-companions {
+  & main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .mode-runs:not([hidden]))) .composer-companions {
     display: flex; gap: 0; right: 14px; margin: 0; pointer-events: none;
   }
   & .composer-companion.cat, & .companion-face { display: none; }
@@ -37,7 +37,7 @@
   /* Снеговик стоит на верхней из видимых полок: на поле ввода или на карточке хода. */
   & #composer { anchor-name: --shelf-composer; }
   & #turn-activity { anchor-name: --shelf-turn; }
-  & #pair-progress { anchor-name: --shelf-pair; }
+  & #mode-run { anchor-name: --shelf-mode; }
   & .snowman {
     position: absolute; z-index: 2; position-anchor: --shelf-composer; right: anchor(right); bottom: anchor(top);
     width: 58px; aspect-ratio: 64 / 60; margin: 0 var(--man-right, 58px) calc(var(--man-lift, 7px) - 6px) 0; pointer-events: none; transform-origin: 50% 100%;
@@ -56,7 +56,7 @@
   /* Снежки и осыпающийся снег летят поверх чата и ничему не мешают. */
   & .snowplay { position: fixed; z-index: 40; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   & #chat-panes > main:has(#turn-activity:not([hidden])) .snowman { position-anchor: --shelf-turn; margin-bottom: -1px; }
-  & #chat-panes > main:has(#pair-progress:not([hidden])) .snowman { position-anchor: --shelf-pair; margin-bottom: -1px; }
+  & #chat-panes > main:has(#mode-run:not([hidden])) .snowman { position-anchor: --shelf-mode; margin-bottom: -1px; }
   & .projects-open .snowman { display: none; }
   /* В конце ленты последняя строка не прячется за снеговиком. */
   & main.conversation:not(:has(.home-idle)) #feed-scroll::after { content: ""; display: block; height: 46px; }
@@ -72,7 +72,7 @@
   :root[data-holiday] .snowman { width: 46px; margin-right: var(--man-right, 16px); }
   /* Клетка рисунка — полторы точки вместо двух. */
   :root[data-holiday] main:has(.home-idle) .snowman { width: 24px; margin-right: var(--man-right, 41px); }
-  :root[data-holiday] main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .pair-progress:not([hidden]))) .composer-companions { right: 10px; }
+  :root[data-holiday] main.conversation:has(.home-idle) .composer-area:not(:has(.turn-activity:not([hidden]), .mode-runs:not([hidden]))) .composer-companions { right: 10px; }
   :root[data-holiday] .composer-companion.crab { width: 30px; height: 16.5px; }
 }
 .snowman-body { fill: var(--snow-top); stroke: var(--snow-edge); stroke-width: 1; }

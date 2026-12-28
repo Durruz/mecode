@@ -22,7 +22,7 @@
   }
 }
 /* The same menu opens above or below the trigger depending on available space. */
-#chat-mode-menu.below:not([hidden]) { transform-origin:left top; }
+.composer-popover.below:not([hidden]) { transform-origin:left top; }
 .permission-popover:not([hidden]) { transform-origin:right bottom; }
 /* Keep keyboard navigation immediate, without disabling useful status indicators. */
 :root[data-motion-input=keyboard] :is(dialog[open],.room-menu,.room-action-list,.launch-menu,.composer-popover,.profile-overflow-options),

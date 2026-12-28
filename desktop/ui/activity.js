@@ -316,7 +316,10 @@ const VISIBLE_STEPS=4;
 function refreshLiveTurns(){
   const mount=$("turn-activity");
   const source=rooms.get(activeId);
-  const rows=source&&connected?activeParticipants(source,rooms):[];
+  // Кто работает в режиме, того уже видно в карточке режима. Шаги открывает «Шаги агента».
+  const rows=source&&connected?activeParticipants(source,rooms).filter(row=>!modeCoversTurn(source,row.room,row.agent)):[];
+  renderModeRuns(source);
+  for(const pane of chatPanes)if(pane.id)pane.paintModes();
   mount.hidden=!rows.length;
   const ids=new Set();
   for(const {room,agent,team} of rows){
@@ -342,10 +345,6 @@ function refreshLiveTurns(){
         terminal.setAttribute("aria-label", terminal.title);
         terminal.onclick = () => openTerminalPanel("agent");
         head.append(terminal);
-      }
-      if(team){
-        const link=node("button","turn-board",tr("Доска"));link.type="button";link.onclick=()=>openTeam(rooms.get(team.id));
-        head.append(link);
       }
       const recent=node("details","turn-recent");
       recent.append(node("summary"),node("ol"));

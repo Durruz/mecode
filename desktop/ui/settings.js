@@ -62,7 +62,7 @@ const settingsSections = [
   ["ai-plugins", tr("Плагины для ИИ"), tr("MCP инструменты Context Mode Claude Opus Codex FreeHand"), renderMcpSettings],
   ["ai-skills", tr("Навыки для ИИ"), tr("Skills скиллы SKILL.md инструкции"), page => renderLibrarySettings(page, "skill")],
   ["extensions", tr("Плагины Mecode"), tr("Установленные плагины приложения панели команды каталог"), renderMarket],
-  ["experiments", tr("Экспериментальные функции"), tr("Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP Непрерывная работа непрерывный режим автопродолжение цикл раунды persistent"), renderExperimentalSettings, true],
+  ["experiments", tr("Экспериментальные функции"), tr("Эксперименты Experiments Microsoft FreeHand Git Bash агент ChatGPT фрихенд фриханд MCP"), renderExperimentalSettings, true],
   ["community", tr("Сообщество"), "Community issues", renderCommunitySettings],
   ["guide", tr("Справка Mecode"), tr("справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики"), renderGuideSettings, true],
   ["questions", tr("Вопросы пользователю"), "Ask User Question", renderQuestionSettings, true],
@@ -1608,11 +1608,11 @@ async function renderWorkflowRuns(list) {
     const actions = node("div", "settings-row");
     if (rooms.has(run.room_id)) actions.append(settingsButton(tr("Открыть чат"), () => {
       $("settings-dialog").close();
-      selectRoom(run.room_id);
+      selectRoom(run.team && rooms.has(teamSource(run)) ? teamSource(run) : run.room_id);
     }));
-    if (run.team && rooms.has(run.room_id)) actions.append(settingsButton(tr("Доска команды"), () => {
+    if (run.team && rooms.has(run.room_id)) actions.append(settingsButton(tr("Подробнее"), () => {
       $("settings-dialog").close();
-      openTeam(rooms.get(run.room_id));
+      openTeamRun(run.id);
     }));
     if (!run.team && (run.status === "failed" || run.status === "canceled")) actions.append(settingsButton(tr("Продолжить"), async () => {
       const answer = window.prompt(tr`С какого шага продолжить? Выполнено ${run.completed_steps} из ${run.total_steps}.`, String(Math.min(run.total_steps, run.completed_steps + 1)));

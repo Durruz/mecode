@@ -65,9 +65,11 @@ impl Hub {
                 "Подключение удалено. Выберите получателя сообщения.");
         }
         let preferences = self.preferences();
-        // «Отправить сразу» во время проверки получает тот, чей сейчас ход.
-        let in_pair = st.room.pair.as_ref().filter(|run| opts.steer && run.inflight).and_then(crate::pair::PairRun::owner)
-            .filter(|_| only.is_none() && router::mentions(text, &preferences.acp_profiles).is_empty());
+        // «Отправить сразу» во время проверки получает тот, чей сейчас ход. Ему же достаётся ответ на его вопрос.
+        let in_pair = st.room.pair.as_ref().filter(|run| run.hold || (opts.steer && run.inflight)).and_then(crate::pair::PairRun::owner)
+            // Пока агент идёт к цели, сообщения без адреса тоже для него, даже если чат общий.
+            .or(st.room.persistent.as_ref().filter(|run| run.active() || run.hold).map(|run| run.agent))
+            .filter(|owner| only.is_none() && router::mentions(text, &preferences.acp_profiles).iter().all(|named| named == owner));
         let mut targets = only.or(in_pair).map_or_else(|| router::user_targets(text, st.room.default_target, &preferences.acp_profiles), |agent| vec![agent]);
         targets.retain(|&agent| self.agent_enabled(&preferences, agent));
         for &agent in &targets {
@@ -75,15 +77,7 @@ impl Hub {
                 anyhow::bail!("{} · {reason}",agent.display());
             }
         }
-        // Ошибка одного ID не должна забирать остальные вложения из черновика.
-        let mut unique = std::collections::HashSet::new();
-        for id in &opts.attachments {
-            anyhow::ensure!(unique.insert(id), "вложение {id} указано дважды");
-            anyhow::ensure!(st.uploads.contains_key(id), "вложение {id} не найдено");
-        }
-        let attachments = opts.attachments.iter()
-            .map(|id| st.uploads.get(id).expect("проверено под блокировкой").attachment.clone())
-            .collect();
+        let attachments = st.take_uploads(&opts.attachments)?;
         let msg = Message {
             seq: st.next_seq(),
             author: Author::User,
@@ -105,8 +99,8 @@ impl Hub {
         self.record_message(st, msg.clone());
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
-        self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Получено новое сообщение пользователя");
-        if only.or(in_pair).is_none() {
+        self.hold_persistent(st, &mut turns, &targets);
+        if only.or(in_pair).is_none() && st.room.pair.as_ref().is_some_and(crate::pair::PairRun::active) {
             self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
         }
         if targets.is_empty() {
@@ -120,6 +114,7 @@ impl Hub {
                     self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
                 }
                 self.drop_waiting(st, &mut turns, agent);
+                if passed == Passed::Taken { self.keep_persistent(st, agent); }
                 // Кому сообщение уже передано, тому новый ход не нужен.
                 passed != Passed::Taken
             });
@@ -193,6 +188,11 @@ impl Hub {
         text: &str,
         agent: AgentId,
     ) -> anyhow::Result<WorkflowTurn> {
+        self.send_team_step(room_id, text, agent, Vec::new())
+    }
+
+    /// То же для участника команды: к заданию приложены файлы человека.
+    pub fn send_team_step(self: &Arc<Self>, room_id: &str, text: &str, agent: AgentId, attachments: Vec<Attachment>) -> anyhow::Result<WorkflowTurn> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "пустой шаг сценария");
         anyhow::ensure!(self.agent_enabled(&self.preferences(), agent), "агент отключён или не настроен");
@@ -206,7 +206,7 @@ impl Hub {
             kind: MessageKind::Chat,
             text: text.to_owned(),
             ts: Utc::now(),
-            attachments: Vec::new(),
+            attachments,
             plan: false, read_only: false, to: Vec::new(),
         };
         self.store.append_message(&st.room.id, &message)?;
@@ -229,7 +229,7 @@ impl Hub {
     }
 
     /// Останавливает всех агентов в комнате.
-    pub fn stop(&self, room_id: &str) -> anyhow::Result<()> {
+    pub fn stop(self: &Arc<Self>, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         {
@@ -256,7 +256,7 @@ impl Hub {
         Ok(())
     }
 
-    pub fn stop_agent(&self, room_id: &str, agent: AgentId) -> anyhow::Result<()> {
+    pub fn stop_agent(self: &Arc<Self>, room_id: &str, agent: AgentId) -> anyhow::Result<()> {
         self.check_profile(agent)?;
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
@@ -307,8 +307,7 @@ impl Hub {
         let preferences = self.preferences();
         for st in rooms.values_mut() {
             if let Some(run) = st.room.persistent.as_ref().filter(|r| r.active()) {
-                let reason = if !preferences.persistent_mode_enabled { Some("Экспериментальная функция выключена") }
-                    else if !self.agent_enabled(&preferences, run.agent) { Some("Агент отключён") }
+                let reason = if !self.agent_enabled(&preferences, run.agent) { Some("Агент отключён") }
                     else { self.cli_block_reason(run.agent,&st.room.id) };
                 if let Some(reason) = reason {
                     self.pause_persistent(st, turns, crate::persistent::PersistentStatus::Paused, reason);
@@ -608,7 +607,7 @@ impl Hub {
             return false;
         }
         self.prepare_cli_session(&mut st.room, agent);
-        if !self.begin_persistent_turn(st, agent, preferences) { return false; }
+        if !self.begin_persistent_turn(st, agent) { return false; }
         self.begin_pair_turn(st, agent);
         self.maybe_auto_compact(st, agent, preferences, pending);
         let last = st.messages.last().map_or(0, |m| m.seq);
@@ -619,10 +618,13 @@ impl Hub {
         if fresh.iter().any(|m| m.restricts(agent)) {
             settings.permission = Permission::Read;
         }
-        let opted_in = api.is_some() && st.room.chat_tools.contains(&agent);
+        // Проверяющему файлы открыты на чтение: без них проверять нечего, а писать он не может.
+        let pair_review = handoff::review(&fresh);
+        let tools = pair_review || st.room.chat_tools.contains(&agent);
+        let opted_in = api.is_some() && tools;
         let project_files = opted_in && settings.permission != Permission::Full;
         let has_claude_api = preferences.acp_profiles.get(agent).is_some_and(|p| p.claude_api.is_some());
-        let claude_mode = if !has_claude_api || !st.room.chat_tools.contains(&agent) {
+        let claude_mode = if !has_claude_api || !tools {
             ClaudeMode::Text
         } else if settings.permission == Permission::Full {
             ClaudeMode::Full
@@ -635,15 +637,17 @@ impl Hub {
             (api, None)
         };
         let mut fresh = fresh;
-        let pair_review = handoff::review(&fresh);
         let local = matches!(agent, AgentId::Codex | AgentId::Claude);
         if let Some(run) = &st.room.persistent
             && run.inflight && run.agent == agent && run.rounds > 1
-            && st.room.sessions.contains_key(&agent)
-            && (agent != AgentId::Codex || st.room.codex_prompt.is_some())
             && let Some(message) = fresh.iter_mut().find(|m| m.kind == MessageKind::Persistent)
         {
-            message.text = run.round_prompt(true);
+            if st.room.sessions.contains_key(&agent) && (agent != AgentId::Codex || st.room.codex_prompt.is_some()) {
+                message.text = run.round_prompt(true, false);
+            } else if chat.is_some() || (has_claude_api && claude_mode != ClaudeMode::Full) {
+                // Каждый запрос такой модели начинается с чистого листа: журнал шагов заменяет ей память.
+                message.text = run.recall_prompt();
+            }
         }
         self.shorten_handoff(st, &mut fresh, preferences.provider_options.handoff_chars, local, false);
         // The text adapter cannot open local attachments. Do not send local file paths.
@@ -685,7 +689,8 @@ impl Hub {
             (prompt, developer, Some(receipt))
         } else {
             let messages = with_summary(chat_messages(&fresh, true), summary.as_deref());
-            let rules = self.agent_rules(agent, preferences, &st.room, &fresh);
+            // Рецензент без памяти получает только просьбу о проверке: правила обычного чата просят другой вид ответа.
+            let rules = if pair_review && !snapshot { String::new() } else { self.agent_rules(agent, preferences, &st.room, &fresh) };
             let mut prompt = if snapshot {
                 // Как и у Codex: сорванный ход не подтверждает, что агент это получил.
                 let known = st.room.agent_prompts.remove(&agent).filter(|known| session.as_ref() == Some(&known.session));
@@ -715,6 +720,9 @@ impl Hub {
         }
         if plan && agent != AgentId::Codex {
             prompt.push_str(codex_prompt::plan_rules());
+        }
+        if pair_review && !matches!(agent, AgentId::Codex | AgentId::Claude) {
+            prompt.push_str(crate::pair::REVIEW_SHAPE);
         }
         if agent != AgentId::Codex && let Some(links) = &links {
             prompt = format!("{}\n\n---\n\n{prompt}", links.text());
@@ -1358,6 +1366,7 @@ impl Hub {
         }
         if self.finish_persistent_turn(st, turns, agent, status, &said) { return; }
         if self.finish_pair_turn(st, turns, agent, status, &said) { return; }
+        self.note_reply(st, agent, status, &said);
         if cancelled || st.room.workflow || status == crate::runs::RunStatus::Failed {
             if let Err(e) = self.store.save_room(&st.room) {
                 tracing::error!("не удалось сохранить комнату: {e}");
@@ -1389,5 +1398,6 @@ impl Hub {
         if let Err(e) = self.store.save_room(&st.room) {
             tracing::error!("не удалось сохранить комнату: {e}");
         }
+        self.resume_after_reply(st, turns);
     }
 }

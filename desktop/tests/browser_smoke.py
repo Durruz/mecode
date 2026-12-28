@@ -1,6 +1,7 @@
 """Run from the repository root with a built Windows release and Playwright."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import mimetypes
 import os
 from pathlib import Path
 import socket
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import unquote, urlsplit
 from playwright.sync_api import sync_playwright
 
 SITE = """<!doctype html><html lang="ru"><meta charset="utf-8">
@@ -154,6 +156,21 @@ def check(page, folder, url):
     print("PASS integrated project server, reload and stop",flush=True)
 
 
+def serve_ui(page, ui):
+    """Берёт файлы окна с диска: правка в desktop/ui проверяется без пересборки программы."""
+    kinds = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json", ".svg": "image/svg+xml"}
+
+    def serve(route):
+        path = (ui / (unquote(urlsplit(route.request.url).path).lstrip("/") or "index.html")).resolve()
+        if path.is_relative_to(ui) and path.is_file():
+            route.fulfill(path=path, content_type=kinds.get(path.suffix) or mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+        else:
+            route.continue_()
+
+    page.route("http://tauri.localhost/**", serve)
+    page.reload()
+
+
 def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable=None, language="ru"):
     executable = executable or os.environ.get("MECODE_TEST_EXE", "desktop/target/release/mecode.exe")
     with socket.socket() as sock:
@@ -202,6 +219,8 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
                     raise RuntimeError("WebView2 unavailable")
                 ctx=browser.contexts[0]
                 page=ctx.pages[0] if ctx.pages else ctx.wait_for_event("page",timeout=15000)
+                if ui:=os.environ.get("MECODE_TEST_UI"):
+                    serve_ui(page,Path(ui).resolve())
                 try:
                     check(page,folder,f"http://127.0.0.1:{server.server_port}")
                 except Exception:

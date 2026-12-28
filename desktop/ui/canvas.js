@@ -1292,7 +1292,10 @@ window.mecodeCanvas = (() => {
     const id = event.room_id || event.room?.id;
     if (event.type === "links_used") return pulse(event.wires);
     if (event.type === "room_deleted" || (event.type === "room_updated" && event.room.archived)) return void queueMicrotask(() => forget(id));
-    if (event.type === "message" && ["chat", "error", "pair"].includes(event.message.kind)) words[id] = canvasWord(event.message);
+    if (event.type === "message" && ["chat", "error", "pair", "persistent"].includes(event.message.kind)) {
+      const word = canvasWord(event.message);
+      if (word.text || !["pair", "persistent"].includes(word.kind)) words[id] = word;
+    }
     // Сначала окно обработает событие само, потом меняются карточки.
     if (isOpen && ["message", "agent_status", "agent_queued", "room_updated"].includes(event.type)) queueMicrotask(() => {
       const n = byRoom(id);
@@ -1320,7 +1323,7 @@ window.mecodeCanvas = (() => {
     tick() {
       if (!isOpen) return;
       for (const pane of api.panes()) pane.paintTurn();
-      for (const n of board.nodes) if (n.kind === "chat" && rooms.get(n.room)?.busy?.length) refreshWindow(n.id);
+      for (const n of board.nodes) if (n.kind === "chat" && (rooms.get(n.room)?.busy?.length || modeState(rooms.get(n.room)))) refreshWindow(n.id);
     },
     // Связь появилась: доска открывается там, где её оставили, спящие ленты просыпаются.
     connected() {

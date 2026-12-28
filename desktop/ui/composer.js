@@ -13,7 +13,7 @@ const composerPanels = {
   "tools-toggle": "composer-tools-panel",
   "model-toggle": "composer-model-panel",
   "permission-toggle": "composer-permission-panel",
-  "pair-setup": "composer-pair-panel",
+  "mode-role": "composer-role-panel",
   "context-toggle": "composer-context-panel"
 };
 let composerAgent = "claude";
@@ -510,13 +510,16 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
 // Position footer menus against the actual pane, not the entire desktop. DOMRects
 // include the interface zoom; positioning properties use unscaled CSS pixels.
 let stopComposerFit = null;
+// Окно роли открывает карточка агента: она перерисовывается, поэтому каждый раз ищем её заново.
+function composerOpener(key) { return key === "mode-role" ? modeRoleCard() : $(key); }
+
 function fitComposerPopover(key) {
-  const button = $(key), menu = $(composerPanels[key]);
-  const form = button.closest("form"), pane = button.closest(".conversation");
+  const menu = $(composerPanels[key]), form = menu.closest("form"), pane = menu.closest(".conversation");
   // Панель контекста длиннее меню, а главное действие у неё внизу.
   const limit = key === "context-toggle" ? 700 : 480;
   const place = () => {
-    if (menu.hidden || !menu.isConnected) return;
+    const button = composerOpener(key);
+    if (menu.hidden || !menu.isConnected || !button) return;
     const rect = pane.getBoundingClientRect(), trigger = button.getBoundingClientRect();
     const box = form.getBoundingClientRect();
     const scale = form.currentCSSZoom || box.width / form.offsetWidth || 1;
@@ -525,15 +528,23 @@ function fitComposerPopover(key) {
     const gap = 5 * scale;
     const above = Math.min(bottom, trigger.top - gap);
     const below = Math.max(top, trigger.bottom + gap);
-    const upward = above - top >= Math.min(196 * scale,bottom - below);
+    // Меню режима и окно роли должны быть видны целиком: выбираем сторону, где помещаются.
+    const whole = key === "chat-mode" || key === "mode-role";
+    const upward = above - top >= Math.min((whole ? menu.scrollHeight + 2 : 196) * scale,bottom - below);
     const anchor = upward ? above : below;
     menu.style.top = upward ? "auto" : (anchor - box.top) / scale - form.clientTop + "px";
     menu.style.bottom = upward ? (box.bottom - anchor) / scale - form.clientTop + "px" : "auto";
     menu.style.maxHeight = Math.max(0,Math.min(limit,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
+    menu.classList.toggle("below", !upward);
+    // Меню режима и окно роли стоят под своей кнопкой, а не у края поля.
+    if (whole) {
+      const wide = menu.offsetWidth, room = box.width / scale;
+      menu.style.left = Math.max(6, Math.min(room - wide - 8, (trigger.left - box.left) / scale)) + "px";
+    }
   };
   place();
   const observer = new ResizeObserver(place);
-  for (const item of [button,form,pane]) observer.observe(item);
+  for (const item of [menu,form,pane]) observer.observe(item);
   const onScroll = e => { if (!menu.contains(e.target)) place(); };
   window.addEventListener("scroll",onScroll,true);
   window.addEventListener("resize",place);
@@ -541,33 +552,33 @@ function fitComposerPopover(key) {
     observer.disconnect();
     window.removeEventListener("scroll",onScroll,true);
     window.removeEventListener("resize",place);
-    for (const name of ["top","bottom","max-height"]) menu.style.removeProperty(name);
+    for (const name of ["top","bottom","max-height","left"]) menu.style.removeProperty(name);
   };
 }
 
 function closeComposerPopover(restoreFocus = false) {
   if (!composerPanel) return;
-  const opener = $(composerPanel);
+  const opener = composerOpener(composerPanel);
   $(composerPanels[composerPanel]).hidden = true;
-  opener.setAttribute("aria-expanded", "false");
+  opener?.setAttribute("aria-expanded", "false");
   stopComposerFit?.();
   stopComposerFit = null;
   composerPanel = null;
   modelEdit = null;
   permissionAgent = null;
-  if (restoreFocus) opener.focus();
+  if (restoreFocus) opener?.focus();
 }
 
 function renderChatMode(mode, disabled) {
   const trigger = $("chat-mode");
   trigger.disabled = disabled;
   if (disabled && composerPanel === "chat-mode") closeComposerPopover();
-  for (const option of $("chat-mode-menu").children) {
-    const selected = option.dataset.mode === mode;
+  for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {
+    const selected = option.dataset.mode === mode, name = option.querySelector("strong").textContent;
     option.setAttribute("aria-checked", String(selected));
     if (selected) {
-      $("chat-mode-label").textContent = option.dataset.short || option.textContent;
-      trigger.setAttribute("aria-label", tr("Режим чата · ") + option.textContent);
+      $("chat-mode-label").textContent = option.dataset.short || name;
+      trigger.setAttribute("aria-label", tr("Режим чата · ") + name);
     }
   }
 }
@@ -575,7 +586,7 @@ function renderChatMode(mode, disabled) {
 function initializeChatMode() {
   const trigger = $("chat-mode");
   const menu = $("chat-mode-menu");
-  const options = Array.from(menu.children);
+  const options = [...menu.querySelectorAll("[data-mode]")];
   trigger.addEventListener("keydown", event => {
     if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
@@ -596,8 +607,8 @@ function initializeChatMode() {
     event.preventDefault();
     open[(next + open.length) % open.length].focus();
   });
-  trigger.parentElement.addEventListener("focusout", event => {
-    if (composerPanel === "chat-mode" && !trigger.parentElement.contains(event.relatedTarget)) closeComposerPopover();
+  for (const element of [trigger, menu]) element.addEventListener("focusout", event => {
+    if (composerPanel === "chat-mode" && event.relatedTarget !== trigger && !menu.contains(event.relatedTarget)) closeComposerPopover();
   });
 }
 
@@ -608,12 +619,12 @@ function showComposerPopover(key) {
   if (togglingOff) return;
   suggestions.close();
   composerPanel = key;
-  $(key).setAttribute("aria-expanded", "true");
+  if (key === "mode-role") renderModeRole();
+  composerOpener(key)?.setAttribute("aria-expanded", "true");
   $(composerPanels[key]).hidden = false;
-  if (key !== "chat-mode") stopComposerFit = fitComposerPopover(key);
+  stopComposerFit = fitComposerPopover(key);
   if (key === "chat-mode") {
     const menu = $("chat-mode-menu");
-    menu.classList.toggle("below", $(key).getBoundingClientRect().top < menu.offsetHeight + 10);
     (menu.querySelector('[aria-checked="true"]') || menu.firstElementChild).focus({preventScroll:true});
   } else if (key === "model-toggle") {
     $("model-search").value = "";
@@ -630,9 +641,8 @@ function showComposerPopover(key) {
     void loadContextReport();
     void loadContextCompactAt();
     $("composer-context-panel").focus({ preventScroll: true });
-  } else if (key === "pair-setup") {
-    renderPairPanel();
-    $("pair-fields").querySelector("select")?.focus({ preventScroll: true });
+  } else if (key === "mode-role") {
+    ($("composer-role-panel").querySelector('[aria-pressed="true"]') || $("composer-role-panel").querySelector("button"))?.focus({ preventScroll: true });
   } else {
     $("attach-files").focus({preventScroll:true});
   }
@@ -1693,7 +1703,7 @@ function confirmPromptRemoval(row, entry, remove) {
 
 function initializeComposer() {
   initializeChatMode();
-  for (const key of Object.keys(composerPanels)) {
+  for (const key of Object.keys(composerPanels).filter(key => key !== "mode-role")) {
     $(key).addEventListener("click", async () => {
       if (key === "chat-mode") return showComposerPopover(key);
       const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
@@ -1808,8 +1818,6 @@ function initializeComposer() {
   $("toggle-plan").addEventListener("click", togglePlan);
   $("plan-chip").addEventListener("click", togglePlan);
   $("draft-action").addEventListener("click", draftAttachmentAction);
-  $("open-team").hidden = !window.__TAURI__?.core?.invoke;
-  $("open-team").addEventListener("click", () => openTeam(rooms.get(activeId)));
   $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
   $("open-brain").addEventListener("click", () => openProjectMemory());
   $("attach-files").addEventListener("click", () => {
@@ -1854,7 +1862,7 @@ function initializeComposer() {
     }
   });
   document.addEventListener("pointerdown", (event) => {
-    if (composerPanel && !($(composerPanel).contains(event.target) || $(composerPanels[composerPanel]).contains(event.target))) {
+    if (composerPanel && !(composerOpener(composerPanel)?.contains(event.target) || $(composerPanels[composerPanel]).contains(event.target))) {
       closeComposerPopover();
     }
   });

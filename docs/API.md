@@ -190,15 +190,18 @@ interface Limits { plan: string | null; account: string | null;
 
 `Source` содержит `title`, `url`, `snippet`, `fetched_at`. Черновик вставляется в композер. Отправка агенту идёт через обычный маршрут сообщений. Сервер сохраняет метаданные открытых источников в `research.jsonl`.
 
-### Непрерывная работа
+### Автопилот
 
 | Метод и путь | Назначение |
 |---|---|
-| `GET /api/rooms/{id}/persistent` | Состояние цикла или `null`, если запусков ещё нет |
-| `POST /api/rooms/{id}/persistent` | Запустить цикл. Передайте `objective`, `agent` и при необходимости `max_rounds` (1–500, по умолчанию 50) и `max_minutes` (1–1440, по умолчанию 120) |
-| `POST /api/rooms/{id}/persistent/stop` | Остановить цикл в выбранном чате |
+| `GET /api/rooms/{id}/persistent` | Состояние работы или `null`, если запусков ещё нет |
+| `POST /api/rooms/{id}/persistent` | Начать. Передайте `objective`, `agent` и при необходимости `max_rounds` (1–500, по умолчанию 50), `max_minutes` (1–1440, по умолчанию 120), `max_tokens`, `queue` (следующие цели) и `attachments` |
+| `POST /api/rooms/{id}/persistent/pause` | Пауза после текущего шага |
+| `POST /api/rooms/{id}/persistent/resume` | Продолжить после паузы |
+| `POST /api/rooms/{id}/persistent/extend` | Продолжить, когда кончились шаги, время или бюджет: добавляет столько же, сколько было при запуске |
+| `POST /api/rooms/{id}/persistent/stop` | Остановить |
 
-Цикл требует включённой настройки `persistent_mode_enabled`. Уровень рассуждения Persistent в каталоге Codex выбирается отдельно.
+Работать может любой включённый агент. Модели через API сначала нужен доступ к файлам проекта (`enable_files`). `steps` в состоянии — что сделано на каждом шаге словами агента, `hold` — пауза до ответа агента человеку, `retry_at` — время повтора после сбоя. Итог приходит сообщением `kind: "persistent"` с блоком `mecode-pilot`. Уровень рассуждения Persistent в каталоге Codex выбирается отдельно и к автопилоту не относится.
 
 Для управления аккаунтами десктоп вызывает команду Tauri `cli_accounts` с `provider` (`codex` или `claude`) и `op`. Для предпросмотра запроса Codex используется команда `codex_request`. [Настройка профилей и контекста](SETTINGS.md#аккаунты-codex-и-claude-code).
 

@@ -3,17 +3,18 @@
 // Keep references and statuses only. Message bodies, paths and questions stay in chat.
 function turnKind(message) {
   if(message.kind==="error")return "error";
-  if(message.kind==="pair")return pairTitle(pairResult(message.text))[0]==="ok"?"done":"input";
+  const mode=modeResultState(message);
+  if(mode)return mode==="ok"?"done":mode==="stopped"?"stop":"input";
   return splitAgentQuestion(message.text).question || /\?\s*$/.test(message.text) ? "input" : "done";
 }
 function workflowNotice(run) {
   const kind={completed:"done",failed:"error",paused:"input",canceled:"stop"}[run.status];
   if(!kind)return null;
   const source=run.team?.autopilot?tr("Автопилот"):run.team?tr("Команда"):tr("Сценарий");
-  const label=run.team?.awaiting?tr("Нужен ответ"):run.team?.leader&&run.status==="paused"&&run.completed_steps===1?tr("Проверьте план"):
+  const label=run.team?.awaiting?tr("Нужен ответ"):run.team&&teamPlanned(run)?tr("Проверьте план"):run.team&&run.status==="completed"?teamResultView(run).title:
     {done:tr("Завершено"),input:tr("На паузе"),error:tr("Ошибка"),stop:tr("Остановлено")}[kind];
   return {id:[run.id,run.status,run.team?run.team.turns:run.updated_at,run.completed_steps].join("/"),
-    room:run.room_id,kind,board:!!run.team,source,label,at:run.updated_at*1000};
+    room:run.team?teamSource(run):run.room_id,kind,source,label,at:run.updated_at*1000};
 }
 function addNotice(list,item) {
   if(list.some(x=>x.id===item.id)) return list;
@@ -45,25 +46,37 @@ function pushNotice(item) {
 function noteTurn(room,agent,message) {
   const kind=turnKind(message);
   pushNotice({id:room+"/"+agent+"/"+message.seq,room,kind,at:Date.now(),agent,
-    label:message.kind==="pair"?pairTitle(pairResult(message.text))[1]:{input:tr("Нужен ответ"),error:tr("Ошибка"),done:tr("Ответ готов")}[kind]});
+    label:modeResultState(message)?modeResultTitle(message):{input:tr("Нужен ответ"),error:tr("Ошибка"),done:tr("Ответ готов")}[kind]});
 }
 function trackWorkflow(run){
   const item=workflowNotice(run);
   if(!item) {scheduleInboxScan();return;}
-  if(item.at>=inboxSince-1000 && rooms.has(item.room) && (notices.length<100 || item.at>notices.at(-1).at)) pushNotice(item);
+  if(item.at>=inboxSince-1000 && rooms.has(item.room) && (notices.length<100 || item.at>notices.at(-1).at)) {
+    const fresh=!notices.some(n=>n.id===item.id);
+    pushNotice(item);
+    if(fresh && run.team)void notifyTeam(run,item);
+  }
 }
-function scheduleInboxScan(){
+// План готов, команда закончила или остановилась: окно может быть свёрнуто.
+async function notifyTeam(run,item){
+  const level=settingsPreferences.notifyLevel;
+  if(level==="off" || item.kind==="stop" || document.hasFocus()&&!document.hidden || level==="input"&&item.kind==="done")return;
+  await settingInvoke("show_windows_notification",{title:rooms.get(item.room)?.title||"Mecode",body:tr("Команда")+": "+trCore(item.label),roomId:item.room}).catch(()=>{});
+}
+function scheduleInboxScan(wait=2400){
   if(inboxTimer || !window.__TAURI__?.core?.invoke)return;
   inboxTimer=setTimeout(async()=>{
     inboxTimer=null;
     if(inboxBusy){scheduleInboxScan();return;}
     inboxBusy=true;
     try {
-      const runs=await settingInvoke("list_workflow_runs");
-      for(const run of runs)trackWorkflow(run);
+      const runs=await loadWorkflowRuns();
+      for(const run of runs){trackWorkflow(run);if(run.team)paintTeamCards(run.id);}
+      if(runs.some(run=>run.team))renderControls();
+      watchTeams();
     } catch { /* A temporary backend disconnect must not interrupt chat. */ }
     finally {inboxBusy=false;}
-  },2400);
+  },wait);
 }
 // Уведомления без чата открывают свой раздел.
 const noticePlaces={
@@ -98,7 +111,6 @@ function openInbox(){
         dialog.close();
         await selectRoom(n.room);
         window.mecodeViews?.revealChat();
-        if(n.board)openTeam(dest);
       },"inbox-row");
       item.dataset.kind=n.kind;
       item.classList.toggle("unread",!n.read);

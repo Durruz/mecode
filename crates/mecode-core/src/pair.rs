@@ -26,8 +26,6 @@ impl PairStart {
     pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.task.trim().is_empty(), "Опишите задачу");
         anyhow::ensure!(self.doer != self.reviewer, "Выберите двух разных агентов: свою работу агент проверил бы сам");
-        // У внешних ACP-агентов нет песочницы: запрет на правки они могут не соблюсти.
-        anyhow::ensure!(matches!(self.reviewer, AgentId::Claude | AgentId::Codex), "Проверяют только Claude и Codex");
         anyhow::ensure!((1..=3).contains(&self.max_rounds), "Кругов проверки — от 1 до 3");
         Ok(())
     }
@@ -79,6 +77,9 @@ pub struct PairRun {
     pub pending_seq: Option<u64>,
     #[serde(default)]
     pub(crate) inflight: bool,
+    /// Исполнитель спросил человека. После ответа работа пойдёт дальше сама.
+    #[serde(default)]
+    pub hold: bool,
     pub findings: Vec<Finding>,
     /// Проверяющий подтвердил, что исправлять больше нечего.
     pub approved: bool,
@@ -101,7 +102,7 @@ impl PairRun {
         Self {
             id: uuid::Uuid::new_v4().to_string(), doer: start.doer, reviewer: start.reviewer, stage: PairStage::Working,
             round: 0, max_rounds: start.max_rounds, started_at: Utc::now(), finished_at: None, task_seq,
-            pending_seq: None, inflight: false, findings: Vec::new(), approved: false, reason: None, spent: 0,
+            pending_seq: None, inflight: false, hold: false, findings: Vec::new(), approved: false, reason: None, spent: 0,
         }
     }
 
@@ -128,6 +129,7 @@ impl PairRun {
         self.finished_at = Some(Utc::now());
         self.pending_seq = None;
         self.inflight = false;
+        self.hold = false;
     }
 
     /// `files` — изменённые файлы, `doer` и `reviewer` — имена для текста.
@@ -199,8 +201,8 @@ impl PairRun {
 
     fn review_prompt(&self, files: &[String], doer: &str) -> String {
         let mut text = say_format!(
-            "<mecode_review round=\"{}\" of=\"{}\">\nТолько чтение. Открой изменённые файлы и сверь работу {doer} с задачей [user]. Только ошибки, пропуски, регрессии и неподтверждённые утверждения.\n",
-            "<mecode_review round=\"{}\" of=\"{}\">\nRead only. Open changed files and check {doer}'s work against the [user] task. Report only bugs, omissions, regressions and unverified claims.\n", self.round, self.max_rounds);
+            "<mecode_review round=\"{}\" of=\"{}\">\nТолько чтение. Открой изменённые файлы и сверь работу {doer} с задачей [user]. Только ошибки, пропуски, регрессии и слова, которым противоречит код. Проверки, которые ты не смог запустить, замечанием не считай.\n",
+            "<mecode_review round=\"{}\" of=\"{}\">\nRead only. Open changed files and check {doer}'s work against the [user] task. Report only bugs, omissions, regressions and claims the code contradicts. Checks you could not run are not findings.\n", self.round, self.max_rounds);
         if !files.is_empty() {
             text.push_str(&say_format!("Файлы: {}\n", "Files: {}\n", files.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
         }
@@ -250,6 +252,7 @@ impl PairRun {
         let head = match (&self.reason, self.approved, open) {
             (Some(reason), ..) => reason.clone(),
             (None, true, _) if self.findings.is_empty() => format!("{reviewer} проверил работу {doer}, замечаний нет."),
+            (None, true, _) if fixed == 0 => format!("{reviewer} проверил работу {doer} и согласился с возражениями."),
             (None, true, _) => format!("{reviewer} проверил работу {doer}. Исправлено замечаний: {fixed}."),
             (None, false, _) => format!("Круги проверки закончились. Исправлено: {fixed}, осталось: {open}."),
         };
@@ -284,6 +287,9 @@ pub(crate) fn review_schema() -> Value {
         }
     })
 }
+
+/// Тот же договор словами: для агентов, которым нельзя передать схему.
+pub(crate) const REVIEW_SHAPE: &str = "\nJSON: {\"summary\":\"…\",\"opened\":true,\"findings\":[{\"file\":\"path:line\",\"text\":\"…\",\"n\":null}]}";
 
 pub(crate) fn display_review(raw: &str) -> Option<String> {
     // Без схемы (`codex exec`) вокруг JSON бывают слова и разметка. Итог — последний подходящий объект.
@@ -419,11 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn pair_needs_two_agents_and_a_sandboxed_reviewer() {
+    fn pair_needs_two_agents_and_sane_rounds() {
         let start = |doer, reviewer, rounds| PairStart { task: "t".into(), doer, reviewer, max_rounds: rounds, attachments: vec![] }.validate();
         let acp = AgentId::AcpProfile(uuid::Uuid::new_v4());
         assert!(start(acp, AgentId::Claude, 2).is_ok());
-        assert!(start(AgentId::Claude, AgentId::Claude, 2).is_err() && start(AgentId::Claude, acp, 2).is_err());
+        assert!(start(AgentId::Claude, AgentId::Claude, 2).is_err() && start(AgentId::Claude, acp, 2).is_ok());
         assert!(start(AgentId::Claude, AgentId::Codex, 0).is_err() && start(AgentId::Claude, AgentId::Codex, 4).is_err());
     }
 }

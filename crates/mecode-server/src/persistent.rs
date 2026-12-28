@@ -1,5 +1,5 @@
-//! HTTP API экспериментальной «Непрерывной работы»: запуск, статус и остановка цикла в комнате.
-//! Сам цикл раундов, лимиты и паузы ведёт ядро (`mecode_core::hub::persistent`).
+//! HTTP API «Автопилота»: запуск, статус, пауза и остановка работы в комнате.
+//! Сам порядок шагов, пределы и паузы ведёт ядро (`mecode_core::hub::persistent`).
 
 use std::sync::Arc;
 
@@ -21,6 +21,7 @@ pub fn routes() -> Router<Arc<Hub>> {
         .route("/api/rooms/{id}/persistent/stop", post(stop))
         .route("/api/rooms/{id}/persistent/pause", post(pause))
         .route("/api/rooms/{id}/persistent/resume", post(resume))
+        .route("/api/rooms/{id}/persistent/extend", post(extend))
 }
 
 async fn status(
@@ -35,15 +36,20 @@ async fn start(
     Path(id): Path<String>,
     Json(body): Json<PersistentStart>,
 ) -> ApiResult<PersistentRun> {
-    Ok(Json(hub.start_persistent(&id, body)?))
+    Ok(Json(hub.start_autopilot(&id, body).await?))
 }
 
 async fn pause(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
-    Ok(Json(hub.change_persistent(&id, false)?))
+    Ok(Json(hub.change_persistent(&id, false, false)?))
 }
 
 async fn resume(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
-    Ok(Json(hub.change_persistent(&id, true)?))
+    Ok(Json(hub.change_persistent(&id, true, false)?))
+}
+
+/// Продолжить, когда кончились время, шаги или бюджет: добавляет столько же, сколько было при запуске.
+async fn extend(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
+    Ok(Json(hub.change_persistent(&id, true, true)?))
 }
 
 async fn stop(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<PersistentRun> {
@@ -106,18 +112,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert!(run.is_null(), "без запуска статус пустой: {run}");
 
-        // По умолчанию экспериментальная функция выключена: ручной запуск отклоняется.
-        let (status, error) = call(
-            &app,
-            Method::POST,
-            &base,
-            Some(serde_json::json!({"objective": "Проверить сборку", "agent": "claude"})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error_text(&error).contains("экспериментальных функциях"), "{error}");
-
-        // Проверка цели выполняется до проверки настроек.
         let (status, error) = call(
             &app,
             Method::POST,
@@ -164,7 +158,6 @@ mod tests {
             Method::PATCH,
             "/api/settings",
             Some(serde_json::json!({
-                "persistent_mode_enabled": true,
                 "max_concurrent_agents": 1,
                 "acp_profiles": {"entries": {profile.name(): {
                     "name": "Тест", "alias": "test", "launch": {"bin": "", "args": []},
@@ -174,7 +167,12 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{settings}");
-        assert_eq!(settings["persistent_mode_enabled"], true);
+        // Модели через API сначала открывают файлы проекта: с одним текстом работать не над чем.
+        let wanted = serde_json::json!({"objective": "Довести тесты до зелёного", "agent": profile.name()});
+        let (status, error) = call(&app, Method::POST, &base, Some(wanted.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(error_text(&error).contains("Только текст"), "{error}");
+        hub.set_agent_access(&room.id, profile, mecode_core::AgentSettings { permission: mecode_core::Permission::Edits, ..Default::default() }, true)?;
 
         // Без лимитов в теле действуют значения по умолчанию: 50 раундов и 120 минут.
         // Свободный слот сразу запускает первый раунд, поэтому rounds уже равен 1.
@@ -182,7 +180,7 @@ mod tests {
             &app,
             Method::POST,
             &base,
-            Some(serde_json::json!({"objective": "Довести тесты до зелёного", "agent": profile.name()})),
+            Some(wanted),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{run}");
@@ -204,7 +202,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert!(error_text(&error).contains("уже активен"), "{error}");
+        assert!(error_text(&error).contains("уже работает"), "{error}");
 
         let (status, current) = call(&app, Method::GET, &base, None).await;
         assert_eq!(status, StatusCode::OK);
