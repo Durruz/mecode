@@ -350,7 +350,7 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=81a0edbc'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=cc6c4bb6'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
@@ -365,10 +365,7 @@ const rel = () => { const r = Site.rel, en = Site.lang === 'en', mb = (r.size / 
 const base = (c) => ({ l: Site.lang, solo: false, r: c.r, rel: rel() });
 const link = (page, lang = Site.lang) => '/mecode/' + (lang === 'en' ? 'en/' : '') + (URLS[page] && page !== 'lost' ? URLS[page] + '/' : '');
 const seen = (el, f, part = .5) => { if (!el) return () => {}; const o = new IntersectionObserver((l) => { for (const q of l) if (q.isIntersecting) { o.disconnect(); f(); } }, { threshold: part }); o.observe(el); return () => o.disconnect(); };
-const type = new Promise((ok) => {
-  const l = document.querySelector('link[href*="/css2"]'), go = () => document.fonts.load("800 40px 'SN Pro'", 'Aя').then(ok, ok); if (!document.fonts || !l) return ok();
-  setTimeout(ok, 1600); if (l.media === 'all') go(); l.addEventListener('load', go); l.addEventListener('error', ok);
-});
+const type = new Promise((ok) => { if (!document.fonts) return ok(); setTimeout(ok, 1600); document.fonts.load("800 40px 'SN Pro'", 'Aя').then(ok, ok); });
 const fit = (els, f) => { const o = new ResizeObserver(() => f()); for (const e of els) if (e) o.observe(e); let on = true; const late = () => on && f(); type.then(late); if (document.fonts) document.fonts.addEventListener('loadingdone', late); return () => { on = false; o.disconnect(); if (document.fonts) document.fonts.removeEventListener('loadingdone', late); }; };
 return { mix, css, clamp, ease, unit, along, smooth, helix, coil, thread, jack, Cord, RINGS, SKINS, local, at, sheet, gaps, wind, harp, Site, play, hum, speak, quiet, join, refs, base, link, rel, newer, ears, seen, type, fit, tintOn, TAU };
 })();
@@ -447,7 +444,7 @@ class Component extends DCLogic {
     const { Site } = MC, en = Site.lang === 'en', { plugged, near, step, lost, q } = this.state, done = step >= 5 && !lost, now = MC.tintOn('home');
     const names = en ? { ivory: 'Ivory cord', graphite: 'Black cord', amber: 'Yellow cord', violet: 'Violet cord', coral: 'Coral cord' } : { ivory: 'Белый провод', graphite: 'Чёрный провод', amber: 'Жёлтый провод', violet: 'Сиреневый провод', coral: 'Коралловый провод' };
     return {
-      ...MC.base(this), sound: Site.sound, mute: !Site.sound, ear: () => MC.speak(!Site.sound), plugged, out: !plugged, near: near ? 1 : 0, lost, think: step >= 2 && step < 5, s1: step >= 1 && !lost, q0: q === 0, q1: q === 1, q2: q === 2, a0: done && q === 0, a1: done && q === 1, a2: done && q === 2, d0: q === 2, d1: q === 0, d2: q === 1,
+      ...MC.base(this), sound: Site.sound, mute: !Site.sound, ear: () => MC.speak(!Site.sound), plugged, out: !plugged, out01: plugged ? 0 : 1, near: near ? 1 : 0, lost, think: step >= 2 && step < 5, s1: step >= 1 && !lost, q0: q === 0, q1: q === 1, q2: q === 2, a0: done && q === 0, a1: done && q === 1, a2: done && q === 2, d0: q === 2, d1: q === 0, d2: q === 1,
       dot: step >= 5 || lost ? 'oklch(.76 .16 152)' : '#e8957a', grab: this.grab, drag: this.drag, drop: this.drop, plugKey: this.plugKey, toggle: this.toggle, send: this.send,
       spools: Object.keys(names).map((k, i) => ({ name: names[k], color: MC.css(MC.SKINS[k].base), on: k === now, pick: () => { MC.play('dye', { i: i + 2 }); Site.set({ tint: k }); } })),
       w: en ? { planet: 'The page Claude built: a planet with rings', send: 'Send to Codex', cord: 'Cord color', plug: plugged ? 'Unplug the cord' : 'Plug the cord in' } : { planet: 'Страница, которую сделал Claude: планета с кольцами', send: 'Отправить Codex', cord: 'Цвет провода', plug: plugged ? 'Вынуть провод' : 'Вставить провод' },

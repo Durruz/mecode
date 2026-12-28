@@ -23,12 +23,9 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Mecode","alternateName":"MeCode","description":"Mecode is a free desktop client and agent harness for Codex CLI, Claude Code and FreeHand on Windows: agents in one window, reviews, commands and Git changes.","operatingSystem":"Windows 10, Windows 11","applicationCategory":"DeveloperApplication","softwareVersion":"0.13.0","downloadUrl":"https://github.com/Durruz/mecode/releases/latest","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://github.com/Durruz/mecode/blob/main/LICENSE","url":"https://durruz.github.io/mecode/en/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"},"sameAs":"https://github.com/Durruz/mecode"}</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" media="print" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap"></noscript>
-<link rel="stylesheet" href="/mecode/app/app.css?v=352e4476">
-<script src="/mecode/app/app.js?v=81a0edbc" defer></script>
+<link rel="preload" as="font" type="font/woff2" href="/mecode/fonts/sn-pro-latin.woff2" crossorigin>
+<link rel="stylesheet" href="/mecode/app/app.css?v=5f800083">
+<script src="/mecode/app/app.js?v=cc6c4bb6" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -116,7 +113,7 @@
 <button type="button" class="btn light sm earbig" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:ear"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><!--if mute-->Turn on sound<!--/if--><template data-if="sound">Sound is on</template></button>
 </div>
 <canvas class="lay" aria-hidden="true" style="z-index: 3" data-r="r.front"></canvas>
-<button type="button" class="grab" aria-label="Unplug the cord" data-b="{&quot;aria-label&quot;:&quot;{{ w.plug }}&quot;}" data-e="pointerdown:grab pointermove:drag pointerup:drop pointercancel:drop keydown:plugKey" data-r="r.plug"></button>
+<button type="button" class="grab" data-out="0" aria-label="Unplug the cord" data-b="{&quot;data-out&quot;:&quot;{{ out01 }}&quot;,&quot;aria-label&quot;:&quot;{{ w.plug }}&quot;}" data-e="pointerdown:grab pointermove:drag pointerup:drop pointercancel:drop keydown:plugKey" data-r="r.plug"></button>
 </section>
 <section id="board" class="sec dark gridded" style="padding-bottom: clamp(30px, 3.4vw, 52px); overflow: clip">
 <div class="wrap rise lead" style="z-index: 1; margin-bottom: 26px">

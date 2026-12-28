@@ -338,11 +338,8 @@ const base = (c) => ({ l: Site.lang, solo: false, r: c.r, rel: rel() });
 const link = (page, lang = Site.lang) => '/mecode/' + (lang === 'en' ? 'en/' : '') + (URLS[page] && page !== 'lost' ? URLS[page] + '/' : '');
 // Позвать, когда блок показался на экране
 const seen = (el, f, part = .5) => { if (!el) return () => {}; const o = new IntersectionObserver((l) => { for (const q of l) if (q.isIntersecting) { o.disconnect(); f(); } }, { threshold: part }); o.observe(el); return () => o.disconnect(); };
-// Шрифт приходит отдельно и показ страницы не держит. Провода ждут его недолго, чтобы сразу лечь по буквам
-const type = new Promise((ok) => {
-  const l = document.querySelector('link[href*="/css2"]'), go = () => document.fonts.load("800 40px 'SN Pro'", 'Aя').then(ok, ok); if (!document.fonts || !l) return ok();
-  setTimeout(ok, 1600); if (l.media === 'all') go(); l.addEventListener('load', go); l.addEventListener('error', ok);
-});
+// Провода ждут шрифт недолго, чтобы сразу лечь по буквам
+const type = new Promise((ok) => { if (!document.fonts) return ok(); setTimeout(ok, 1600); document.fonts.load("800 40px 'SN Pro'", 'Aя').then(ok, ok); });
 // Пересчитать расположение, когда меняется размер или догрузились шрифты
 const fit = (els, f) => { const o = new ResizeObserver(() => f()); for (const e of els) if (e) o.observe(e); let on = true; const late = () => on && f(); type.then(late); if (document.fonts) document.fonts.addEventListener('loadingdone', late); return () => { on = false; o.disconnect(); if (document.fonts) document.fonts.removeEventListener('loadingdone', late); }; };
 return { mix, css, clamp, ease, unit, along, smooth, helix, coil, thread, jack, Cord, RINGS, SKINS, local, at, sheet, gaps, wind, harp, Site, play, hum, speak, quiet, join, refs, base, link, rel, newer, ears, seen, type, fit, tintOn, TAU };

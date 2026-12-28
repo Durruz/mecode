@@ -10,7 +10,7 @@
 <a ref="{{ r.home }}" class="btn light" href="Home.dc.html" onClick="{{ to.home }}" style="position: relative; margin-top: 30px"><i class="sock" ref="{{ r.sock }}" data-near="{{ near }}" style="left: 50%; bottom: -12px"></i>[[На главную||Go home]]</a>
 </div>
 <canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 2"></canvas>
-<button ref="{{ r.plug }}" type="button" class="grab" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ key }}" aria-label="{{ w.plug }}"></button>
+<button ref="{{ r.plug }}" type="button" class="grab" data-out="1" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ key }}" aria-label="{{ w.plug }}"></button>
 </section>
 <sc-if value="{{ solo }}" hint-placeholder-val="{{ false }}"><dc-import name="Foot" page="lost" inside="{{ true }}" hint-size="100%,820px"></dc-import></sc-if>
 </div>

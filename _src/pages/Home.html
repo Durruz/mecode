@@ -55,7 +55,7 @@
 <button type="button" class="btn light sm earbig" onClick="{{ ear }}" aria-pressed="{{ sound }}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><sc-if value="{{ mute }}" hint-placeholder-val="{{ true }}">[[Включить звук||Turn on sound]]</sc-if><sc-if value="{{ sound }}" hint-placeholder-val="{{ false }}">[[Звук включён||Sound is on]]</sc-if></button>
 </div>
 <canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 3"></canvas>
-<button ref="{{ r.plug }}" type="button" class="grab" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ plugKey }}" aria-label="{{ w.plug }}"></button>
+<button ref="{{ r.plug }}" type="button" class="grab" data-out="{{ out01 }}" onPointerDown="{{ grab }}" onPointerMove="{{ drag }}" onPointerUp="{{ drop }}" onPointerCancel="{{ drop }}" onKeyDown="{{ plugKey }}" aria-label="{{ w.plug }}"></button>
 </section>
 
 <section id="board" class="sec dark gridded" style="padding-bottom: clamp(30px, 3.4vw, 52px); overflow: clip">
