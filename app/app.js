@@ -350,7 +350,7 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=24ba1bc7'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=81a0edbc'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
@@ -365,8 +365,12 @@ const rel = () => { const r = Site.rel, en = Site.lang === 'en', mb = (r.size / 
 const base = (c) => ({ l: Site.lang, solo: false, r: c.r, rel: rel() });
 const link = (page, lang = Site.lang) => '/mecode/' + (lang === 'en' ? 'en/' : '') + (URLS[page] && page !== 'lost' ? URLS[page] + '/' : '');
 const seen = (el, f, part = .5) => { if (!el) return () => {}; const o = new IntersectionObserver((l) => { for (const q of l) if (q.isIntersecting) { o.disconnect(); f(); } }, { threshold: part }); o.observe(el); return () => o.disconnect(); };
-const fit = (els, f) => { const o = new ResizeObserver(() => f()); for (const e of els) if (e) o.observe(e); let on = true; if (document.fonts) document.fonts.ready.then(() => on && f()); return () => { on = false; o.disconnect(); }; };
-return { mix, css, clamp, ease, unit, along, smooth, helix, coil, thread, jack, Cord, RINGS, SKINS, local, at, sheet, gaps, wind, harp, Site, play, hum, speak, quiet, join, refs, base, link, rel, newer, ears, seen, fit, tintOn, TAU };
+const type = new Promise((ok) => {
+  const l = document.querySelector('link[href*="/css2"]'), go = () => document.fonts.load("800 40px 'SN Pro'", 'Aя').then(ok, ok); if (!document.fonts || !l) return ok();
+  setTimeout(ok, 1600); if (l.media === 'all') go(); l.addEventListener('load', go); l.addEventListener('error', ok);
+});
+const fit = (els, f) => { const o = new ResizeObserver(() => f()); for (const e of els) if (e) o.observe(e); let on = true; const late = () => on && f(); type.then(late); if (document.fonts) document.fonts.addEventListener('loadingdone', late); return () => { on = false; o.disconnect(); if (document.fonts) document.fonts.removeEventListener('loadingdone', late); }; };
+return { mix, css, clamp, ease, unit, along, smooth, helix, coil, thread, jack, Cord, RINGS, SKINS, local, at, sheet, gaps, wind, harp, Site, play, hum, speak, quiet, join, refs, base, link, rel, newer, ears, seen, type, fit, tintOn, TAU };
 })();
 LOGIC.Home = (() => {
 class Component extends DCLogic {
@@ -380,7 +384,7 @@ class Component extends DCLogic {
     this.pluck = (e) => { if (e.pointerType === 'touch') return; const m = this.mouse(e); this.cord.pluck(m, this.was || m); this.was = m; };
     this.el.hero.addEventListener('pointermove', this.pluck);
     this.roll = () => { if (!this.rolling) this.rolling = requestAnimationFrame(() => { this.rolling = 0; this.big(true); }); }; addEventListener('scroll', this.roll, { passive: true });
-    if (!this.cord.still) { this.setState({ step: 0 }); const go = () => { if (!this.cord.p) return this.later(go, 60); MC.play('wind', { n: this.cord.look.marks.length, len: 1.9 }); this.cord.sprout(1.9, () => { this.plugSound(); this.answer(); }); }; (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); }
+    if (!this.cord.still) { this.setState({ step: 0 }); const go = () => { if (!this.cord.p) return this.later(go, 60); MC.play('wind', { n: this.cord.look.marks.length, len: 1.9 }); this.cord.sprout(1.9, () => { this.plugSound(); this.answer(); }); }; MC.type.then(() => this.off && go()); }
   }
   componentDidUpdate() { if (this.lang !== MC.Site.lang) { this.lang = MC.Site.lang; this.lay(); } }
   componentWillUnmount() {
@@ -659,7 +663,7 @@ class Component extends DCLogic {
   el = {};
   r = MC.refs(this, ['box', 'word', 'back', 'front', 'goal']);
   timers = [];
-  componentDidMount() { this.off = MC.join(this); this.cord = new MC.Cord((fast) => this.paint(fast)); this.cord.still = MC.quiet.matches; this.unfit = MC.fit([this.el.box, this.el.word], () => this.lay()); this.mute = MC.harp(this.cord, this.el.box); if (!this.cord.still) { const go = () => (this.cord.p ? (MC.play('wind', { n: this.turns, len: 1.7, gain: .8 }), this.cord.sprout(1.7, () => { MC.play('in', { x: this.el.goal ? this.el.goal.getBoundingClientRect().right - 60 : null }); this.cord.pulse(); })) : this.timers.push(setTimeout(go, 60))); (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); } }
+  componentDidMount() { this.off = MC.join(this); this.cord = new MC.Cord((fast) => this.paint(fast)); this.cord.still = MC.quiet.matches; this.unfit = MC.fit([this.el.box, this.el.word], () => this.lay()); this.mute = MC.harp(this.cord, this.el.box); if (!this.cord.still) { const go = () => (this.cord.p ? (MC.play('wind', { n: this.turns, len: 1.7, gain: .8 }), this.cord.sprout(1.7, () => { MC.play('in', { x: this.el.goal ? this.el.goal.getBoundingClientRect().right - 60 : null }); this.cord.pulse(); })) : this.timers.push(setTimeout(go, 60))); MC.type.then(() => this.off && go()); } }
   componentDidUpdate() { if (this.lang !== MC.Site.lang) { this.lang = MC.Site.lang; this.lay(); } }
   componentWillUnmount() { this.off(); this.off = null; this.unfit(); this.mute(); this.cord.stop(); this.timers.forEach(clearTimeout); }
   onSite() { const s = MC.SKINS[MC.tintOn('download')]; if (this.cord.skin !== s) this.cord.dye(s); }
@@ -726,7 +730,7 @@ class Component extends DCLogic {
   componentWillUnmount() { this.off(); this.off = null; this.undo.forEach((f) => f()); this.timers.forEach(clearTimeout); cancelAnimationFrame(this.raf); if (this.cord) this.cord.stop(); }
   onSite() { if (this.cord) { const s = MC.SKINS[MC.tintOn(this.props.page)]; if (this.cord.skin !== s) this.cord.dye(s); } else this.wires(); }
   later(f, ms) { this.timers.push(setTimeout(f, ms)); }
-  when(f) { const go = () => (this.cord.p ? f() : this.later(go, 60)); (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); }
+  when(f) { const go = () => (this.cord.p ? f() : this.later(go, 60)); MC.type.then(() => this.off && go()); }
 
   lay() {
     const { box, word, from, to } = this.el; if (!box || !box.offsetWidth) return; const w = box.offsetWidth; this.cord.skin = MC.SKINS[MC.tintOn(this.props.page)];

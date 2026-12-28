@@ -9,7 +9,7 @@ class Component extends DCLogic {
     this.pluck = (e) => { if (e.pointerType === 'touch') return; const m = this.mouse(e); this.cord.pluck(m, this.was || m); this.was = m; };
     this.el.hero.addEventListener('pointermove', this.pluck);
     this.roll = () => { if (!this.rolling) this.rolling = requestAnimationFrame(() => { this.rolling = 0; this.big(true); }); }; addEventListener('scroll', this.roll, { passive: true });
-    if (!this.cord.still) { this.setState({ step: 0 }); const go = () => { if (!this.cord.p) return this.later(go, 60); MC.play('wind', { n: this.cord.look.marks.length, len: 1.9 }); this.cord.sprout(1.9, () => { this.plugSound(); this.answer(); }); }; (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); }
+    if (!this.cord.still) { this.setState({ step: 0 }); const go = () => { if (!this.cord.p) return this.later(go, 60); MC.play('wind', { n: this.cord.look.marks.length, len: 1.9 }); this.cord.sprout(1.9, () => { this.plugSound(); this.answer(); }); }; MC.type.then(() => this.off && go()); }
   }
   componentDidUpdate() { if (this.lang !== MC.Site.lang) { this.lang = MC.Site.lang; this.lay(); } }
   componentWillUnmount() {

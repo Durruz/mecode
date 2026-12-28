@@ -14,7 +14,7 @@ class Component extends DCLogic {
   onSite() { if (this.cord) { const s = MC.SKINS[MC.tintOn(this.props.page)]; if (this.cord.skin !== s) this.cord.dye(s); } else this.wires(); }
   later(f, ms) { this.timers.push(setTimeout(f, ms)); }
   // Когда шрифты загружены и провод разложен
-  when(f) { const go = () => (this.cord.p ? f() : this.later(go, 60)); (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); }
+  when(f) { const go = () => (this.cord.p ? f() : this.later(go, 60)); MC.type.then(() => this.off && go()); }
 
   lay() {
     const { box, word, from, to } = this.el; if (!box || !box.offsetWidth) return; const w = box.offsetWidth; this.cord.skin = MC.SKINS[MC.tintOn(this.props.page)];

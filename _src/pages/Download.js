@@ -3,7 +3,7 @@ class Component extends DCLogic {
   el = {};
   r = MC.refs(this, ['box', 'word', 'back', 'front', 'goal']);
   timers = [];
-  componentDidMount() { this.off = MC.join(this); this.cord = new MC.Cord((fast) => this.paint(fast)); this.cord.still = MC.quiet.matches; this.unfit = MC.fit([this.el.box, this.el.word], () => this.lay()); this.mute = MC.harp(this.cord, this.el.box); if (!this.cord.still) { const go = () => (this.cord.p ? (MC.play('wind', { n: this.turns, len: 1.7, gain: .8 }), this.cord.sprout(1.7, () => { MC.play('in', { x: this.el.goal ? this.el.goal.getBoundingClientRect().right - 60 : null }); this.cord.pulse(); })) : this.timers.push(setTimeout(go, 60))); (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => this.off && go()); } }
+  componentDidMount() { this.off = MC.join(this); this.cord = new MC.Cord((fast) => this.paint(fast)); this.cord.still = MC.quiet.matches; this.unfit = MC.fit([this.el.box, this.el.word], () => this.lay()); this.mute = MC.harp(this.cord, this.el.box); if (!this.cord.still) { const go = () => (this.cord.p ? (MC.play('wind', { n: this.turns, len: 1.7, gain: .8 }), this.cord.sprout(1.7, () => { MC.play('in', { x: this.el.goal ? this.el.goal.getBoundingClientRect().right - 60 : null }); this.cord.pulse(); })) : this.timers.push(setTimeout(go, 60))); MC.type.then(() => this.off && go()); } }
   componentDidUpdate() { if (this.lang !== MC.Site.lang) { this.lang = MC.Site.lang; this.lay(); } }
   componentWillUnmount() { this.off(); this.off = null; this.unfit(); this.mute(); this.cord.stop(); this.timers.forEach(clearTimeout); }
   onSite() { const s = MC.SKINS[MC.tintOn('download')]; if (this.cord.skin !== s) this.cord.dye(s); }

@@ -106,7 +106,8 @@ ${lost ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href=
 ${k === 'home' && lang === 'ru' ? '<meta name="google-site-verification" content="BSXI2BCbhEhupqZ1g-jPK4iSvvh0ZLiTibmZjQtclmM">\n' : ''}<script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap">
+<link rel="stylesheet" media="print" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=SN+Pro:wght@400;500;600;700;800&amp;family=Cascadia+Mono:wght@400;600&amp;display=swap"></noscript>
 <link rel="stylesheet" href="${BASE}app/app.css?v=${V.css}">
 <script src="${BASE}app/app.js?v=${V.app}" defer></script>
 </head>
