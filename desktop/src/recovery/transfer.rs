@@ -1,4 +1,5 @@
 //! A local project snapshot. Never use an imported absolute path or overwrite a file.
+use std::sync::Arc;
 use super::*;
 use crate::workspace::{is_sensitive_path, looks_sensitive};
 use std::io::Write;
@@ -141,7 +142,7 @@ fn field<'a>(input: &mut &'a [u8]) -> Result<&'a [u8]> {
     *input = tail;
     Ok(data)
 }
-fn restore(hub: &Hub, mut data: &[u8]) -> Result<Value> {
+fn restore(hub: &Arc<Hub>, mut data: &[u8]) -> Result<Value> {
     let mut files = vec![];
     let mut chats = vec![];
     while !data.is_empty() {
@@ -191,7 +192,7 @@ fn restore(hub: &Hub, mut data: &[u8]) -> Result<Value> {
     }
     result
 }
-pub(super) fn run(hub: &Hub, arg: &str, id: &str, export: bool) -> Result<Value> {
+pub(super) fn run(hub: &Arc<Hub>, arg: &str, id: &str, export: bool) -> Result<Value> {
     let path = Path::new(arg);
     if !path.is_absolute() || path.extension().is_none_or(|e| e != "mworkspace") {
         return Err("Выберите файл .mworkspace".into());

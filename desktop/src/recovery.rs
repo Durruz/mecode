@@ -137,7 +137,7 @@ fn checked(path: &str) -> Result<PathBuf, String> {
     }
     Ok(p)
 }
-fn perform(hub: &Hub, action: &str, arg: &str, id: &str) -> Result<Value, String> {
+fn perform(hub: &Arc<Hub>, action: &str, arg: &str, id: &str) -> Result<Value, String> {
     let _lock = LOCK.lock().map_err(|_| "Сервис копирования недоступен")?;
     let dir = root(hub);
     if action == "verify" {
