@@ -253,6 +253,10 @@ impl Hub {
                 let _ = signals.outcome.send(WorkflowOutcome::Canceled);
             }
         self.push(st, Author::System, MessageKind::Chat, "Остановлено пользователем.".into());
+        let mut turns = self.turns.lock().unwrap();
+        // Не ждём позднего finish: ждущие соседи снимаются сразу, остальная очередь идёт дальше.
+        self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+        self.dispatch_turns(&mut rooms, &mut turns);
         Ok(())
     }
 
@@ -268,8 +272,10 @@ impl Hub {
             self.stop_pair(st, &mut turns, "Остановлено пользователем");
         }
         let before = turns.waiting.len();
+        let was_running = st.running.contains_key(&agent);
         turns.waiting.retain(|(id, queued)| !(id == room_id && *queued == agent));
-        if before != turns.waiting.len() {
+        let removed_waiting = before != turns.waiting.len();
+        if removed_waiting {
             self.emit(Event::AgentQueued { room_id: room_id.into(), agent, queued: false });
             st.room.queued.retain(|a| *a != agent);
             let _ = self.store.save_room(&st.room);
@@ -281,9 +287,19 @@ impl Hub {
         if let Some(token) = st.running.get(&agent) {
             token.cancel();
         }
+        let stopped_work = (removed_waiting || was_running)
+            && !st.running.keys().any(|other| *other != agent)
+            && !turns.waiting.iter().any(|(id, _)| id == room_id);
+        drop(turns);
+        if removed_waiting || was_running {
+            let mut turns = self.turns.lock().unwrap();
+            if stopped_work {
+                self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+            }
+            self.dispatch_turns(&mut rooms, &mut turns);
+        }
         Ok(())
     }
-
 
 }
 
@@ -301,6 +317,42 @@ impl Hub {
             self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent, queued: false });
         }
         cancelled.len()
+    }
+
+    /// Соседний чат не закончил ход: снимаем ждущие его ходы и все зависимые дальше по цепочке.
+    pub(crate) fn cancel_waiting_on_failure(&self, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue, source: &str) {
+        let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
+        for (to, sources) in self.wait_edges() {
+            for from in sources {
+                dependents.entry(from).or_default().push(to.clone());
+            }
+        }
+        let mut queue = std::collections::VecDeque::from([source.to_string()]);
+        let mut seen = HashSet::new();
+        while let Some(failed) = queue.pop_front() {
+            for target in dependents.get(&failed).cloned().unwrap_or_default() {
+                if !seen.insert(target.clone()) { continue; }
+                let waiting: Vec<AgentId> = turns.waiting.iter()
+                    .filter_map(|(id, agent)| (id == &target).then_some(*agent))
+                    .collect();
+                if waiting.is_empty() { continue; }
+                turns.waiting.retain(|(id, _)| id != &target);
+                let Some(st) = rooms.get_mut(&target) else { continue };
+                for &agent in &waiting {
+                    st.room.queued.retain(|queued| *queued != agent);
+                    self.emit(Event::AgentQueued { room_id: target.clone(), agent, queued: false });
+                }
+                self.push(st, Author::System, MessageKind::Chat, say_format!(
+                    "Соседний чат не закончил работу, поэтому ход не начался.",
+                    "The neighbouring chat did not finish, so the turn did not start."
+                ));
+                if let Err(error) = self.store.save_room(&st.room) {
+                    tracing::error!("не удалось сохранить комнату: {error}");
+                }
+                // Этот чат тоже не ответил: его ожидающие соседи дальше по цепочке отменяются.
+                queue.push_back(target);
+            }
+        }
     }
 
     pub(crate) fn dispatch_turns(self: &Arc<Self>, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue) {
@@ -322,10 +374,19 @@ impl Hub {
             }
             enabled
         });
+        // Провод с ожиданием держит ход в конце, пока чат в начале работает или стоит в очереди.
+        // Такой ход остаётся в очереди, а следующие за ним готовые ходы не ждут.
+        let waits = self.wait_edges();
         while turns.running < limit {
-            let ready = turns.waiting.iter().position(|(id, agent)| {
-                rooms.get(id).is_some_and(|st| !st.running.contains_key(agent))
-            });
+            let ready = {
+                let blocked = |id: &str| waits.get(id).is_some_and(|sources| sources.iter().any(|source| {
+                    rooms.get(source).is_some_and(|st| !st.running.is_empty())
+                        || turns.waiting.iter().any(|(queued, _)| queued == source)
+                }));
+                turns.waiting.iter().position(|(id, agent)| {
+                    rooms.get(id).is_some_and(|st| !st.running.contains_key(agent)) && !blocked(id)
+                })
+            };
             let Some(ready) = ready else { break };
             let (room_id, agent) = turns.waiting.remove(ready).expect("очередь ходов заблокирована");
             self.emit(Event::AgentQueued { room_id: room_id.clone(), agent, queued: false });
@@ -1317,9 +1378,14 @@ impl Hub {
     pub(crate) fn finish(self: &Arc<Self>, room_id: &str, agent: AgentId, outcome: TurnOutcome) {
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
+        let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
+        let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
         if let Some(st) = rooms.get_mut(room_id) {
             self.finish_room_turn(st, &mut turns, agent, outcome);
+        }
+        if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) {
+            self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
         }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.dispatch_turns(&mut rooms, &mut turns);

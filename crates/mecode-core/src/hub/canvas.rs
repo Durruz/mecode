@@ -1,8 +1,9 @@
 //! Доска чатов: чтение и сохранение, последние слова чатов для карточек и контекст по проводам.
 //!
-//! Провод ничего не запускает сам. Когда человек пишет в чат, агент вместе с сообщением получает
-//! последний ответ соседнего чата, текст заметки или адрес сайта. Отметка на проводе помнит, что агент
-//! это уже видел: повторный запрос уходит без лишнего текста.
+//! Когда человек пишет в чат, агент вместе с сообщением получает последний ответ соседнего чата,
+//! текст заметки или адрес сайта. Отметка на проводе помнит, что агент это уже видел: повторный запрос
+//! уходит без лишнего текста. Провод с ожиданием не даёт чату на конце начать ход, пока чат в начале
+//! работает или стоит в очереди.
 
 use super::*;
 use crate::canvas::{Board, Node, NodeKind, Wire};
@@ -132,25 +133,50 @@ impl Hub {
     }
 
     /// Возвращает новую `revision`. Отметки на проводах, которые уцелели, остаются.
-    pub fn save_board(&self, id: &str, draft: BoardDraft) -> anyhow::Result<u64> {
-        let rooms = self.rooms.lock().unwrap();
-        let mut current = self.canvas.lock().unwrap();
-        anyhow::ensure!(draft.revision == current.revision, "доска изменилась в другом окне");
-        let mut next = current.clone();
-        let board = next.board_mut(id).context("доска не найдена")?;
-        let mut seen: HashMap<_, _> = std::mem::take(&mut board.wires).into_iter().map(|w| ((w.from, w.to), w.seen)).collect();
-        board.nodes = draft.nodes;
-        board.wires = draft.wires;
-        for wire in &mut board.wires {
-            wire.seen = seen.remove(&(wire.from.clone(), wire.to.clone())).unwrap_or_default();
+    pub fn save_board(self: &Arc<Self>, id: &str, draft: BoardDraft) -> anyhow::Result<u64> {
+        let revision = {
+            let rooms = self.rooms.lock().unwrap();
+            let mut current = self.canvas.lock().unwrap();
+            anyhow::ensure!(draft.revision == current.revision, "доска изменилась в другом окне");
+            let mut next = current.clone();
+            let board = next.board_mut(id).context("доска не найдена")?;
+            let mut seen: HashMap<_, _> = std::mem::take(&mut board.wires).into_iter().map(|w| ((w.from, w.to), w.seen)).collect();
+            board.nodes = draft.nodes;
+            board.wires = draft.wires;
+            for wire in &mut board.wires {
+                wire.seen = seen.remove(&(wire.from.clone(), wire.to.clone())).unwrap_or_default();
+            }
+            // Чат могли удалить, пока правка была в пути. Остальная доска из-за этого не теряется.
+            board.prune(|room| rooms.contains_key(room));
+            board.validate()?;
+            next.revision += 1;
+            next.save(&self.data_dir)?;
+            *current = next;
+            current.revision
+        };
+        // Правка доски могла снять ожидание или убрать его источник: очередь пересчитывается сразу.
+        let mut rooms = self.rooms.lock().unwrap();
+        let mut turns = self.turns.lock().unwrap();
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(revision)
+    }
+
+    /// Для каждого чата — чаты, окончания хода которых он ждёт по проводам с ожиданием.
+    pub(super) fn wait_edges(&self) -> HashMap<String, Vec<String>> {
+        let canvas = self.canvas.lock().unwrap();
+        let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+        for board in &canvas.boards {
+            for wire in board.wires.iter().filter(|wire| wire.wait) {
+                let Some((from, to)) = board.node(&wire.from).zip(board.node(&wire.to)) else { continue };
+                if from.kind != NodeKind::Chat || to.kind != NodeKind::Chat { continue; }
+                let (Some(from), Some(to)) = (from.room.as_ref(), to.room.as_ref()) else { continue };
+                let targets = edges.entry(to.clone()).or_default();
+                if from != to && !targets.contains(from) {
+                    targets.push(from.clone());
+                }
+            }
         }
-        // Чат могли удалить, пока правка была в пути. Остальная доска из-за этого не теряется.
-        board.prune(|room| rooms.contains_key(room));
-        board.validate()?;
-        next.revision += 1;
-        next.save(&self.data_dir)?;
-        *current = next;
-        Ok(current.revision)
+        edges
     }
 
     /// Что подведено к чату проводами. Видел ли это агент, решает `Links::unseen`, когда известна его сессия.
@@ -223,6 +249,7 @@ fn source(rooms: &HashMap<String, RoomState>, node: &Node) -> Option<(String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub::turns::TurnOutcome;
     use serde_json::json;
 
     struct Desk {
@@ -403,5 +430,241 @@ mod tests {
         // Окно ещё не знает об удалении и присылает прежний набор.
         desk.hub.save_board("main", desk.draft(1)).unwrap();
         assert_eq!(desk.hub.canvas().boards[0].nodes.len(), 3);
+    }
+
+    fn wait_draft(desk: &Desk, revision: u64, wait: bool) -> BoardDraft {
+        serde_json::from_value(json!({
+            "revision": revision,
+            "nodes": [
+                {"id": "a", "kind": "chat", "x": 0, "y": 0, "w": 420, "h": 560, "room": desk.rooms[0]},
+                {"id": "b", "kind": "chat", "x": 500, "y": 0, "w": 420, "h": 560, "room": desk.rooms[1]}
+            ],
+            "wires": [{"from": "a", "to": "b", "wait": wait}]
+        })).unwrap()
+    }
+
+    fn queue_codex(desk: &Desk, room: usize, text: &str) {
+        let mut rooms = desk.hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&desk.rooms[room]).unwrap();
+        desk.hub.push(st, Author::User, MessageKind::Chat, text.into());
+        if !st.room.queued.contains(&AgentId::Codex) {
+            st.room.queued.push(AgentId::Codex);
+        }
+        let mut turns = desk.hub.turns.lock().unwrap();
+        desk.hub.queue_turn(&mut turns, &desk.rooms[room], AgentId::Codex);
+    }
+
+    fn source_busy(desk: &Desk) {
+        let mut rooms = desk.hub.rooms.lock().unwrap();
+        rooms.get_mut(&desk.rooms[0]).unwrap().running.insert(AgentId::Codex, CancellationToken::new());
+        desk.hub.turns.lock().unwrap().running += 1;
+    }
+
+    #[test]
+    fn saving_board_keeps_the_wait_flag() {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        let view = desk.hub.canvas();
+        assert!(view.boards[0].wires[0].wait, "ожидание провода сохранилось");
+        desk.hub.save_board("main", wait_draft(&desk, 1, false)).unwrap();
+        assert!(!desk.hub.canvas().boards[0].wires[0].wait, "выключенное ожидание тоже сохранилось");
+    }
+
+    #[tokio::test]
+    async fn waiting_wire_holds_the_turn_until_the_answer() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.waiting.iter().any(|(id, agent)| id == &desk.rooms[1] && *agent == AgentId::Codex),
+                "ход ждёт соседа и остаётся в очереди");
+            assert!(rooms.get(&desk.rooms[1]).unwrap().running.is_empty(), "ход ещё не начался");
+        }
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let st = rooms.get_mut(&desk.rooms[0]).unwrap();
+            desk.hub.push(st, AgentId::Codex.into(), MessageKind::Chat, "Кольца готовы".into());
+        }
+        desk.hub.finish(&desk.rooms[0], AgentId::Codex, TurnOutcome {
+            said: "Кольца готовы".into(), failure: None, provider_error: None, first_text_ms: None,
+            cancelled: false, context_changed: false,
+        });
+        assert!(desk.hub.room(&desk.rooms[1])?.busy.contains(&AgentId::Codex), "ход начался сам после ответа");
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.kind == MessageKind::Activity && m.text.contains("чат «Кольца»")),
+            "ход получил свежий ответ соседа: {shown:?}");
+        // Даём фоновому запуску без бинаря закончиться, чтобы не мешать удалению папки.
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let view = desk.hub.room(&desk.rooms[1]).unwrap();
+                if view.busy.is_empty() && view.queued.is_empty() { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_neighbour_removes_waiting_turn_and_explains_why() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        desk.hub.finish(&desk.rooms[0], AgentId::Codex, TurnOutcome {
+            said: String::new(), failure: Some("ход сорвался".into()), provider_error: None, first_text_ms: None,
+            cancelled: false, context_changed: false,
+        });
+        {
+            let turns = desk.hub.turns.lock().unwrap();
+            assert!(!turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ждущий ход убран из очереди");
+        }
+        let view = desk.hub.room(&desk.rooms[1])?;
+        assert!(view.busy.is_empty() && view.queued.is_empty(), "работа не началась");
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.author == Author::System && m.kind == MessageKind::Chat
+            && m.text.contains("не закончил") && m.text.contains("не начался")),
+            "в чат написано, что сосед не закончил и работа не началась: {shown:?}");
+        Ok(())
+    }
+
+    async fn wait_idle(desk: &Desk, room: usize) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let view = desk.hub.room(&desk.rooms[room]).unwrap();
+                if view.busy.is_empty() && view.queued.is_empty() { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn clearing_wait_starts_blocked_turn_without_waiting_for_finish() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ход ждёт соседа");
+        }
+        desk.hub.save_board("main", wait_draft(&desk, 1, false)).unwrap();
+        assert!(desk.hub.room(&desk.rooms[1])?.busy.contains(&AgentId::Codex), "снятие ожидания запускает очередь");
+        wait_idle(&desk, 1).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn removing_source_node_starts_blocked_turn() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ход ждёт соседа");
+        }
+        let mut draft = wait_draft(&desk, 1, true);
+        draft.nodes.retain(|node| node.id == "b");
+        desk.hub.save_board("main", draft).unwrap();
+        assert!(desk.hub.room(&desk.rooms[1])?.busy.contains(&AgentId::Codex), "без окна-источника очередь идёт дальше");
+        wait_idle(&desk, 1).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stopping_neighbour_immediately_removes_waiting_turn() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        desk.hub.stop(&desk.rooms[0])?;
+        {
+            let turns = desk.hub.turns.lock().unwrap();
+            assert!(!turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ждущий ход убран сразу");
+        }
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stopping_agent_immediately_removes_waiting_turn() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        desk.hub.stop_agent(&desk.rooms[0], AgentId::Codex)?;
+        {
+            let turns = desk.hub.turns.lock().unwrap();
+            assert!(!turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ждущий ход убран сразу");
+        }
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn deleting_neighbour_immediately_removes_waiting_turn() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        source_busy(&desk);
+        desk.hub.delete(&desk.rooms[0])?;
+        {
+            let turns = desk.hub.turns.lock().unwrap();
+            assert!(!turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ждущий ход убран сразу");
+        }
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_neighbour_cancels_the_whole_wait_chain() -> anyhow::Result<()> {
+        let mut desk = Desk::new();
+        let third = desk.hub.create_room("Третий", &desk.dir.to_string_lossy())?;
+        desk.rooms.push(third.id);
+        let draft: BoardDraft = serde_json::from_value(json!({
+            "revision": 0,
+            "nodes": [
+                {"id": "a", "kind": "chat", "x": 0, "y": 0, "w": 420, "h": 560, "room": desk.rooms[0]},
+                {"id": "b", "kind": "chat", "x": 500, "y": 0, "w": 420, "h": 560, "room": desk.rooms[1]},
+                {"id": "c", "kind": "chat", "x": 1000, "y": 0, "w": 420, "h": 560, "room": desk.rooms[2]}
+            ],
+            "wires": [{"from": "a", "to": "b", "wait": true}, {"from": "b", "to": "c", "wait": true}]
+        })).unwrap();
+        desk.hub.save_board("main", draft).unwrap();
+        queue_codex(&desk, 1, "@codex шаг второй");
+        queue_codex(&desk, 2, "@codex шаг третий");
+        source_busy(&desk);
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert_eq!(turns.waiting.len(), 2, "оба хода ждут цепочку");
+            assert!(rooms.values().all(|st| st.running.is_empty() || st.running.contains_key(&AgentId::Codex)));
+        }
+        desk.hub.finish(&desk.rooms[0], AgentId::Codex, TurnOutcome {
+            said: String::new(), failure: Some("ход сорвался".into()), provider_error: None, first_text_ms: None,
+            cancelled: false, context_changed: false,
+        });
+        {
+            let turns = desk.hub.turns.lock().unwrap();
+            assert!(turns.waiting.is_empty(), "цепочка ожидания снята целиком");
+        }
+        for room in [1, 2] {
+            let shown = desk.hub.messages(&desk.rooms[room])?;
+            assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")),
+                "чат {room} получил объяснение: {shown:?}");
+        }
+        Ok(())
     }
 }

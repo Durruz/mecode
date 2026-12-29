@@ -63,6 +63,17 @@ window.mecodeCanvas = (() => {
 
   const byId = id => board.nodes.find(n => n.id === id);
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
+  // Чат на конце провода с ожиданием, пока чат в начале работает или стоит в очереди.
+  function waitSource(n) {
+    for (const wire of board.wires) {
+      if (!wire.wait || wire.to !== n.id) continue;
+      const from = byId(wire.from);
+      if (!from || from.kind !== "chat") continue;
+      const source = rooms.get(from.room);
+      if (source?.busy?.length || source?.queued?.length) return from;
+    }
+    return null;
+  }
   const seat = n => shown.get(n.id) ? {...n, ...shown.get(n.id)} : n;
   const size = () => ({w: root.clientWidth, h: root.clientHeight});
   const typing = target => Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
@@ -187,7 +198,7 @@ window.mecodeCanvas = (() => {
     const main = view.boards.find(b => b.id === "main");
     revision = view.revision;
     words = view.words;
-    board = {nodes: main.nodes, wires: main.wires.map(({from, to}) => ({from, to}))};
+    board = {nodes: main.nodes, wires: main.wires.map(({from, to, wait}) => ({from, to, wait: Boolean(wait)}))};
     // Правка, которую окно не успело отправить перед закрытием.
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem(unsavedKey)); } catch { /* запись испорчена, остаётся доска из ядра */ }
@@ -380,12 +391,14 @@ window.mecodeCanvas = (() => {
       if (!room) return;
       const state = canvasState(room, word), target = room.default_target || "all";
       const agent = room.busy?.[0] || (messageAgents.includes(word?.author) ? word.author : target);
-      view.el.dataset.state = state.key;
-      view.state.title = state.text;
+      const waiting = waitSource(n);
+      const stateText = waiting ? tr`Ждёт ответа из «${nameOf(waiting)}»` : state.text;
+      view.el.dataset.state = waiting ? "wait" : state.key;
+      view.state.title = stateText;
       view.title.title = [room.title, room.workspace].filter(Boolean).join(" · ");
       put(view.agent, target === "all" ? tr("Все агенты") : names[target] || tr("Агент"));
       put(view.cardTitle, name);
-      put(view.cardText, state.text);
+      put(view.cardText, stateText);
       put(view.cardWords, canvasPlain(word?.text));
       if (view.face.dataset.agent !== agent) {
         view.face.dataset.agent = agent;
@@ -556,6 +569,7 @@ window.mecodeCanvas = (() => {
       group.middle = shape.middle;
       if (from.color) group.dataset.color = from.color;
       else delete group.dataset.color;
+      group.classList.toggle("is-waiting", Boolean(w.wait));
       group.classList.toggle("is-chosen", chosenWire === key);
     }
     for (const old of known.values()) old.remove();
@@ -566,9 +580,23 @@ window.mecodeCanvas = (() => {
     pill.hidden = !group;
     if (!group) { chosenWire = null; return; }
     const [from, to] = chosenWire.split(">").map(byId);
+    const wire = board.wires.find(w => wireKey(w) === chosenWire);
     const what = from.kind === "chat" ? tr`Последний ответ из «${nameOf(from)}» уйдёт в «${nameOf(to)}» со следующим запросом`
       : from.kind === "note" ? tr`Заметка уйдёт в «${nameOf(to)}» со следующим запросом` : tr`Адрес сайта уйдёт в «${nameOf(to)}» со следующим запросом`;
-    pill.replaceChildren(node("span", "", what), settingsButton(tr("Убрать"), () => removeWire(group.dataset.key), "canvas-pill-remove"));
+    const parts = [node("span", "", what)];
+    if (from.kind === "chat" && wire) {
+      const label = node("label", "canvas-pill-wait"), box = node("input");
+      box.type = "checkbox";
+      box.checked = Boolean(wire.wait);
+      box.addEventListener("change", () => change(() => {
+        const current = board.wires.find(w => wireKey(w) === chosenWire);
+        if (current) current.wait = box.checked;
+      }));
+      label.append(box, tr("Ждать ответа"));
+      parts.push(label);
+    }
+    parts.push(settingsButton(tr("Убрать"), () => removeWire(group.dataset.key), "canvas-pill-remove"));
+    pill.replaceChildren(...parts);
     pill.style.translate = `${group.middle.x}px ${group.middle.y}px`;
   }
   function refreshBlanks() {
@@ -1298,8 +1326,15 @@ window.mecodeCanvas = (() => {
     }
     // Сначала окно обработает событие само, потом меняются карточки.
     if (isOpen && ["message", "agent_status", "agent_queued", "room_updated"].includes(event.type)) queueMicrotask(() => {
-      const n = byRoom(id);
-      if (n) { refreshWindow(n.id); windows.get(n.id)?.pane?.paintTurn(); }
+      const affected = new Set([id]);
+      for (const wire of board.wires) if (wire.wait && byId(wire.from)?.room === id) {
+        const to = byId(wire.to);
+        if (to?.room) affected.add(to.room);
+      }
+      for (const roomId of affected) {
+        const n = byRoom(roomId);
+        if (n) { refreshWindow(n.id); windows.get(n.id)?.pane?.paintTurn(); }
+      }
     });
   }
   function sees(roomId) {

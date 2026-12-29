@@ -107,6 +107,7 @@
 [data-state=fresh] > .cw-head .cw-state { background: oklch(.72 .15 152); opacity: 1; }
 [data-state=ask] > .cw-head .cw-state { background: var(--warning); opacity: 1; }
 [data-state=error] > .cw-head .cw-state { background: #e35b49; opacity: 1; }
+[data-state=wait] > .cw-head .cw-state { background: var(--warning); opacity: 1; }
 .cw-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 13px 13px; overflow: hidden; }
 
 /* Чат внутри окна: та же панель, только плотнее. */
@@ -212,6 +213,7 @@
 [data-state=work] .cw-card-state { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
 [data-state=ask] .cw-card-state { background: color-mix(in srgb, var(--warning) 24%, transparent); color: var(--text); }
 [data-state=error] .cw-card-state { background: color-mix(in srgb, #e35b49 26%, transparent); color: var(--text); }
+[data-state=wait] .cw-card-state { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--text); }
 [data-state=fresh] .cw-card-state { background: color-mix(in srgb, oklch(.72 .15 152) 24%, transparent); color: var(--text); }
 .canvas-window[data-kind=chat]:not(.is-awake) .cw-card { display: flex; top: 42px; border-radius: 0 0 13px 13px; }
 .canvas-view[data-far] {
@@ -272,6 +274,9 @@
 .canvas-wire:is(:hover, .is-chosen) .cwire-glow { opacity: .32; }
 .canvas-wire.is-chosen .cwire-line { stroke-width: calc(2.8px / var(--zoom, 1)); opacity: 1; }
 .canvas-wire .cwire-spark { r: calc(6px / var(--zoom, 1)); fill: color-mix(in oklab, var(--wire) 35%, white); filter: drop-shadow(0 0 calc(7px / var(--zoom, 1)) var(--wire)); }
+.canvas-wire.is-waiting .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1)); opacity: .95; }
+.canvas-wire.is-waiting .cwire-glow { opacity: .26; }
+.canvas-wire.is-waiting circle { r: calc(4.6px / var(--zoom, 1)); }
 .canvas-loose { stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); stroke-dasharray: calc(7px / var(--zoom, 1)) calc(6px / var(--zoom, 1)); }
 .canvas-pill {
   position: absolute;
@@ -295,6 +300,8 @@
   cursor: default;
 }
 .canvas-pill-remove, .canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
+.canvas-pill-wait { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
+.canvas-pill-wait input { accent-color: var(--accent); }
 .canvas-guides i { position: absolute; top: 0; left: 0; z-index: 900; background: var(--accent); pointer-events: none; }
 .canvas-label { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: 12px; width: max-content; font-size: 30px; color: var(--muted); pointer-events: none; }
 .canvas-label strong { font-weight: 600; color: var(--text); }

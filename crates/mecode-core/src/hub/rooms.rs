@@ -444,17 +444,25 @@ impl Hub {
     }
 
     /// Удаляет комнату и её историю. Работающие агенты останавливаются.
-    pub fn delete(&self, room_id: &str) -> anyhow::Result<()> {
+    pub fn delete(self: &Arc<Self>, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let mut st = rooms.remove(room_id).context("комната не найдена")?;
         self.console.lock().unwrap().forget(room_id);
-        self.cancel_waiting(room_id);
+        let mut turns = self.turns.lock().unwrap();
+        let cancelled = turns.cancel_waiting(room_id);
+        for &agent in &cancelled {
+            self.emit(Event::AgentQueued { room_id: room_id.to_string(), agent, queued: false });
+        }
         if let Some(signals) = st.workflow_turn.take() {
             let _ = signals.outcome.send(WorkflowOutcome::Canceled);
         }
         for token in st.running.values() {
             token.cancel();
         }
+        // Удалённый сосед уже не закончит: ждущие его ходы снимаются сразу вместе с цепочкой.
+        self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+        self.dispatch_turns(&mut rooms, &mut turns);
+        drop(turns);
         drop(rooms);
         self.claude_live.forget_room(room_id);
         self.store.delete_room(&st.room.id)?;

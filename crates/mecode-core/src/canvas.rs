@@ -3,7 +3,7 @@
 //! Рисует доску окно, а хранит ядро: в `canvas.json` есть текст человека (заметки), и провода
 //! решают, что агент получит вместе с запросом. Сама передача — в `hub/canvas.rs`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::ensure;
@@ -65,10 +65,14 @@ pub struct Node {
 }
 
 /// Провод: содержимое окна `from` уходит в чат `to` вместе со следующим запросом.
+/// С `wait` чат `to` не начинает ход, пока чат `from` работает или стоит в очереди.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
     pub from: String,
     pub to: String,
+    /// Ждать окончания хода в начале провода, прежде чем начинать ход в конце.
+    #[serde(default)]
+    pub wait: bool,
     /// Что агент уже получил по этому проводу. Отметки ведёт ядро, окно их не присылает.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<AgentId, String>,
@@ -145,6 +149,23 @@ impl Board {
             ensure!(self.node(&wire.to).is_some_and(|node| node.kind == NodeKind::Chat), "провод должен вести в чат");
             ensure!(pairs.insert((wire.from.as_str(), wire.to.as_str())), "такой провод уже есть");
         }
+        // Провода с ожиданием не должны замыкаться в круг: иначе чаты будут ждать друг друга вечно.
+        let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
+        for wire in self.wires.iter().filter(|wire| wire.wait) {
+            edges.entry(wire.from.as_str()).or_default().push(wire.to.as_str());
+        }
+        fn cyclic<'a>(node: &'a str, edges: &HashMap<&'a str, Vec<&'a str>>, active: &mut HashSet<&'a str>, done: &mut HashSet<&'a str>) -> bool {
+            if done.contains(node) { return false; }
+            if !active.insert(node) { return true; }
+            let cycle = edges.get(node).is_some_and(|next| next.iter().any(|&to| cyclic(to, edges, active, done)));
+            active.remove(node);
+            if !cycle { done.insert(node); }
+            cycle
+        }
+        let (mut active, mut done) = (HashSet::new(), HashSet::new());
+        for &from in edges.keys() {
+            ensure!(!cyclic(from, &edges, &mut active, &mut done), "провода с ожиданием не могут образовывать круг");
+        }
         Ok(())
     }
 }
@@ -209,7 +230,11 @@ mod tests {
     }
 
     fn wire(from: &str, to: &str) -> Wire {
-        Wire { from: from.into(), to: to.into(), seen: BTreeMap::new() }
+        Wire { from: from.into(), to: to.into(), wait: false, seen: BTreeMap::new() }
+    }
+
+    fn waiting(from: &str, to: &str) -> Wire {
+        Wire { wait: true, ..wire(from, to) }
     }
 
     fn board(nodes: Vec<Node>, wires: Vec<Wire>) -> Board {
@@ -224,6 +249,34 @@ mod tests {
             assert!(board(nodes(), vec![bad.clone()]).validate().is_err(), "{bad:?}");
         }
         assert!(board(nodes(), vec![wire("a", "b"), wire("a", "b")]).validate().is_err());
+    }
+
+    #[test]
+    fn waiting_wires_cannot_form_a_cycle() {
+        let nodes = || vec![node("a", NodeKind::Chat), node("b", NodeKind::Chat), node("c", NodeKind::Chat), node("n", NodeKind::Note)];
+        // Без ожидания круг допустим: провод просто передаёт контекст.
+        board(nodes(), vec![wire("a", "b"), wire("b", "a")]).validate().unwrap();
+        // Ожидание только с одной стороны круга тоже не вешает чаты.
+        board(nodes(), vec![waiting("a", "b"), wire("b", "a")]).validate().unwrap();
+        board(nodes(), vec![waiting("a", "b"), waiting("b", "a")]).validate().unwrap_err();
+        board(nodes(), vec![waiting("a", "b"), waiting("b", "c"), waiting("c", "a")]).validate().unwrap_err();
+        board(nodes(), vec![waiting("n", "a"), waiting("a", "n")]).validate().unwrap_err();
+    }
+
+    #[test]
+    fn old_canvas_without_wait_reads_as_no_wait() {
+        let dir = std::env::temp_dir().join(format!("mecode-canvas-old-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let json = r#"{"version":1,"revision":3,"boards":[{"id":"main","nodes":[
+            {"id":"a","kind":"chat","x":0,"y":0,"w":420,"h":560,"room":"rooma"},
+            {"id":"b","kind":"chat","x":500,"y":0,"w":420,"h":560,"room":"roomb"}],
+            "wires":[{"from":"a","to":"b"}]}]}"#;
+        std::fs::write(dir.join("canvas.json"), json).unwrap();
+        let canvas = Canvas::load(&dir);
+        assert_eq!(canvas.revision, 3);
+        assert_eq!(canvas.boards[0].wires.len(), 1);
+        assert!(!canvas.boards[0].wires[0].wait, "старый файл читается без ожидания");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
