@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+root=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}
+desktop="$root/usr/bin/mecode"
+kit="$root/usr/lib/webkit"
+loader=/lib64/ld-linux-x86-64.so.2
+if [ "${1:-}" = --browser ]; then
+    shift
+elif [ -x "$loader" ] && "$loader" --library-path "$kit" --list "$desktop" >/dev/null; then
+    # Keep executable paths the same byte length, including the injected bundle.
+    private=$(mktemp -d /tmp/mecode.XXXXXXXXXX)
+    trap 'rm -rf "$private"' EXIT
+    engine=libwebkit2gtk-4.1.so.0
+    cp "$kit/$engine" "$private/$engine"
+    ln -s "$kit"/WebKit*Process "$kit/injected-bundle" "$private/"
+    read -r width offsets < "$kit/paths"
+    prefix=$private
+    while [ "${#prefix}" -lt "$width" ]; do prefix="$prefix/"; done
+    for offset in $offsets; do
+        printf %s "$prefix" | dd of="$private/$engine" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+    done
+    LD_LIBRARY_PATH="$private:$kit${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$desktop" "$@" &
+    child=$!
+    trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT HUP
+    wait "$child"
+    exit 0
+else
+    echo "Mecode needs glibc and GTK 3 for the desktop window. Starting the browser version." >&2
+fi
+exec "$root/usr/bin/mecode-server" "$@"

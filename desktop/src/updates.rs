@@ -1,7 +1,16 @@
-//! Windows updates. The webview can select a release, never a path, URL,
+//! Signed desktop updates. The webview can select a release, never a path, URL,
 //! installer argument, signature or verification key.
 mod catalog;
 mod guard;
+#[cfg(target_os = "linux")]
+mod linux;
+
+fn supported() -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    return linux::image().is_some();
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    cfg!(all(windows, target_arch = "x86_64"))
+}
 use catalog::Release;
 use mecode_core::Hub;
 use semver::Version;
@@ -137,8 +146,12 @@ impl Updates {
             bytes.extend_from_slice(&chunk);
             self.lock()?.received = bytes.len() as u64;
         }
-        if bytes.len() as u64 != size || !bytes.starts_with(b"MZ") {
-            return Err("Установщик Windows загружен не полностью".into());
+        #[cfg(target_os = "linux")]
+        let valid = linux::header(&bytes);
+        #[cfg(not(target_os = "linux"))]
+        let valid = bytes.starts_with(b"MZ");
+        if bytes.len() as u64 != size || !valid {
+            return Err("Неполный пакет или неверная платформа обновления".into());
         }
         file.flush()
             .await
@@ -152,8 +165,8 @@ impl Updates {
         })
     }
     fn install(&self, app: &tauri::AppHandle, v: &str, confirm: bool) -> Result<Value, String> {
-        if !cfg!(all(windows, target_arch = "x86_64")) {
-            return Err("Обновление доступно только в Windows x64".into());
+        if !supported() {
+            return Err("Для обновления установите новую версию пакета Mecode.".into());
         }
         let mut state = self.lock()?;
         let ready = state
@@ -178,12 +191,20 @@ impl Updates {
             }
             // Tauri verifies the signed version again and only exits Windows
             // after ShellExecute has successfully launched the NSIS updater.
+            #[cfg(target_os = "linux")]
+            linux::replace(&linux::image().ok_or("Не найден AppImage")?, &bytes)?;
+            #[cfg(not(target_os = "linux"))]
             ready
                 .update
                 .install(bytes)
                 .map_err(|e| format!("Не удалось запустить обновление. {e}"))?;
             Ok(Value::Null)
         });
+        #[cfg(target_os = "linux")]
+        if matches!(result, Ok(Ok(_))) {
+            drop(state);
+            app.restart();
+        }
         result.unwrap_or_else(|busy| Ok(json!({"busy":busy})))
     }
 }
@@ -198,13 +219,16 @@ pub async fn updates_control(
     if window.label() != "main" {
         return Err("Обновления доступны в главном окне".into());
     }
+    if action != "info" && !supported() {
+        return Err("Для обновления установите новую версию пакета Mecode.".into());
+    }
     let app = window.app_handle().clone();
     let service = app.state::<Updates>();
     let v = version.unwrap_or_default();
     let confirmed = confirm.unwrap_or(false);
     match action.as_str() {
         "info" => Ok(
-            json!({"current":CURRENT,"portable":guard::portable(),"defaultProfile":app.state::<crate::notifications::DefaultProfile>().0}),
+            json!({"current":CURRENT,"manual":!supported(),"portable":guard::portable(),"defaultProfile":app.state::<crate::notifications::DefaultProfile>().0}),
         ),
         "list" => service.catalog().await,
         "download" => service.download(&app, &v, confirmed).await,

@@ -9,14 +9,17 @@ pub fn trim_history(hub: State<'_, Arc<Hub>>, preserve: Vec<String>) -> Value {
     hub.trim_history(&preserve)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod proc_tree {
     use super::*;
     use std::{
         collections::HashMap,
-        mem::{size_of, zeroed},
+
         time::Instant,
     };
+    #[cfg(windows)]
+    use std::mem::{size_of, zeroed};
+    #[cfg(windows)]
     use windows_sys::Win32::{
         Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE},
         System::{
@@ -36,9 +39,11 @@ mod proc_tree {
         ticks: u64,
         ram: usize,
     }
+    #[cfg(windows)]
     fn ticks(t: FILETIME) -> u64 {
         (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
     }
+    #[cfg(windows)]
     fn sample() -> HashMap<u32, Sample> {
         let mut result = HashMap::new();
         // SAFETY: ToolHelp writes into a correctly sized local entry. The snapshot
@@ -102,6 +107,58 @@ mod proc_tree {
         }
         result
     }
+    #[cfg(target_os = "linux")]
+    fn sample() -> HashMap<u32, Sample> {
+        use nix::unistd::{sysconf, SysconfVar};
+        let mut result = HashMap::new();
+        let mut children = HashMap::<u32, Vec<(u32, Sample)>>::new();
+        let Some(page) = sysconf(SysconfVar::PAGE_SIZE).ok().flatten() else { return result };
+        let Some(hz) = sysconf(SysconfVar::CLK_TCK).ok().flatten() else { return result };
+        let Ok(entries) = std::fs::read_dir("/proc") else { return result };
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else { continue };
+            // comm can contain spaces and closing parentheses. Numbers start after field 3.
+            let Some((head, tail)) = stat.rsplit_once(") ") else { continue };
+            let Some((_, name)) = head.split_once('(') else { continue };
+            let fields: Vec<_> = tail.split_whitespace().take(22).collect();
+            let field = |n: usize| fields.get(n - 3)?.parse::<u64>().ok();
+            let (Some(parent), Some(user), Some(system), Some(started), Some(rss)) =
+                (field(4), field(14), field(15), field(22), field(24)) else { continue };
+            children.entry(parent as u32).or_default().push((pid, Sample {
+                name: name.into(),
+                started,
+                ticks: (user + system).saturating_mul(10_000_000) / hz as u64,
+                ram: rss as usize * page as usize,
+            }));
+        }
+        let root = std::process::id();
+        let mut stack = vec![root];
+        for entries in children.values_mut() {
+            if let Some(i) = entries.iter().position(|(id,_)| *id == root) {
+                result.insert(root, entries.swap_remove(i).1);
+                break;
+            }
+        }
+        while let Some(parent) = stack.pop() {
+            for (pid, data) in children.remove(&parent).unwrap_or_default() {
+                result.insert(pid, data);
+                stack.push(pid);
+            }
+        }
+        result
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    #[test]
+    fn linux_process_sample() {
+        let processes = sample();
+        let root = &processes[&std::process::id()];
+        assert!(!root.name.is_empty());
+        assert!(root.ram > 0);
+        assert!(!processes.contains_key(&1));
+    }
+
     pub(super) async fn read() -> Vec<Value> {
         let start = Instant::now();
         let before = sample();
@@ -130,9 +187,9 @@ mod proc_tree {
 
 #[tauri::command]
 pub async fn machine_local(hub: State<'_, Arc<Hub>>) -> Result<Value, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let processes = proc_tree::read().await;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     let processes = Vec::<Value>::new();
     Ok(
         json!({"version":env!("CARGO_PKG_VERSION"),"history":hub.history_stats(),"processes":processes}),

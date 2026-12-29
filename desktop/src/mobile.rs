@@ -25,11 +25,32 @@ fn powershell(script: &str, values: &[(&str, &str)]) -> Result<Vec<u8>, String> 
     }
     Ok(result.stdout)
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn powershell(_: &str, _: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     Err("Настройка сети доступна на Windows".into())
 }
 
+#[cfg(target_os = "linux")]
+fn networks() -> Result<Vec<Network>, String> {
+    use nix::ifaddrs::getifaddrs;
+    use nix::net::if_::InterfaceFlags as Flags;
+    let mut list = Vec::new();
+    for iface in getifaddrs().map_err(|e| e.to_string())? {
+        if !iface.flags.contains(Flags::IFF_UP | Flags::IFF_RUNNING)
+            || iface.flags.intersects(Flags::IFF_LOOPBACK | Flags::IFF_POINTOPOINT)
+        {
+            continue;
+        }
+        let Some(ip) = iface.address.and_then(|a| a.as_sockaddr_in().map(|a| a.ip())) else { continue };
+        let Some(mask) = iface.netmask.and_then(|a| a.as_sockaddr_in().map(|a| a.ip())) else { continue };
+        if ip.is_private() && (1..=24).contains(&u32::from(mask).count_ones()) {
+            list.push(Network { ip, name: iface.interface_name });
+        }
+    }
+    Ok(list)
+}
+
+#[cfg(not(target_os = "linux"))]
 fn networks() -> Result<Vec<Network>, String> {
     let data = powershell(
         r#"
@@ -62,8 +83,22 @@ fn prepare(base: &Path, ip: Ipv4Addr, port: u16, firewall: bool) -> Result<(), S
     if !networks()?.iter().any(|n| n.ip == ip) {
         return Err("Выберите частную сеть на этом компьютере".into());
     }
-    let address = ip.to_string();
+    #[cfg(target_os = "linux")]
     if firewall {
+        let [a, b, c, _] = ip.octets();
+        let subnet = format!("{a}.{b}.{c}.0/24");
+        let ufw = "/usr/sbin/ufw";
+        if !Path::new(ufw).is_file() {
+            return Err(format!("Разрешите в брандмауэре TCP из {subnet} на {ip}:{port}. UFW не установлен."));
+        }
+        let status = std::process::Command::new("/usr/bin/pkexec")
+            .args([ufw, "allow", "proto", "tcp", "from", &subnet, "to", &ip.to_string(), "port", &port.to_string()])
+            .status().map_err(|e| e.to_string())?;
+        return status.success().then_some(()).ok_or("Не удалось добавить правило UFW".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    if firewall {
+        let address = ip.to_string();
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let port_string = port.to_string();
         powershell(
@@ -90,11 +125,30 @@ fn prepare(base: &Path, ip: Ipv4Addr, port: u16, firewall: bool) -> Result<(), S
         )?;
         return Ok(());
     }
+    create_identity(base, ip, port)
+}
+
+fn create_identity(base: &Path, ip: Ipv4Addr, port: u16) -> Result<(), String> {
+    use std::io::Write;
+    let address = ip.to_string();
     let live = base.join("lan-https");
     let staging = base.join(format!("lan-new-{}", uuid::Uuid::new_v4()));
     let backup = base.join(format!("lan-previous-{}", uuid::Uuid::new_v4()));
     let result = (|| -> Result<(), String> {
-        fs::create_dir(&staging).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let directory = fs::DirBuilder::new();
+        let mut key = fs::OpenOptions::new();
+        key.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            directory.mode(0o700);
+            key.mode(0o600);
+        }
+        directory.create(&staging).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
         powershell(
             r#"
         $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -105,11 +159,9 @@ fn prepare(base: &Path, ip: Ipv4Addr, port: u16, firewall: bool) -> Result<(), S
         )?;
         let generated =
             rcgen::generate_simple_self_signed(vec![address.clone()]).map_err(|e| e.to_string())?;
-        fs::write(
-            staging.join("server.key"),
-            generated.signing_key.serialize_pem(),
-        )
-        .map_err(|e| e.to_string())?;
+        key.open(staging.join("server.key"))
+            .and_then(|mut file| file.write_all(generated.signing_key.serialize_pem().as_bytes()))
+            .map_err(|e| e.to_string())?;
         fs::write(staging.join("server.crt"), generated.cert.pem()).map_err(|e| e.to_string())?;
         fs::write(staging.join("port"), port.to_string()).map_err(|e| e.to_string())?;
         fs::write(staging.join("address"), address).map_err(|e| e.to_string())?;
@@ -170,4 +222,19 @@ pub async fn lan_prepare(
     tokio::task::spawn_blocking(move || prepare(&base, ip, port, firewall))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_private_lan() {
+    use std::os::unix::fs::PermissionsExt;
+    assert!(networks().unwrap().iter().all(|n| n.ip.is_private()));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lan-https");
+    for port in [8443, 8444] {
+        create_identity(dir.path(), Ipv4Addr::new(192,168,1,7), port).unwrap();
+        assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(root.join("server.key").metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(root.join("port")).unwrap(), port.to_string());
+    }
 }

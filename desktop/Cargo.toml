@@ -27,8 +27,16 @@ chrono = "0.4"
 tokio = { version = "1", features = ["sync", "time", "process", "io-util", "macros", "fs"] }
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
+nix = { version = "0.28", features = ["net", "feature", "fs"] }
+gtk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_40"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["ApplicationModel_DataTransfer", "Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell"] }
 windows-core = "0.62"

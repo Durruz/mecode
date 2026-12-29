@@ -48,13 +48,17 @@ pub async fn open_local_services(
                         && url.port().is_none())
                     && url.path() == "/services.html"
             });
+    #[cfg(target_os = "linux")]
+    { builder = builder.initialization_script("window.MECODE_OS = 'linux';"); }
     if !default_profile.0 {
         builder = builder.data_directory(hub.data_dir().join("webview"));
         if let Ok(args) = std::env::var("MECODE_WEBVIEW2_ARGS") {
             builder = builder.additional_browser_args(&args);
         }
     }
-    builder.build().map_err(|e| e.to_string())?;
+    let _window = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    crate::linux_webview::install(&_window, false).map_err(|e| e.to_string())?;
     Ok(())
 }
 

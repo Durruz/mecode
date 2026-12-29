@@ -28,6 +28,7 @@ const mecodeUpdates = (() => {
   const sizeLabel = n => (n / 1048576).toLocaleString(uiLocale, {maximumFractionDigits:1}) + tr(" МБ");
   const automatic = () => get("auto") === "on" || (info?.defaultProfile && get("auto") !== "off");
   function summary() {
+    if (info?.manual) return tr("Вручную");
     if (state === "available") return tr("Есть ") + latest().version;
     if (state === "downloading" && percent) return tr("Загрузка ") + percent + "%";
     return status[state];
@@ -55,7 +56,7 @@ const mecodeUpdates = (() => {
     catch (e) { error = errorText(e);state = "error";paint();initTask=null;return; }
     el("update-version").textContent = "v"+info.current;
     chip.hidden = false;
-    const pending = get("pending");
+    const pending = !info.manual && get("pending");
     if (pending) {
       interrupted = pending !== info.current;
       if (!interrupted) {
@@ -67,7 +68,7 @@ const mecodeUpdates = (() => {
       set("pending","");
     }
     try {
-      const cache = JSON.parse(get("last") || "null");
+      const cache = !info.manual && JSON.parse(get("last") || "null");
       if (cache && cache.current === info.current && Array.isArray(cache.rows)) {
         rows = cache.rows.filter(r => typeof r.version === "string" && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(r.version));
         if (!pending && rows.length) state = decide(false);
@@ -97,6 +98,7 @@ const mecodeUpdates = (() => {
     });
     window.addEventListener("resize", place);
     new ResizeObserver(place).observe(chip);
+    if (info.manual) { paint(); return; }
     const background = () => {
       if (!automatic() || inflight() || interrupted || checkTask || !pop.hidden || (host?.isConnected && el("settings-dialog").open)) return;
       if (Date.now() - Number(get("checked")) >= 6*hour || !rows.length) void check(false);
@@ -285,6 +287,12 @@ const mecodeUpdates = (() => {
         }
       };
       if(!info) {p(error||tr("Получаем версию…"));continue;}
+      if (info.manual) {
+        title(tr("Установлена версия ")+info.current);
+        p(tr("Для обновления закройте Mecode и замените файл приложения новой версией для Linux."));
+        row("external",tr("Выпуски на GitHub"),"github",()=>openMecodeUrl(repo));
+        continue;
+      }
       if(page==="versions" || page==="preview"){
         title(page==="preview"?tr("Предварительные версии"):tr("Другие версии"));
         if(state==="checking")p(tr("Проверяем GitHub…"));
@@ -304,7 +312,7 @@ const mecodeUpdates = (() => {
       }else if(page==="confirm" && selected){
         title(tr("Установка Mecode ")+selected.version);
         if(selected.preview)p(tr("Предварительная версия может содержать ошибки. Создайте резервную копию перед установкой."));
-        if(info.portable)p(tr("Открыта отдельная копия Mecode. Установщик обновит приложение Windows для текущего пользователя. Эта копия останется в своей папке."));
+        if(info.portable)p(globalThis.MECODE_OS==="linux"?tr("После проверки подписи Mecode заменит текущий файл AppImage."):tr("Открыта отдельная копия Mecode. Установщик обновит приложение Windows для текущего пользователя. Эта копия останется в своей папке."));
         if(selected.rollback)p(tr("Перед откатом Mecode создаст копию чатов, настроек и вложений в папке update-backups профиля. Храните её локально."));
         p(tr("После проверки файла Mecode перезапустится, если нет активных задач."));
         row("download",selected.rollback?tr("Создать копию и вернуться"):tr("Установить и перезапустить"),"confirm",()=>download(selected,true),null,true);

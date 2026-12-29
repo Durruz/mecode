@@ -2,6 +2,8 @@
 
 [Русский](README.md) · **English** · [Website](https://durruz.github.io/mecode/en/)
 
+Linux preview builds include an x86_64 AppImage and a standalone browser server. See the [Linux build and launch instructions](docs/LINUX.md).
+
 **Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
 <a href="https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.2 for Windows x64"></a>

@@ -1,0 +1,4 @@
+build-linux.sh text eol=lf
+linux/*.sh text eol=lf
+linux/AppRun text eol=lf
+linux/*.desktop text eol=lf

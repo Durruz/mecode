@@ -1050,7 +1050,7 @@ async function renderMachineSettings(page) {
         detect.disabled=true;choose.hidden=true;
         try{
           const nets=await settingInvoke('lan_networks');network.replaceChildren();
-          if(!nets.length)throw Error(tr('Не найдена частная сеть. Проверьте профиль Wi-Fi или Ethernet в Windows.'));
+          if(!nets.length)throw Error(globalThis.MECODE_OS==='linux'?tr('Не найдена частная сеть. Проверьте подключение Wi-Fi или Ethernet.'):tr('Не найдена частная сеть. Проверьте профиль Wi-Fi или Ethernet в Windows.'));
           for(const n of nets)addOption(network,n.ip,`${n.name} · ${n.ip}`);
           choose.hidden=false;showError('settings-error',null);
         }catch(e){showError('settings-error',e);}finally{detect.disabled=false;}
@@ -1098,17 +1098,17 @@ async function renderMachineSettings(page) {
           result.hidden=false;
           result.textContent=!current.enabled || current.url!==state.url ? tr('Состояние изменилось. Откройте настройки заново.') : !live ?
             tr('IP больше не найден в частной сети. Остановите сервер и нажмите «Сменить сеть».') :
-            tr`${live.name} · ${live.ip} · HTTPS слушает порт ${address.port}. Если телефон не подключается, проверьте общую сеть Wi-Fi, изоляцию клиентов на роутере и правило Windows.`;
+            tr`${live.name} · ${live.ip} · HTTPS слушает порт ${address.port}. Если телефон не подключается, проверьте общую сеть Wi-Fi, изоляцию клиентов на роутере и брандмауэр.`;
         }catch(e){showError('settings-error',e);}finally{diagnose.disabled=false;}
       },'bb-button');
       const allow=settingsButton(tr('Настроить правило'),async()=>{
-        if(!await confirmChatAction(tr('Брандмауэр Windows'),tr`Разрешить доступ к Mecode по TCP ${address.port} из подсети ${address.hostname.split('.').slice(0,3).join('.')}.0/24 только в этой частной сети? Для этого нужны права администратора.`,tr('Разрешить')))return;
+        if(!await confirmChatAction(globalThis.MECODE_OS==='linux'?tr('Брандмауэр UFW'):tr('Брандмауэр Windows'),tr`Разрешить доступ к Mecode по TCP ${address.port} из подсети ${address.hostname.split('.').slice(0,3).join('.')}.0/24 только в этой частной сети? Для этого нужны права администратора.`,tr('Разрешить')))return;
         allow.disabled=true;
         try{await settingInvoke('lan_prepare',{ip:address.hostname,port:Number(address.port),firewall:true});result.hidden=false;result.textContent=tr('Правило для частной сети создано.');showError('settings-error',null);}
         catch(e){result.hidden=false;result.textContent=tr('Правило не создано. Проверьте права администратора. Сервер запущен, но вход с телефона может быть недоступен.');showError('settings-error',e);}
         finally{allow.disabled=false;}
       },'bb-button');
-      rows.push(bbRow(tr('Диагностика'),tr('Проверить адрес Windows и состояние сервера.'),diagnose),bbRow(tr('Брандмауэр Windows'),tr('Только для этого приложения и одной подсети.'),allow),result);
+      rows.push(bbRow(tr('Диагностика'),tr('Проверить сетевой адрес и состояние сервера.'),diagnose),bbRow(globalThis.MECODE_OS==='linux'?tr('Брандмауэр UFW'):tr('Брандмауэр Windows'),globalThis.MECODE_OS==='linux'?tr('Правило для одного IP, порта и подсети действует и после выхода из Mecode.'):tr('Только для этого приложения и одной подсети.'),allow),result);
 
     }
     host.append(bbCard(tr('Локальная сеть'), ...rows));
@@ -1198,8 +1198,9 @@ async function renderEnvironmentSettings(page) {
 
 async function renderUpdatesSettings(page) {
   const host = node("div", "update-box update-settings");
-  page.append(bbCard(tr("Mecode для Windows"), host),
-    bbCard(tr("Инструменты Windows"), bbRow(tr("Обновления инструментов"), tr("Проверить установленные программы через WinGet."),
+  const linux = globalThis.MECODE_OS === "linux";
+  page.append(bbCard(linux ? "Mecode · Linux" : tr("Mecode для Windows"), host),
+    bbCard(linux ? tr("Инструменты Linux") : tr("Инструменты Windows"), bbRow(linux ? tr("Другие программы") : tr("Обновления инструментов"), linux ? tr("Проверить программы в PATH.") : tr("Проверить установленные программы через WinGet."),
       settingsButton(tr("Проверить"), () => openSetupWizard("tools"), "bb-button"))));
   mecodeUpdates.mount(host);
 }

@@ -1,5 +1,5 @@
 //! Programs that Mecode features rely on: which copy runs, whether it is new enough, and installing it in one click.
-use super::{catalogue, command, manager, version_for, winget, winget_problem, Tool, TOOLS};
+use super::{catalogue, command, manager, version_for, winget_problem, Tool, TOOLS};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -18,6 +18,11 @@ const WEBVIEW: Tool = Tool {
 
 /// Key and the oldest version that works.
 /// Node.js: Context Mode needs 24.15. Python: FreeHand needs 3.10. WebView2: see tauri.conf.json.
+#[cfg(target_os = "linux")]
+const ESSENTIALS: [(&str, &str); 4] = [
+    ("git", ""), ("node", "24.15"), ("python", "3.10"), ("uv", ""),
+];
+#[cfg(not(target_os = "linux"))]
 const ESSENTIALS: [(&str, &str); 5] = [
     ("webview2", "111"),
     ("git", ""),
@@ -29,6 +34,10 @@ const ESSENTIALS: [(&str, &str); 5] = [
 #[derive(Serialize)]
 pub struct Essentials {
     winget: bool,
+    #[cfg(target_os = "linux")]
+    npm: bool,
+    #[cfg(target_os = "linux")]
+    packages: BTreeMap<&'static str, &'static str>,
     items: Vec<Essential>,
 }
 /// `Missing` with a version: Git works, but there is no Git Bash.
@@ -82,7 +91,14 @@ pub async fn setup_essentials(chosen: Vec<String>) -> Result<Essentials, String>
         })?;
         let (items, detours): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
         detours.into_iter().flatten().for_each(take);
-        Ok(Essentials { winget: manager().is_some(), items })
+        Ok(Essentials {
+            winget: manager().is_some(),
+            #[cfg(target_os = "linux")]
+            npm: super::linux::npm().is_some(),
+            #[cfg(target_os = "linux")]
+            packages: ESSENTIALS.iter().filter_map(|(key, _)| Some((*key, super::linux::plan(key)?.package))).collect(),
+            items
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -117,7 +133,10 @@ pub async fn setup_essential(key: String, upgrade: bool) -> Result<Essential, St
     tauri::async_runtime::spawn_blocking(move || {
         let before = inspect(key, true).and_then(|(found, _)| found.version);
         // Without --no-upgrade the install command also replaces a version that is too old.
-        let code = winget(&[if upgrade { "upgrade" } else { "install" }, "--id", tool.package])?;
+        #[cfg(target_os = "linux")]
+        let code = super::linux::install(tool.key)?;
+        #[cfg(not(target_os = "linux"))]
+        let code = super::winget(&[if upgrade { "upgrade" } else { "install" }, "--id", tool.package])?;
         let found = settle(key).ok_or("Неизвестный инструмент")?;
         outcome(code, upgrade, before, found)
     })
@@ -162,8 +181,16 @@ fn inspect(key: &str, chosen: bool) -> Option<Choice> {
         return Some((judged(found), None));
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let on_path = std::env::split_paths(&path).map(|folder| folder.join(tool.binary)).collect();
     let nothing = Essential { key, state: State::Missing, version: None, minimum };
+    let programs = std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join(tool.program()));
+    if cfg!(target_os = "linux") {
+        // Inspect exactly what the agent will run. Never reorder PATH on a GTK worker.
+        let found = programs.into_iter().find(|p| super::executable(p))
+            .and_then(|p| asked_version(&p).ok())
+            .map(|version| judged(Essential { state: State::Ready, version, ..nothing.clone() }));
+        return Some((found.unwrap_or(nothing), None));
+    }
+    let on_path = programs.collect();
     Some(choose(nothing, chosen, copies(on_path, usual_places(tool)), |program| {
         let version = asked_version(program)?;
         Ok((version, key != "git" || git_bash(program)))
@@ -317,12 +344,14 @@ fn pythons(root: &Path) -> Vec<PathBuf> {
 /// Mecode keeps the PATH it was started with, so a program installed later stays invisible to it and to the agents.
 /// New folders go to the end: the order may be set on purpose, for example by a virtual environment.
 pub(super) fn refresh_path() {
+    if !cfg!(windows) { return; }
     set_path(|current| joined(current, saved_path()));
 }
 
 /// Claude Code and Codex may be installed outside PATH. The Codex app brings its own CLI: it signs in and answers
 /// like a separate one. Such a folder goes to the end of PATH, so a copy chosen by the user always wins.
 pub(super) fn find_agents() {
+    if !cfg!(windows) { return; }
     let on_path = |name: &str| {
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .any(|folder| ["exe", "cmd"].iter().any(|kind| folder.join(name).with_extension(kind).is_file()))
@@ -427,6 +456,7 @@ fn saved_path() -> Vec<PathBuf> {
 }
 
 /// Registry values keep %USERPROFILE% and similar names as they are.
+#[cfg(any(windows, test))]
 fn expanded(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
@@ -450,6 +480,20 @@ fn expanded(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_essentials_use_native_executables() {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(essential("webview2").is_none());
+        assert_eq!(essential("python").unwrap().2.program(), "python3");
+        assert_eq!(essential("git").unwrap().2.program(), "git");
+        assert!(manager().is_none());
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(!super::super::executable(file.path()));
+        std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(super::super::executable(file.path()));
+    }
 
     fn found(state: State, version: Option<&str>) -> Essential {
         Essential { key: "node", state, version: version.map(str::to_owned), minimum: "24.15" }

@@ -5,8 +5,15 @@
 //! лимитом памяти. Read-доступ контейнеру выдаётся только на папку проекта, каталог вызова
 //! и каталог интерпретатора — через ACL для SID контейнера.
 //!
-//! Linux: изоляции пока нет, `available()` возвращает `false`, и ядро требует явного
-//! подтверждения `allow_unsandboxed` как раньше.
+//! Linux: bubblewrap изолирует файловую систему, сеть и процессы.
+//! При отказе ядра создать пространства имён программа не запускается без согласия.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(windows)]
+use windows_impl as platform;
 
 use std::path::PathBuf;
 
@@ -27,20 +34,20 @@ pub struct SandboxSpec {
 
 /// Дочерний процесс в песочнице.
 pub struct SandboxChild {
-    #[cfg(windows)]
-    inner: windows_impl::Child,
-    #[cfg(not(windows))]
+    #[cfg(any(windows, target_os = "linux"))]
+    inner: platform::Child,
+    #[cfg(not(any(windows, target_os = "linux")))]
     _private: (),
 }
 
 impl SandboxChild {
     /// Идентификатор процесса для журнала и диагностики.
     pub fn id(&self) -> u32 {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.id
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             0
         }
@@ -48,33 +55,33 @@ impl SandboxChild {
 
     /// Поток stdin: задание пишется и закрывается, после чего интерпретатор читает EOF.
     pub fn stdin(&mut self) -> Option<tokio::fs::File> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.stdin.take().map(tokio::fs::File::from_std)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             None
         }
     }
 
     pub fn stdout(&mut self) -> Option<tokio::fs::File> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.stdout.take().map(tokio::fs::File::from_std)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             None
         }
     }
 
     pub fn stderr(&mut self) -> Option<tokio::fs::File> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.stderr.take().map(tokio::fs::File::from_std)
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             None
         }
@@ -82,11 +89,11 @@ impl SandboxChild {
 
     /// Процесс уже завершился (проверка без ожидания).
     pub fn has_exited(&self) -> bool {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.has_exited()
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             true
         }
@@ -94,11 +101,11 @@ impl SandboxChild {
 
     /// Код завершения, если процесс уже вышел.
     pub fn exit_code(&self) -> Option<u32> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.exit_code()
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             None
         }
@@ -106,7 +113,7 @@ impl SandboxChild {
 
     /// Уничтожает всё дерево процессов вызова: TerminateJobObject закрывает и потомков.
     pub fn kill(&mut self) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             self.inner.kill();
         }
@@ -115,11 +122,11 @@ impl SandboxChild {
 
 /// Проверка изоляции с причиной отказа: её показывает интерфейс и журнал.
 pub fn availability() -> anyhow::Result<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        windows_impl::probe()
+        platform::probe()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         anyhow::bail!("изоляция Code Mode на этой платформе не реализована")
     }
@@ -127,11 +134,11 @@ pub fn availability() -> anyhow::Result<()> {
 
 /// Есть ли надёжная изоляция на уровне ОС.
 pub fn available() -> bool {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        windows_impl::available()
+        platform::available()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
@@ -154,11 +161,11 @@ pub fn container_sid() -> Option<String> {
 
 /// Запускает интерпретатор с обёрткой в изолированном процессе.
 pub fn spawn(spec: &SandboxSpec) -> anyhow::Result<SandboxChild> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        Ok(SandboxChild { inner: windows_impl::spawn(spec)? })
+        Ok(SandboxChild { inner: platform::spawn(spec)? })
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = spec;
         anyhow::bail!("изоляция Code Mode на этой платформе не реализована")

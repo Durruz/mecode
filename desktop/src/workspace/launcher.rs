@@ -239,7 +239,20 @@ fn open_powershell(root: &Path) -> Result<(), String> {
         .map_err(|error| format!("Не удалось открыть PowerShell: {error}"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn open_powershell(root: &Path) -> Result<(), String> {
+    for name in ["xdg-terminal-exec", "x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "kitty", "alacritty", "xterm"] {
+        if let Some(program) = locate_command(name) {
+            if let Ok(mut child) = Command::new(program).current_dir(root).spawn() {
+                std::thread::spawn(move || { let _ = child.wait(); });
+                return Ok(());
+            }
+        }
+    }
+    Err("Не найден внешний терминал. Используйте встроенный терминал Mecode.".into())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn open_powershell(_: &Path) -> Result<(), String> {
     Err("Пункт PowerShell доступен в Windows".into())
 }

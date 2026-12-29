@@ -19,6 +19,12 @@ pub const PROFILE: &str = "mecode:freehand";
 fn resources() -> anyhow::Result<PathBuf> {
     let mut path = std::env::current_exe()?;
     path.pop();
+    // Tauri places resources in <prefix>/lib/mecode, also inside an AppDir.
+    #[cfg(target_os = "linux")]
+    if path.ends_with("bin") && !path.join("freehand/runner.py").is_file() {
+        path.pop();
+        path.push("lib/mecode");
+    }
     path.push("freehand");
     #[cfg(debug_assertions)]
     if !path.join("runner.py").is_file() {
@@ -61,7 +67,7 @@ async fn query(mut cmd: Command, seconds: u64) -> anyhow::Result<Value> {
     let output = tokio::time::timeout(timeout, cmd.stdin(Stdio::null()).output()).await
         .context("FreeHand не ответил вовремя")?.context("Для FreeHand нужен Python 3.10+ в PATH")?;
     ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr).trim());
-    serde_json::from_slice(&output.stdout).context("Не удалось проверить FreeHand. Установите Python 3.10+ и Git for Windows.")
+    serde_json::from_slice(&output.stdout).context("Не удалось проверить FreeHand. Установите Python 3.10+, Git и Bash.")
 }
 
 pub(crate) async fn run(

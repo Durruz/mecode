@@ -782,7 +782,7 @@ impl Hub {
         let listens = match agent {
             AgentId::Claude => keep_open,
             // Codex принимает сообщения посреди хода только через app-server.
-            AgentId::Codex => cfg!(windows) && !st.room.workflow,
+            AgentId::Codex => cfg!(any(windows, target_os = "linux")) && !st.room.workflow,
             _ => keep_open && claude_mode == ClaudeMode::Full,
         };
         let inbox = listens.then(|| {
@@ -934,7 +934,7 @@ impl Hub {
                 return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, etx, tok).await;
             }
             let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
-            if cfg!(windows) && spec.agent == AgentId::Codex
+            if cfg!(any(windows, target_os = "linux")) && spec.agent == AgentId::Codex
                 && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, inbox.take(), &etx, &tok).await
             {
                 return result;

@@ -1064,6 +1064,10 @@ impl ClaudeApi {
     }
 
     pub fn discard_new_key(&self, _id: AgentId) {
+        #[cfg(target_os = "linux")]
+        if let Ok(base) = self.gateway_base() {
+            super::secret_service::forget("claude", _id, &base);
+        }
         #[cfg(windows)]
         {
             use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
@@ -1076,16 +1080,26 @@ impl ClaudeApi {
         }
     }
 
-    #[cfg(not(windows))]
-    pub fn store_key(&self, _id: AgentId, _key: &str) -> anyhow::Result<()> {
-        anyhow::bail!("Хранилище ключей доступно в Windows")
+    #[cfg(target_os = "linux")]
+    pub fn store_key(&self, id: AgentId, key: &str) -> anyhow::Result<()> {
+        super::secret_service::store("claude", id, &self.gateway_base()?, key)
     }
 
-    #[cfg(not(windows))]
-        pub fn load_key(&self, _id: AgentId) -> anyhow::Result<String> {
-            anyhow::bail!("Хранилище ключей доступно в Windows")
-        }
+    #[cfg(target_os = "linux")]
+    pub fn load_key(&self, id: AgentId) -> anyhow::Result<String> {
+        super::secret_service::load("claude", id, &self.gateway_base()?)
     }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    pub fn store_key(&self, _id: AgentId, _key: &str) -> anyhow::Result<()> {
+        anyhow::bail!("Хранилище ключей доступно в Windows и Linux")
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
+    pub fn load_key(&self, _id: AgentId) -> anyhow::Result<String> {
+        anyhow::bail!("Хранилище ключей доступно в Windows и Linux")
+    }
+}
 
     fn parse_catalog(payload: &serde_json::Value) -> Option<Vec<CatalogModel>> {
         let items = payload.as_array()

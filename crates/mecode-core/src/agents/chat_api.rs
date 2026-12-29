@@ -147,9 +147,13 @@ impl ChatApi {
         {
             ClaudeApi::read_key(&self.target(_id)).map(Some)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            bail!("Хранилище ключей доступно в Windows")
+            super::secret_service::load("chat", _id, &self.base_url).map(Some)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            bail!("Хранилище ключей доступно в Windows и Linux")
         }
     }
 
@@ -159,13 +163,19 @@ impl ChatApi {
         {
             ClaudeApi::write_key(self.target(_id), key)
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         {
-            bail!("Хранилище ключей доступно в Windows")
+            super::secret_service::store("chat", _id, &self.base_url, key)
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
+        {
+            bail!("Хранилище ключей доступно в Windows и Linux")
         }
     }
 
     pub fn forget_key(&self, _id: AgentId) {
+        #[cfg(target_os = "linux")]
+        super::secret_service::forget("chat", _id, &self.base_url);
         #[cfg(windows)]
         {
             use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CredDeleteW};

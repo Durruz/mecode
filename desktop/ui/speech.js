@@ -62,9 +62,13 @@ function installSpeech(){
   const button=$("voice-input"),note=$("voice-note"),cancel=$("voice-cancel"),change=$("voice-switch");
   const dialog=$("speech-dialog"),list=$("speech-models"),language=$("speech-language");
   const preferred=()=>localStorage.getItem("mecode.speech.model")||"small";
-  const claudeVoice=()=>localStorage.getItem("mecode.speech.provider")==="claude-quick-write";
+  const linuxSpeech=globalThis.MECODE_OS==="linux";
+  if(linuxSpeech){
+    for(const id of ["speech-claude-use","speech-windows-use"]) $(id).closest(".speech-model").hidden=true;
+  }
+  const claudeVoice=()=>!linuxSpeech&&localStorage.getItem("mecode.speech.provider")==="claude-quick-write";
   const codexVoice=()=>localStorage.getItem("mecode.speech.provider")==="codex-rtc";
-  const windowsVoice=()=>localStorage.getItem("mecode.speech.provider")==="windows";
+  const windowsVoice=()=>!linuxSpeech&&localStorage.getItem("mecode.speech.provider")==="windows";
   const online=()=>localStorage.getItem("mecode.speech.provider")==="openai";
   const spoken=()=>localStorage.getItem("mecode.local.language")||"ru";
   const label=button.getAttribute("aria-label");
@@ -99,7 +103,7 @@ function installSpeech(){
       if(token!==revision)return;
       signal.textContent=["OverconstrainedError","NotFoundError"].includes(e.name)
         ?tr("Микрофон недоступен. Выберите другое устройство.")
-        :tr("Не удалось открыть микрофон. Проверьте разрешение в Windows.");
+        :tr("Не удалось открыть микрофон. Проверьте разрешения системы.");
     }
     const devices=await navigator.mediaDevices?.enumerateDevices().catch(()=>[])||[];
     if(token!==revision||!dialog.open)return;
@@ -324,7 +328,7 @@ function installSpeech(){
       try{s.stream=await navigator.mediaDevices.getUserMedia(speechInput(localStorage.getItem(deviceKey)));}
       catch(e){
         throw Error(e.name==="OverconstrainedError"?tr("Выбранный микрофон недоступен. Нажмите правой кнопкой на микрофон и выберите другой."):e.name==="NotFoundError"?tr("Микрофон не найден. Подключите его и попробуйте снова.")
-          :tr("Нет доступа к микрофону. Разрешите его в Параметрах Windows: Конфиденциальность → Микрофон."));
+          :linuxSpeech?tr("Не удалось открыть микрофон. Проверьте разрешения системы."):tr("Нет доступа к микрофону. Разрешите его в Параметрах Windows: Конфиденциальность → Микрофон."));
       }
       if(!available(s)){s.stream.getTracks().forEach(track=>track.stop());if(session===s)discard();return;}
       if(s.model==="codex-rtc"){await startCodexVoice(s);return;}

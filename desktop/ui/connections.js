@@ -354,7 +354,9 @@ async function renderConnections(page,localOnly=false) {
     form.append(pair, hint(tr("Доступ к проекту выбирается в чате под полем ввода. По умолчанию — «Только текст». Для чтения и правок нужна модель с поддержкой вызова инструментов.")));
     form.append(
       hint(prior?tr("Для смены адреса создайте новое подключение."):tr("Укажите адрес до /chat/completions. Локальные серверы можно запустить во вкладке «Серверы».")),
-      settingsField(tr("API-ключ"),key),hint(tr("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается.")));
+      settingsField(tr("API-ключ"),key),hint(globalThis.MECODE_OS === "linux"
+        ? tr("Для сохранения ключа нужна системная связка ключей и secret-tool. В конфигурацию ключ не записывается.")
+        : tr("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается.")));
     if(api?.keyed)form.append(forget);
     form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,generation,status,actions);
     card.append(title);

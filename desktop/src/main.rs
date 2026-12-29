@@ -23,7 +23,7 @@ fn open_chatgpt_desktop() -> Result<(), String> {
             .spawn().map(|_| ()).map_err(|_| "Откройте ChatGPT через меню «Пуск».".to_owned())
     }
     #[cfg(not(windows))]
-    Err("Откройте приложение ChatGPT.".to_owned())
+    settings::settings_open_url("https://chatgpt.com/")
 }
 
 #[tauri::command]
@@ -70,6 +70,8 @@ mod projects;
 mod run_review;
 mod settings;
 mod speech;
+#[cfg(target_os = "linux")]
+mod linux_webview;
 mod setup;
 mod updates;
 mod tasks;
@@ -98,9 +100,12 @@ fn local_root(app: &tauri::AppHandle, hub: &Hub, default_profile: bool) -> Resul
 }
 
 fn main() {
+    // Desktop launchers do not usually read the user's shell startup files.
+    #[cfg(target_os = "linux")]
+    setup::linux_path();
     let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
     let builder = tauri::Builder::default();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = if data_dir_override.is_none() {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             let Some(window) = app.get_webview_window("main") else { return };
@@ -139,6 +144,8 @@ fn main() {
             open_chatgpt_desktop,
             codex_request,
             attachments::attach_local_reference,
+            #[cfg(target_os = "linux")]
+            linux_webview::linux_file_paths,
             brain::project_map,
             brain::project_memory,
             brain::update_project_note,
@@ -338,17 +345,33 @@ fn main() {
             let mut window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .initialization_script_for_all_frames(include_str!("browser_frame.js"))
                 .initialization_script(access);
+            #[cfg(target_os = "linux")]
+            {
+                window = window.initialization_script("window.MECODE_OS = 'linux';");
+                // GTK may otherwise place the setup buttons below the visible work area.
+                if let Ok(Some(monitor)) = app.primary_monitor() {
+                    let size = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+                    let config = &app.config().app.windows[0];
+                    window = window.inner_size(
+                        (size.width - 32.).clamp(config.min_width.unwrap_or(1.), config.width),
+                        (size.height - 64.).clamp(config.min_height.unwrap_or(1.), config.height),
+                    );
+                }
+            }
             if data_dir_override.is_some() {
                 window = window.data_directory(data_dir.join("webview"));
             }
             // Диагностический запуск WebView2: аргументы задаются только
             // переменной окружения и не влияют на обычный старт.
+            #[cfg(windows)]
             if let Ok(arguments) = std::env::var("MECODE_WEBVIEW2_ARGS") {
                 if !arguments.trim().is_empty() {
                     window = window.additional_browser_args(&arguments);
                 }
             }
             let _main_window = window.build()?;
+            #[cfg(target_os = "linux")]
+            linux_webview::install(&_main_window, true)?;
             #[cfg(windows)]
             {
                 attachments::install(&_main_window)?;

@@ -14,6 +14,8 @@ pub(crate) mod codex_server;
 pub mod freehand;
 pub mod info;
 mod running;
+#[cfg(target_os = "linux")]
+mod secret_service;
 pub mod tool_loop;
 
 /// Scope only the child process, never the environment of Mecode or another agent.

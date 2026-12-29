@@ -1048,7 +1048,9 @@ async function notifyTurnFinished(roomId, agent, last) {
   if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
   if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;
-  if (!last || level === "off" || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const linux = globalThis.MECODE_OS === "linux";
+  if (!last || level === "off") return;
+  if (!linux && (typeof Notification === "undefined" || Notification.permission !== "granted")) return;
   if (document.hasFocus() && !document.hidden) return;
   const needsInput = last.kind === "error" || Boolean(splitAgentQuestion(last.text).question) || /\?\s*$/.test(last.text.trim());
   if (level === "input" && !needsInput) return;
@@ -1056,7 +1058,7 @@ async function notifyTurnFinished(roomId, agent, last) {
     const title = rooms.get(roomId)?.title || "Mecode";
     const said = result ? modeResultTitle(last) : `${names[agent]}: ${splitPairBlock(last.text).text}`;
     const body = said.replace(/\s+/g, " ").trim().slice(0, 140);
-    if (/Windows/.test(navigator.userAgent)
+    if ((linux || /Windows/.test(navigator.userAgent))
         && await settingInvoke("show_windows_notification", { title, body, roomId })) return;
     const popup = new Notification(title, { body, tag: `mecode-${roomId}-${agent}` });
     popup.onclick = () => {
@@ -1090,6 +1092,7 @@ function summarizeCommand(line) {
 let projectViews = [];
 
 function workspaceKey(path) {
+  if (globalThis.MECODE_OS === "linux") return String(path || "").replace(/(.)\/+$/, "$1");
   return String(path || "").replace(/^\\\\\?\\/, "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 

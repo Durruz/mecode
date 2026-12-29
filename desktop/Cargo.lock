@@ -2602,8 +2602,11 @@ version = "0.14.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "gio",
+ "gtk",
  "mecode-core",
  "mecode-server",
+ "nix",
  "portable-pty",
  "qrcode",
  "rcgen",
@@ -2620,6 +2623,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "webkit2gtk",
  "webview2-com",
  "windows",
  "windows-core",
@@ -2634,6 +2638,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "libc",
  "miniz_oxide 0.8.9",
  "reqwest",
  "serde",
@@ -2814,6 +2819,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

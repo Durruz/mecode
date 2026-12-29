@@ -1,22 +1,34 @@
 //! Запуск команд оболочки и завершение всего дерева процессов.
 //!
 //! `Child::kill` завершает только сам процесс. Оболочки, серверы и сборки, которые он запустил,
-//! продолжают работать, поэтому на Windows потомки собираются в Job Object.
+//! продолжают работать, поэтому на Windows потомки собираются в Job Object, на Linux — в группу.
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command};
+
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(windows)]
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
 /// Процесс и всё, что он запустил. Если дерево просто отбросить, оно завершится;
-/// `release` оставляет потомков работать. На других ОС завершается только сам процесс.
+/// `release` оставляет потомков работать.
 pub struct ProcessTree {
     #[cfg(windows)]
     job: Option<OwnedHandle>,
+    #[cfg(target_os = "linux")]
+    group: libc::pid_t,
+    #[cfg(target_os = "linux")]
+    held: AtomicBool,
 }
 
 impl ProcessTree {
+    #[cfg(target_os = "linux")]
+    fn group(pid: u32) -> Self {
+        Self { group: pid as libc::pid_t, held: AtomicBool::new(true) }
+    }
+
     /// Запускает процесс без окна консоли сразу внутри дерева.
     ///
     /// На Windows он создаётся приостановленным и начинает работать, только попав в задание.
@@ -36,7 +48,15 @@ impl ProcessTree {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            // setpgid выполняется до exec, пока оболочка ещё не породила потомков.
+            let child = cmd.process_group(0).spawn()?;
+            let tree = Self::group(child.id());
+            Ok((child, tree))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         Ok((cmd.spawn()?, Self {}))
     }
 
@@ -56,7 +76,13 @@ impl ProcessTree {
                 }
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            let child = cmd.process_group(0).spawn()?;
+            let id = child.id().ok_or_else(|| std::io::Error::other("процесс завершился при запуске"))?;
+            Ok((child, Self::group(id)))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         Ok((cmd.spawn()?, Self {}))
     }
 
@@ -73,6 +99,17 @@ impl ProcessTree {
 
     /// Завершает процесс и всех его потомков.
     pub fn kill(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.held.store(false, Ordering::Relaxed);
+            // SAFETY: положительный PGID выдан ядром отдельной группе запущенной команды.
+            if self.group > 1 && unsafe { libc::killpg(self.group, libc::SIGKILL) } != 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    tracing::warn!("не удалось завершить группу процессов: {error}");
+                }
+            }
+        }
         #[cfg(windows)]
         if let Some(job) = &self.job {
             use windows_sys::Win32::System::JobObjects::TerminateJobObject;
@@ -109,7 +146,29 @@ impl ProcessTree {
                 true
             })
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        {
+            // Если родитель уже вышел, его потомок в нашей группе усыновлён
+            // init или subreaper вне группы. Не брать такой сервер в новый ход.
+            let Ok(entries) = std::fs::read_dir("/proc") else { return true };
+            let mut members = std::collections::HashMap::new();
+            for entry in entries.flatten() {
+                let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+                let Ok(stat) = std::fs::read(entry.path().join("stat")) else { continue };
+                // Имя процесса в скобках может содержать пробелы, ')' и не-UTF-8.
+                let Some(tail) = stat.rsplit(|&b| b == b')').next() else { continue };
+                let Ok(fields) = std::str::from_utf8(tail) else { continue };
+                let mut fields = fields.split_ascii_whitespace();
+                let state = fields.next();
+                let parent = fields.next().and_then(|v| v.parse::<u32>().ok());
+                let group = fields.next().and_then(|v| v.parse::<i32>().ok());
+                if group == Some(self.group) && state != Some("Z") && let Some(parent) = parent {
+                    members.insert(pid, parent);
+                }
+            }
+            members.iter().any(|(&pid, parent)| pid != root && !members.contains_key(parent))
+        }
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = root;
             false
@@ -128,7 +187,9 @@ impl ProcessTree {
         {
             tracing::warn!("не удалось изменить режим дерева процессов: {error}");
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
+        self.held.store(enabled, Ordering::Relaxed);
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = enabled;
     }
 
@@ -158,6 +219,15 @@ impl ProcessTree {
                 tracing::warn!("дерево процессов не отслеживается: {error}");
                 Self { job: None }
             }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        if *self.held.get_mut() {
+            self.kill();
         }
     }
 }
@@ -422,7 +492,35 @@ mod tests {
         ProcessTree::spawn(&mut cmd).unwrap()
     }
 
-    #[cfg(windows)]
+    #[cfg(target_os = "linux")]
+    fn shell_with_ticker(file: &std::path::Path) -> (Child, ProcessTree) {
+        let mut cmd = shell_command(r#""$EXE" --exact process::ticker::run --nocapture & wait"#);
+        cmd.env("EXE", std::env::current_exe().unwrap())
+            .env("MECODE_TEST_TICKER", file)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        ProcessTree::spawn(&mut cmd).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_async_stop_reaches_orphan_in_same_group() {
+        let file = ticker::file("async");
+        let mut cmd = tokio::process::Command::from(shell_command(
+            r#"( "$EXE" --exact process::ticker::run --nocapture & ) ; sleep 30 & wait"#,
+        ));
+        cmd.env("EXE", std::env::current_exe().unwrap())
+            .env("MECODE_TEST_TICKER", &file)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let (mut child, tree) = ProcessTree::spawn_async(&mut cmd).unwrap();
+        ticker::started(&file).await;
+        assert!(tree.has_detached(child.id().unwrap()));
+        tree.kill();
+        child.wait().await.unwrap();
+        assert!(ticker::ended(&file).await);
+        ticker::stop(&file).await;
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     #[tokio::test]
     async fn tree_ends_with_its_owner_unless_released() {
         for (name, act, survives) in [
@@ -437,6 +535,7 @@ mod tests {
             act(&tree);
             drop(tree);
             let alive = if survives { ticker::alive(&file).await } else { !ticker::ended(&file).await };
+            #[cfg(windows)]
             if survives {
                 // Убираем за собой: сам тест не должен оставлять процессы.
                 let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"])
