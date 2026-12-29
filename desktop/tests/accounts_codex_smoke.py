@@ -47,13 +47,27 @@ def check(page, folder, _url):
         raise AssertionError((errors,page.locator("body").inner_text()[-650:]))
     def state():
         return page.evaluate("settingInvoke('cli_accounts',{provider:'codex',op:{action:'list'}})")
-    def quota(account,h,w):
+    def write_quota(account,h,w):
         home=profile/"main" if account=="main" else profile/"cli-accounts"/"codex"/account
         limits={"primary":{"usedPercent":100-h},"secondary":{"usedPercent":100-w}}
         (home/"quota.json").write_text(json.dumps({"rateLimits":limits}))
+    def wait_quota(account,h,w):
+        def loaded():
+            book=state()
+            windows=(book["limits"] or {}).get("windows",[])
+            return book["active"]==account and [item["used_percent"] for item in windows]==[100-h,100-w]
+        wait(loaded)
+    def select_main(h,w):
+        # Выбор сам запрашивает лимиты. Данные нужны до клика, иначе ядро может
+        # объединить ручное обновление с уже начавшимся чтением старых значений.
+        write_quota("main",h,w)
+        page.click('.ca-select[data-profile=main]')
+        wait_quota("main",h,w)
+    def quota(account,h,w):
+        write_quota(account,h,w)
         wait(lambda:page.evaluate("!quotaRequest"))
         page.evaluate("loadLimits(true,'codex')")
-        wait(lambda:[w["used_percent"] for w in (state()["limits"] or {}).get("windows",[])] == [100-h,100-w])
+        wait_quota(account,h,w)
     def screenshot(name):
         page.wait_for_timeout(300)
         out=Path("target/accounts-0111")
@@ -100,11 +114,9 @@ def check(page, folder, _url):
     wait(lambda:state()["active"]==work)
     wait(lambda:page.evaluate("modelCatalog?.codex?.some(m=>m.id==='"+work+"')"))
     page.fill(".ca-tools input","")
-    page.click('.ca-select[data-profile=main]')
-    wait(lambda:state()["active"]=="main")
+    select_main(21,11)
     page.keyboard.press("Escape")
     wait(lambda:not page.locator("#settings-dialog").is_visible())
-    quota("main",21,11)
     page.wait_for_timeout(850)
     assert state()["active"]=="main"
     quota("main",20,65)
@@ -126,9 +138,7 @@ def check(page, folder, _url):
     wait(lambda:page.evaluate("![...rooms.values()].some(r=>r.busy?.includes('codex'))"))
     page.keyboard.press("Control+Shift+u")
     page.locator(".ca-page").wait_for()
-    page.click('.ca-select[data-profile=main]')
-    wait(lambda:state()["active"]=="main")
-    quota("main",65,11)
+    select_main(65,11)
     page.keyboard.press("Escape")
     page.wait_for_timeout(650)
     quota("main",65,10)
