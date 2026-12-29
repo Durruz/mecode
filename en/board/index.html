@@ -25,13 +25,13 @@
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Chat canvas: Claude Code and Codex on one surface — Mecode","description":"Claude Code and Codex chats, notes and your project site on one canvas. A wire passes one agent’s answer to another. Try it on the page.","inLanguage":"en","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/en/board/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
 <link rel="preload" as="font" type="font/woff2" href="/mecode/fonts/sn-pro-latin.woff2" crossorigin>
 <link rel="stylesheet" href="/mecode/app/app.css?v=5f800083">
-<script src="/mecode/app/app.js?v=cc6c4bb6" defer></script>
+<script src="/mecode/app/app.js?v=e88a6920" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="site" data-l="en" data-p="board" data-k="board">
 <div data-c="Top" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;board&quot;}">
-<!--if rel.plain--><p class="soon"><i></i><span><!--if rel.soon-->This site already shows Mecode 0.14, which is coming soon. You can download <!--t rel.v-->0.13.0<!--/t--> now: it has no canvas or wires yet, and its interface is in Russian.<!--/if--><template data-if="rel.next">This site already shows Mecode 0.14.1, which is coming soon. You can download <!--t rel.v-->0.13.0<!--/t--> now: its modes look simpler.</template> <a href="/mecode/en/news/">What is there now</a></span></p><!--/if-->
+<template data-if="rel.plain"><p class="soon"><i></i><span><template data-if="rel.soon">This site already shows Mecode 0.14, which is coming soon. You can download <!--t rel.v-->0.14.2<!--/t--> now: it has no canvas or wires yet, and its interface is in Russian.</template><template data-if="rel.next">This site already shows Mecode 0.14.1, which is coming soon. You can download <!--t rel.v-->0.14.2<!--/t--> now: its modes look simpler.</template> <a href="/mecode/en/news/">What is there now</a></span></p></template>
 <div class="cap"><header class="top" data-float="0" style="--cord: rgb(212,154,39)" data-b="{&quot;data-float&quot;:&quot;{{ float }}&quot;,&quot;style&quot;:&quot;--cord: {{ cord }}&quot;}">
 <template data-if="open"><div class="sheet" data-open="1">
 <a class="row" href="/mecode/en/board/" style="--c: #8d979e"><i></i>Canvas</a>
@@ -67,7 +67,7 @@
 <section class="dark gridded" style="position: relative; overflow: clip; padding: 96px var(--pad) 40px">
 <div class="wrap lead" style="z-index: 1; margin-bottom: 8px">
 <h1 class="big" style="margin-left: -.05em; font-size: clamp(72px, 11.5vw, 172px); color: #fafaf8">Canvas</h1>
-<p class="sub" style="color: #c9cfd3"><!--if rel.soon--><b class="since">Coming in 0.14</b> <!--/if-->Chats, notes and sites lie on one surface. Draw a wire, and an agent learns what its neighbor answered. Try it right here.</p>
+<p class="sub" style="color: #c9cfd3"><template data-if="rel.soon"><b class="since">Coming in 0.14</b> </template>Chats, notes and sites lie on one surface. Draw a wire, and an agent learns what its neighbor answered. Try it right here.</p>
 </div>
 <div class="wrap" style="z-index: 1"><div data-c="Playground" data-o="{&quot;inside&quot;:true}">
 <div class="bd" data-e="pointerdown:panDown pointermove:move pointerup:up pointercancel:up" data-r="r.stage">

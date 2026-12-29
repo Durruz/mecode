@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const REL = {"v":"0.13.0","date":"2026-12-27","size":9040842,"sha":"42cf867ad7a3bc5a19ff2d28fdd02cf112d9706c3a7d954a00bbd1f90b929361"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","lost":"404"};
+const REL = {"v":"0.14.2","date":"2026-12-29","size":9884167,"sha":"53a3cb42a9776a39309d388cd5e6ada552fe854d45e55cd9b0a35b452e402ce5"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","lost":"404"};
 const LOGIC = {};
 class DCLogic {
   constructor(props) { this.props = props || {}; this.state = {}; this.$q = []; }
@@ -350,7 +350,7 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=cc6c4bb6'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=e88a6920'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
@@ -624,8 +624,8 @@ class Component extends DCLogic {
   state = { i: this.last(), up: 'idle', part: 0 };
   el = {};
   r = MC.refs(this, ['line', 'cv', 'grip']);
-  V = [['0.4', '12 декабря', 'December 12'], ['0.7', '15 декабря', 'December 15'], ['0.8', '16 декабря', 'December 16'], ['0.9', '18 декабря', 'December 18'], ['0.10', '22 декабря', 'December 22'], ['0.11', '22 декабря', 'December 22'], ['0.12', '23 декабря', 'December 23'], ['0.13', '27 декабря', 'December 27'], ['0.14', '', ''], ['0.14.1', '', '']];
-  last() { const v = MC.Site.rel.v; let k = 7; ['0.4', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.1'].forEach((x, i) => { if (!MC.newer(x, v)) k = i; }); return k; }
+  V = [['0.4', '12 декабря', 'December 12'], ['0.7', '15 декабря', 'December 15'], ['0.8', '16 декабря', 'December 16'], ['0.9', '18 декабря', 'December 18'], ['0.10', '22 декабря', 'December 22'], ['0.11', '22 декабря', 'December 22'], ['0.12', '23 декабря', 'December 23'], ['0.13', '27 декабря', 'December 27'], ['0.14', '', ''], ['0.14.2', '', '']];
+  last() { const v = MC.Site.rel.v; let k = 7; ['0.4', '0.7', '0.8', '0.9', '0.10', '0.11', '0.12', '0.13', '0.14', '0.14.2'].forEach((x, i) => { if (!MC.newer(x, v)) k = i; }); return k; }
   when(i, en) { const [v, ru, e] = this.V[i], r = MC.Site.rel; if (ru) return en ? e : ru; if (MC.newer(v, r.v)) return en ? 'coming next' : 'готовится'; if (!r.date || i !== this.last()) return ''; return new Date(r.date + 'T12:00:00').toLocaleDateString(en ? 'en-US' : 'ru-RU', { day: 'numeric', month: 'long' }); }
   componentDidMount() { this.off = MC.join(this); this.at = this.state.i / 9; this.unfit = MC.fit([this.el.line], () => this.draw()); }
   componentWillUnmount() { this.off(); this.unfit(); cancelAnimationFrame(this.raf); cancelAnimationFrame(this.uf); clearTimeout(this.ut); }
@@ -645,9 +645,9 @@ class Component extends DCLogic {
     const { i, up, part } = this.state, en = MC.Site.lang === 'en', v = this.V[i][0], minor = +v.split('.')[1], two = minor > 9, t = (ru, e) => (en ? e : ru);
     return {
       ...MC.base(this), i, now: v, date: this.when(i, en), slide: (e) => this.go(+e.target.value), marks: this.V.map((q, k) => ({ v: q[0], on: k === i ? 1 : 0, go: () => this.go(k) })), ...Object.fromEntries(this.V.map((_, k) => ['v' + k, k === i])), pic: i > 5 ? 1 : 0,
-      tens: two ? '-1em' : '0em', tensW: two ? '.48em' : '0em', ones: -(minor % 10) + 'em', patch: i === 9 ? 1 : 0,
+      tens: two ? '-1em' : '0em', tensW: two ? '.48em' : '0em', ones: -(minor % 10) + 'em', patch: v.split('.')[2] ? 1 : 0, patchNumber: v.split('.')[2] || '',
       up: { [up]: true }, upMenu: up !== 'idle', upNow: up === 'done' ? MC.Site.rel.v : MC.newer('0.13.1', MC.Site.rel.v) ? '0.12.1' : '0.13.0', upPart: part + '%', upText: part < 62 ? t('Скачиваю ' + MC.Site.rel.v, 'Downloading ' + MC.Site.rel.v) : part < 82 ? t('Проверяю подпись', 'Checking the signature') : t('Сохраняю черновики и перезапускаюсь', 'Saving drafts and restarting'), upOpen: () => { if (up === 'idle') { MC.play('lamp', { wait: .08 }); this.setState({ up: 'found' }); } }, upGo: this.update, upBack: () => { this.setState({ up: 'idle', part: 0 }); },
-      w: en ? { version: 'Version', p6: 'Mecode 0.12: a picture drawn by Codex in the chat, Orbit design', p7: 'Mecode 0.13: the agent’s plan above the message field', p8: 'Mecode 0.14: the chat canvas', p9: 'Mecode 0.14.1: a team at work' } : { version: 'Версия', p6: 'Mecode 0.12: картинка Codex прямо в чате, оформление Orbit', p7: 'Mecode 0.13: план агента над полем ввода', p8: 'Mecode 0.14: доска чатов', p9: 'Mecode 0.14.1: команда за работой' },
+      w: en ? { version: 'Version', p6: 'Mecode 0.12: a picture drawn by Codex in the chat, Orbit design', p7: 'Mecode 0.13: the agent’s plan above the message field', p8: 'Mecode 0.14: the chat canvas', p9: 'Mecode 0.14.2: a team at work' } : { version: 'Версия', p6: 'Mecode 0.12: картинка Codex прямо в чате, оформление Orbit', p7: 'Mecode 0.13: план агента над полем ввода', p8: 'Mecode 0.14: доска чатов', p9: 'Mecode 0.14.2: команда за работой' },
     };
   }
 }
