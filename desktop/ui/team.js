@@ -432,15 +432,12 @@ async function openTeamChanges(id, path = "", index = null) {
   const waiting = node("p", "mode-facts", tr("Загрузка…"));
   body.append(waiting);
   await act(async () => {
-    const {patch, files, hidden, cut} = await settingInvoke("team_review", {runId: id, index}).finally(() => waiting.remove()), run = teamRun(id);
+    const {patches, files, hidden, cut} = await settingInvoke("team_review", {runId: id, index}).finally(() => waiting.remove()), run = teamRun(id);
     // Каждый файл отдельно: длинную правку легче читать по частям.
-    for (const part of patch.split(/^(?=diff --git )/m).filter(Boolean)) {
-      const name = files.find(file => part.startsWith(`diff --git a/${file} b/${file}`)) || part.slice(11).split("\n")[0];
+    for (const {name, lines} of patches) {
       const box = node("details", "mode-patch");
       box.open = path ? name === path : files.length < 6;
-      // Служебные строки Git человеку ничего не говорят.
-      const lines = part.split("\n").slice(1), at = lines.findIndex(line => line.startsWith("@@"));
-      box.append(node("summary", "fold", name), at < 0 ? node("p", "mode-facts", tr("Двоичный или пустой файл: показать нечего.")) : reviewPatch(lines.slice(at).join("\n")));
+      box.append(node("summary", "fold", name), lines.length ? reviewPatch(lines) : node("p", "mode-facts", tr("Двоичный или пустой файл: показать нечего.")));
       body.append(box);
       if (name === path) queueMicrotask(() => box.scrollIntoView({block: "start"}));
     }

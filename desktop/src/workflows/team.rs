@@ -1172,7 +1172,9 @@ fn shown_changes(workflows: &WorkflowRuns, run_id: &str, index: Option<usize>) -
     };
     let repo = team_git::Repo::saved(&run.workspace, &team.store);
     let shown = repo.preview(base, end)?;
-    Ok(json!({"head":end,"patch":shown.text,"hidden":shown.hidden,"cut":shown.cut,"files":repo.files(base,end)?}))
+    let files = repo.files(base, end)?;
+    let patches = crate::workspace::patch::files(&shown.text, &files);
+    Ok(json!({"head":end,"patches":patches,"hidden":shown.hidden,"cut":shown.cut,"files":files}))
 }
 
 impl WorkflowRuns {

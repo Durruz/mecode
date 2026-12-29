@@ -3,7 +3,6 @@
 // План берётся из ответа в режиме плана, изменения — из Git и diff,
 // проверка — из журнала запусков. Решение и замечания хранятся локально.
 
-const runReviewState = new Map();
 const reviewDrafts = new Map();
 const reviewFolds = new Map();
 
@@ -15,34 +14,6 @@ function reviewSection(key, icon, label, badge, defaultOpen) {
   head.append(inspectorGlyph(icon),node('strong','',label),node('span','review-section-meta',badge));
   box.append(head);
   return box;
-}
-
-function reviewHash(text) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${text.length}-${(hash >>> 0).toString(16)}`;
-}
-
-function reviewPlanSteps(text) {
-  const lines = String(text || "").split(/\r?\n/);
-  const numbered = [];
-  for (const line of lines) {
-    const match = line.match(/^\s*(?:\d+[.)]|[-*•])\s+(.+)$/);
-    if (match) numbered.push(match[1].replace(/\*\*/g, "").trim());
-  }
-  if (numbered.length) return numbered.slice(0, 20);
-  return String(text || "")
-    .split(/\n\s*\n/)
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .slice(0, 12);
-}
-
-function reviewIsVerification(text) {
-  return /(провер|тест|test|build|сборк|lint|typecheck|проверить)/i.test(text);
 }
 
 function reviewRunStatus(run) {
@@ -58,31 +29,6 @@ function reviewDecisionLabel(decision) {
   if (decision === "accepted") return tr("Принято");
   if (decision === "changes_requested") return tr("Запрошены правки");
   return tr("Решение не сохранено");
-}
-
-async function reviewLoad(room) {
-  const runs = await request(roomPath(room.id, "/runs?limit=5")).catch(() => []);
-  const runId = Array.isArray(runs) && runs[0]?.id ? runs[0].id : null;
-  const [record, git] = await Promise.all([
-    settingInvoke("run_review_get", { roomId: room.id, runId }),
-    settingInvoke("workspace_git_status", { roomId: room.id }).catch(() => null)
-  ]);
-  return { runs: Array.isArray(runs) ? runs : [], record, git };
-}
-
-function reviewPlanMessage(room) {
-  if (historyPages.has(room.id)) return historyPages.get(room.id).plan;
-  const messages = [...(history.get(room.id)?.values() || [])]
-    .filter((message) => message.kind === "chat")
-    .sort((left, right) => left.seq - right.seq);
-  const planPrompt = [...messages].reverse().find((message) => message.plan && message.author === "user");
-  if (!planPrompt) return null;
-  return messages.find((message) => message.seq > planPrompt.seq && message.author !== "user") || null;
-}
-
-function reviewNoteLine(target) {
-  const match = String(target || "").match(/^file:(.*):(\d+)$/);
-  return match ? { path: match[1], line: Number(match[2]) } : null;
 }
 
 function reviewAddNote(record, target, text, planVersion, diffVersion) {
@@ -103,7 +49,6 @@ function reviewAddNote(record, target, text, planVersion, diffVersion) {
 async function reviewSave(room, record, status) {
   try {
     const saved = await settingInvoke("run_review_save", { record });
-    runReviewState.set(room.id, saved);
     status.textContent = tr("Сохранено локально. Ветка не отправлена, PR не создан.");
     return saved;
   } catch (error) {
@@ -124,40 +69,16 @@ async function renderRunReview(content, room) {
   const currentRequest = () => panel === "review" && room.id === toolRoom() && loading.parentNode === content;
   let data;
   try {
-    data = await reviewLoad(room);
+    data = await settingInvoke("run_review_context", {roomId: room.id});
   } catch (error) {
     if (currentRequest()) content.replaceChildren(node("p", "empty-panel", errorText(error)));
     return;
   }
   if (!currentRequest()) return;
 
-  const run = data.runs[0] || null;
-  const planMessage = reviewPlanMessage(room);
-  const planText = planMessage?.text || "";
-  const steps = reviewPlanSteps(planText);
-  const planVersion = steps.length ? reviewHash(`${planMessage.seq}:${planText}`) : "no-plan";
-  const changes = data.git?.repository ? (data.git.changes || []) : [];
-  const diffVersion = reviewHash(`${run?.id || "no-run"}:${changes.map((change) => `${change.path}:${change.status}`).join("|")}`);
-  const record = data.record || {
-    room_id: room.id,
-    run_id: run?.id || "",
-    plan_version: planVersion,
-    diff_version: diffVersion,
-    notes: [],
-    updated_at: new Date().toISOString()
-  };
-  if (record.run_id !== (run?.id || "") && record.notes.length) {
-    // Решение относится к прошлому запуску, но не удаляется молча.
-    record.stale_run = record.run_id;
-  }
-  if (record.plan_version !== planVersion || record.diff_version !== diffVersion) {
-    // Версии показываются у каждого замечания; запись не переписывается.
-    record.stale_versions = true;
-  }
-  record.run_id = run?.id || record.run_id;
-  record.plan_version = planVersion;
-  record.diff_version = diffVersion;
-  runReviewState.set(room.id, record);
+  const {run, steps, hasPlan, planVersion, diffVersion} = data;
+  const changes = data.git?.repository ? data.git.changes : [];
+  const record = data.record;
 
   const page = node("div", "run-review");
   page.dataset.room = room.id;
@@ -179,17 +100,17 @@ async function renderRunReview(content, room) {
   page.append(overview);
   const planCard = reviewSection(`${key}:plan`, "plan", tr("План"), steps.length ? String(steps.length) : tr("Не создан"), !!steps.length);
   if (!steps.length) {
-    planCard.append(node("p", "empty-panel", planMessage ? tr("В ответе нет шагов плана.") : tr("Включите режим «План» в чате и отправьте задачу.")));
+    planCard.append(node("p", "empty-panel", hasPlan ? tr("В ответе нет шагов плана.") : tr("Включите режим «План» в чате и отправьте задачу.")));
   } else {
     const list = node("ol", "run-review-plan");
-    steps.forEach((step, index) => {
-      const item = node("li", reviewIsVerification(step) ? "verification" : "");
+    steps.forEach(({text, verification}, index) => {
+      const item = node("li", verification ? "verification" : "");
       const top = node("div", "run-review-step");
-      top.append(node("span", "run-review-step-text", step));
+      top.append(node("span", "run-review-step-text", text));
       const statusText = run?.status === "failed" && index === steps.length - 1 ? tr("ошибка") : run?.status === "ok" ? tr("выполнено") : run?.status === "running" ? tr("в работе") : tr("ожидает");
       top.append(node("span", "run-review-step-status", statusText));
       item.append(top);
-      item.append(node("small", "run-review-hint", reviewIsVerification(step) ? tr("Шаг проверки") : ""));
+      item.append(node("small", "run-review-hint", verification ? tr("Шаг проверки") : ""));
       list.append(item);
     });
     planCard.append(list);
@@ -254,7 +175,7 @@ async function renderRunReview(content, room) {
   const noteTarget = node("select", "bb-select");
   noteTarget.setAttribute("aria-label", tr("К чему относится замечание"));
   addOption(noteTarget,"overall",tr("Общий итог"));
-  for (const [index, step] of steps.entries()) addOption(noteTarget, `step:${index + 1}`, tr`Шаг ${index + 1}: ${step.slice(0, 80)}`);
+  for (const [index, step] of steps.entries()) addOption(noteTarget, `step:${index + 1}`, tr`Шаг ${index + 1}: ${step.text.slice(0, 80)}`);
   for (const change of changes) addOption(noteTarget, `file:${change.path}`, tr`Файл: ${change.path}`);
 
   const noteText = node("textarea", "bb-input run-review-note-text");
@@ -327,7 +248,6 @@ async function renderRunReview(content, room) {
     if (!await confirmChatAction(tr("Сбросить проверку?"), tr("Будут удалены решение и все замечания к этому запуску. Файлы останутся без изменений."), tr("Сбросить"))) return;
     try {
       await settingInvoke("run_review_clear", { roomId: room.id, runId: record.run_id || null });
-      runReviewState.delete(room.id);
       await renderRunReview(content, room);
     } catch (error) {status.textContent = errorText(error);}
   }, "bb-button review-reset");
@@ -351,7 +271,7 @@ function reviewFocusNote(record, target, planVersion, diffVersion, status) {
 async function reviewOpenDiff(roomId, path, box, record, planVersion, diffVersion, status) {
   box.replaceChildren(node("p", "empty-panel", tr("Загружаем diff…")));
   try {
-    const diff = await settingInvoke("workspace_git_diff", { roomId, path });
+    const diff = await settingInvoke("workspace_git_diff", { roomId, path, review:true });
     box.replaceChildren();
     const header = node("div", "run-review-diff-header");
     header.append(node("strong", "", path));
@@ -359,24 +279,28 @@ async function reviewOpenDiff(roomId, path, box, record, planVersion, diffVersio
     header.append(note);
     box.append(header);
     if (diff.message) box.append(node("p", "empty-panel", diff.message));
-    const patch = [diff.staged, diff.unstaged].filter(Boolean).join("\n");
-    if (!patch) {
+    if (!diff.staged && !diff.unstaged) {
       box.append(node("p", "empty-panel", diff.binary ? tr("Двоичный файл") : diff.untracked ? tr("Новый файл без текстового diff") : tr("Текстовых изменений нет.")));
       return;
     }
+    // Сохраняем старые адреса замечаний, в которых считались также заголовки Git.
     let lineNumber = 0;
-    for (const raw of patch.split(/\r?\n/)) {
-      const row = node("div", raw.startsWith("+") && !raw.startsWith("+++") ? "diff-line add" : raw.startsWith("-") && !raw.startsWith("---") ? "diff-line remove" : "diff-line");
-      if (!raw.startsWith("@@") && !raw.startsWith("\\")) lineNumber += 1;
-      const number = node("span", "diff-line-number", raw.startsWith("@@") ? "" : String(lineNumber));
-      const text = node("code", "", raw || " ");
-      const mark = node("button", "diff-note", "↳");
-      mark.type = "button";
-      mark.title = tr("Замечание к этой строке");
-      const selectedLine = lineNumber;
-      mark.addEventListener("click", () => reviewFocusNote(record, `file:${path}:${selectedLine}`, planVersion, diffVersion, status));
-      row.append(number, text, mark);
-      box.append(row);
+    for (const patch of [diff.staged, diff.unstaged]) {
+      if (!patch) continue;
+      for (const [kind, before, after, raw] of patch) {
+        const row = node("div", kind === "added" ? "diff-line add" : kind === "removed" ? "diff-line remove" : "diff-line");
+        if (!raw.startsWith("@@") && !raw.startsWith("\\")) lineNumber += 1;
+        const number = node("span", "diff-line-number", String(after ?? before ?? ""));
+        const text = node("code", "", raw || " ");
+        const mark = node("button", "diff-note", "↳");
+        mark.type = "button";
+        mark.title = tr("Замечание к этой строке");
+        const selectedLine = lineNumber;
+        mark.addEventListener("click", () => reviewFocusNote(record, `file:${path}:${selectedLine}`, planVersion, diffVersion, status));
+        row.append(number, text, mark);
+        box.append(row);
+      }
+      lineNumber++;
     }
     if (diff.truncated) box.append(node("p", "empty-panel", tr("Diff показан частично.")));
   } catch (error) {

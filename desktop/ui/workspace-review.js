@@ -252,7 +252,7 @@ function renderWorkspaceReview(container, roomId) {
       }
       const compare = file.status === "?" ? null : revision;
       try {
-        const result = await settingInvoke("workspace_git_diff", {roomId, path: file.path, revision: compare, commit, includeWorking});
+        const result = await settingInvoke("workspace_git_diff", {roomId, path: file.path, revision: compare, commit, includeWorking, review:true});
         if (!current(id) || ticket !== requestId) return;
         fillReviewDiff(diff, result, Boolean(compare));
       } catch (error) {

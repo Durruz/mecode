@@ -52,7 +52,11 @@ test('Ошибка старого запроса ревью не меняет н
   context.panel = 'review';
   vm.runInContext(ui('run-review.js'), context);
   const loading = Promise.withResolvers();
-  context.reviewLoad = () => loading.promise;
+  context.settingInvoke = (name, args) => {
+    assert.equal(name, 'run_review_context');
+    assert.equal(args.roomId, 'room');
+    return loading.promise;
+  };
   const rendering = context.renderRunReview(content, {id: 'room'});
   context.panel = 'tasks';
   const tasks = {};

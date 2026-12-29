@@ -12,6 +12,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+pub mod context;
+
 pub const FORMAT: &str = "mecode.run-reviews";
 const VERSION: u32 = 1;
 const MAX_NOTES: usize = 50;

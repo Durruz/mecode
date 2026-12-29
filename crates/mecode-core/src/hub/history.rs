@@ -23,7 +23,22 @@ struct Marker {
     author: Author,
     text: String,
 }
+// Для страницы истории и проверки запуска берём первый ответ на последний запрос плана.
+fn current_plan(all: &[Message]) -> (Option<&Message>, bool) {
+    let Some(i) = all.iter().rposition(|m| m.kind == MessageKind::Chat && m.author == Author::User && m.plan) else {
+        return (None, false);
+    };
+    let answer = all[i + 1..].iter().find(|m| m.kind == MessageKind::Chat && m.author != Author::User);
+    (answer, answer.is_none())
+}
+
 impl Hub {
+    pub fn review_plan(&self, id: &str) -> Option<(u64, String)> {
+        let rooms = self.rooms.lock().unwrap();
+        let (plan, _) = current_plan(&rooms.get(id)?.messages);
+        plan.map(|m| (m.seq, m.text.clone()))
+    }
+
     pub fn history_page(
         &self,
         id: &str,
@@ -68,8 +83,7 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
     let previous = (start > 0).then(|| visible[start.saturating_sub(PAGE / 2)].seq);
     let next = (end < visible.len()).then(|| visible[(end + PAGE / 2).min(visible.len() - 1)].seq);
     let mut authors = Vec::new();
-    let mut plan = None;
-    let mut pending_plan = false;
+    let (plan, pending_plan) = current_plan(all);
     let mut count = 0usize;
     for (index, m) in all.iter().enumerate() {
         if matches!(m.kind, MessageKind::Activity | MessageKind::Chat)
@@ -77,16 +91,7 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
         {
             authors.push(m.author)
         }
-        if m.kind == MessageKind::Chat {
-            if index >= first { count += 1; }
-            if m.author == Author::User && m.plan {
-                pending_plan = true;
-                plan = None;
-            } else if m.author != Author::User && pending_plan {
-                plan = Some(m);
-                pending_plan = false;
-            }
-        }
+        if index >= first && m.kind == MessageKind::Chat { count += 1; }
     }
     let chats = visible.iter().filter(|m| m.kind == MessageKind::Chat);
     let n = count.min(12);
@@ -170,5 +175,12 @@ mod tests {
         assert_eq!(p.events[0].seq, 10);
         assert_eq!(p.timeline[0].seq, 19004);
         assert_eq!(page(&all, Some(500), true).rows[60].seq, 500);
+        all[9997].plan = true;
+        all[9998].kind = MessageKind::Activity;
+        all[9998].author = Author::Codex;
+        let (reply, pending) = current_plan(&all);
+        assert!(pending && reply.is_none());
+        all[9999].author = Author::Codex;
+        assert_eq!(current_plan(&all).0.unwrap().seq, 20000);
     }
 }

@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 mod repository;
+pub(crate) mod patch;
+use patch::Patch;
 mod launcher;
 mod storage;
 pub use launcher::*;
@@ -629,6 +631,11 @@ pub struct GitStatus {
 }
 
 impl GitStatus {
+    pub(crate) fn review_paths(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.changes.iter().filter(|_| self.repository)
+            .map(|c| (c.path.as_str(), c.status.as_str()))
+    }
+
     pub(crate) fn branch_name(&self) -> Option<&str> {
         self.branch.as_deref()
     }
@@ -755,10 +762,10 @@ pub async fn workspace_git_status(
 }
 
 #[derive(Default, Serialize)]
-pub struct FileDiff {
+pub struct FileDiff<T=String> {
     path: String,
-    staged: Option<String>,
-    unstaged: Option<String>,
+    staged: Option<T>,
+    unstaged: Option<T>,
     binary: bool,
     truncated: bool,
     untracked: bool,
@@ -957,11 +964,22 @@ pub async fn workspace_git_diff(
     revision: Option<String>,
     commit: Option<bool>,
     include_working: Option<bool>,
-) -> Result<FileDiff, String> {
+    review: Option<bool>,
+) -> Result<FileDiff<Patch>, String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = room_workspace(&hub, &room_id)?;
-        git_diff(&root, Path::new(&path), revision.as_deref().map(|id| (id, commit.unwrap_or(false))), include_working.unwrap_or(false))
+        let diff = git_diff(&root, Path::new(&path), revision.as_deref().map(|id| (id, commit.unwrap_or(false))), include_working.unwrap_or(false))?;
+        let prepare = |text| Patch::new(text, review.unwrap_or(false));
+        Ok(FileDiff {
+            staged: diff.staged.map(prepare),
+            unstaged: diff.unstaged.map(prepare),
+            path: diff.path,
+            binary: diff.binary,
+            truncated: diff.truncated,
+            untracked: diff.untracked,
+            message: diff.message,
+        })
     })
     .await
     .map_err(|_| "Не удалось получить изменения файла".to_string())?

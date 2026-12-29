@@ -29,26 +29,13 @@ async function copyWorkspacePath(path) {
   }
 }
 
-function reviewPatch(text) {
+function reviewPatch(lines) {
   const block = node("pre", "review-patch");
   const rows = [];
-  let oldLine = 0;
-  let newLine = 0;
-  let inHunk = false;
-  for (const line of text.replace(/\n$/, "").split("\n")) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      inHunk = true;
-    }
-    const added = line.startsWith("+") && (inHunk || !line.startsWith("+++"));
-    const removed = inHunk && line.startsWith("-");
-    const unchanged = inHunk && line.startsWith(" ");
-    const kind = added ? "added" : removed ? "removed" : unchanged ? "context" : "meta";
+  for (const [kind, before, after, line] of lines) {
     const row = node("span", `review-line review-${kind}`);
-    const old = node("span", "review-number", (removed || unchanged) && oldLine ? String(oldLine++) : "");
-    const next = node("span", "review-number", (added || unchanged) && newLine ? String(newLine++) : "");
+    const old = node("span", "review-number", before == null ? "" : String(before));
+    const next = node("span", "review-number", after == null ? "" : String(after));
     old.setAttribute("aria-hidden", "true");
     next.setAttribute("aria-hidden", "true");
     row.append(old, next, node("span", "review-code", line));
@@ -353,7 +340,7 @@ function renderChangeReview(roomId, overview) {
         patchQueue = patchQueue.then(async () => {
           if (!detail.open || !detail.isConnected) { requested = false; return; }
           try {
-            const diff = await settingInvoke("workspace_git_diff", { roomId, path: file.path, revision, commit, includeWorking });
+            const diff = await settingInvoke("workspace_git_diff", { roomId, path: file.path, revision, commit, includeWorking, review: true });
             if (detail.isConnected) fillReviewDiff(diffView, diff, Boolean(revision));
           } catch (error) {
             requested = false;

@@ -168,6 +168,7 @@ fn main() {
             ui_config::ui_config_open,
             ui_config::ui_config_run,
             run_review::run_review_get,
+            run_review::context::run_review_context,
             run_review::run_review_save,
             run_review::run_review_clear,
             preview::preview_status,
