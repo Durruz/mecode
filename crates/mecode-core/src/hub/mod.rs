@@ -348,6 +348,8 @@ impl Hub {
             run.finished = Some(Utc::now());
             crate::runs::append(&data_dir.join("runs.jsonl"), run);
         }
+        // Журнал читается новыми вперёд, а новые ходы дописываются в конец.
+        runs.reverse();
         // В памяти держим только свежие записи журнала.
         let extra = code_records.len().saturating_sub(200);
         code_records.drain(..extra);

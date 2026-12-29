@@ -128,6 +128,8 @@ function canvasState(room, word) {
   if (room.queued?.length) return {key: "work", rank: 2, label: tr("В работе"), text: tr("В очереди")};
   if (!word) return {key: "empty", rank: 4, label: tr("Не начаты"), text: tr("Пустой чат")};
   if (word.kind === "error") return {key: "error", rank: 0, label: tr("Ждут вас"), text: tr("Ошибка")};
+  if (word.author === "system" && /^Ход \(.+\) был прерван перезапуском Mecode\.$/.test(word.text)) // i18n: слова ядра
+    return {key: "error", rank: 0, label: tr("Ждут вас"), text: tr("Прервано")};
   if (word.asks) return {key: "ask", rank: 0, label: tr("Ждут вас"), text: tr("Ждёт ответа")};
   if (roomIsUnread(room)) return {key: "fresh", rank: 1, label: tr("Новые ответы"), text: tr("Новый ответ")};
   return {key: "done", rank: 3, label: tr("Готово"), text: tr("Готово")};
