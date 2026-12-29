@@ -30,11 +30,12 @@ function codeHighlight(source, language, escape) {
 function installCodeBlocks(md) {
   md.options.highlight = (source,lang) => codeHighlight(source,lang,md.utils.escapeHtml);
   const fence = md.renderer.rules.fence;
-  md.renderer.rules.fence = (tokens,index,...rest) => {
+  md.renderer.rules.fence = (tokens,index,options,env,self) => {
     const language = tokens[index].info.trim().split(/\s/)[0].slice(0,40);
+    if (env?.deferHighlight) options = { ...options, highlight: null };
     return '<div class="code-block"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
       tr('</span><button type="button" class="copy-source">Копировать код</button></div>') +
-      fence(tokens,index,...rest) + '</div>';
+      fence(tokens,index,options,env,self) + '</div>';
   };
   document.addEventListener("click", async event => {
     const button = event.target.closest(".copy-source");
@@ -46,4 +47,36 @@ function installCodeBlocks(md) {
     } catch { button.textContent = tr("Не удалось скопировать"); }
     setTimeout(() => { button.textContent = tr("Копировать код"); }, 1600);
   });
+}
+
+// В истории оставляем исходный текст для поиска и копирования. Тысячи span
+// для подсветки нужны только вблизи видимой части чата.
+function createChatRenderer(md) {
+  if (typeof IntersectionObserver !== "function") {
+    return (body, text) => { body.innerHTML = md.render(text); };
+  }
+  const observer = new IntersectionObserver(entries => {
+    for (const { target: code, isIntersecting } of entries) {
+      if (!code.isConnected) {
+        observer.unobserve(code);
+        continue;
+      }
+      if (isIntersecting === !!code.childElementCount) continue;
+      const selection = code.ownerDocument.getSelection();
+      if (selection && !selection.isCollapsed && selection.containsNode(code, true)) continue;
+      const source = code.textContent;
+      if (!isIntersecting) {
+        code.textContent = source;
+        continue;
+      }
+      const language = [...code.classList].find(name => name.startsWith(md.options.langPrefix));
+      const html = language && md.options.highlight(source, language.slice(md.options.langPrefix.length));
+      if (html && html.includes("<span")) code.innerHTML = html;
+      else observer.unobserve(code);
+    }
+  }, { scrollMargin: "500px 0px" });
+  return (body, text) => {
+    body.innerHTML = md.render(text, { deferHighlight: true });
+    for (const code of body.querySelectorAll(".code-block pre > code[class]")) observer.observe(code);
+  };
 }

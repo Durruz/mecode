@@ -50,6 +50,8 @@ mod cloud_agents;
 mod local_services;
 mod local_runtime;
 mod monitor;
+#[cfg(windows)]
+mod webview_memory;
 mod diagnostics;
 mod mobile;
 mod attachments;
@@ -345,7 +347,10 @@ fn main() {
             }
             let _main_window = window.build()?;
             #[cfg(windows)]
-            attachments::install(&_main_window)?;
+            {
+                attachments::install(&_main_window)?;
+                webview_memory::install(&_main_window);
+            }
             {
                 let background = hub.clone();
                 tauri::async_runtime::spawn(async move {
