@@ -186,6 +186,7 @@ function messageTools(message) {
     }));
   }
   tools.append(chatAction("branch", tr("Создать ветку до этого сообщения включительно"), () => branchFromMessage(message.seq)));
+  tools.dataset.actions = tools.childElementCount;
   return tools;
 }
 

@@ -24,3 +24,39 @@ test("Sidebar buttons keep a name when their captions are hidden",()=>{
   for(const id of ["nav-projects","archive-toggle","nav-duet","nav-dot","history-projects","history-compact"])
     assert.match(html,new RegExp(`id="${id}"[^>]*aria-label="[^"]+"`),id);
 });
+
+test("Повторные действия обновляют время, а смена порядка и состояния обновляет весь список",()=>{
+  const app=ui("app.js"), start=Date.UTC(2026,1,1,12,0);
+  const first={id:"a",stamp:start+100}, other={id:"b",stamp:start+200};
+  let time={dateTime:new Date(start).toISOString()}, renders=0;
+  const ctx=vm.createContext({
+    first, activeId:first.id, roomSort:"activity", roomActivityAt:r=>r.stamp, modeState:r=>r.mode,
+    $:()=>({querySelector:()=>time}), renderRooms(){renders++;}
+  });
+  vm.runInContext(app.slice(app.indexOf("let newestListedRoom"),app.indexOf("function renderRooms()"))+
+    "\nnewestListedRoom=first;",ctx);
+  ctx.refreshRoomActivity(first,"activity");
+  assert.equal(Date.parse(time.dateTime),first.stamp);
+  assert.equal(renders,0);
+  ctx.refreshRoomActivity(other,"activity");
+  ctx.activeId=other.id;
+  ctx.refreshRoomActivity(other,"activity");
+  assert.equal(renders,2,"новая активность поднимает чат наверх");
+  ctx.activeId=first.id;
+  first.mode={title:"На проверке"};
+  ctx.refreshRoomActivity(first,"activity");
+  first.mode=null;
+  ctx.refreshRoomActivity(first,"chat");
+  first.stamp=start+60000;
+  ctx.refreshRoomActivity(first,"activity");
+  first.stamp=start+50;
+  ctx.refreshRoomActivity(first,"activity");
+  time=null;
+  ctx.refreshRoomActivity(first,"activity");
+  assert.equal(renders,7,"режим, ответ, смена минуты, более старое время, свёрнутая группа");
+  ctx.roomSort="created";
+  ctx.refreshRoomActivity(first,"activity");
+  assert.equal(renders,7);
+  ctx.refreshRoomActivity(other,"activity");
+  assert.equal(renders,8,"в фоне учитываем непрочитанное при любой сортировке");
+});

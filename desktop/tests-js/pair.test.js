@@ -24,7 +24,7 @@ test("Проверка: тот же агент на второй роли мен
 });
 
 test("Проверка: вместо JSON в ответе виден список, испорченный блок остаётся текстом", () => {
-  const {splitPairBlock, hidePairBlock} = modesContext().ctx;
+  const {splitPairBlock} = modesContext().ctx;
   const good = 'Вывод.\n```mecode-review\n{"findings":[{"file":"a.js:3","text":"падает"}]}\n```';
   assert.deepEqual(plain(splitPairBlock(good)), {text: "Вывод.", kind: "review", items: [{file: "a.js:3", text: "падает"}]});
   assert.equal(splitPairBlock('```mecode-fixes\r\n{"items":[]}\r\n```').kind, "fixes");
@@ -32,8 +32,6 @@ test("Проверка: вместо JSON в ответе виден списо�
     assert.deepEqual(plain(splitPairBlock(text)), {text});
   // О конце автопилота скажет карточка итога.
   assert.deepEqual(plain(splitPairBlock('Сделано: всё.\n```mecode-persistent\n{"run_id":"1","status":"done","summary":"ок"}\n```')), {text: "Сделано: всё."});
-  assert.equal(hidePairBlock('Вывод.\n```mecode-review\n{"find'), "Вывод.");
-  assert.equal(hidePairBlock("```js\nlet a;\n```"), "```js\nlet a;\n```");
 });
 
 test("Проверка: заголовок итога не выдаёт неизвестный или неполный результат за готовый", () => {

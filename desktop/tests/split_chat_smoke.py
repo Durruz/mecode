@@ -92,14 +92,15 @@ def check(page, folder, _url):
     assert both_started.wait(10), (calls, page.locator("#split-error").text_content())
     assert "Задача слева" in calls["Alpha"] and "Задача справа" not in calls["Alpha"]
     assert "Задача справа" in calls["Beta"] and "Задача слева" not in calls["Beta"]
-    # The loopback chat adapter returns JSON. Exercise interleaved streaming events separately.
+    # Локальная модель отвечает целиком. Чередуем фрагменты двух подписок до её ответа.
     page.evaluate("""({left,right,profile}) => {
-      for (const [room_id, text] of [[left,'Поток A'], [right,'Поток B'], [left,'Поток A2']])
-        applyEvent({type:'delta', room_id, agent:profile, text});
+      for (const [room_id, text, append] of [[left,'Поток A',false], [right,'Поток B',false], [left,'2',true]])
+        receivePreview({type:'preview', room_id, generation:previewRooms.get(room_id), agent:profile, text, append});
     }""", ids)
     left.focus()
     right.focus()
     page.locator("#split-live").get_by_text("Поток B", exact=True).wait_for()
+    page.locator("#live-drafts").get_by_text("Поток A2", exact=True).wait_for()
     assert page.locator("#live-drafts .markdown").inner_text().strip() == "Поток A2"
     release.set()
     page.locator("#split-feed").get_by_text("Ответ Beta", exact=True).wait_for()
@@ -217,14 +218,28 @@ def check(page, folder, _url):
         const render = pane.renderHistory;
         let count = 0;
         pane.renderHistory = function(bottom) { count++; render.call(this, bottom); };
+        const collapsed = settingsPreferences.collapseCodex;
+        settingsPreferences.collapseCodex = false;
         pane.toEnd();
         for (let i=1; i<=300; i++) pane.receive({
             seq:latest+i, ts:new Date().toISOString(), kind:'activity', author:'codex', text:'Read: file'+i
         });
+        settingsPreferences.collapseCodex = collapsed;
         delete pane.renderHistory;
-        updatePreview(id, 'codex', 'Ещё работаю');
-        return count===1 && history.get(id).size<=240 && history.get(id).has(latest+300) && streams.has(id);
+        return count===1 && history.get(id).size<=240 && history.get(id).has(latest+300);
     }""")
+    wait("""splitChat.scroll.scrollTop > 0 &&
+        Math.abs(splitChat.scroll.scrollHeight-splitChat.scroll.scrollTop-splitChat.scroll.clientHeight)<=1""")
+    page.evaluate("splitChat.scroll.scrollTop=0")
+    wait("!splitChat.follow.end")
+    page.evaluate("""() => {
+        const id = splitChat.id;
+        splitChat.receive({seq:historyPages.get(id).latest+1, ts:new Date().toISOString(),
+            kind:'activity', author:'codex', text:'Read: next'});
+        updatePreview(id, 'codex', 'Ещё работаю');
+    }""")
+    wait("$('split-live').textContent.includes('Ещё работаю')")
+    assert page.evaluate("splitChat.scroll.scrollTop===0 && streams.has(splitChat.id)")
     page.evaluate("""() => {
         const original = request;
         const late = Promise.withResolvers();
@@ -237,7 +252,7 @@ def check(page, folder, _url):
         };
     }""")
     page.locator("#split-close").click()
-    assert page.evaluate("id => !history.has(id) && !historyPages.has(id) && !streams.has(id)", ids["right"])
+    assert page.evaluate("id => !history.has(id) && !historyPages.has(id) && !streams.has(id) && !previewRooms.has(id)", ids["right"])
     page.evaluate("id => selectRoom(id)", ids["right"])
     wait("!historyRequest")
     page.evaluate("finishHistory()")

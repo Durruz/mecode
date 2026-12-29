@@ -24,22 +24,94 @@ test("Без доступа к локальному хранилищу отчё�
 });
 test("Тысяча фрагментов рисуется за один кадр, при смене чата обновление отменяется",()=>{
   const app=ui("app");
-  let queued=[], paints=0;
+  let queued=[], paints=0, activity=0;
   const live={children:[]};
   const frame=vm.createContext({
     requestAnimationFrame(fn){queued.push(fn);return queued.length;},
     cancelAnimationFrame(id){queued[id-1]=null;},
-    nearBottom:()=>false, $:()=>live,streams:new Map(),activeId:"a",messageAgents:[],
-    refreshLiveTurns(){paints++;}
+    $:()=>live,streams:new Map(),activeId:"a",messageAgents:[],
+    refreshLiveTurns(){activity++;}
   });
   vm.runInContext(app.slice(app.indexOf("let streamFrame"),app.indexOf("let showArchive")),frame);
+  frame.paintChatStreams=()=>{paints++;};
+  frame.scheduleStreams(true);
+  assert.equal(paints,1);
+  assert.equal(activity,1);
   for(let i=0;i<1000;i++)frame.scheduleStreams();
   assert.equal(queued.length,1);
   queued[0]();
-  assert.equal(paints,1);
+  assert.equal(paints,2);
+  assert.equal(activity,1,'карточки не обновляются вслед за каждым фрагментом');
   frame.scheduleStreams();
   frame.activeId="b";
   frame.renderStreams();
   assert.equal(queued[1],null);
-  assert.equal(paints,2);
+  assert.equal(paints,3);
+  assert.equal(activity,2);
+});
+test("Лента следует за высотой ответа и оставляет читателя на месте после прокрутки вверх",()=>{
+  const app=ui("app"), events={}, observed=[], live={};
+  let resize;
+  const scroll={scrollHeight:300,clientHeight:100,scrollTop:200,
+    addEventListener(name,fn){events[name]=fn;},querySelector:()=>live};
+  const frame=vm.createContext({ResizeObserver:class{
+    constructor(fn){resize=fn;}
+    observe(target){observed.push(target);}
+  }});
+  vm.runInContext(app.slice(app.indexOf("function followEnd("),app.indexOf("const feedFollow")),frame);
+  frame.followEnd(scroll);
+  assert.deepEqual(observed,[scroll,live]);
+  scroll.scrollHeight=500;
+  resize();
+  assert.equal(scroll.scrollTop,500);
+  scroll.scrollTop=20;
+  events.scroll();
+  scroll.scrollHeight=600;
+  resize();
+  assert.equal(scroll.scrollTop,20);
+});
+test("Серия шагов измеряет ленту один раз, ответ и ручная прокрутка отменяют ожидание",()=>{
+  const app=ui("app"), events={}, frames=new Map();
+  let height=300, reads=0, next=0;
+  const scroll={clientHeight:100,scrollTop:200,
+    get scrollHeight(){reads++;return height;},
+    addEventListener(name,fn){events[name]=fn;},querySelector(){return {};},
+  };
+  const frame=vm.createContext({
+    ResizeObserver:class{observe(){}},
+    requestAnimationFrame(fn){frames.set(++next,fn);return next;},
+    cancelAnimationFrame(id){frames.delete(id);}
+  });
+  vm.runInContext(app.slice(app.indexOf("function followEnd("),app.indexOf("const feedFollow")),frame);
+  const follow=frame.followEnd(scroll);
+  const paint=()=>{
+    assert.equal(frames.size,1);
+    const fn=frames.get(next);
+    frames.clear();
+    fn();
+  };
+  for(let i=0;i<50;i++){
+    height+=20;
+    follow.afterAppend("activity");
+  }
+  assert.equal(reads,0);
+  paint();
+  assert.equal(reads,1);
+  assert.equal(scroll.scrollTop,height);
+  follow.afterAppend("activity");
+  height+=100;
+  follow.afterAppend("chat");
+  assert.equal(frames.size,0);
+  assert.equal(scroll.scrollTop,height);
+  // Запоздалое событие от прокрутки к ответу не означает, что его читают сверху.
+  height+=500;
+  follow.afterAppend("activity");
+  events.scroll({type:"scroll"});
+  paint();
+  assert.equal(scroll.scrollTop,height);
+  follow.afterAppend("activity");
+  scroll.scrollTop=20;
+  events.scroll({type:"scroll"});
+  paint();
+  assert.equal(scroll.scrollTop,20);
 });

@@ -236,7 +236,7 @@ pub struct Hub {
     data_dir: PathBuf,
     store: Store,
     rooms: Mutex<HashMap<String, RoomState>>,
-    previews: Mutex<HashMap<(String, AgentId), String>>,
+    previews: Mutex<HashMap<(String, AgentId), history::Preview>>,
     // Берём после rooms.
     plans: Mutex<HashMap<(String, AgentId), crate::plan::Plan>>,
     console: Mutex<console::Console>,

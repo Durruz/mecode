@@ -4,20 +4,85 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const vm=require("node:vm");
 const path=require("node:path");
-const md=require("../ui/vendor/markdown-it.min.js")({html:false});
-const ctx={document:{addEventListener(){}}};
+const md=require("../ui/vendor/markdown-it.min.js")({breaks:true,html:false});
+const ctx={document:{addEventListener(){}},clearTimeout};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../ui/code-blocks.js"),"utf8"),ctx);
 ctx.installCodeBlocks(md);
 test("До ответа ядра исходный текст экранирован, копирование доступно", () => {
   const src='const x = "<img onerror=alert(1)>"; // <script>\n  return 42;\n';
   const html=md.render("~~~js\n"+src+"~~~");
   assert.match(html,/copy-source/);
-  assert.match(html,/--code-lines:2"/);
-  assert.match(md.render("~~~js\nx\n\ny"),/--code-lines:3"/);
-  assert.match(md.render("~~~js\n~~~"),/--code-lines:0"/);
+  assert.doesNotMatch(html,/\sstyle=/);
+  assert.match(html,/data-code-lines="2"/);
+  assert.match(md.render("~~~js\nx\n\ny"),/data-code-lines="3"/);
+  assert.match(md.render("~~~js\n~~~"),/data-code-lines="0"/);
   assert.doesNotMatch(html,/<img|<script/);
   assert.equal(html.match(/<code[^>]*>([\s\S]*?)<\/code>/)[1],md.utils.escapeHtml(src));
   assert.doesNotMatch(md.render("~~~<svg>\n<b>\n~~~"),/<svg|<b>/);
+});
+
+// Для сравнения с полным Markdown достаточно хранить вставленные порции HTML.
+function streamBody() {
+  const parts=[];
+  return {
+    querySelector(){return null;}, querySelectorAll(){return [];},
+    get lastChild(){return parts.at(-1);},
+    get innerHTML(){return parts.map(part=>part.html).join("");},
+    set innerHTML(html){parts.length=0;this.insertAdjacentHTML("beforeend",html);},
+    insertAdjacentHTML(where,html){
+      assert.equal(where,"beforeend");
+      parts.push({html,parentNode:this,remove(){parts.pop();}});
+    }
+  };
+}
+
+test("Поток сохраняет пустые строки в коде и пропускает повторы",()=>{
+  const render=ctx.createMarkdownRenderer(md), body=streamBody();
+  const output="\n".repeat(14)+"Начинаю.\n"+" \n".repeat(12)+"**Продолжаю.**\n\n```js\n  first();\n\n\n  second();";
+  render(body,output,true);
+  const tail=body.lastChild;
+  render(body,output,true);
+  assert.equal(body.lastChild,tail);
+  assert.match(body.innerHTML,/^<p>Начинаю\.<\/p>\n<p><strong>Продолжаю\.<\/strong><\/p>\n/);
+  assert.ok(body.innerHTML.includes("  first();\n\n\n  second();"));
+  render(body,output+"\n```\n\nГотово.",true);
+  assert.match(body.innerHTML,/<\/pre>\s*<\/div>\s*<p>Готово\.<\/p>/);
+});
+
+test("Каждый шаг потока совпадает с полным разбором, включая правки и поздние ссылки",()=>{
+  const render=ctx.createMarkdownRenderer(md), body=streamBody();
+  for(const newline of ["\n","\r\n","\r"]) {
+    const text=[
+      "# Тема", "", "Ссылка [сюда][id] 🚀", "", "Абзац", "===", "", "> цитата", "> строка", "",
+      "- один", "", "- два", "  - вложенный", "", "    продолжение", "", "Текст.", "",
+      "~~~js", "a < b && b > c;", "", "ещё строка", "~~~", "", "a | b", "---|---", "1 | 2", "",
+      "    один", "", "    два", "", "Ещё **абзац**", "", "[id]: https://example.org", "", "[сюда][id]"
+    ].join(newline);
+    for(let i=1;i<=text.length;i++) {
+      const current=text.slice(0,i);
+      render(body,current,true);
+      assert.equal(body.innerHTML,md.render(current),JSON.stringify(current));
+    }
+  }
+  for(const text of ["Раньше\n\nдлинный ответ", "Исправлено\n\nконец", "Исправлено", "", "Итог"]) {
+    render(body,text,true);
+    assert.equal(body.innerHTML,md.render(text));
+  }
+  render(body,"Итог");
+  assert.equal(body.innerHTML,md.render("Итог"));
+});
+
+test("В длинном ответе готовые абзацы не разбираются на каждом шаге",()=>{
+  const parser=Object.create(md), render=ctx.createMarkdownRenderer(parser), body=streamBody();
+  let parsed=0, full=0, text="";
+  parser.parse=(source,env)=>{parsed+=source.length;return md.parse(source,env);};
+  for(let i=0;i<200;i++){
+    text+="\n\nЧасть **"+i+"**. Продолжаем.";
+    full+=text.length;
+    render(body,text,true);
+  }
+  assert.equal(body.innerHTML,md.render(text));
+  assert.ok(parsed*30<full,`${parsed} / ${full}`);
 });
 
 function fixture(invoke) {

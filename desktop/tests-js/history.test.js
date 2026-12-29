@@ -1,22 +1,10 @@
 require('./window-context.js');
 const {test}=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
-const page=vm.runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'../ui/recovery.js'),'utf8')+';historyPage');
-const messages=Array.from({length:10000},(_,i)=>({seq:i+1,kind:i===9123?'clear':'chat'}));
-test('10 000 сообщений: переход к началу, последним и найденному сообщению',()=>{
-  assert.equal(page(messages,null,true).rows[0].seq,9881);
-  assert.equal(page(messages,1,true).rows.length,120);
-  assert.equal(page(messages,4200,true).rows[60].seq,4200);
-});
-test('Обход в обе стороны без пропусков и зацикливания',()=>{
- for(const direction of ['next','previous']){let id=direction==='next'?1:null;const ids=new Set();let n=0;
- do{const result=page(messages,id,true);result.rows.forEach(m=>ids.add(m.seq));id=result[direction];assert(++n<90);}while(id!=null);assert.equal(ids.size,10000);}
-});
-test('Граница очистки не раскрывает старые записи',()=>{assert.equal(page(messages,9125,false).rows[0].seq,9124);assert.equal(page([],null,false).rows.length,0);});
 
 function historyContext() {
   const context = vm.createContext({
     activeId:'r', history:new Map(), rooms:new Map([['r',{}]]), historySync:null,
-    streams:new Map(), paneFor:()=>null, scheduleStreams(){},
+    streams:new Map(), paneFor:()=>null, scheduleStreams(){}, turnSignal(){}, turnEntry(){},
     settingsPreferences:{showBeforeClear:false}, URLSearchParams,
     roomPath:(_,suffix)=>suffix, renderFeed(){},renderContext(){},nearBottom:()=>false,
     requests:[]
@@ -33,7 +21,7 @@ const snapshot = seq=>({rows:[{seq}],latest:seq,next:null,previous:null,events:[
 test('Запоздалый ответ сервера не меняет выбранную страницу',async()=>{
   const ctx=historyContext();
   const old=ctx.loadHistory('r',false,32), current=ctx.loadHistory('r',false,900);
-  assert.equal(ctx.requests[1].path,'/history?before_clear=false&compact=true&focus=900');
+  assert.equal(ctx.requests[1].path,'/history?before_clear=false&compact=true&streamed=true&focus=900');
   ctx.requests[1].resolve(snapshot(900));assert.equal(await current,true);
   ctx.requests[0].resolve(snapshot(32));assert.equal(await old,false);
   assert.deepEqual([...ctx.history.get('r').keys()],[900]);
@@ -58,10 +46,11 @@ test('События с текущей страницы используют с�
   assert.equal(ctx.metadata().events[1],old);
 });
 test('Фоновый ответ возвращается из ядра при открытии, новая печать и завершение важнее снимка',async()=>{
-  const ctx=historyContext();
+  const ctx=connectedHistory();
   ctx.updatePreview('other','codex','фон');
   assert.equal(ctx.streams.size,0);
   const pending=ctx.loadHistory('r');
+  ctx.receivePreview({...ctx.sent[0],type:'previews',texts:{codex:'старое',claude:'начало',acp:'продолжаю'}});
   ctx.updatePreview('r','codex','новая версия');
   ctx.updatePreview('r','claude');
   ctx.requests[0].resolve({...snapshot(1),previews:{codex:'старое',claude:'завершено',acp:'продолжаю'}});
@@ -72,6 +61,60 @@ test('Фоновый ответ возвращается из ядра при о
   assert.equal(ctx.history.size,0);
   assert.equal(ctx.metadata(),undefined);
 });
+function connectedHistory() {
+  const ctx=historyContext();
+  ctx.sent=[];
+  ctx.WebSocket={OPEN:1};
+  vm.runInContext('previewSocket={readyState:1,send(text){sent.push(JSON.parse(text))}}',ctx);
+  return ctx;
+}
+test('Подписка на открытую ленту принимает только свои фрагменты и заменяет исправленный ответ',async()=>{
+  const ctx=connectedHistory();
+  const pending=ctx.loadHistory('r');
+  ctx.watchPreviews('r');
+  assert.equal(ctx.sent.length,1);
+  const watch=ctx.sent[0];
+  assert.equal(watch.type,'watch');
+  ctx.receivePreview({...watch,type:'previews',texts:{codex:'Раз',claude:'Два'}});
+  const part={...watch,type:'preview',agent:'codex',append:true,text:' 🚀'};
+  ctx.receivePreview(part);
+  ctx.requests[0].resolve({...snapshot(1),previews:{codex:'устарел',acp:'устарел'}});
+  await pending;
+  assert.deepEqual(Object.fromEntries(ctx.streams.get('r')),{codex:'Раз 🚀',claude:'Два'});
+  ctx.receivePreview({...part,append:false,text:'Заменено'});
+  assert.equal(ctx.streams.get('r').get('codex'),'Заменено');
+  ctx.releaseHistory('r');
+  assert.equal(ctx.sent.at(-1).type,'unwatch');
+  ctx.watchPreviews('r');
+  ctx.receivePreview({...ctx.sent.at(-1),type:'previews',texts:{codex:'Снова'}});
+  ctx.receivePreview(part);
+  assert.equal(ctx.streams.get('r').get('codex'),'Снова');
+});
+test('Без начала ответа панель запрашивает новый снимок и не показывает обрывок',()=>{
+  const ctx=connectedHistory(), pane={pending:null,scheduleStreams(){}};
+  ctx.paneFor=id=>id==='side'?pane:null;
+  ctx.watchPreviews('side');
+  const first=ctx.sent[0];
+  ctx.receivePreview({...first,type:'preview',agent:'codex',append:true,text:'хвост'});
+  assert.equal(ctx.streams.size,0);
+  assert.notEqual(ctx.sent[1].generation,first.generation);
+  ctx.receivePreview({...ctx.sent[1],type:'previews',texts:{codex:'всё'}});
+  ctx.receivePreview({...ctx.sent[1],type:'preview',agent:'codex',append:true,text:' вместе'});
+  assert.equal(ctx.streams.get('side').get('codex'),'всё вместе');
+});
+test('Снимок возобновляет статус печати, сохраняя время последнего события и новые действия',()=>{
+  const ctx=connectedHistory();
+  const entries={codex:{last:12},claude:{last:13,action:{shell:true}},acp:{last:14,reply:{seq:9}}};
+  ctx.turnEntry=(id,author)=>id==='r'?entries[author]:undefined;
+  ctx.watchPreviews('r');
+  const packet={...ctx.sent[0],type:'previews',texts:{codex:'ответ',claude:'начало',acp:'готово'}};
+  ctx.receivePreview({...packet,generation:0});
+  assert.equal(entries.codex.writing,undefined);
+  ctx.receivePreview(packet);
+  assert.deepEqual(entries.codex,{last:12,writing:true});
+  assert.equal(entries.claude.writing,undefined);
+  assert.equal(entries.acp.writing,undefined);
+});
 test('Длинный поток сдвигает окно страницами, переход назад не пропускает строки',()=>{
   const ctx=historyContext(), rows=new Map(), info={}, all=[];
   let shifts=0;
@@ -81,7 +124,8 @@ test('Длинный поток сдвигает окно страницами, 
     if(ctx.trimHistoryRows(info,rows)){
       shifts++;
       assert.equal(rows.size,120);
-      assert.equal(ctx.historyPage(all,info.previous,true).rows.at(-1).seq,rows.keys().next().value-2);
+      const focus=all.findIndex(m=>m.seq===info.previous);
+      assert.equal(all[focus+60].seq,rows.keys().next().value);
     }
     assert.ok(rows.size<=240);
   }

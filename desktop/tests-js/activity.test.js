@@ -6,8 +6,9 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const ui=name=>fs.readFileSync(path.resolve(__dirname,'../ui',name+'.js'),'utf8');
 const app=ui('app');
 function fixture(){
-  const ctx=vm.createContext({});
-  vm.runInContext(ui('activity')+'\n'+app.slice(app.indexOf('const turnInfo ='),app.indexOf('setInterval(refreshLiveTurns')),ctx);
+  const document={hidden:false,addEventListener(name,fn){this[name]=fn;}};
+  const ctx=vm.createContext({document});
+  vm.runInContext(ui('activity')+'\n'+app.slice(app.indexOf('const turnInfo ='),app.indexOf('const sending =')),ctx);
   return ctx;
 }
 test('Текущая операция, результат и код выхода не дублируют команду',()=>{
@@ -67,6 +68,42 @@ test('Таймер хода, отсутствие событий, поток о�
   assert.equal(ctx.liveTurn(room,'codex').label,'Пишет ответ');
   assert.equal(ctx.liveTurn(room,'codex').warn,false);
   assert.equal(ctx.liveTurn(room,'claude').label,'В очереди');
+});
+test('Карточка меняется в начале печати, после паузы и при возврате от команды',()=>{
+  const ctx=fixture(),entry=ctx.turnEntry('r','codex',true);
+  assert.equal(ctx.turnSignal('r','codex'),true);
+  assert.equal(ctx.turnSignal('r','codex'),false);
+  entry.last=Date.now()-31000;
+  assert.equal(ctx.turnSignal('r','codex'),true);
+  assert.equal(ctx.turnSignal('r','codex'),false);
+  ctx.turnSignal('r','codex','Read: app.js');
+  assert.equal(ctx.turnSignal('r','codex'),true);
+});
+test('У карточек один таймер, который засыпает вместе с окном и после завершения',()=>{
+  const ctx=fixture(),timers=new Map();
+  let next=0,painted=0,working=true;
+  ctx.connected=true;
+  ctx.setTimeout=(fn,ms)=>{assert.equal(ms,1000);timers.set(++next,fn);return next;};
+  ctx.clearTimeout=id=>timers.delete(id);
+  ctx.refreshLiveTurns=()=>{painted++;if(working)ctx.scheduleTurnClock();};
+  const tick=()=>timers.values().next().value();
+  assert.equal(timers.size,0);
+  for(let i=0;i<100;i++)ctx.scheduleTurnClock();
+  assert.equal(next,1,'обновление текста не переносит тик');
+  tick();
+  assert.equal(painted,1);
+  assert.equal(timers.size,1);
+  ctx.document.hidden=true;
+  ctx.document.visibilitychange();
+  ctx.scheduleTurnClock();
+  assert.equal(timers.size,0);
+  ctx.document.hidden=false;
+  ctx.document.visibilitychange();
+  assert.equal(painted,2);
+  assert.equal(timers.size,1);
+  working=false;
+  tick();
+  assert.equal(timers.size,0);
 });
 test('Командные действия видны участникам и в исходном чате, чужая команда не смешивается',()=>{
   const a={id:'a',busy:['claude']},parent={id:'t',workflow:true,parent_id:'a'},one={id:'1',workflow:true,parent_id:'t',busy:['codex']};

@@ -93,8 +93,6 @@ function splitPairBlock(text) {
     return {text: before, kind: match[1], items};
   } catch { return {text}; }
 }
-// Во время печати блок ещё не закончен: прячем его целиком.
-function hidePairBlock(output) { return output.replace(/(?:^|\n)```mecode-(?:review|fixes|persistent)\b[\s\S]*$/, "").trimEnd(); }
 
 function pairBlockNode(block, roomId) {
   const box = node("div", "mode-notes"), list = node("ul", "mode-list");

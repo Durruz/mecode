@@ -143,7 +143,8 @@ class SplitChat {
   async load(focus = null, socket = null, bottom = true) {
     const id = this.id;
     if (!id || !rooms.has(id)) return;
-    const pending = {updates: [], changedStreams: new Set()};
+    watchPreviews(id);
+    const pending = {updates: []};
     this.pending = pending;
     if (!this.feed.children.length) this.feed.textContent = tr("Загружаем историю…");
     try {
@@ -180,8 +181,11 @@ class SplitChat {
     for (const message of history.get(this.id).values()) this.append(message);
     if (page.next != null) this.more(page.next);
     this.paintStreams();
-    this.scroll.scrollTop = bottom ? this.scroll.scrollHeight : 0;
-    this.follow.end = bottom;
+    if (bottom) this.toEnd();
+    else {
+      this.scroll.scrollTop = 0;
+      this.follow.end = false;
+    }
   }
 
   more(next) {
@@ -213,13 +217,12 @@ class SplitChat {
       this.renderHistory(true);
     } else {
       this.append(message);
-      if (follow) this.scroll.scrollTop = this.scroll.scrollHeight;
+      if (follow) this.follow.afterAppend(message.kind);
     }
   }
 
   toEnd() {
-    this.follow.end = true;
-    this.scroll.scrollTop = this.scroll.scrollHeight;
+    this.follow.toEnd();
   }
 
   nearBottom() {
@@ -233,9 +236,7 @@ class SplitChat {
   scheduleStreams(first = false) {
     const paint = () => {
       this.frame = 0;
-      const follow = this.nearBottom();
       this.paintStreams();
-      if (follow) this.scroll.scrollTop = this.scroll.scrollHeight;
     };
     if (first) {
       if (this.frame) cancelAnimationFrame(this.frame);

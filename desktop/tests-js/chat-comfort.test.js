@@ -65,25 +65,6 @@ test('Markdown-ссылка на локальную сборку активна 
   assert.doesNotMatch(markdown.render(rawLink), /data-workspace-path/);
 });
 
-test('Потоковый ответ сворачивает пустые строки вне блока кода', () => {
-  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.js'), 'utf8');
-  const markdown = require('../ui/vendor/markdown-it.min.js')({breaks: true, html: false});
-  const ctx=vm.createContext({markdown,hidePairBlock:text=>text,renderMarkdown(body,text,streaming){
-    assert.equal(streaming,true);body.innerHTML=markdown.render(text);
-  }});
-  vm.runInContext(app.slice(app.indexOf('const renderedStreams'),app.indexOf('function scheduleStreams')),ctx);
-  const writes=[];
-  const body={set innerHTML(value){writes.push(value);}};
-  const output='\n'.repeat(14)+'Начинаю.\n'+' \n'.repeat(12)+'**Продолжаю.**\n\n```js\n  first();\n\n\n  second();';
-  ctx.renderStreamBody(body,output);
-  ctx.renderStreamBody(body,output);
-  assert.equal(writes.length,1);
-  assert.match(writes[0],/^<p>Начинаю\.<\/p>\n<p><strong>Продолжаю\.<\/strong><\/p>\n/);
-  assert.ok(writes[0].includes('  first();\n\n\n  second();'));
-  ctx.renderStreamBody(body,output+'\n```\n\nГотово.');
-  assert.match(writes[1],/<\/pre>\n<p>Готово\.<\/p>/);
-});
-
 function picker(storage) {
   const ctx = vm.createContext({localStorage: {getItem: k => storage.get(k), setItem:(k,v)=>storage.set(k,v)}});
   vm.runInContext(code.slice(code.indexOf('const pinnedModelCache'), code.indexOf('async function refreshChatModels')), ctx);

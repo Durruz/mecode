@@ -350,6 +350,7 @@ const modeOpenTurns = new Set(); // чьи подробные шаги раск�
 // Та же карточка стоит во втором чате и в окне доски. Подробные шаги агента показывает только главный чат.
 function renderModeRuns(room, box = $("mode-run")) {
   const views = room && connected ? Object.values(modes).flatMap(item => item.runs(room)) : [];
+  if (views.some(view => view.since && !view.until)) scheduleTurnClock();
   if (box.id !== "mode-run") for (const view of views) if (!view.more?.anywhere) view.more = null;
   box.hidden = !views.length;
   const known = new Map([...box.children].map(el => [el.dataset.key, el]));

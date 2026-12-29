@@ -76,7 +76,7 @@ function followPlan(box,plan) {
   const list=box.querySelector(".plan-steps"),running=plan.steps.findIndex(step=>step.state==="in_progress");
   const at=running>=0?running:plan.steps.findLastIndex(step=>step.state==="completed");
   // Пока карточка скрыта, высоты нет: прокрутим, когда она появится.
-  if (at<0 || !list.clientHeight || list.dataset.at===String(at)) return;
+  if (at<0 || list.dataset.at===String(at) || !list.clientHeight) return;
   list.dataset.at=at;
   const row=list.children[at];
   list.scrollTop=row.offsetTop-(list.clientHeight-row.offsetHeight)/2;
@@ -312,15 +312,29 @@ function activeParticipants(source, allRooms) {
   return result;
 }
 
+// Один таймер на все видимые счётчики. При печати частые события не сдвигают
+// следующий тик. Скрытое окно сверит время с началом хода при возвращении.
+let turnClock = 0;
+function scheduleTurnClock() {
+  if (!turnClock && !document.hidden) turnClock = setTimeout(tickLiveTurns, 1000);
+}
+function tickLiveTurns() {
+  clearTimeout(turnClock);
+  turnClock = 0;
+  if (connected && !document.hidden) refreshLiveTurns();
+}
+
 const VISIBLE_STEPS=4;
 function refreshLiveTurns(){
   const mount=$("turn-activity");
   const source=rooms.get(activeId);
   // Кто работает в режиме, того уже видно в карточке режима. Шаги открывает «Шаги агента».
   const rows=source&&connected?activeParticipants(source,rooms).filter(row=>!modeCoversTurn(source,row.room,row.agent)):[];
+  if (rows.some(({room,agent}) => room.busy?.includes(agent)) ||
+      (turnInfo.size && window.mecodeCanvas?.isOpen())) scheduleTurnClock();
   renderModeRuns(source);
   for(const pane of chatPanes)if(pane.id)pane.paintModes();
-  mount.hidden=!rows.length;
+  if (mount.hidden !== !rows.length) mount.hidden = !rows.length;
   const ids=new Set();
   for(const {room,agent,team} of rows){
     const id=room.id+"/"+agent;
@@ -356,20 +370,21 @@ function refreshLiveTurns(){
     const set=(cls,text)=>{
       const el=card.querySelector(cls);
       if(el.textContent!==text)el.textContent=text;
-      el.hidden=!text;
+      if (el.hidden !== !text) el.hidden = !text;
     };
-    card.dataset.phase=state.kind==="think"?"think":state.warn?"stalled":entry?.writing?"writing":"working";
+    const phase=state.kind==="think"?"think":state.warn?"stalled":entry?.writing?"writing":"working";
+    if (card.dataset.phase !== phase) card.dataset.phase = phase;
     set(".turn-phase",(team?room.title+" · ":"")+state.label);
     set(".turn-detail",state.context);
     set(".turn-time",state.elapsed);
     set(".turn-warning",state.warning||"");
     const busy=room.busy?.includes(agent);
     const ask=card.querySelector(".turn-ask");
-    if(ask)ask.hidden=!busy;
+    if(ask && ask.hidden !== !busy) ask.hidden = !busy;
     set(".turn-queued",busy && room.queued?.includes(agent)?tr("Следующее сообщение в очереди до конца текущей задачи"):"");
     card.classList.toggle("turn-failed",!!state.failed);
     const plan=entry?.plan?.steps?.length?entry.plan:null,planBox=card.querySelector(".agent-plan");
-    planBox.hidden=!plan;
+    if (planBox.hidden !== !plan) planBox.hidden = !plan;
     if(plan&&planBox.shown!==plan){
       planBox.shown=plan;
       paintPlan(planBox,plan,true);

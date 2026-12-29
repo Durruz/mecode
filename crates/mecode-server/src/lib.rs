@@ -27,6 +27,7 @@ mod keys;
 mod mcp_api;
 mod persistent;
 mod preferences;
+mod previews;
 mod push;
 mod remote;
 mod skills;
@@ -673,21 +674,12 @@ async fn delete_room(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> Api
     Ok(Json(json!({ "ok": true })))
 }
 
-#[derive(Deserialize)]
-struct HistoryQuery {
-    focus: Option<u64>,
-    #[serde(default)]
-    before_clear: bool,
-    #[serde(default)]
-    compact: bool,
-}
-
 async fn history_page(
     State(hub): State<Arc<Hub>>,
     Path(id): Path<String>,
-    Query(query): Query<HistoryQuery>,
+    Query(query): Query<mecode_core::hub::history::HistoryQuery>,
 ) -> ApiResult<mecode_core::hub::history::HistoryPage> {
-    Ok(Json(hub.history_page_with_options(&id, query.focus, query.before_clear, query.compact)?))
+    Ok(Json(hub.history_page_with_options(&id, query)?))
 }
 
 async fn messages(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<Vec<mecode_core::Message>> {
@@ -1003,15 +995,17 @@ async fn events(State(hub): State<Arc<Hub>>, ws: WebSocketUpgrade) -> Response {
 
 async fn stream_events(hub: Arc<Hub>, mut socket: WebSocket) {
     let mut rx = hub.subscribe();
+    let mut previews = previews::Previews::default();
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
                 Ok(ev) => {
-                    let Ok(text) = serde_json::to_string(&ev) else { continue };
+                    let Some(text) = previews.encode(ev) else { continue };
                     if socket.send(WsMessage::Text(text.into())).await.is_err() { break; }
                 }
                 // Клиент отстал: просим его перечитать состояние через REST.
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    previews.reset();
                     let resync = json!({ "type": "resync" }).to_string();
                     if socket.send(WsMessage::Text(resync.into())).await.is_err() { break; }
                 }
@@ -1019,6 +1013,10 @@ async fn stream_events(hub: Arc<Hub>, mut socket: WebSocket) {
             },
             incoming = socket.recv() => match incoming {
                 Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(WsMessage::Text(input))) => {
+                    if let Some(text) = previews.request(&hub, &input)
+                        && socket.send(WsMessage::Text(text.into())).await.is_err() { break; }
+                }
                 _ => {}
             }
         }

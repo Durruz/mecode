@@ -944,7 +944,7 @@ pub enum Event {
         report: Option<Box<ContextReport>>,
     },
     /// Текст, который агент печатает прямо сейчас (накопленный целиком). Не сохраняется.
-    Delta { room_id: String, agent: AgentId, text: String },
+    Delta { room_id: String, agent: AgentId, text: crate::hub::history::Preview },
     Limits { agent: AgentId, limits: Limits },
     /// Какие заметки памяти проекта подставлены в ход агента.
     MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String>, notes: Vec<String>, folders: usize, instructions: bool },

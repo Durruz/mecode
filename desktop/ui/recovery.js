@@ -1,16 +1,51 @@
 'use strict';
 const historyPageSize = 120;
-function historyPage(messages, focus, includeBeforeClear) {
-  const first = includeBeforeClear ? 0 : Math.max(0, messages.findLastIndex(m=>m.kind==='clear'));
-  const index = focus == null ? -1 : messages.findIndex(m=>m.seq===focus);
-  const half = historyPageSize / 2;
-  const start = Math.max(first, Math.min(messages.length-historyPageSize,index<first ? messages.length : index-half));
-  const end = Math.min(messages.length,start+historyPageSize);
-  return {rows:messages.slice(start,end),previous:start>first?messages[Math.max(first,start-half)].seq:null,
-    next:end<messages.length?messages[Math.min(messages.length-1,end+half)].seq:null};
-}
 const historyPages = new Map();
 let historyRequest = null;
+
+// Подписка живёт ровно столько, сколько лента. При быстром возврате в тот же
+// чат старые фрагменты уже в пути, поэтому у каждого открытия свой номер.
+let previewSocket = null;
+let previewGeneration = 0;
+const previewRooms = new Map();
+
+function watchPreviews(id) {
+  if (!id || !previewSocket || previewSocket.readyState !== WebSocket.OPEN || previewRooms.has(id)) return;
+  const generation = ++previewGeneration;
+  previewRooms.set(id, generation);
+  previewSocket.send(JSON.stringify({type:"watch", room_id:id, generation}));
+}
+
+function receivePreview(event) {
+  const {room_id:id, agent} = event;
+  if (!previewRooms.has(id) || previewRooms.get(id) !== event.generation) return;
+  if (event.type === "previews") {
+    const snapshot = new Map(Object.entries(event.texts));
+    // После переподключения черновик может прийти раньше первого нового
+    // фрагмента. Снимок не отменяет текущее действие и не обнуляет паузу.
+    for (const author of snapshot.keys()) {
+      const entry = turnEntry(id, author);
+      if (entry && !entry.action && !entry.reply) entry.writing = true;
+    }
+    const pane = paneFor(id);
+    const previous = streams.get(id);
+    if (snapshot.size) streams.set(id, snapshot);
+    else streams.delete(id);
+    if (previous || snapshot.size) {
+      if (id === activeId) scheduleStreams(true);
+      pane?.scheduleStreams(true);
+    }
+    return;
+  }
+  const previous = streams.get(id)?.get(agent);
+  if (event.append && previous === undefined) {
+    // Потеряли начало. Попросим целый снимок, не показывая обрывок.
+    previewRooms.delete(id);
+    watchPreviews(id);
+    return;
+  }
+  updatePreview(id, agent, event.append ? previous + event.text : event.text);
+}
 
 // Если человек читает конец, старую страницу убираем целиком. Следующие 120
 // сообщений добавятся по одному, без повторной сборки всей ленты на каждом шаге.
@@ -27,24 +62,25 @@ function trimHistoryRows(page, rows) {
 }
 
 function releaseHistory(id) {
+  if (previewRooms.delete(id) && previewSocket?.readyState === WebSocket.OPEN) {
+    previewSocket.send(JSON.stringify({type:"unwatch", room_id:id}));
+  }
   history.delete(id);
   historyPages.delete(id);
   streams.delete(id);
 }
 
 function historyQuery(focus) {
-  const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear), compact: "true"});
+  const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear), compact: "true", streamed: "true"});
   if (focus !== null) query.set("focus", String(focus));
   return query;
 }
 
-// В фоне текст набираемого ответа хранит ядро. При открытии чата ответ
-// /history не должен затереть более свежий фрагмент или воскресить законченный ход.
+// Текст в фоне хранит ядро. В окне он нужен только открытым лентам.
 function updatePreview(id, agent, text) {
+  const resumed = text !== undefined && turnSignal(id, agent);
   const pane = paneFor(id);
   if (id !== activeId && !pane) return;
-  const pending = id === activeId ? historyRequest : pane.pending;
-  pending?.changedStreams.add(agent);
   let current = streams.get(id);
   if (text === undefined) {
     current?.delete(agent);
@@ -54,7 +90,7 @@ function updatePreview(id, agent, text) {
   if (!current) streams.set(id, current = new Map());
   const first = !current.has(agent);
   current.set(agent, text);
-  if (id === activeId) scheduleStreams(first);
+  if (id === activeId) scheduleStreams(first || resumed);
   pane?.scheduleStreams(first);
 }
 

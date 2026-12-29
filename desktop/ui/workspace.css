@@ -49,7 +49,11 @@
 .message.user.chat .avatar {display:none}
 .message.user.chat .message-body {padding:12px 17px;border-radius:19px 19px 5px 19px;background:var(--raised);border:0}
 .message .markdown pre {max-width:100%;overflow:auto;border-radius:12px}
-@supports (line-height: round(nearest, 1.6em, 1px)) {
+@supports (line-height: round(nearest, 1.6em, 1px)) and (width: calc(attr(data-code-lines type(<number>)) * 1px)) {
+  /* CSP окна запрещает style в HTML. Без числового attr() оставляем обычную раскладку. */
+  .feed .message .markdown .code-block {
+    --code-lines: attr(data-code-lines type(<number>));
+  }
   .feed .message .markdown .code-block pre {
     /* Иначе WebView округляет 1lh и высоту строки по-разному, сдвигая конец чата. */
     line-height: round(nearest, 1.6em, 1px);
@@ -401,20 +405,29 @@
 .run-state.failed::before,.run-state.interrupted::before {background:#e97f79}
 
 /* 0.5 · действия сообщения, компактная активность и навигация */
-.chat-tools { display:flex; align-items:center; flex-wrap:wrap; gap:3px; margin:4px 0 0 -6px; }
+.chat-tools { --tool-size:30px; --tool-gap:3px; display:flex; align-items:center; flex-wrap:wrap; gap:var(--tool-gap); margin:4px 0 0 -6px; }
 .chat-tools:empty { display:none; }
 .message.user .chat-tools { justify-content:flex-end; margin:0; }
-.message.user .message-meta .chat-tools { order:-1; }
-.message.user .message-meta .chat-tool { width:26px; height:26px; }
-.chat-tools .chat-tool { display:grid; place-items:center; width:30px; height:30px; padding:0; border-radius:7px; }
+.message.user .message-meta .chat-tools { --tool-size:26px; order:-1; }
+.chat-tools .chat-tool { display:grid; place-items:center; width:var(--tool-size); height:var(--tool-size); padding:0; border-radius:7px; }
+/* За экраном резервируем точный размер ряда, включая промежутки между кнопками.
+   В узкой панели возможен перенос, а при фокусе рамка выступает за края ряда. */
+@supports (width: calc(attr(data-actions type(<number>)) * 1px)) {
+  @container (min-width:380px) {
+    .feed .chat-tools[data-actions]:not(:focus-within) {
+      content-visibility:auto;
+      contain-intrinsic-inline-size:auto calc(attr(data-actions type(<number>)) * (var(--tool-size) + var(--tool-gap)) - var(--tool-gap));
+      contain-intrinsic-block-size:auto var(--tool-size);
+    }
+  }
+}
 .chat-tools .chat-tool[data-icon]:not(.copied)::before { content:""; width:16px; height:16px; background:currentColor; mask:var(--chat-icon) center / contain no-repeat; }
 .chat-tools .copied::after { content:"✓"; font-size:16px; }
 .chat-tool { color:var(--muted); font-size:11.5px; font-weight:500; line-height:1.35; background:none; border:1px solid transparent; border-radius:6px; padding:3px 6px; }
 .chat-tool:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); border-color:var(--line); }
 .chat-tool.copied,.room-origin { color:var(--accent); }
 .message.error .message-meta { min-height: 28px; }
-.message.error .message-meta .chat-tools { margin: 0 0 0 auto; }
-.message.error .message-meta .chat-tool { width: 28px; height: 28px; }
+.message.error .message-meta .chat-tools { --tool-size:28px; margin: 0 0 0 auto; }
 .message.chat .message-meta { margin-bottom:5px; }
 .message .message-content .snippet-head { display:flex; align-items:center; justify-content:space-between; padding:5px 9px 5px 13px; font-size:12px; color:var(--muted); border:1px solid var(--line); background:var(--raised); border-radius:10px 10px 0 0; margin-top:12px; }
 .message .message-content .snippet-body { margin-top:0; border-top:0; border-radius:0 0 10px 10px; }

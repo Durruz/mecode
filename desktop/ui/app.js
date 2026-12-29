@@ -148,12 +148,16 @@ function turnEntry(roomId, agent, create = false) {
 function turnSignal(roomId, agent, activity) {
   const entry = turnEntry(roomId, agent);
   if (!entry) return;
-  entry.last = Date.now();
+  const now = Date.now();
+  // При возобновлении печати сразу меняем фазу и убираем предупреждение о паузе.
+  const resumed = activity === undefined && (!entry.writing || now - entry.last >= STALL_SECONDS * 1000);
+  entry.last = now;
   // Итоговый план приходит в самом конце хода и действием не считается.
   if (activity && parsePlan(activity)) return;
   entry.writing = activity === undefined;
   if (activity) rememberAction(entry,activity,false);
   else if(activity==="")entry.action=null;
+  return resumed;
 }
 
 function formatElapsed(ms) {
@@ -165,7 +169,7 @@ function agentStatusText(room, agent) {
   const state=liveTurn(room,agent);
   return {text:[state.label,state.context,state.elapsed,state.warning].filter(Boolean).join(" · "),warn:state.warn};
 }
-setInterval(refreshLiveTurns, 1000);
+document.addEventListener("visibilitychange", tickLiveTurns);
 const sending = new Set();
 const savingTarget = new Map();
 const stopping = new Set();
@@ -616,21 +620,46 @@ function updateJumpButton() {
 // Лента держится конца, пока человек сам не отлистал вверх. Карточка хода, очередь и растущее поле ввода
 // уменьшают высоту ленты: события прокрутки при этом нет, поэтому это не считается отлистыванием.
 function followEnd(scroll) {
-  const state = {end: true};
-  const update = () => {
+  let frame = 0, lastEnd = 0;
+  const state = {
+    end: true,
+    toEnd() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      state.end = true;
+      scroll.scrollTop = scroll.scrollHeight;
+      lastEnd = scroll.scrollTop;
+    },
+    afterAppend(kind) {
+      // Несколько шагов могут прийти подряд. Измеряем ленту один раз перед
+      // показом кадра, если за это время человек не прокрутил её вверх.
+      if (kind !== "activity" || !state.end) return state.toEnd();
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (state.end) state.toEnd();
+      });
+    }
+  };
+  const update = event => {
+    // Событие от предыдущей автопрокрутки может прийти уже после роста ленты.
+    if (frame && event?.type === "scroll" && scroll.scrollTop === lastEnd) return;
     if (scroll.clientHeight) state.end = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80;
   };
   scroll.addEventListener("scroll", update, { passive: true });
   // Раскрыли длинные шаги в конце ленты — значит, их читают.
   scroll.addEventListener("toggle", update, true);
-  new ResizeObserver(() => { if (state.end) scroll.scrollTop = scroll.scrollHeight; }).observe(scroll);
+  // Высота ответа меняется при переносе на новую строку. Читаем её после
+  // раскладки WebView, чтобы каждый фрагмент не заставлял пересчитывать ленту.
+  const resize = new ResizeObserver(() => { if (state.end) state.toEnd(); });
+  resize.observe(scroll);
+  resize.observe(scroll.querySelector(".live-drafts"));
   return state;
 }
 const feedFollow = followEnd(feedScroll);
 feedScroll.addEventListener("scroll", updateJumpButton, { passive: true });
 $("jump-latest").addEventListener("click", () => {
   if (historyPages.get(activeId)?.next != null) void navigateHistory(null, "bottom");
-  else feedScroll.scrollTop = feedScroll.scrollHeight;
+  else feedFollow.toEnd();
 });
 new ResizeObserver(updateJumpButton).observe(feed);
 
@@ -638,32 +667,30 @@ function nearBottom() {
   return feedFollow.end || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
 }
 
-function renderFeed(scrollToEnd = false, focus = null) {
-  const messages = [...(history.get(activeId)?.values() || [])].sort((a, b) => a.seq - b.seq);
+function renderFeed(scrollToEnd = false) {
+  // Границы страницы, порядок и видимость до очистки определяет ядро.
+  // Map сохраняет этот порядок и новые строки, пришедшие после снимка.
+  const messages = history.get(activeId);
+  const page = historyPages.get(activeId);
   const expanded = new Map(feed.dataset.room === activeId
     ? [...feed.querySelectorAll(".reply-steps")].map(el => [el.dataset.first, el.open]) : []);
   feed.dataset.room = activeId || "";
   feed.replaceChildren();
-  renderedMessages = 0;
-  if (!messages.length) {
-    renderStartScreen();
-  }
-  const local = historyPage(messages,focus,settingsPreferences.showBeforeClear);
-  const page = historyPages.get(activeId);
-  const rows = local.rows;
-  const previous = local.previous ?? page?.previous ?? null;
-  const next = local.next ?? page?.next ?? null;
-  if(previous!==null)pageControl(tr('← Предыдущие сообщения'),previous,true);
-  for(const message of rows)appendMessage(message);
+  if (!messages?.size) renderStartScreen();
+  if (page?.previous != null) pageControl(tr('← Предыдущие сообщения'), page.previous, true);
+  if (messages) for (const message of messages.values()) appendMessage(message);
   if (expanded.size) for (const steps of feed.querySelectorAll(".reply-steps")) {
     steps.open = expanded.get(steps.dataset.first) ?? steps.open;
   }
-  if(next!==null){pageControl(tr('Следующие сообщения →'),next);pageControl(tr('К последним ↓'),null);}
+  if (page?.next != null) {
+    pageControl(tr('Следующие сообщения →'), page.next);
+    pageControl(tr('К последним ↓'), null);
+  }
   renderChatTimeline();
   renderStreams();
-  if (!messages.length) feedScroll.scrollTop = 0;
-  else if (scrollToEnd) feedScroll.scrollTop = feedScroll.scrollHeight;
-  feedFollow.end = !messages.length || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
+  if (!messages?.size) feedScroll.scrollTop = 0;
+  else if (scrollToEnd) feedFollow.toEnd();
+  feedFollow.end = !messages?.size || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
   updateJumpButton();
 }
 
@@ -920,7 +947,6 @@ function renderQuotasContent(area) {
   area.append(heading, cards);
 }
 
-let renderedMessages = 0;
 // В старых журналах Claude один отказ записан как ответ, ошибка и код выхода.
 // Сохраняем номера всех записей для поиска и переходов без изменения истории.
 const legacyDiagnostics = new WeakMap();
@@ -944,7 +970,6 @@ function mergeClaudeDiagnostic(last, message) {
 }
 
 function appendMessage(message, destination = feed) {
-  if (destination === feed) renderedMessages++;
   const day = date.format(new Date(message.ts));
   retireIssueActions(destination, message);
   const last = destination.lastElementChild;
@@ -967,31 +992,19 @@ function appendMessage(message, destination = feed) {
 }
 
 let streamFrame = 0;
-const renderedStreams = new WeakMap();
-
-function renderStreamBody(body, output) {
-  if (renderedStreams.get(body) === output) return;
-  renderMarkdown(body, hidePairBlock(output), true);
-  renderedStreams.set(body, output);
-}
 
 function scheduleStreams(first = false) {
-  const paint = () => {
-    const follow = nearBottom();
-    renderStreams();
-    if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
-  };
   // WebView2 can defer animation frames during layout or window activation.
   // Put the first text in the DOM in this socket task. Batch later updates.
-  if (first) paint();
-  else if (!streamFrame) streamFrame = requestAnimationFrame(paint);
+  if (first) renderStreams();
+  else if (!streamFrame) streamFrame = requestAnimationFrame(() => renderStreams(false));
 }
 
-function renderStreams() {
+function renderStreams(refreshActivity = true) {
   if (streamFrame) cancelAnimationFrame(streamFrame);
   streamFrame = 0;
   paintChatStreams(activeId, $("live-drafts"), () => feed.lastElementChild);
-  refreshLiveTurns();
+  if (refreshActivity) refreshLiveTurns();
 }
 
 function paintChatStreams(roomId, live, lastMessage) {
@@ -1007,7 +1020,7 @@ function paintChatStreams(roomId, live, lastMessage) {
     if (row && row.dataset.room === roomId) {
       existing.delete(author);
       row.classList.toggle("reply-continuation", continuing);
-      renderStreamBody(row.querySelector(".markdown"), output);
+      renderMarkdown(row.querySelector(".markdown"), output, true);
       continue;
     }
     const message = node("article", `message ${author} live-message`);
@@ -1018,7 +1031,7 @@ function paintChatStreams(roomId, live, lastMessage) {
     const meta = node("div", "message-meta");
     meta.append(node("strong", "", names[author]), node("span", "destination", tr("печатает…")));
     const body = node("div", "markdown");
-    renderStreamBody(body, output);
+    renderMarkdown(body, output, true);
     content.append(meta, body);
     message.append(avatar(author), content);
     live.append(message);
@@ -1503,7 +1516,26 @@ function isListedRoom(room) {
   return Boolean(room.id === activeId || pinnedRooms.has(room.id) || roomIsUnread(room) || room.last_activity || room.busy?.length || room.queued?.length || room.workflow || hasRoomDraft(room.id));
 }
 
+// Порядок до группировки важен: первым на экране может быть закреплённый чат.
+let newestListedRoom = null;
+
+function refreshRoomActivity(room, kind) {
+  if (room.id === activeId && roomSort === "created") return;
+  // Пока идёт серия действий в самом свежем открытом чате, время растёт,
+  // порядок не меняется, а сам чат отсутствует в списках соседних панелей.
+  if (room === newestListedRoom && room.id === activeId && kind === "activity" && !modeState(room)) {
+    const time = $("room-list").querySelector('.room-button[aria-current="true"] time');
+    const before = Date.parse(time?.dateTime), after = roomActivityAt(room);
+    if (after >= before && Math.floor(after / 60000) === Math.floor(before / 60000)) {
+      if (after !== before) time.dateTime = new Date(after).toISOString();
+      return;
+    }
+  }
+  renderRooms();
+}
+
 function renderRooms() {
+  newestListedRoom = null;
   updatePaperTabs();
   window.mecodeStudio?.sync();
   chatPanes.forEach(pane => pane.updateRooms());
@@ -1523,6 +1555,7 @@ function renderRooms() {
     .filter(isListedRoom)
     .filter((room) => Boolean(room.archived) === showArchive)
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
+  if (roomSort === "activity" && !query) newestListedRoom = sorted[0] || null;
   if (!sorted.length) list.append(node("p", "rooms-empty", query ? tr("Чаты не найдены") : showArchive ? tr("Архив пуст") : tr("Чатов пока нет")));
   appendRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
   if (!roomMenu.hidden && roomMenuTarget) {
@@ -2392,7 +2425,8 @@ async function loadLimits(refresh = false, filter = limitsFilter) {
 
 async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket = null) {
   if (!id || id !== activeId) return false;
-  const pending = {id, updates: [], changedStreams: new Set()};
+  watchPreviews(id);
+  const pending = {id, updates: []};
   historyRequest = pending;
   historySync = id;
   try {
@@ -2425,12 +2459,7 @@ function restorePlans(id, plans, reconnected) {
   refreshLiveTurns();
 }
 
-function storeHistory(id, page, {updates, changedStreams}) {
-  for (const [agent, text] of Object.entries(page.previews || {})) {
-    if (changedStreams.has(agent)) continue;
-    if (!streams.has(id)) streams.set(id, new Map());
-    streams.get(id).set(agent, text);
-  }
+function storeHistory(id, page, {updates}) {
   delete page.previews;
   delete page.plans;
   delete page.plan;
@@ -2586,7 +2615,7 @@ function applyEvent(event) {
     renderRooms();
     if (activeId === id) {
       renderControls();
-      renderStreams();
+      renderStreams(false);
       renderContext();
     }
   } else if (event.type === "message_passed" && room) {
@@ -2618,7 +2647,7 @@ function applyEvent(event) {
     renderRooms();
     if (activeId === id) {
       renderControls();
-      renderStreams();
+      renderStreams(false);
       renderContext();
     }
   } else if (event.type === "memory_used" && room) {
@@ -2629,8 +2658,9 @@ function applyEvent(event) {
       [`${event.agent}:instructions`]: Boolean(event.instructions)
     };
     if (activeId === id) renderContext();
-  } else if (event.type === "delta" && room) {
+  } else if (event.type === "writing" && room) {
     turnSignal(id, event.agent);
+  } else if (event.type === "delta" && room) {
     updatePreview(id, event.agent, event.text);
   } else if (event.type === "message" && room) {
     const message = event.message;
@@ -2650,7 +2680,7 @@ function applyEvent(event) {
       try {
         roomReadApi()?.noteActivity?.(room, id === activeId || (!!paneFor(id) && paneFor(id).inSight !== false));
       } catch { /* состояние прочтения не критично */ }
-      if (roomSort === "activity" || id !== activeId) renderRooms();
+      refreshRoomActivity(room, message.kind);
     }
     const isReply = message.kind === "chat" || message.kind === "error";
     if (isReply) updatePreview(id, message.author);
@@ -2700,7 +2730,7 @@ function applyEvent(event) {
         const last = Number(tail?.lastSeq ?? tail?.seq);
         if (feed.lastElementChild?.matches("button")) {
           renderChatTimeline();
-        } else if (trimmed || renderedMessages >= 2 * historyPageSize) {
+        } else if (trimmed) {
           renderFeed(true);
         } else if (last < message.seq) {
           const before = feed.lastElementChild;
@@ -2712,7 +2742,7 @@ function applyEvent(event) {
       }
       renderStreams();
       if (message.kind !== "chat" || messageAgents.includes(message.author)) renderContext();
-      if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
+      if (follow) feedFollow.afterAppend(message.kind);
     }
   }
 }
@@ -2744,7 +2774,6 @@ function refreshTokenSurfaces() {
 function connect() {
   const socket = new WebSocket(`${apiBase.replace(/^http/, "ws")}/api/events?token=${apiKeys.api}`);
   let pendingEvents = null;
-  const previews = new Map();
   const opening = setTimeout(() => {
     if (socket.readyState === WebSocket.CONNECTING) socket.close();
   }, 15000);
@@ -2752,6 +2781,9 @@ function connect() {
     if (pendingEvents) return;
     pendingEvents = [];
     try {
+      previewRooms.clear();
+      previewSocket = null;
+      socket.send(JSON.stringify({type:"reset_previews"}));
       const [snapshot] = await Promise.all([request("/api/rooms"), loadAcpProfiles()]);
       if (socket.readyState !== WebSocket.OPEN) return;
       rooms.clear();
@@ -2784,11 +2816,9 @@ function connect() {
       ]);
       if (socket.readyState !== WebSocket.OPEN) return;
       const queued = pendingEvents;
-      previews.clear();
       pendingEvents = null;
       let resync = false;
       for (const event of queued) {
-        if (!event) continue;
         if (event.type === "resync") resync = true;
         else applyEvent(event);
       }
@@ -2801,6 +2831,11 @@ function connect() {
       void loadLimits();
       if (rooms.get(activeId)?.agents) void loadModels().catch(() => {});
       if (resync) void sync();
+      else {
+        previewSocket = socket;
+        watchPreviews(activeId);
+        for (const pane of openPanes()) watchPreviews(pane.id);
+      }
     } catch (error) {
       if (socket.readyState !== WebSocket.OPEN) return;
       showError("inline-error", error);
@@ -2815,8 +2850,9 @@ function connect() {
   });
   socket.addEventListener("close", () => {
     clearTimeout(opening);
+    previewSocket = null;
+    previewRooms.clear();
     pendingEvents = null;
-    previews.clear();
     setConnection(false);
     streams.clear();
     for (const pane of openPanes()) pane.scheduleStreams();
@@ -2829,16 +2865,13 @@ function connect() {
     let event;
     try { event = JSON.parse(data); }
     catch { socket.close(); return; }
+    if (event.type === "preview" || event.type === "previews") {
+      receivePreview(event);
+      return;
+    }
     if (pendingEvents) {
-      // Deltas are cumulative. Preserve the position of the newest preview
-      // relative to final messages, without retaining every earlier string.
-      if (event.type === "delta") {
-        const key = JSON.stringify([event.room_id, event.agent]);
-        const old = previews.get(key);
-        if (old !== undefined) pendingEvents[old] = null;
-        previews.set(key, pendingEvents.length);
-      }
-      pendingEvents.push(event);
+      // Новая подписка начнётся с полного снимка, пока достаточно статуса.
+      if (event.type !== "delta") pendingEvents.push(event);
     }
     else if (event.type === "resync") void sync();
     else applyEvent(event);

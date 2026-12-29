@@ -962,8 +962,10 @@ impl Hub {
         let mut pending_preview = false;
         let preview = |typing: &str| {
             let text = redact(typing.to_owned());
+            let cache = text.len() <= 512 * 1024;
+            let text = history::Preview::from(text);
             let key = (room_id.clone(), agent);
-            if text.len() <= 512 * 1024 {
+            if cache {
                 self.previews.lock().unwrap().insert(key, text.clone());
             } else {
                 self.previews.lock().unwrap().remove(&key);

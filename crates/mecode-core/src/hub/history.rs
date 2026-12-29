@@ -1,9 +1,67 @@
 use super::*;
 const PAGE: usize = 120;
+
+/// Один буфер на снимок для ядра, очереди событий и всех подключённых окон.
+/// Границу видимого текста определяем один раз, уже после скрытия секретов.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    raw: Arc<String>,
+    end: usize,
+}
+
+impl From<String> for Preview {
+    fn from(text: String) -> Self {
+        let end = visible_preview(&text).len();
+        Self { raw: Arc::new(text), end }
+    }
+}
+
+impl Preview {
+    pub fn visible(&self) -> &str {
+        &self.raw[..self.end]
+    }
+}
+
+// Существующие клиенты читают из события delta строку целиком.
+impl Serialize for Preview {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.raw)
+    }
+}
+
+/// Служебный блок может быть ещё не дописан. В ленту он попадёт только
+/// после завершения ответа, когда можно показать итог или список правок.
+fn visible_preview(text: &str) -> &str {
+    for (at, _) in text.match_indices("```mecode-") {
+        if at != 0 && text.as_bytes()[at - 1] != b'\n' {
+            continue;
+        }
+        let tag = &text[at + "```mecode-".len()..];
+        if ["review", "fixes", "persistent"].iter().any(|name| {
+            tag.strip_prefix(name).is_some_and(|tail| {
+                !matches!(tail.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
+            })
+        }) {
+            return text[..at].trim_end();
+        }
+    }
+    text.trim_end()
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct HistoryQuery {
+    pub focus: Option<u64>,
+    pub before_clear: bool,
+    pub compact: bool,
+    /// Окно получает незаконченные ответы по подписке, включая начальный снимок.
+    pub streamed: bool,
+}
+
 #[derive(Serialize)]
 pub struct HistoryPage {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    previews: HashMap<AgentId, String>,
+    previews: HashMap<AgentId, Preview>,
     /// Планы агентов, которые сейчас работают.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     plans: HashMap<AgentId, crate::plan::Plan>,
@@ -41,6 +99,19 @@ fn current_plan(all: &[Message]) -> (Option<&Message>, bool) {
 }
 
 impl Hub {
+    /// Снимок для подписки на чат, который открыли посреди ответа.
+    pub fn room_previews(&self, id: &str) -> Option<HashMap<AgentId, Preview>> {
+        self.rooms.lock().unwrap().get(id)?;
+        Some(self.preview_snapshot(id))
+    }
+
+    fn preview_snapshot(&self, id: &str) -> HashMap<AgentId, Preview> {
+        self.previews.lock().unwrap().iter()
+            .filter(|((room, _), _)| room == id)
+            .map(|((_, agent), text)| (*agent, text.clone()))
+            .collect()
+    }
+
     pub fn review_plan(&self, id: &str) -> Option<(u64, String)> {
         let rooms = self.rooms.lock().unwrap();
         let messages = rooms.get(id)?.messages.read();
@@ -54,15 +125,13 @@ impl Hub {
         focus: Option<u64>,
         before_clear: bool,
     ) -> anyhow::Result<HistoryPage> {
-        self.history_page_with_options(id, focus, before_clear, false)
+        self.history_page_with_options(id, HistoryQuery { focus, before_clear, ..Default::default() })
     }
 
     pub fn history_page_with_options(
         &self,
         id: &str,
-        focus: Option<u64>,
-        before_clear: bool,
-        compact: bool,
+        query: HistoryQuery,
     ) -> anyhow::Result<HistoryPage> {
         let mut rooms = self.rooms.lock().unwrap();
         for (key, state) in rooms.iter_mut() {
@@ -71,16 +140,13 @@ impl Hub {
             }
         }
         let state = rooms.get(id).context("комната не найдена")?;
-        let mut result = page(&state.messages, focus, before_clear, compact);
+        let mut result = page(&state.messages, query.focus, query.before_clear, query.compact);
         result.plans = self.plans.lock().unwrap().iter()
             .filter(|((room, agent), plan)| room == id && plan.shown && state.running.contains_key(agent))
             .map(|((_, agent), plan)| (*agent, plan.clone()))
             .collect();
-        if focus.is_none() {
-            result.previews = self.previews.lock().unwrap().iter()
-                .filter(|((room, _), _)| room == id)
-                .map(|((_, agent), text)| (*agent, text.clone()))
-                .collect();
+        if query.focus.is_none() && !query.streamed {
+            result.previews = self.preview_snapshot(id);
         }
         Ok(result)
     }
@@ -160,6 +226,18 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool, compact: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_hides_incomplete_service_blocks_only_at_line_starts() {
+        for tag in ["review", "fixes", "persistent"] {
+            let block = format!("```mecode-{tag}\n{{\"find");
+            assert_eq!(visible_preview(&block), "");
+            assert_eq!(visible_preview(&format!("Вывод. 🚀 \r\n{block}")), "Вывод. 🚀");
+        }
+        for text in ["```js\nlet a;\n```", "```mecode-reviewer", "пример ```mecode-fixes", "```mecode-question"] {
+            assert_eq!(visible_preview(text), text);
+        }
+    }
+
     fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage {
         super::page(all, focus, before_clear, false)
     }
@@ -178,6 +256,9 @@ mod tests {
             .collect();
         assert!(page(&[], None, false).rows.is_empty());
         assert_eq!(page(&all[..1], None, false).timeline.len(), 1);
+        assert_eq!(page(&all, None, true).rows[0].seq, 19762);
+        assert_eq!(page(&all, Some(2), true).rows[0].seq, 2);
+        assert_eq!(page(&all, Some(8400), true).rows[60].seq, 8400);
         for forward in [true, false] {
             let mut seen = std::collections::BTreeSet::new();
             let mut cursor = forward.then_some(2);
@@ -201,6 +282,7 @@ mod tests {
         let p = page(&all, Some(19004), false);
         assert_eq!(p.rows[0].seq, 19002);
         assert!(p.previous.is_none());
+        assert!(page(&all, Some(4), false).rows.iter().all(|m| m.seq >= 19002));
         assert_eq!(p.plan.unwrap().seq, 8);
         assert!(matches!(&p.events[0], HistoryEvent::Message(m) if m.seq == 10));
         assert_eq!(p.timeline[0].seq, 19004);

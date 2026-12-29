@@ -1,14 +1,18 @@
 "use strict";
 
+function codeLineCount(source) {
+  let lines = !source || source.endsWith("\n") ? 0 : 1;
+  for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) lines++;
+  return lines;
+}
+
 function installCodeBlocks(md) {
   const fence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens,index,options,env,self) => {
     const language = tokens[index].info.trim().split(/\s/)[0].slice(0,40);
     // В pre строки не переносятся. Резервируем их высоту, пока WebView не разложил текст за экраном.
-    const source = tokens[index].content;
-    let lines = !source || source.endsWith("\n") ? 0 : 1;
-    for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) lines++;
-    return '<div class="code-block" style="--code-lines:' + lines + '"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
+    const lines = codeLineCount(tokens[index].content);
+    return '<div class="code-block" data-code-lines="' + lines + '"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
       tr('</span><button type="button" class="copy-source">Копировать код</button></div>') +
       fence(tokens,index,options,env,self) + '</div>';
   };
@@ -61,6 +65,95 @@ async function highlightCode(code, language) {
   }
 }
 
+// Пустая строка внутри списка или блока кода не завершает его. Берём
+// границу между самостоятельными блоками из разбора самого Markdown.
+function streamBoundary(tokens) {
+  let previous, cut = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.level !== 0 || !token.map) continue;
+    if (previous && token.map[0] > previous.map[1] &&
+        /^(paragraph_open|heading_open|fence|hr|table_open|blockquote_open)$/.test(previous.type)) cut = i;
+    previous = token;
+  }
+  return cut;
+}
+
+// Для абзаца, начавшегося с буквы, эти символы не создают разметку.
+// При первом же переносе строки или знаке Markdown возвращаемся к разбору.
+const plainFragment = /^[\p{L}\p{M}\p{N}\p{So} .,!?;:—–…«»"'()-]+$/u;
+
+function appendStreamText(body, text, previous) {
+  const {plain, fence} = previous;
+  if (plain && plain.parentNode === body.lastElementChild) {
+    // У последнего абзаца Markdown убирает пробелы в конце строки.
+    const chunk = text.slice(previous.offset + plain.length);
+    if (!plainFragment.test(chunk)) return false;
+    plain.appendData(chunk.trimEnd());
+    return true;
+  }
+  // Внутри открытого блока без отступа текст можно дописать как есть.
+  // Возможную закрывающую строку и нормализацию символов оставляем Markdown.
+  if (!fence || fence.block !== body.lastElementChild) return false;
+  const chunk = text.slice(previous.text.length);
+  // Markdown отбрасывает последнюю строку, если в ней пока одни отступы.
+  if (chunk.includes(fence.marker) || /[\r\0]|(?:^|\n)[ \t]+$/.test(chunk)) return false;
+  fence.node.appendData(chunk);
+  const added = codeLineCount(chunk) - (previous.text.endsWith("\n") ? 0 : 1);
+  if (added) {
+    fence.lines += added;
+    fence.block.setAttribute("data-code-lines", String(fence.lines));
+  }
+  return true;
+}
+
+function renderMarkdownStream(md, body, text, previous) {
+  if (previous && !text.startsWith(previous.text)) previous = null;
+  if (previous && appendStreamText(body, text, previous)) {
+    previous.text = text;
+    return previous;
+  }
+  let anchor = previous?.anchor?.parentNode === body ? previous.anchor : null;
+  let offset = anchor ? previous.offset : 0;
+  const source = text.slice(offset), env = {};
+  const tokens = md.parse(source, env);
+  // Определение ссылки в конце ответа может изменить самый первый абзац.
+  if (env.references && anchor) {
+    body.innerHTML = md.render(text);
+    return {text};
+  }
+  const cut = env.references ? 0 : streamBoundary(tokens);
+  if (anchor) {
+    while (body.lastChild !== anchor) body.lastChild.remove();
+  }
+  const append = part => {
+    const html = md.renderer.render(part, md.options, env);
+    if (anchor) body.insertAdjacentHTML("beforeend", html);
+    else body.innerHTML = html;
+  };
+  if (cut) {
+    append(tokens.slice(0, cut));
+    anchor = body.lastChild;
+    // В map строки пронумерованы после нормализации CRLF и CR в LF.
+    const newline = /\r\n?|\n/g;
+    for (let line = 0; line < tokens[cut].map[0]; line++) newline.exec(source);
+    offset += newline.lastIndex;
+  }
+  append(cut ? tokens.slice(cut) : tokens);
+  const state = {text, anchor, offset};
+  const tail = tokens[cut];
+  if (tokens.length === cut + 3 && tail.type === "paragraph_open") {
+    const line = text.slice(offset);
+    if (/^\p{L}/u.test(line) && plainFragment.test(line)) state.plain = body.lastElementChild?.firstChild;
+  } else if (tokens.length === cut + 1 && tail.type === "fence" && tail.content &&
+      text.startsWith(tail.markup, offset) && text.slice(text.indexOf("\n", offset) + 1) === tail.content) {
+    const block = body.lastElementChild;
+    const node = block?.querySelector("pre code")?.lastChild;
+    if (node) state.fence = {block, node, marker:tail.markup[0], lines:codeLineCount(tail.content)};
+  }
+  return state;
+}
+
 function createMarkdownRenderer(md) {
   const show = code => {
     const lang = [...code.classList].find(name => name.startsWith(md.options.langPrefix));
@@ -87,12 +180,23 @@ function createMarkdownRenderer(md) {
     }
   }
   return (body, text, streaming = false) => {
-    body.innerHTML = md.render(text);
-    if (!streaming) return observe(body);
+    const previous = streams.get(body);
+    if (streaming && previous?.text === text) return;
+    if (previous) clearTimeout(previous.timer);
+    if (!streaming) {
+      if (previous) streams.delete(body);
+      body.innerHTML = md.render(text);
+      return observe(body);
+    }
+    const state = renderMarkdownStream(md, body, text, previous);
+    streams.set(body, state);
     // В потоке один блок меняется много раз в секунду.
-    clearTimeout(streams.get(body));
     if (body.querySelector(".code-block")) {
-      streams.set(body, setTimeout(() => { if (body.isConnected) observe(body); }, 120));
+      state.timer = setTimeout(() => {
+        // После подсветки внутри code могут быть отдельные span вместо текста.
+        state.fence = null;
+        if (body.isConnected) observe(body);
+      }, 120);
     }
   };
 }

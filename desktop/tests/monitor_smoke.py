@@ -73,14 +73,26 @@ def check(page, folder, _url):
     print("PASS Windows metrics, three periods, missing rates, cache, persistent tariff and global limit",flush=True)
     page.evaluate("folder=>createQuickChat(folder)",str(folder))
     wait("activeId && historyPages.has(activeId) && !historyRequest")
-    page.evaluate("""()=>{
-        for(let i=1;i<=280;i++)applyEvent({type:'message',room_id:activeId,
-          message:{seq:i,ts:new Date().toISOString(),kind:'activity',author:'codex',text:'Read: item'+i}});
+    sidebar = page.evaluate("""()=>{
+        const start=Math.ceil(Date.now()/60000)*60000;
+        const activeRow=()=>$('room-list').querySelector('.room-button[aria-current="true"]');
+        let row,rebuilds=0;
+        for(let i=1;i<=280;i++) {
+          applyEvent({type:'message',room_id:activeId,
+            message:{seq:i,ts:new Date(start+i).toISOString(),kind:'activity',author:'codex',text:'Read: item'+i}});
+          if (i===1) row=activeRow();
+          else if(row!==activeRow()){rebuilds++;row=activeRow();}
+        }
         for(let i=1;i<=1000;i++)applyEvent({type:'delta',room_id:activeId,agent:'codex',text:'Reply '+i});
+        return {rebuilds, retained:row===activeRow(), stamp:Date.parse(row?.querySelector('time')?.dateTime), expected:start+280, roomSort};
     }""")
+    assert sidebar["rebuilds"] == 0 and sidebar["retained"] and sidebar["stamp"] == sidebar["expected"], sidebar
     wait("document.querySelector('#live-drafts .markdown')?.textContent.trim()==='Reply 1000'")
     assert 0<page.locator("#feed .activity-items > *").count()<=240
     assert page.evaluate("messagesFor(activeId).size<=240")
+    # Повторный показ не должен обрезать пришедшие после загрузки сообщения до 120.
+    page.evaluate("renderFeed(true)")
+    assert page.locator("#feed .activity-items > *").count() == page.evaluate("messagesFor(activeId).size")
     page.evaluate("""()=>applyEvent({type:'message',room_id:activeId,
       message:{seq:281,ts:new Date().toISOString(),kind:'chat',author:'codex',text:'Done'}})""")
     assert page.locator("#live-drafts .markdown").count()==0
@@ -90,19 +102,27 @@ def check(page, folder, _url):
     assert not errors,errors
     print("PASS bounded activity log, 1000 deltas, final reply and stream cleanup",flush=True)
 
-    # У блоков за экраном зарезервирована та же высота, что после подсветки.
-    page.evaluate(r"""()=>{
+    # Блоки кода и кнопки за экраном не должны сдвигать ленту при появлении.
+    height = page.evaluate(r"""()=>{
         const rows=messagesFor(activeId);
         rows.clear();
-        for(let i=1;i<=12;i++) rows.set(i,{seq:i,ts:new Date().toISOString(),kind:'chat',
-          author:'codex',text:'~~~js\n'+'const x = 1;\n'.repeat(100)+'~~~'});
+        for(let i=1;i<=24;i++) rows.set(i,{seq:i,ts:new Date().toISOString(),kind:'chat',
+          author:i%2?'user':'codex',text:i%2?'Пример '+i:'~~~js\n'+'const x = 1;\n'.repeat(100)+'~~~'});
         renderFeed(true);
+        return feedScroll.scrollHeight;
     }""")
     wait("feed.querySelectorAll('pre code')[11]?.querySelector('.syntax-keyword') != null")
-    height = page.evaluate("feedScroll.scrollHeight")
+    assert page.evaluate("feedScroll.scrollHeight") == height
     assert page.evaluate("Math.abs(feedScroll.scrollHeight-feedScroll.scrollTop-feedScroll.clientHeight)<=1")
-    page.evaluate("feedScroll.scrollTop=0")
+    assert page.evaluate("""() => {
+        const bars = [...feed.querySelectorAll('.chat-tools')];
+        return bars.length === 24 && bars.every(bar => +bar.dataset.actions === bar.childElementCount);
+    }""")
+    first = page.locator('#feed .user .chat-tool').first
+    first.focus()
     wait("feed.querySelector('pre code .syntax-keyword') != null && !feed.querySelectorAll('pre code')[11].childElementCount")
+    page.keyboard.press("Tab")
+    assert first.evaluate("b=>b.nextElementSibling===document.activeElement && getComputedStyle(b.parentElement).contentVisibility==='visible'")
     assert page.evaluate("feedScroll.scrollHeight") == height
     page.evaluate("feedScroll.scrollTop=feedScroll.scrollHeight")
     wait("feed.querySelectorAll('pre code')[11].querySelector('.syntax-keyword') != null")
@@ -111,6 +131,9 @@ def check(page, folder, _url):
     assert quote.evaluate("b=>getComputedStyle(b,'::before').maskImage!=='none' && b.hasAttribute('aria-label')")
     quote.click()
     assert page.evaluate("draft.value.includes('> const x = 1;') && document.activeElement===draft")
+    page.set_viewport_size({"width": 360, "height": 700})
+    assert page.evaluate("""() => [...feed.querySelectorAll('.chat-tools')].every(bar =>
+        getComputedStyle(bar).contentVisibility==='visible' && bar.scrollWidth<=bar.clientWidth+1)""")
     assert not errors,errors
     print("PASS code scrolling, highlight cleanup and quote action",flush=True)
 
