@@ -16,6 +16,7 @@
   "800 тыс. токенов": "800K tokens",
   "; всё напечатанное и переменная": "; everything printed and the variable",
   "</span><button type=\"button\" class=\"copy-source\">Копировать код</button></div>": "</span><button type=\"button\" class=\"copy-source\">Copy code</button></div>",
+  "@{0} Продолжай с того места, на котором остановился.": "@{0} Continue from where you stopped.",
   "@{0} песочница теперь запускается. Повтори команды, которые не выполнились.": "@{0} the sandbox starts now. Repeat the commands that did not run.",
   "@{0} проверь последнюю выполненную задачу ещё раз и открой изменённые файлы. Ничего не исправляй.": "@{0} review the last finished task again and open the changed files. Do not fix anything.",
   "@{0} продолжи задачу: {1} упёрся в лимит.": "@{0} continue the task: {1} has reached its limit.",

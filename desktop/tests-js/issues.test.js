@@ -80,3 +80,47 @@ test("Первые задачи видит только новичок и тол
   // Чаты сценариев создаёт не человек.
   assert.equal(ctx.showsStarters(null, [used, {...used, workflow: true}, {...used, workflow: true}]), true);
 });
+
+test("Лимит исчерпан: первая кнопка продолжает задачу тем же агентом", async () => {
+  const sent = [];
+  function element(tag, className = "", value = "") {
+    const el = {tag, className, textContent: value, dataset: {}, type: "", disabled: false, children: [], handlers: {}};
+    el.classList = {added: new Set(), add(name) { el.classList.added.add(name); }, remove(name) { el.classList.added.delete(name); }};
+    el.append = (...items) => el.children.push(...items);
+    el.replaceChildren = (...items) => { el.children = items; };
+    el.setAttribute = (name, val) => { el[name] = val; };
+    el.addEventListener = (name, fn) => { el.handlers[name] = fn; };
+    return el;
+  }
+  const ctx = context({
+    window: {__TAURI__: {core: {invoke() {}}}},
+    node: element,
+    rooms: new Map([["room-1", {workflow: false}]]),
+    history: new Map([["room-1", new Map()]]),
+    activeId: "room-1",
+    providerInfo: new Map([["claude", {alias: "claude"}], ["codex", {alias: "codex", enabled: true}]]),
+    names: {claude: "Claude Code", codex: "Codex"},
+    messageAgents: ["claude", "codex"],
+    disabledAgentMap: {},
+    cliAccounts: {open() {}},
+    roomPath: (roomId, path) => `/api/rooms/${roomId}${path}`,
+    request: async (...args) => { sent.push(args); },
+  });
+  const card = element("div");
+  ctx.appendIssueActions(card, {id: "limit"}, {room_id: "room-1", author: "claude", kind: "error", seq: 1});
+  const buttons = card.children[0].children[0].children;
+  assert.deepEqual(buttons.map(button => button.textContent), ["Продолжить", "Продолжить с Codex", "Аккаунты", "Повторить"]);
+  assert.equal(buttons[0].className, "issue-button issue-main");
+  await buttons[0].handlers.click();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "/api/rooms/room-1/messages");
+  assert.equal(sent[0][1], "POST");
+  assert.equal(sent[0][2].text, "@claude Продолжай с того места, на котором остановился.");
+  // В остальных карточках ошибок кнопки «Продолжить» нет.
+  for (const issue of [{id: "sandbox"}, {id: "missing"}, {id: "missing", agent: "claude"}, {id: "auth"}, {id: "forbidden"}, {id: "network"}, {id: "offline"}, {id: "other"}]) {
+    const other = element("div");
+    ctx.appendIssueActions(other, issue, {room_id: "room-1", author: "claude", kind: "error", seq: 2});
+    const labels = other.children[0].children[0].children.map(button => button.textContent);
+    assert.equal(labels.includes("Продолжить"), false, `${issue.id} ${labels.join(", ")}`);
+  }
+});

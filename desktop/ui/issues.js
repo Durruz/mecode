@@ -180,6 +180,10 @@ function appendIssueActions(card, issue, message) {
     card.querySelector("p").textContent = tr("Осталось войти в аккаунт. После входа Mecode повторит запрос.");
     offer([signIn]);
   }, tr("Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение.")];
+  const resume = [tr("Продолжить"), () => {
+    const alias = providerInfo.get(agent)?.alias || agent;
+    return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} Продолжай с того места, на котором остановился.`});
+  }];
   const other = [...messageAgents].find(id => id !== agent && providerInfo.get(id)?.enabled && !disabledAgentMap[id]);
   const handoff = other && [tr`Продолжить с ${names[other]}`, () => {
     const alias = providerInfo.get(other)?.alias || other;
@@ -193,7 +197,7 @@ function appendIssueActions(card, issue, message) {
     sandbox: [plain || retry],
     missing: issue.agent ? [install || retry] : [connection, retry],
     auth: own ? [signIn, retry] : [connection, retry],
-    limit: [handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], retry],
+    limit: [resume, handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], retry],
     forbidden: [[tr("Выбрать модель"), () => { composerAgent = agent; renderControls(); showComposerPopover("model-toggle"); }], retry],
     network: [retry, proxy],
     offline: [retry, proxy],
