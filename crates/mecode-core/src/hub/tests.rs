@@ -1825,6 +1825,39 @@ for raw in sys.stdin:
     }
 
     #[tokio::test]
+    async fn runs_stay_newest_first_after_restart() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let start = Utc::now();
+        for (id, minutes) in [("old", 0), ("new", 5)] {
+            let created = start + chrono::Duration::minutes(minutes);
+            crate::runs::append(&dir.join("runs.jsonl"), &crate::runs::RunRecord {
+                id: id.into(),
+                room_id: "room".into(),
+                agent: AgentId::Claude,
+                created,
+                finished: Some(created),
+                status: crate::runs::RunStatus::Ok,
+                prompt_seq: 1,
+                last_seq: 2,
+                retry_of: None,
+                branch: None,
+                error: None,
+                duration_ms: None,
+                first_text_ms: None,
+                activities: Vec::new(),
+                response_seq: None,
+            });
+        }
+        let hub = Hub::new(Config::default(), &dir)?;
+        let ids: Vec<_> = hub.runs(Some("room"), 10).into_iter().map(|run| run.id).collect();
+        assert_eq!(ids, ["new", "old"]);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn due_automation_sends_prompt_and_skips_missed_without_catch_up() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
         let hub = Hub::new(missing_agents(&dir), &dir)?;
