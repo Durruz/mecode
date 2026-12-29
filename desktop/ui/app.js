@@ -199,7 +199,7 @@ const dialog = $("room-dialog");
 const roomForm = $("room-form");
 const markdown = window.markdownit({ breaks: true, html: false });
 installCodeBlocks(markdown);
-const renderChatMarkdown = createChatRenderer(markdown);
+const renderMarkdown = createMarkdownRenderer(markdown);
 const clock = new Intl.DateTimeFormat(uiLocale, { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(uiLocale, { day: "numeric", month: "long", year: "numeric" });
 let activeId = null;
@@ -524,7 +524,7 @@ function appendReplyPart(article, group, message) {
     let inText = new Set();
     if (answer.text) {
       const body = node("div", "markdown");
-      renderChatMarkdown(body, answer.text);
+      renderMarkdown(body, answer.text);
       decorateCodeBlocks(body);
       inText = decorateMessageMedia(body, message.room_id, message.attachments);
       part.append(body);
@@ -971,7 +971,7 @@ const renderedStreams = new WeakMap();
 
 function renderStreamBody(body, output) {
   if (renderedStreams.get(body) === output) return;
-  body.innerHTML = markdown.render(hidePairBlock(output));
+  renderMarkdown(body, hidePairBlock(output), true);
   renderedStreams.set(body, output);
 }
 

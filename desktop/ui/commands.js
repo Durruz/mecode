@@ -259,7 +259,7 @@ function asideCommand({ id, rest: raw }) {
       const text = await readAside(response, (value) => keepBottom(id, () => { answer.textContent = value; }));
       keepBottom(id, () => {
         answer.classList.add("markdown");
-        answer.innerHTML = markdown.render(text);
+        renderMarkdown(answer, text);
       });
       tools.prepend(settingsButton(tr("Копировать"), (event) => void copyChatText(text, event.currentTarget)));
     } catch (error) {

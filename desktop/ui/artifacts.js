@@ -36,7 +36,7 @@ function csvTable(text) {
 function artifactPreview(artifact, text) {
   if (artifact.kind === "csv") return csvTable(text);
   const body = node("div", "markdown artifact-markdown");
-  body.innerHTML = markdown.render(text);
+  renderMarkdown(body, text);
   body.addEventListener("click", (event) => {
     const link = event.target.closest?.(".markdown-link[data-href]");
     if (link) openExternally(link.dataset.href);

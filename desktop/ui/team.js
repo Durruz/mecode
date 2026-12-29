@@ -406,7 +406,7 @@ function openTeamRun(id) {
         const report = node("details"), text = node("div", "markdown");
         report.open = opened.has(i);
         report.addEventListener("toggle", () => { if (report.open) opened.add(i); else opened.delete(i); });
-        text.innerHTML = markdown.render(teamRemarks(res.answer));
+        renderMarkdown(text, teamRemarks(res.answer));
         report.append(node("summary", "fold", t.leader && i === 0 ? tr("План") : tr("Отчёт")), text);
         box.append(report);
       }

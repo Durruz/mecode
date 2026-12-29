@@ -4,16 +4,6 @@ const editorRooms = new Map();
 function editorText(file) {
   return file.original.includes("\r\n") ? file.value.replace(/\n/g,"\r\n") : file.value;
 }
-function editorDiff(before, after) {
-  const a=before.split("\n"), b=after.split("\n");
-  let start=0, end=0;
-  while(start<a.length && start<b.length && a[start]===b[start]) start++;
-  if(start===a.length && start===b.length) return "";
-  while(end<Math.min(a.length,b.length)-start && a[a.length-end-1]===b[b.length-end-1]) end++;
-  return ["@@ "+(start+1)+" @@",...a.slice(start,a.length-end).map(s=>"- "+s),
-    ...b.slice(start,b.length-end).map(s=>"+ "+s)].join("\n");
-}
-
 function openWorkspaceEditor(page, roomId, opened, back) {
   if (!editorRooms.has(roomId)) editorRooms.set(roomId,new Map());
   const files=editorRooms.get(roomId);
@@ -89,7 +79,8 @@ function openWorkspaceEditor(page, roomId, opened, back) {
     function edit() { decisions.replaceChildren();preview.hidden=true;area.hidden=false; }
     function show(source,lang) {
       decisions.replaceChildren();
-      preview.innerHTML=codeHighlight(source,lang,markdown.utils.escapeHtml)||markdown.utils.escapeHtml(source);
+      preview.textContent=source;
+      void highlightCode(preview,lang);
       preview.hidden=false;area.hidden=true;
     }
     area.oninput=()=>{
@@ -125,10 +116,11 @@ function openWorkspaceEditor(page, roomId, opened, back) {
     }),action(tr("Текст"),edit),action(tr("Код"),()=>show(file.value,file.path.split(".").pop())),
     action(tr("Сравнить с диском"),async()=>{
       try {
-        const latest=await settingInvoke("workspace_read_text",{roomId,path:file.path});
+        const compare=file.value;
+        const latest=await settingInvoke("workspace_read_text",{roomId,path:file.path,compare});
+        if(!area.isConnected || file.value!==compare) return;
         const external=latest.text!==file.original;
-        const diff=editorDiff(latest.text.replace(/\r\n?/g,"\n"),file.value);
-        show(diff||tr("Нет различий"),"diff");
+        show(latest.diff||tr("Нет различий"),"diff");
         status.textContent=external ? tr("Файл изменился извне. Минус — на диске, плюс — в редакторе.") : tr("Минус — на диске, плюс — в редакторе.");
         if (external) {
           decisions.append(action(tr("Принять версию с диска"),async()=>{

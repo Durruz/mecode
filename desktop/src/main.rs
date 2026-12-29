@@ -50,6 +50,7 @@ mod cloud_agents;
 mod local_services;
 mod local_runtime;
 mod monitor;
+mod code_preview;
 #[cfg(windows)]
 mod webview_memory;
 mod diagnostics;
@@ -218,6 +219,7 @@ fn main() {
             workspace::workspace_projects,
             workspace::workspace_list,
             workspace::workspace_read_text,
+            code_preview::highlight_code,
             workspace::workspace_save_text,
             workspace::workspace_git_status,
             workspace::workspace_git_diff,

@@ -182,6 +182,8 @@ pub async fn workspace_list(
 pub struct TextPreview {
     path: String,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diff: Option<String>,
 }
 
 pub(super) fn is_sensitive_path(path: &Path) -> bool {
@@ -435,6 +437,7 @@ fn read_text_preview(root: &Path, relative: &Path) -> Result<TextPreview, String
     Ok(TextPreview {
         path: display_relative(relative),
         text: text.to_owned(),
+        diff: None,
     })
 }
 
@@ -490,11 +493,14 @@ pub async fn workspace_read_text(
     hub: State<'_, Arc<Hub>>,
     room_id: String,
     path: String,
+    compare: Option<String>,
 ) -> Result<TextPreview, String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = room_workspace(&hub, &room_id)?;
-        read_text_preview(&root, Path::new(&path))
+        let mut preview = read_text_preview(&root, Path::new(&path))?;
+        preview.diff = compare.map(|edited| crate::code_preview::editor_diff(&preview.text, &edited));
+        Ok(preview)
     })
     .await
     .map_err(|_| "Не удалось загрузить предпросмотр".to_string())?

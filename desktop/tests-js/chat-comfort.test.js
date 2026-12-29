@@ -68,7 +68,9 @@ test('Markdown-ссылка на локальную сборку активна 
 test('Потоковый ответ сворачивает пустые строки вне блока кода', () => {
   const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../ui/app.js'), 'utf8');
   const markdown = require('../ui/vendor/markdown-it.min.js')({breaks: true, html: false});
-  const ctx=vm.createContext({markdown,hidePairBlock:text=>text});
+  const ctx=vm.createContext({markdown,hidePairBlock:text=>text,renderMarkdown(body,text,streaming){
+    assert.equal(streaming,true);body.innerHTML=markdown.render(text);
+  }});
   vm.runInContext(app.slice(app.indexOf('const renderedStreams'),app.indexOf('function scheduleStreams')),ctx);
   const writes=[];
   const body={set innerHTML(value){writes.push(value);}};
