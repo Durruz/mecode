@@ -99,13 +99,11 @@ function renderProjectPreview(container, roomId, target) {
     try {
       const { text } = await settingInvoke("workspace_read_text", { roomId, path });
       if (!valid() || !view.isConnected) return;
-      const pre = node("pre", "settings-code viewer-text");
+      const pre = node("pre", "settings-code viewer-text", text);
       pre.tabIndex = 0;
       pre.setAttribute("aria-label", path);
-      const highlighted = codeHighlight(text, path.split(".").at(-1), markdown.utils.escapeHtml);
-      if (highlighted) pre.innerHTML = highlighted;
-      else pre.textContent = text;
       view.replaceChildren(text ? pre : status(tr("Файл пуст.")));
+      if (text) void highlightCode(pre, path.split(".").at(-1));
     } catch (error) {
       if (!valid() || !view.isConnected) return;
       const message = status(errorText(error));
