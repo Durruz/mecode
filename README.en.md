@@ -4,11 +4,13 @@
 
 **Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
-<a href="https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.1 for Windows x64"></a>
+<a href="https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.2 for Windows x64"></a>
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [User guide](docs/en/USER-GUIDE.md) · [Settings](docs/en/SETTINGS.md) · [All releases](https://github.com/Durruz/mecode/releases) · [Report a bug](https://github.com/Durruz/mecode/issues/new)
+
+**Mecode 0.14.2** opens long conversations faster and uses less memory when minimized. You can connect chats on the canvas, ask a second model to review a change, or give a team a shared task.
 
 The interface is in English and Russian. You choose the language on the first launch, or later in **Settings → General**.
 
@@ -49,7 +51,7 @@ All three work with Claude, Codex and models connected through an API. [How to u
 
 ## First launch
 
-1. Download **[Mecode_0.14.1_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
+1. Download **[Mecode_0.14.2_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
 2. The wizard starts with the language. It installs the programs you are missing, including Claude Code and Codex, and helps you sign in. You can skip any step. If you are updating, back up important data and close Mecode first.
 3. Choose a project folder, create a chat and pick a recipient. Subscriptions and API keys are not included.
 
@@ -61,10 +63,10 @@ All three work with Claude, Codex and models connected through an API. [How to u
 For in-app updates Mecode verifies the Tauri signature itself. When you install manually, Windows may warn about an unknown publisher because the EXE has no Authenticode signature. Run this in the download folder:
 
 ```powershell
-Get-FileHash .\Mecode_0.14.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.14.2_x64-setup.exe -Algorithm SHA256
 ```
 
-Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.14.1/Mecode_0.14.1_x64-setup.exe.sha256). If they differ, do not run the file.
+Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe.sha256). If they differ, do not run the file.
 </details>
 
 **Updating.** From 0.10.1 on, click the version number next to settings, then **Check for updates** and **Update**. With 0.10.0 and older, finish your tasks, close Mecode and run the new installer over the current version. [Update settings](docs/en/SETTINGS.md#mecode-updates)
