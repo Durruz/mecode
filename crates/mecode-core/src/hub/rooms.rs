@@ -59,18 +59,49 @@ impl Hub {
 
     /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
     pub fn recent_user_prompts(&self, limit: usize) -> Vec<RecentPrompt> {
-        let rooms = self.rooms.lock().unwrap();
-        let mut all: Vec<RecentPrompt> = Vec::new();
-        for state in rooms.values() {
-            let snapshot=state.messages.read();
-            all.extend(snapshot.iter().filter(|m| m.author == Author::User && m.kind == MessageKind::Chat && !m.text.trim().is_empty())
-                .map(|m| RecentPrompt { text: m.text.trim().chars().take(4000).collect(), room_title: state.room.title.clone(), ts: m.ts }));
+        use std::cmp::Reverse;
+        if limit == 0 {
+            return Vec::new();
         }
-        all.sort_by_key(|p| std::cmp::Reverse(p.ts));
-        let mut seen = std::collections::HashSet::new();
-        all.retain(|prompt| seen.insert(prompt.text.clone()));
-        all.truncate(limit);
-        all
+        let rooms = self.rooms.lock().unwrap();
+        // Если уже набрали достаточно свежих запросов, старые чаты даже не распаковываем.
+        let mut candidates: Vec<_> = rooms.values().enumerate()
+            .filter_map(|(i, st)| Some((Reverse(st.messages.latest_prompt?), i, st)))
+            .collect();
+        candidates.sort_by_key(|&(ts, _, _)| ts);
+        let mut recent = BTreeMap::<_, RecentPrompt>::new();
+        for (Reverse(latest), room, state) in candidates {
+            if recent.len() == limit && recent.last_key_value().is_some_and(|(_, p)| p.ts > latest) {
+                break;
+            }
+            let snapshot = state.messages.read();
+            for (index, m) in snapshot.iter().enumerate().rev() {
+                if m.author != Author::User || m.kind != MessageKind::Chat {
+                    continue;
+                }
+                // При равном времени сохраняем прежний порядок обхода комнат и сообщений.
+                let key = (Reverse(m.ts), room, index);
+                if recent.len() == limit && recent.last_key_value().is_some_and(|(k, _)| *k <= key) {
+                    continue;
+                }
+                let text = m.text.trim();
+                if text.is_empty() {
+                    continue;
+                }
+                let end = text.char_indices().nth(4000).map_or(text.len(), |(i, _)| i);
+                let text = &text[..end];
+                if let Some((&old, _)) = recent.iter().find(|(_, p)| p.text == text) {
+                    if old < key {
+                        continue;
+                    }
+                    recent.remove(&old);
+                } else if recent.len() == limit {
+                    recent.pop_last();
+                }
+                recent.insert(key, RecentPrompt { text: text.to_owned(), room_title: state.room.title.clone(), ts: m.ts });
+            }
+        }
+        recent.into_values().collect()
     }
 
     pub fn messages(&self, room_id: &str) -> anyhow::Result<Vec<Message>> {

@@ -882,6 +882,46 @@ for raw in sys.stdin:
     }
 
     #[tokio::test]
+    async fn recent_prompts_keep_latest_unique_prefixes_across_cold_chats() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir.join("data"))?;
+        let first = hub.create_room("Первый", &dir.to_string_lossy())?;
+        let second = hub.create_room("Второй", &dir.to_string_lossy())?;
+        let now = Utc::now();
+        let prompt = |seq, seconds, text: String| Message {
+            seq, author: Author::User, kind: MessageKind::Chat, text,
+            ts: now + chrono::Duration::seconds(seconds), attachments: vec![],
+            plan: false, read_only: false, to: Vec::new(),
+        };
+        let prefix = "ю🚀".repeat(2000);
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            rooms.get_mut(&first.id).unwrap().messages = vec![
+                prompt(1, 3, format!("{prefix}{}", "a".repeat(65536))),
+                prompt(2, 1, "старое".into()),
+                prompt(3, 10, "  ".into()),
+            ].into();
+            let other = &mut rooms.get_mut(&second.id).unwrap().messages;
+            other.push(prompt(1, 2, "  второе ".into()));
+            other.push(prompt(2, 4, format!("{prefix}другой конец")));
+            other.push(prompt(3, 2, "позже в чате".into()));
+        }
+        assert!(hub.recent_user_prompts(0).is_empty());
+        let list = hub.recent_user_prompts(2);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].text, prefix);
+        assert_eq!(list[0].room_title, "Второй");
+        assert_eq!(list[1].text, "второе");
+        let all = hub.recent_user_prompts(10);
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[2].text, "позже в чате");
+        assert_eq!(all[3].text, "старое");
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn disabling_agent_drops_its_waiting_turns() -> anyhow::Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-test-{}", uuid::Uuid::new_v4()));
         let mut config = Config::default();

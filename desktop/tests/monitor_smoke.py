@@ -90,6 +90,30 @@ def check(page, folder, _url):
     assert not errors,errors
     print("PASS bounded activity log, 1000 deltas, final reply and stream cleanup",flush=True)
 
+    # У блоков за экраном зарезервирована та же высота, что после подсветки.
+    page.evaluate(r"""()=>{
+        const rows=messagesFor(activeId);
+        rows.clear();
+        for(let i=1;i<=12;i++) rows.set(i,{seq:i,ts:new Date().toISOString(),kind:'chat',
+          author:'codex',text:'~~~js\n'+'const x = 1;\n'.repeat(100)+'~~~'});
+        renderFeed(true);
+    }""")
+    wait("feed.querySelectorAll('pre code')[11]?.querySelector('.syntax-keyword') != null")
+    height = page.evaluate("feedScroll.scrollHeight")
+    assert page.evaluate("Math.abs(feedScroll.scrollHeight-feedScroll.scrollTop-feedScroll.clientHeight)<=1")
+    page.evaluate("feedScroll.scrollTop=0")
+    wait("feed.querySelector('pre code .syntax-keyword') != null && !feed.querySelectorAll('pre code')[11].childElementCount")
+    assert page.evaluate("feedScroll.scrollHeight") == height
+    page.evaluate("feedScroll.scrollTop=feedScroll.scrollHeight")
+    wait("feed.querySelectorAll('pre code')[11].querySelector('.syntax-keyword') != null")
+    assert page.evaluate("feedScroll.scrollHeight") == height
+    quote=page.locator('#feed button[data-icon="quote"]').last
+    assert quote.evaluate("b=>getComputedStyle(b,'::before').maskImage!=='none' && b.hasAttribute('aria-label')")
+    quote.click()
+    assert page.evaluate("draft.value.includes('> const x = 1;') && document.activeElement===draft")
+    assert not errors,errors
+    print("PASS code scrolling, highlight cleanup and quote action",flush=True)
+
 
 if __name__=="__main__":
     browser_smoke.check=check

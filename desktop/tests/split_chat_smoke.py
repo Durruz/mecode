@@ -211,6 +211,20 @@ def check(page, folder, _url):
     page.locator("#split-close-4").click()
     page.locator("#split-close-3").click()
     assert right.input_value() == "Проверь результат"
+    # После заполнения двух страниц лента пересобирается один раз за весь поток.
+    assert page.evaluate("""() => {
+        const pane = splitChat, id = pane.id, latest = historyPages.get(id).latest;
+        const render = pane.renderHistory;
+        let count = 0;
+        pane.renderHistory = function(bottom) { count++; render.call(this, bottom); };
+        pane.toEnd();
+        for (let i=1; i<=300; i++) pane.receive({
+            seq:latest+i, ts:new Date().toISOString(), kind:'activity', author:'codex', text:'Read: file'+i
+        });
+        delete pane.renderHistory;
+        updatePreview(id, 'codex', 'Ещё работаю');
+        return count===1 && history.get(id).size<=240 && history.get(id).has(latest+300) && streams.has(id);
+    }""")
     page.evaluate("""() => {
         const original = request;
         const late = Promise.withResolvers();
@@ -223,6 +237,7 @@ def check(page, folder, _url):
         };
     }""")
     page.locator("#split-close").click()
+    assert page.evaluate("id => !history.has(id) && !historyPages.has(id) && !streams.has(id)", ids["right"])
     page.evaluate("id => selectRoom(id)", ids["right"])
     wait("!historyRequest")
     page.evaluate("finishHistory()")

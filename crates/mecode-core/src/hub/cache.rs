@@ -8,6 +8,8 @@ use std::{borrow::Cow, ops::Deref, sync::OnceLock};
 pub(super) struct History {
     hot: OnceLock<Vec<Message>>,
     packed: Vec<u8>,
+    text_bytes: usize,
+    pub(super) latest_prompt: Option<DateTime<Utc>>,
     activity: Option<DateTime<Utc>>,
     tail: Option<DateTime<Utc>>,
 }
@@ -37,15 +39,22 @@ impl From<Vec<Message>> for History {
                 duplicate
             });
         }
-        let mut h = Self {
-            hot: OnceLock::from(rows),
-            ..Self::default()
-        };
+        let mut h = Self::default();
+        for row in &rows {
+            h.track(row);
+        }
+        h.hot = OnceLock::from(rows);
         h.cool();
         h
     }
 }
 impl History {
+    fn track(&mut self, msg: &Message) {
+        self.text_bytes += msg.text.len();
+        if msg.author == Author::User && msg.kind == MessageKind::Chat && !msg.text.trim().is_empty() {
+            self.latest_prompt = self.latest_prompt.max(Some(msg.ts));
+        }
+    }
     fn unpack(&self) -> Vec<Message> {
         if self.packed.is_empty() {
             return vec![];
@@ -65,6 +74,7 @@ impl History {
             self.hot = OnceLock::from(rows);
         }
         self.packed = Vec::new();
+        self.track(&msg);
         self.hot.get_mut().unwrap().push(msg);
     }
     pub(super) fn activity(&self) -> Option<DateTime<Utc>> {
@@ -86,16 +96,19 @@ impl History {
     pub(super) fn cool(&mut self) {
         let Some(rows) = self.hot.get() else { return };
         if self.packed.is_empty() {
-            if rows.len() < 256 && rows.iter().map(|m| m.text.len()).sum::<usize>() < 262144 {
+            // При каждом переходе проверяем все чаты. Размер обновляется при записи,
+            // поэтому для коротких чатов не приходится заново обходить сообщения.
+            if rows.len() < 120 && self.text_bytes < 64 * 1024 {
                 return;
             }
             let Ok(bytes) = serde_json::to_vec(rows) else {
                 return;
             };
-            let packed = compress_to_vec(&bytes, 1);
+            let mut packed = compress_to_vec(&bytes, 1);
             if packed.len() >= bytes.len() {
                 return;
             }
+            packed.shrink_to_fit();
             self.packed = packed;
         }
         self.activity = self.activity();
@@ -142,6 +155,25 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inactive_chat_cools_after_large_reply_and_keeps_new_messages() {
+        let message = |seq, text| Message {
+            seq, author: Author::User, kind: MessageKind::Chat, text, ts: Utc::now(),
+            attachments: vec![], plan: false, read_only: false, to: Vec::new(),
+        };
+        let mut h = History::from(vec![message(1, "я".repeat(16 * 1024))]);
+        assert!(h.hot.get().is_some());
+        h.push(message(2, "а".repeat(16 * 1024)));
+        h.cool();
+        assert!(h.hot.get().is_none());
+        assert!(h.packed.len() < h.text_bytes);
+        assert_eq!(h.read()[1].text, "а".repeat(16 * 1024));
+        h.push(message(3, "ещё".into()));
+        h.cool();
+        assert_eq!(h.read()[2].text, "ещё");
+        assert!(h.hot.get().is_none());
+    }
+
     #[test]
     fn cold_roundtrip_and_append() {
         let mut h = History::default();

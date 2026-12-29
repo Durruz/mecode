@@ -12,6 +12,9 @@ test("До ответа ядра исходный текст экраниров�
   const src='const x = "<img onerror=alert(1)>"; // <script>\n  return 42;\n';
   const html=md.render("~~~js\n"+src+"~~~");
   assert.match(html,/copy-source/);
+  assert.match(html,/--code-lines:2"/);
+  assert.match(md.render("~~~js\nx\n\ny"),/--code-lines:3"/);
+  assert.match(md.render("~~~js\n~~~"),/--code-lines:0"/);
   assert.doesNotMatch(html,/<img|<script/);
   assert.equal(html.match(/<code[^>]*>([\s\S]*?)<\/code>/)[1],md.utils.escapeHtml(src));
   assert.doesNotMatch(md.render("~~~<svg>\n<b>\n~~~"),/<svg|<b>/);

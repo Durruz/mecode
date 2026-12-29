@@ -2392,18 +2392,15 @@ async function loadLimits(refresh = false, filter = limitsFilter) {
 
 async function loadHistory(id, scrollToEnd = false, focus = null, restoreSocket = null) {
   if (!id || id !== activeId) return false;
-  const pending = {id, updates: []};
+  const pending = {id, updates: [], changedStreams: new Set()};
   historyRequest = pending;
   historySync = id;
   try {
-    const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear)});
-    if (focus !== null) query.set('focus', String(focus));
-    const page = await request(roomPath(id, `/history?${query}`));
+    const page = await request(roomPath(id, `/history?${historyQuery(focus)}`));
     if (historyRequest !== pending || activeId !== id || !rooms.has(id)) return false;
     if (restoreSocket && restoreSocket.readyState !== WebSocket.OPEN) return false;
-    if (restoreSocket && page.previews) streams.set(id, new Map(Object.entries(page.previews)));
     if (page.plans) restorePlans(id, page.plans, restoreSocket);
-    storeHistory(id, page, pending.updates);
+    storeHistory(id, page, pending);
     return true;
   } finally {
     if (historyRequest === pending) {
@@ -2428,22 +2425,26 @@ function restorePlans(id, plans, reconnected) {
   refreshLiveTurns();
 }
 
-function storeHistory(id, page, updates) {
+function storeHistory(id, page, {updates, changedStreams}) {
+  for (const [agent, text] of Object.entries(page.previews || {})) {
+    if (changedStreams.has(agent)) continue;
+    if (!streams.has(id)) streams.set(id, new Map());
+    streams.get(id).set(agent, text);
+  }
   delete page.previews;
   delete page.plans;
-  const messages = new Map(page.rows.map(m => [m.seq,m]));
+  delete page.plan;
+  delete page.pending_plan;
+  const messages = new Map();
+  for (const m of page.rows) messages.set(m.seq,m);
   delete page.rows;
+  page.events = page.events.map(event => typeof event === "number" ? messages.get(event) : event);
   for (const m of updates) {
     if (m.seq <= page.latest) continue;
     updateHistoryPage(page,m);
-    if (page.next === null) {
-      messages.set(m.seq,m);
-      if (messages.size > 240) {
-        page.previous = messages.keys().next().value;
-        messages.delete(page.previous);
-      }
-    }
+    if (page.next === null) messages.set(m.seq,m);
   }
+  trimHistoryRows(page, messages);
   history.set(id,messages);
   historyPages.set(id,page);
 }
@@ -2461,8 +2462,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   if (switchingChat) {
     historyRequest = null;
     historySync = id && (load || syncing) ? id : null;
-    history.delete(activeId);
-    historyPages.delete(activeId);
+    releaseHistory(activeId);
   }
   activeId = id;
   markRoomRead(rooms.get(id));
@@ -2502,9 +2502,7 @@ function forgetRoom(id) {
   rooms.delete(id);
   paperIds=paperIds.filter(key=>key!==id);
   localStorage.setItem("mecode.paper.tabs",JSON.stringify(paperIds));
-  history.delete(id);
-  historyPages.delete(id);
-  streams.delete(id);
+  releaseHistory(id);
   turnInfo.delete(id);
   drafts.delete(id);
   forgetReviewNotes(id);
@@ -2604,9 +2602,10 @@ function applyEvent(event) {
     } else {
       busy.delete(event.agent);
       window.cliAccounts?.schedule();
-      streams.get(id)?.delete(event.agent);
+      updatePreview(id, event.agent);
       const reply = turnEntry(id, event.agent)?.reply;
       turnInfo.get(id)?.delete(event.agent);
+      if (!turnInfo.get(id)?.size) turnInfo.delete(id);
       void notifyTurnFinished(id, event.agent, reply);
       window.mecodeDesk?.finished(id,event.agent);
     }
@@ -2631,19 +2630,15 @@ function applyEvent(event) {
     };
     if (activeId === id) renderContext();
   } else if (event.type === "delta" && room) {
-    if (!streams.has(id)) streams.set(id, new Map());
-    const first = !streams.get(id).has(event.agent);
-    streams.get(id).set(event.agent, event.text);
     turnSignal(id, event.agent);
-    if (activeId === id) scheduleStreams(first);
-    paneFor(id)?.scheduleStreams(first);
+    updatePreview(id, event.agent, event.text);
   } else if (event.type === "message" && room) {
     const message = event.message;
     // The HTTP snapshot may already contain messages buffered by the socket.
     // Avoid replaying their activity, notifications and timeline entries.
     if ((activeId === id || !!paneFor(id)) && message.seq <= (historyPages.get(id)?.latest ?? -1)) {
       if (message.kind === "chat" || message.kind === "error") {
-        streams.get(id)?.delete(message.author);
+        updatePreview(id, message.author);
         if (paneFor(id)) paneFor(id).scheduleStreams();
         else scheduleStreams();
       }
@@ -2658,7 +2653,7 @@ function applyEvent(event) {
       if (roomSort === "activity" || id !== activeId) renderRooms();
     }
     const isReply = message.kind === "chat" || message.kind === "error";
-    if (isReply) streams.get(id)?.delete(message.author);
+    if (isReply) updatePreview(id, message.author);
     if (messageAgents.includes(message.author)) {
       turnSignal(id, message.author, message.kind === "activity" ? message.text : isReply ? "" : undefined);
       if (room.busy.includes(message.author) && isReply) {
@@ -2686,7 +2681,7 @@ function applyEvent(event) {
     const exists = messages.has(message.seq);
     // Keep an older viewport stable when the agent produces a long run of actions.
     // The full history is available through the existing server-side pager.
-    if (!exists && page && renderedMessages >= 240 && !nearBottom()) {
+    if (!exists && page && messages.size >= 2 * historyPageSize && !nearBottom()) {
       page.next = message.seq;
       pageControl(tr("Следующие сообщения →"),page.next);
       pageControl(tr("К последним ↓"),null);
@@ -2697,11 +2692,7 @@ function applyEvent(event) {
       return;
     }
     messages.set(message.seq, message);
-    if (messages.size > 240) {
-      const oldest = messages.keys().next().value;
-      messages.delete(oldest);
-      if (page) page.previous = oldest;
-    }
+    const trimmed = trimHistoryRows(page, messages);
     if (activeId === id) {
       const follow = nearBottom();
       if (!exists) {
@@ -2709,7 +2700,7 @@ function applyEvent(event) {
         const last = Number(tail?.lastSeq ?? tail?.seq);
         if (feed.lastElementChild?.matches("button")) {
           renderChatTimeline();
-        } else if (renderedMessages >= 240) {
+        } else if (trimmed || renderedMessages >= 2 * historyPageSize) {
           renderFeed(true);
         } else if (last < message.seq) {
           const before = feed.lastElementChild;

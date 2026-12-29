@@ -4,7 +4,11 @@ function installCodeBlocks(md) {
   const fence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens,index,options,env,self) => {
     const language = tokens[index].info.trim().split(/\s/)[0].slice(0,40);
-    return '<div class="code-block"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
+    // В pre строки не переносятся. Резервируем их высоту, пока WebView не разложил текст за экраном.
+    const source = tokens[index].content;
+    let lines = !source || source.endsWith("\n") ? 0 : 1;
+    for (let i = source.indexOf("\n"); i >= 0; i = source.indexOf("\n", i + 1)) lines++;
+    return '<div class="code-block" style="--code-lines:' + lines + '"><div class="code-heading"><span>' + md.utils.escapeHtml(language || tr("Код")) +
       tr('</span><button type="button" class="copy-source">Копировать код</button></div>') +
       fence(tokens,index,options,env,self) + '</div>';
   };

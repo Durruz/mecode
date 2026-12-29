@@ -49,6 +49,14 @@
 .message.user.chat .avatar {display:none}
 .message.user.chat .message-body {padding:12px 17px;border-radius:19px 19px 5px 19px;background:var(--raised);border:0}
 .message .markdown pre {max-width:100%;overflow:auto;border-radius:12px}
+@supports (line-height: round(nearest, 1.6em, 1px)) {
+  .feed .message .markdown .code-block pre {
+    /* Иначе WebView округляет 1lh и высоту строки по-разному, сдвигая конец чата. */
+    line-height: round(nearest, 1.6em, 1px);
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto calc(var(--code-lines) * 1lh);
+  }
+}
 .message .markdown table {display:block;max-width:100%;overflow-x:auto}
 .message .markdown img {max-width:100%;height:auto}
 .composer-area {padding-bottom:14px}
@@ -399,8 +407,7 @@
 .message.user .message-meta .chat-tools { order:-1; }
 .message.user .message-meta .chat-tool { width:26px; height:26px; }
 .chat-tools .chat-tool { display:grid; place-items:center; width:30px; height:30px; padding:0; border-radius:7px; }
-.chat-tools svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
-.chat-tools .copied svg { display:none; }
+.chat-tools .chat-tool[data-icon]:not(.copied)::before { content:""; width:16px; height:16px; background:currentColor; mask:var(--chat-icon) center / contain no-repeat; }
 .chat-tools .copied::after { content:"✓"; font-size:16px; }
 .chat-tool { color:var(--muted); font-size:11.5px; font-weight:500; line-height:1.35; background:none; border:1px solid transparent; border-radius:6px; padding:3px 6px; }
 .chat-tool:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); border-color:var(--line); }

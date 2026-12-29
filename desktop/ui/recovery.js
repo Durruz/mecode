@@ -1,14 +1,62 @@
 'use strict';
+const historyPageSize = 120;
 function historyPage(messages, focus, includeBeforeClear) {
   const first = includeBeforeClear ? 0 : Math.max(0, messages.findLastIndex(m=>m.kind==='clear'));
   const index = focus == null ? -1 : messages.findIndex(m=>m.seq===focus);
-  const start = Math.max(first, Math.min(messages.length-120,index<first ? messages.length : index-60));
-  const end = Math.min(messages.length,start+120);
-  return {rows:messages.slice(start,end),previous:start>first?messages[Math.max(first,start-60)].seq:null,
-    next:end<messages.length?messages[Math.min(messages.length-1,end+60)].seq:null};
+  const half = historyPageSize / 2;
+  const start = Math.max(first, Math.min(messages.length-historyPageSize,index<first ? messages.length : index-half));
+  const end = Math.min(messages.length,start+historyPageSize);
+  return {rows:messages.slice(start,end),previous:start>first?messages[Math.max(first,start-half)].seq:null,
+    next:end<messages.length?messages[Math.min(messages.length-1,end+half)].seq:null};
 }
 const historyPages = new Map();
 let historyRequest = null;
+
+// Если человек читает конец, старую страницу убираем целиком. Следующие 120
+// сообщений добавятся по одному, без повторной сборки всей ленты на каждом шаге.
+function trimHistoryRows(page, rows) {
+  if (rows.size <= 2 * historyPageSize) return false;
+  const remove = rows.size - historyPageSize;
+  let index = 0;
+  for (const seq of rows.keys()) {
+    if (page && index === remove - historyPageSize / 2) page.previous = seq;
+    rows.delete(seq);
+    if (++index === remove) break;
+  }
+  return true;
+}
+
+function releaseHistory(id) {
+  history.delete(id);
+  historyPages.delete(id);
+  streams.delete(id);
+}
+
+function historyQuery(focus) {
+  const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear), compact: "true"});
+  if (focus !== null) query.set("focus", String(focus));
+  return query;
+}
+
+// В фоне текст набираемого ответа хранит ядро. При открытии чата ответ
+// /history не должен затереть более свежий фрагмент или воскресить законченный ход.
+function updatePreview(id, agent, text) {
+  const pane = paneFor(id);
+  if (id !== activeId && !pane) return;
+  const pending = id === activeId ? historyRequest : pane.pending;
+  pending?.changedStreams.add(agent);
+  let current = streams.get(id);
+  if (text === undefined) {
+    current?.delete(agent);
+    if (!current?.size) streams.delete(id);
+    return;
+  }
+  if (!current) streams.set(id, current = new Map());
+  const first = !current.has(agent);
+  current.set(agent, text);
+  if (id === activeId) scheduleStreams(first);
+  pane?.scheduleStreams(first);
+}
 
 // A WebSocket message may arrive after the server took the snapshot but before fetch resolves.
 function updateHistoryPage(page, message) {
@@ -21,13 +69,6 @@ function updateHistoryPage(page, message) {
   }
   if ((kind === 'activity' || kind === 'chat') && !page.authors.includes(author)) page.authors.push(author);
   if (kind !== 'chat') return;
-  if (author === 'user' && message.plan) {
-    page.plan = null;
-    page.pending_plan = true;
-  } else if (author !== 'user' && page.pending_plan) {
-    page.plan = message;
-    page.pending_plan = false;
-  }
   if (page.timeline.length === 12) page.timeline.pop();
   page.timeline.push({seq:message.seq, author, text:message.text.slice(0,90)});
 }

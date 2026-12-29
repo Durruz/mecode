@@ -117,10 +117,7 @@ class SplitChat {
   }
 
   reset() {
-    if (this.id) {
-      history.delete(this.id);
-      historyPages.delete(this.id);
-    }
+    if (this.id) releaseHistory(this.id);
     this.id = null;
     this.pending = null;
     cancelAnimationFrame(this.frame);
@@ -146,16 +143,13 @@ class SplitChat {
   async load(focus = null, socket = null, bottom = true) {
     const id = this.id;
     if (!id || !rooms.has(id)) return;
-    const pending = {updates: []};
+    const pending = {updates: [], changedStreams: new Set()};
     this.pending = pending;
     if (!this.feed.children.length) this.feed.textContent = tr("Загружаем историю…");
-    const query = new URLSearchParams({before_clear: String(!!settingsPreferences.showBeforeClear)});
-    if (focus !== null) query.set("focus", focus);
     try {
-      const page = await request(roomPath(id, "/history?" + query));
+      const page = await request(roomPath(id, "/history?" + historyQuery(focus)));
       if (this.pending !== pending || !rooms.has(id) || (socket && socket.readyState !== WebSocket.OPEN)) return;
-      if (socket && page.previews) streams.set(id, new Map(Object.entries(page.previews)));
-      storeHistory(id, page, pending.updates);
+      storeHistory(id, page, pending);
       this.renderHistory(bottom);
       showError(this.el("split-error").id, null);
     } catch (error) {
@@ -209,15 +203,13 @@ class SplitChat {
     const follow = this.nearBottom();
     const rows = history.get(this.id);
     if (rows.has(message.seq)) return;
-    if (rows.size >= 240 && !follow) {
+    if (rows.size >= 2 * historyPageSize && !follow) {
       page.next = message.seq;
       this.more(page.next);
       return;
     }
     rows.set(message.seq, message);
-    if (rows.size > 240) {
-      page.previous = rows.keys().next().value;
-      rows.delete(page.previous);
+    if (trimHistoryRows(page, rows)) {
       this.renderHistory(true);
     } else {
       this.append(message);

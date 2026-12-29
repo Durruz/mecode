@@ -16,6 +16,7 @@ test('Граница очистки не раскрывает старые за�
 function historyContext() {
   const context = vm.createContext({
     activeId:'r', history:new Map(), rooms:new Map([['r',{}]]), historySync:null,
+    streams:new Map(), paneFor:()=>null, scheduleStreams(){},
     settingsPreferences:{showBeforeClear:false}, URLSearchParams,
     roomPath:(_,suffix)=>suffix, renderFeed(){},renderContext(){},nearBottom:()=>false,
     requests:[]
@@ -32,19 +33,59 @@ const snapshot = seq=>({rows:[{seq}],latest:seq,next:null,previous:null,events:[
 test('Запоздалый ответ сервера не меняет выбранную страницу',async()=>{
   const ctx=historyContext();
   const old=ctx.loadHistory('r',false,32), current=ctx.loadHistory('r',false,900);
-  assert.equal(ctx.requests[1].path,'/history?before_clear=false&focus=900');
+  assert.equal(ctx.requests[1].path,'/history?before_clear=false&compact=true&focus=900');
   ctx.requests[1].resolve(snapshot(900));assert.equal(await current,true);
   ctx.requests[0].resolve(snapshot(32));assert.equal(await old,false);
   assert.deepEqual([...ctx.history.get('r').keys()],[900]);
 });
-test('Новые сообщения при загрузке учитываются один раз вместе с ответом на план',async()=>{
+test('Новые сообщения при загрузке учитываются один раз, ответ на план остаётся в истории',async()=>{
   const ctx=historyContext(), pending=ctx.loadHistory('r');
   ctx.incoming({seq:1});
   ctx.incoming({seq:2,kind:'chat',author:'user',text:'план',plan:true});
   for(let i=0;i<2;i++)ctx.incoming({seq:3,kind:'chat',author:'codex',text:'ответ'});
   ctx.requests[0].resolve(snapshot(1));await pending;
   assert.deepEqual([...ctx.history.get('r').keys()],[1,2,3]);
-  assert.equal(ctx.metadata().timeline.length,2);assert.equal(ctx.metadata().plan.seq,3);
+  assert.equal(ctx.metadata().timeline.length,2);
+  assert.equal(ctx.history.get('r').get(3).text,'ответ');
+  assert.equal(ctx.metadata().plan,undefined);
+});
+test('События с текущей страницы используют сами сообщения, за пределами страницы сохраняют текст',async()=>{
+  const ctx=historyContext(), pending=ctx.loadHistory('r');
+  const row={seq:10,kind:'activity',text:'действие'}, old={seq:2,kind:'error',text:'ошибка'};
+  ctx.requests[0].resolve({...snapshot(10),rows:[row],events:[10,old]});
+  await pending;
+  assert.equal(ctx.metadata().events[0],ctx.history.get('r').get(10));
+  assert.equal(ctx.metadata().events[1],old);
+});
+test('Фоновый ответ возвращается из ядра при открытии, новая печать и завершение важнее снимка',async()=>{
+  const ctx=historyContext();
+  ctx.updatePreview('other','codex','фон');
+  assert.equal(ctx.streams.size,0);
+  const pending=ctx.loadHistory('r');
+  ctx.updatePreview('r','codex','новая версия');
+  ctx.updatePreview('r','claude');
+  ctx.requests[0].resolve({...snapshot(1),previews:{codex:'старое',claude:'завершено',acp:'продолжаю'}});
+  await pending;
+  assert.deepEqual(Object.fromEntries(ctx.streams.get('r')),{codex:'новая версия',acp:'продолжаю'});
+  ctx.releaseHistory('r');
+  assert.equal(ctx.streams.size,0);
+  assert.equal(ctx.history.size,0);
+  assert.equal(ctx.metadata(),undefined);
+});
+test('Длинный поток сдвигает окно страницами, переход назад не пропускает строки',()=>{
+  const ctx=historyContext(), rows=new Map(), info={}, all=[];
+  let shifts=0;
+  for(let n=1;n<=1000;n++){
+    const m={seq:n*2,kind:'activity'};
+    all.push(m);rows.set(m.seq,m);
+    if(ctx.trimHistoryRows(info,rows)){
+      shifts++;
+      assert.equal(rows.size,120);
+      assert.equal(ctx.historyPage(all,info.previous,true).rows.at(-1).seq,rows.keys().next().value-2);
+    }
+    assert.ok(rows.size<=240);
+  }
+  assert.equal(shifts,7);
 });
 test('Ответ агента не вставляется в середину старой страницы',async()=>{
   const ctx=historyContext(), pending=ctx.loadHistory('r',false,1);

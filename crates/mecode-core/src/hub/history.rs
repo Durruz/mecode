@@ -12,10 +12,18 @@ pub struct HistoryPage {
     next: Option<u64>,
     latest: u64,
     timeline: Vec<Marker>,
-    events: Vec<Message>,
+    events: Vec<HistoryEvent>,
     authors: Vec<Author>,
     plan: Option<Message>,
     pending_plan: bool,
+}
+// Окно уже получает полные сообщения в rows. На старых страницах последние
+// события могут находиться за её пределами, тогда нужен сам текст.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HistoryEvent {
+    Row(u64),
+    Message(Message),
 }
 #[derive(Serialize)]
 struct Marker {
@@ -35,7 +43,8 @@ fn current_plan(all: &[Message]) -> (Option<&Message>, bool) {
 impl Hub {
     pub fn review_plan(&self, id: &str) -> Option<(u64, String)> {
         let rooms = self.rooms.lock().unwrap();
-        let (plan, _) = current_plan(&rooms.get(id)?.messages);
+        let messages = rooms.get(id)?.messages.read();
+        let (plan, _) = current_plan(&messages);
         plan.map(|m| (m.seq, m.text.clone()))
     }
 
@@ -45,6 +54,16 @@ impl Hub {
         focus: Option<u64>,
         before_clear: bool,
     ) -> anyhow::Result<HistoryPage> {
+        self.history_page_with_options(id, focus, before_clear, false)
+    }
+
+    pub fn history_page_with_options(
+        &self,
+        id: &str,
+        focus: Option<u64>,
+        before_clear: bool,
+        compact: bool,
+    ) -> anyhow::Result<HistoryPage> {
         let mut rooms = self.rooms.lock().unwrap();
         for (key, state) in rooms.iter_mut() {
             if key != id && state.running.is_empty() {
@@ -52,7 +71,7 @@ impl Hub {
             }
         }
         let state = rooms.get(id).context("комната не найдена")?;
-        let mut result = page(&state.messages, focus, before_clear);
+        let mut result = page(&state.messages, focus, before_clear, compact);
         result.plans = self.plans.lock().unwrap().iter()
             .filter(|((room, agent), plan)| room == id && plan.shown && state.running.contains_key(agent))
             .map(|((_, agent), plan)| (*agent, plan.clone()))
@@ -66,7 +85,7 @@ impl Hub {
         Ok(result)
     }
 }
-fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage {
+fn page(all: &[Message], focus: Option<u64>, before_clear: bool, compact: bool) -> HistoryPage {
     let first = if before_clear {
         0
     } else {
@@ -83,7 +102,8 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
     let previous = (start > 0).then(|| visible[start.saturating_sub(PAGE / 2)].seq);
     let next = (end < visible.len()).then(|| visible[(end + PAGE / 2).min(visible.len() - 1)].seq);
     let mut authors = Vec::new();
-    let (plan, pending_plan) = current_plan(all);
+    // Проверка запуска получает план отдельно через review_plan, живые планы идут в plans.
+    let (plan, pending_plan) = if compact { (None, false) } else { current_plan(all) };
     let mut count = 0usize;
     for (index, m) in all.iter().enumerate() {
         if matches!(m.kind, MessageKind::Activity | MessageKind::Chat)
@@ -111,10 +131,17 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
     }
     let events = all
         .iter()
+        .enumerate()
         .rev()
-        .filter(|m| matches!(m.kind, MessageKind::Activity | MessageKind::Error))
+        .filter(|(_, m)| matches!(m.kind, MessageKind::Activity | MessageKind::Error))
         .take(12)
-        .cloned()
+        .map(|(index, m)| {
+            if compact && (first + start..first + end).contains(&index) {
+                HistoryEvent::Row(m.seq)
+            } else {
+                HistoryEvent::Message(m.clone())
+            }
+        })
         .collect();
     HistoryPage {
         previews: HashMap::new(),
@@ -133,6 +160,9 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn page(all: &[Message], focus: Option<u64>, before_clear: bool) -> HistoryPage {
+        super::page(all, focus, before_clear, false)
+    }
     #[test]
     fn history_windows() {
         let mut all: Vec<_> = (1..=10000)
@@ -172,7 +202,7 @@ mod tests {
         assert_eq!(p.rows[0].seq, 19002);
         assert!(p.previous.is_none());
         assert_eq!(p.plan.unwrap().seq, 8);
-        assert_eq!(p.events[0].seq, 10);
+        assert!(matches!(&p.events[0], HistoryEvent::Message(m) if m.seq == 10));
         assert_eq!(p.timeline[0].seq, 19004);
         assert_eq!(page(&all, Some(500), true).rows[60].seq, 500);
         all[9997].plan = true;
@@ -182,5 +212,31 @@ mod tests {
         assert!(pending && reply.is_none());
         all[9999].author = Author::Codex;
         assert_eq!(current_plan(&all).0.unwrap().seq, 20000);
+    }
+
+    #[test]
+    fn compact_history_reuses_visible_events_without_losing_off_page_entries() {
+        let mut rows: Vec<_> = (1..=140).map(|seq| Message {
+            seq, ts: Utc::now(), author: Author::Codex, kind: MessageKind::Chat,
+            text: "пример".into(), attachments: vec![], plan: false, read_only: false, to: Vec::new(),
+        }).collect();
+        rows[0].kind = MessageKind::Error;
+        rows[19].kind = MessageKind::Clear;
+        rows[20].author = Author::User;
+        rows[20].plan = true;
+        rows[21].text = "длинный план".repeat(500);
+        rows[139].kind = MessageKind::Activity;
+        rows[139].text = "длинная команда".repeat(500);
+        let full = serde_json::to_value(page(&rows, None, false)).unwrap();
+        let compact = serde_json::to_value(super::page(&rows, None, false, true)).unwrap();
+        assert_eq!(compact["rows"], full["rows"]);
+        assert_eq!(compact["events"][0], 140);
+        assert_eq!(compact["events"][1], full["events"][1]);
+        assert_eq!(full["events"][0]["seq"], 140);
+        assert_eq!(full["plan"]["seq"], 22);
+        assert!(compact["plan"].is_null());
+        let early = serde_json::to_value(super::page(&rows, Some(1), true, true)).unwrap();
+        assert_eq!(early["events"][0], full["events"][0]);
+        assert_eq!(early["events"][1], 1);
     }
 }

@@ -678,6 +678,8 @@ struct HistoryQuery {
     focus: Option<u64>,
     #[serde(default)]
     before_clear: bool,
+    #[serde(default)]
+    compact: bool,
 }
 
 async fn history_page(
@@ -685,7 +687,7 @@ async fn history_page(
     Path(id): Path<String>,
     Query(query): Query<HistoryQuery>,
 ) -> ApiResult<mecode_core::hub::history::HistoryPage> {
-    Ok(Json(hub.history_page(&id, query.focus, query.before_clear)?))
+    Ok(Json(hub.history_page_with_options(&id, query.focus, query.before_clear, query.compact)?))
 }
 
 async fn messages(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<Vec<mecode_core::Message>> {
