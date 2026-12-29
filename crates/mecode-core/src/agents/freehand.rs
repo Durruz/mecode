@@ -12,6 +12,8 @@ use tokio_util::sync::CancellationToken;
 use super::{AgentEvent, Permission, TurnSpec, run_jsonl};
 use crate::tokens::TurnUsage;
 
+mod bridge;
+
 pub const PROFILE: &str = "mecode:freehand";
 
 fn resources() -> anyhow::Result<PathBuf> {
@@ -51,7 +53,7 @@ pub async fn models(data: &Path, env: Vec<(String, String)>) -> anyhow::Result<V
         }
     }
     // Не обрываем ротацию токена ChatGPT (тайм-аут 60 с) при получении каталога.
-    query(cmd, 80).await
+    bridge::catalog(&query(cmd, 80).await?)
 }
 
 async fn query(mut cmd: Command, seconds: u64) -> anyhow::Result<Value> {
@@ -73,11 +75,9 @@ pub(crate) async fn run(
     } else {
         &spec.settings.model
     };
-    let mcp: Vec<_> = spec.mcp_servers.iter().filter(|s| s.freehand).map(|s| {
-        json!({"name":s.name, "command":s.command, "args":s.args, "env":s.env})
-    }).collect();
     let request = json!({
-        "mcp": mcp,
+        "mcp": bridge::mcp(&spec.mcp_servers),
+        "plan_window": bridge::plan_window(model),
         "workspace": std::path::absolute(&spec.workspace)?, "session": spec.session, "model": model, "effort": spec.settings.effort,
         "prompt": format!("{}\n\n{}", spec.system, spec.prompt), "images": spec.images,
     });
@@ -95,13 +95,13 @@ fn events(event: Value) -> Vec<AgentEvent> {
     let count = |key: &str| event[key].as_u64().unwrap_or_default();
     match event["type"].as_str() {
         Some("session") => event["id"].as_str().map(|id| AgentEvent::Session(id.into())).into_iter().collect(),
-        Some("activity") => vec![AgentEvent::Activity(text())],
-        Some("shell_start") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::Start {
-            id: "freehand".into(), command: text(),
-        })],
-        Some("shell_end") => vec![AgentEvent::Terminal(crate::hub::console::ShellEvent::End {
-            id: "freehand".into(), output: Some(text()), code: event["code"].as_i64(), failed: event["failed"] == true,
-        })],
+        Some("tool_start") => bridge::tool_start(&event),
+        Some("shell_end") => vec![bridge::shell_end(event["text"].as_str().unwrap_or_default())],
+        Some("retry") => {
+            let wait = event["wait_s"].as_f64().unwrap_or_default();
+            vec![AgentEvent::Activity(format!("FreeHand: повтор запроса через {wait:.1} с"))]
+        }
+        Some("transcript_edit" | "compaction_start") => vec![AgentEvent::Activity("FreeHand: обновление контекста".into())],
         Some("delta") => vec![AgentEvent::Delta(text())],
         Some("text") => vec![AgentEvent::Text(text())],
         Some("error") => vec![AgentEvent::Error(text())],
