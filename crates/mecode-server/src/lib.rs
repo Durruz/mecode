@@ -126,6 +126,7 @@ fn router_with_origin(
         .route("/api/limits/refresh", post(refresh_limits))
         .route("/api/tokens", get(tokens))
         .route("/api/tokens/daily", post(daily_tokens))
+        .route("/api/tokens/summary", post(token_summary))
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(persistent::routes())
@@ -888,6 +889,14 @@ async fn daily_tokens(
     let path = hub.data_dir().join("tokens.jsonl");
     let days = tokio::task::spawn_blocking(move || mecode_core::usage_chart::daily(&path, &edges)).await??;
     Ok(Json(days))
+}
+
+async fn token_summary(
+    State(hub): State<Arc<Hub>>,
+    Json(query): Json<mecode_core::usage_chart::ReportRequest>,
+) -> ApiResult<mecode_core::usage_chart::Report> {
+    let path = hub.data_dir().join("tokens.jsonl");
+    Ok(Json(tokio::task::spawn_blocking(move || query.read(&path)).await??))
 }
 
 async fn tokens(State(hub): State<Arc<Hub>>, Query(query): Query<TokenQuery>) -> Json<serde_json::Value> {

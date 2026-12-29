@@ -20,24 +20,21 @@ function load(script, globals = {}) {
   vm.runInContext(fs.readFileSync(path.join(__dirname,'..','ui',script+'.js'),'utf8'),context);
   return context;
 }
-const sample={providers:{claude:{label:null,usage:{turns:2,input_tokens:20,output_tokens:7,cache_read_tokens:10,estimated_turns:1},models:{a:{tokens:25,estimated:true},b:{tokens:2,estimated:false}}}}};
-test('Старые журналы: имена, кэш и оценочные ходы; запрос не возвращает историю',async()=>{
+test('Одинаковые виджеты одновременно запрашивают только одну сводку',async()=>{
   let calls=0;
-  const c=load('usage',{providerInfo:new Map(),names:{claude:'Claude'},request:async(url,method,edges)=>{
+  const summary={total:54,input:40,output:14,cached:20,turns:4,estimated:2,providerList:[['Claude',54]]};
+  const c=load('usage',{providerInfo:new Map(),names:{claude:'Claude'},request:async(url,method,query)=>{
     calls++;
-    assert.equal(url,'/api/tokens/daily');assert.equal(method,'POST');assert.equal(edges.length,8);
-    return [sample,sample];
+    assert.equal(url,'/api/tokens/summary');assert.equal(method,'POST');assert.equal(query.edges.length,8);
+    assert.equal(query.labels.claude,'Claude');assert.equal(query.chart,false);
+    return {periods:{7:summary}};
   }});
   const [a,b]=await Promise.all([c.loadTokenSummary(7),c.loadTokenSummary(7)]);
-  assert.equal(calls,1);assert.equal(a,b);
-  assert.deepEqual([a.total,a.input,a.output,a.cached,a.turns,a.estimated],[54,40,14,20,4,2]);
-  assert.deepEqual([...a.providerList[0]],['Claude',54]);
-  assert.equal(a.groupList[0].total,50);
-  assert.equal(a.days.values().next().value.groups.get(a.groupList[1].key),2);
+  assert.equal(calls,1);assert.equal(a,b);assert.equal(a,summary);
 });
 test('Сбой статистики не блокирует повторную загрузку', async()=>{
   let calls=0;
-  const c=load('usage',{request:async()=>{if(!calls++) throw Error('offline');return [];}});
+  const c=load('usage',{providerInfo:new Map(),names:{},request:async()=>{if(!calls++) throw Error('offline');return {periods:{7:{total:0}}};}});
   await assert.rejects(c.loadTokenSummary(7),/offline/);
   assert.equal((await c.loadTokenSummary(7)).total,0);
 });

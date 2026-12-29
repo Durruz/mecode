@@ -80,7 +80,7 @@ def usage_log():
 def check_usage(page):
     """Блок «Расход токенов» на числах из usage_log."""
     page.set_viewport_size({"width": 1280, "height": 700})
-    page.evaluate("async()=>{localStorage.setItem('mecode.usagePeriod','7');const native=request;window.usageCalls=0;request=(url,...rest)=>{if(url==='/api/tokens/daily')usageCalls++;return native(url,...rest)};await openSettingsSection('usage')}")
+    page.evaluate("async()=>{localStorage.setItem('mecode.usagePeriod','7');const native=request;window.usageCalls=0;request=(url,...rest)=>{if(url==='/api/tokens/summary')usageCalls++;return native(url,...rest)};await openSettingsSection('usage')}")
     page.locator(".usage-models tbody tr").first.wait_for()
     number = "e=>Number(e.title.replace(/\\D/g,''))"
     total = page.locator(".usage-facts dd").first.evaluate(number)
@@ -90,6 +90,7 @@ def check_usage(page):
     assert all(part in text for part in ("Opus 5.6", "помогала в 1 ответе", "GPT-6.3 Astra", "Модель не указана")), text
     page.locator(".stats-tabs").scroll_into_view_if_needed()
     before = page.evaluate("()=>[document.querySelector('.settings-main').scrollTop,usageCalls]")
+    assert before[1] >= 1, before
     for days in (30, 90, 7):
         page.locator(".stats-tabs button", has_text=f"{days} дней").click()
         assert page.locator(".usage-day").count() == days

@@ -3,6 +3,9 @@ use crate::tokens::{TokenUsage, UsageTotals};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
+mod report;
+pub use report::{Report, ReportRequest};
+
 #[derive(Default, Serialize)]
 pub struct Day {
     pub providers: BTreeMap<String, Provider>,
@@ -64,14 +67,19 @@ fn aggregate(rows: impl Iterator<Item = TokenUsage>, edges: &[i64]) -> Vec<Day> 
     days
 }
 
-pub fn daily(path: &Path, edges: &[i64]) -> anyhow::Result<Vec<Day>> {
+fn validate(edges: &[i64], allow_today: bool) -> anyhow::Result<()> {
     anyhow::ensure!(
-        matches!(edges.len(), 8 | 31 | 91)
+        (matches!(edges.len(), 8 | 31 | 91) || (allow_today && edges.len() == 2))
             && edges.windows(2).all(|pair| {
                 (20 * 3600000..=28 * 3600000).contains(&pair[1].saturating_sub(pair[0]))
             }),
         "Некорректный диапазон календарных дней"
     );
+    Ok(())
+}
+
+pub fn daily(path: &Path, edges: &[i64]) -> anyhow::Result<Vec<Day>> {
+    validate(edges, false)?;
     Ok(aggregate(crate::tokens::entries(path), edges))
 }
 

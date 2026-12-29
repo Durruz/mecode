@@ -4,19 +4,18 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 const path = require("node:path");
-test("Today uses a supported seven-day request and excludes previous days", async()=>{
-  const context={providerInfo:new Map(),names:{codex:"Codex"},request:async(url,method,edges)=>{
-    assert.equal(url,"/api/tokens/daily");
+test("Today requests only the current local day", async()=>{
+  const context={providerInfo:new Map(),names:{codex:"Codex"},request:async(url,method,query)=>{
+    assert.equal(url,"/api/tokens/summary");
     assert.equal(method,"POST");
-    assert.equal(edges.length,8);
-    return Array.from({length:7},(_,i)=>({providers:{codex:{models:{},usage:{
-      input_tokens:i+1,output_tokens:2,cache_read_tokens:0,turns:1,estimated_turns:0
-    }}}}));
+    assert.equal(query.chart,false);
+    assert.equal(query.edges.length,2);
+    assert.equal(new Date(query.edges[0]).getHours(),0);
+    return {periods:{1:{total:9,input:7,cached:0}}};
   }};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../ui/usage.js"),"utf8"),context);
   const stats=await context.loadTokenSummary(1);
   assert.equal(stats.total,9);
-  assert.equal(stats.days.size,1);
   assert.equal(stats.input,7);
   assert.equal(stats.cached,0);
 });
