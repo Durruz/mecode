@@ -353,12 +353,14 @@ function settingsCheck(page, label, checked, change) {
   page.append(wrapper);
 }
 
-function settingsForm(page, fields, action, submit) {
+function settingsForm(page, fields, action, submit, ...extra) {
   const form = node("form", "settings-fields");
   const button = node("button", "send", action);
   const status = node("div", "settings-status");
   status.setAttribute("role", "status");
-  form.append(...fields, status, button);
+  const footer = node("div", "settings-actions");
+  footer.append(button, ...extra, status);
+  form.append(...fields, footer);
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     button.disabled = true;
@@ -373,6 +375,18 @@ function settingsForm(page, fields, action, submit) {
     }
   });
   page.append(form);
+}
+
+// Подзаголовок страницы: слева название, справа действия.
+function settingsHeading(title, ...actions) {
+  const heading = node("div", "settings-heading");
+  heading.append(typeof title === "string" ? node("h4", "", title) : title);
+  if (actions.length) {
+    const row = node("div", "settings-row");
+    row.append(...actions);
+    heading.append(row);
+  }
+  return heading;
 }
 
 function settingInvoke(command, args) {
@@ -407,11 +421,23 @@ async function renderAiSettings(page) {
   autoTitle.className = "bb-switch";
   autoTitle.setAttribute("role", "switch");
   autoTitle.setAttribute("aria-label", tr("Заполнять заголовки других чатов без названия"));
-  settingsForm(page, [
+  autoTitle.addEventListener("change", async () => {
+    autoTitle.disabled = true;
+    try {
+      await saveCoreSettings({ auto_title_rooms: autoTitle.checked });
+      showError("settings-error", null);
+    } catch (error) {
+      autoTitle.checked = !autoTitle.checked;
+      showError("settings-error", error);
+    } finally {
+      autoTitle.disabled = false;
+    }
+  });
+  page.append(
     bbCard(tr("Заголовки чатов"),
       bbRow(tr("Источник заголовка"), tr("Mecode формирует заголовок локально из первого сообщения."), null),
       bbRow(tr("Заполнять заголовки других чатов без названия"), tr("Для чатов, созданных кнопкой «Новый чат», заголовок из первого сообщения включён автоматически."), autoTitle)),
-  ], tr("Сохранить"), () => saveCoreSettings({ auto_title_rooms: autoTitle.checked }));
+  );
 }
 
 async function renderProviderSettings(page) {
@@ -426,7 +452,7 @@ async function renderProviderSettings(page) {
   page.append(bbCard(tr("Общие"),
     await bbFastToggle(config),
     ...["claude", "codex"].map(agent => bbToggle(agent === "claude" ? "collapseClaude" : "collapseCodex",
-      tr("Сворачивать ход работы ") + names[agent], tr("Показывать только последние шаги, остальные открываются по нажатию. Сообщения агента видны всегда."),
+      tr`Сворачивать ход работы ${names[agent]}`, tr("Показывать только последние шаги, остальные открываются по нажатию. Сообщения агента видны всегда."),
       collapse => {
         for (const steps of feed.querySelectorAll(".agent-reply." + agent + " .reply-steps")) steps.open = !collapse;
       }))));
@@ -531,7 +557,7 @@ function renderBrowserSettings(page) {
   page.append(
     bbCard(tr("Ссылки из чата"),
       bbToggle("rewriteLocalhost", tr("Переписывать ссылки localhost"), tr("Подставлять адрес, по которому открыт Mecode, в ссылки на локальный сервер."))),
-    node("h4", "", tr("Открыть страницу")),
+    settingsHeading(tr("Открыть страницу")),
     form);
 }
 
@@ -551,14 +577,12 @@ function renderRemoteSettings(page) {
   address.placeholder = "https://mecode.example.com";
   const open = settingsButton(tr("Открыть сервер"), () => void openMecodeUrl(settingsPreferences.selfHostUrl));
   open.disabled = !settingsPreferences.selfHostUrl;
-  page.append(node("p", "", tr("Укажите HTTPS-адрес своего сервера Mecode. Этот же адрес открывается в браузере телефона. Вход проверяет прокси вашего сервера.")));
   settingsForm(page, [settingsField(tr("Адрес сервера"), address)], tr("Сохранить"), () => {
     const origin = selfHostOrigin(address.value);
     setDesktopPreference("selfHostUrl", origin);
     address.value = origin;
     open.disabled = !origin;
-  });
-  page.append(open);
+  }, open);
   page.append(bbCard(tr("В домашней сети"),bbRow(tr("Локальный сервер"), tr("QR-код, права и привязка телефона на этом ПК."),prefsLink(tr("Компьютеры"), "machines"))));
 }
 
@@ -616,7 +640,7 @@ function renderDeviceSettings(page) {
     }catch(e){reset();showError('settings-error',e);}
   },'bb-button');
   page.append(bbCard(tr('Привязка устройств'),bbRow(tr('Права устройства'),tr('Для смены прав отзовите доступ и привяжите браузер заново.'),access),
-    bbRow(tr('Одноразовый код'),tr('Введите его в браузере телефона в течение 5 минут.'),issue),description,codeBox,
+    description,bbRow(tr('Одноразовый код'),tr('Введите его в браузере телефона в течение 5 минут.'),issue),codeBox,
     bbRow(tr('Устройства'),tr('Отзыв отключит браузер от сервера.'),settingsButton(tr('Обновить'),reload,'bb-button')),list));
   void reload();
 }
@@ -731,8 +755,7 @@ async function renderProjects(page) {
     return { ...current, instructions: current.instructions || "", folders: [...(current.folders || [])], memory: [...(current.memory || [])], github_read: Boolean(current.github_read) };
   };
 
-  const top = node("div", "settings-row");
-  top.append(settingsButton(tr("＋ Добавить проект"), async () => {
+  const add = settingsButton(tr("＋ Добавить проект"), async () => {
     try {
       const folder = await pickProjectFolder(tr("Выберите папку проекта"));
       if (!folder) return;
@@ -742,12 +765,8 @@ async function renderProjects(page) {
       showError("settings-error", null);
       await reload();
     } catch (error) { fail(error); }
-  }));
-  top.classList.add("projects-toolbar");
-  top.prepend(node("strong", "", tr`Сохранённые проекты · ${projects.length}`));
-  top.lastElementChild.className = "bb-button pref-main-action";
-  page.append(top);
-  appendWorkspaceFolders(page,projects,reload,fail);
+  }, "bb-button pref-main-action");
+  page.append(settingsHeading(tr`Сохранённые проекты · ${projects.length}`, add));
   if (!projects.length && !selectedFolder) page.append(node("p", "settings-empty", tr("Проектов пока нет. Добавьте папку, чтобы собрать чаты, память и контекст в одном месте.")));
 
   for (const project of projects) {
@@ -761,7 +780,6 @@ async function renderProjects(page) {
     card.append(node("small", "settings-code", settingsPath(project.workspace)));
 
     const actions = node("div", "settings-row");
-    if (project.available && connected) actions.append(settingsButton(tr("Новый чат"), () => { $("settings-dialog").close(); void createQuickChat(project.workspace); }));
     actions.classList.add("project-manage");
     const name = node("input", "bb-input");
     name.type = "text";
@@ -780,10 +798,11 @@ async function renderProjects(page) {
         await settingInvoke("projects_remove", { projectId: project.id });
         await reload();
       } catch (error) { fail(error); }
-    }));
+    }, "icon-button is-danger"));
     card.append(actions);
     if (project.available) {
       const links = node("div","settings-row project-links");
+      if (connected) links.append(settingsButton(tr("Новый чат"), () => { $("settings-dialog").close(); void createQuickChat(project.workspace); }));
       for (const [id,label] of [["files",tr("Файлы")],["git","Git"],["pull-requests",tr("Запросы на слияние")],["memory",tr("Память")]]) {
         const go=settingsButton(label,()=>{settingsWorkspaceKey=workspaceKey(project.workspace);void openSettingsSection(id);},"bb-button");
         go.prepend(preferenceIcon(id));links.append(go);
@@ -857,7 +876,7 @@ async function renderProjects(page) {
     const drawNotes = () => {
       notes.replaceChildren();
       for (const note of contextOf(project).memory) {
-        const item = node("li");
+        const item = node("li", "pref-pair");
         item.append(node("span", "", note.text), settingsButton("✕", async () => {
           try {
             const context = contextOf(project);
@@ -936,7 +955,7 @@ async function renderProjects(page) {
     const drawFolders = () => {
       folderList.replaceChildren();
       for (const folder of contextOf(project).folders) {
-        const item = node("li");
+        const item = node("li", "pref-pair");
         item.append(node("span", "settings-code", folder), settingsButton("✕", async () => {
           try {
             const context = contextOf(project);
@@ -965,6 +984,7 @@ async function renderProjects(page) {
     page.append(card);
   }
   projectToOpen = null;
+  appendWorkspaceFolders(page,projects,reload,fail);
   if (projects.length) {
     const budget = node("input", "bb-input");
     budget.type = "number";
@@ -988,7 +1008,7 @@ async function renderProjects(page) {
 
 async function renderMachineSettings(page) {
   const machine = await settingInvoke("workspace_machine");
-  const card = bbCard(tr("Этот компьютер"),bbRow(machine.name,tr`${machine.os} · ${machine.arch} · ${machine.logical_cpus} логических процессоров`,null));
+  const card = bbCard(tr("Этот компьютер"),bbRow(machine.name,tr`${machine.os.replace(/^./, c => c.toUpperCase())} · ${machine.arch} · логических процессоров: ${machine.logical_cpus}`,null));
   if (machine.keep_awake_supported) {
     const keep = node('input','bb-switch');keep.type='checkbox';keep.checked=machine.keep_awake;
     keep.setAttribute('role','switch');keep.setAttribute('aria-label',tr('Не переводить компьютер в сон'));
@@ -1126,7 +1146,7 @@ async function renderEnvironmentSettings(page) {
         } catch (error) {
           showError("settings-error", error);
         }
-      }, "bb-button");
+      }, "bb-button is-danger");
       const row = bbRow(name, tr("Значение скрыто"), remove);
       row.querySelector("strong").classList.add("settings-code");
       return row;
@@ -1163,13 +1183,17 @@ async function renderEnvironmentSettings(page) {
 
   scope.addEventListener("change", draw);
   page.append(
-    node("p", "settings-note", tr("Общие переменные доступны процессам агентов во всех чатах. Переменные проекта перекрывают общие для чатов в его папке.")),
-    bbCard(null, bbRow(tr("Показывать переменные для"), null, scope)),
+    bbCard(null, bbRow(tr("Показывать переменные для"), tr("Общие переменные доступны процессам агентов во всех чатах. Переменные проекта перекрывают общие для чатов в его папке."), scope)),
     body);
   draw();
   const known = node("ul", "settings-list");
-  for (const entry of variables) known.append(node("li", "settings-code", `${entry.name} · ${entry.present ? tr("доступна процессу") : tr("не задана")}`));
-  if (variables.length) page.append(node("h4", "", tr("Среда приложения")), known);
+  for (const entry of variables) {
+    const item = node("li", "pref-pair");
+    item.append(node("code", "", entry.name),
+      node("span", entry.present ? "pref-badge is-on" : "pref-badge", entry.present ? tr("доступна процессу") : tr("не задана")));
+    known.append(item);
+  }
+  if (variables.length) page.append(settingsHeading(tr("Среда приложения")), known);
 }
 
 async function renderUpdatesSettings(page) {
@@ -1181,7 +1205,7 @@ async function renderUpdatesSettings(page) {
 }
 
 async function renderExtensionsSettings(page, catalogPage, openCatalog) {
-  const list = node("ul", "settings-list");
+  const list = node("ul", catalogPage ? "settings-list market-catalog" : "settings-list");
   let snapshot = await settingInvoke("extensions_list");
   const matches=catalogPage ? marketFilters(page,draw) : null;
   const run = async (button, command, args) => {
@@ -1239,12 +1263,13 @@ async function renderExtensionsSettings(page, catalogPage, openCatalog) {
       const toggle = settingsButton(enabled ? tr("Отключить") : tr("Включить"), () => {
         void run(toggle, "extensions_set_enabled", { pluginId: plugin.id, enabled: !enabled });
       });
-      item.append(toggle);
       const remove = settingsButton(tr("Удалить"), async () => {
         if (!await confirmChatAction(tr("Удалить расширение?"), plugin.name, tr("Удалить"))) return;
         void run(remove, "extensions_uninstall", { pluginId: plugin.id });
-      });
-      item.append(remove);
+      }, "icon-button is-danger");
+      const controls = node("div", "settings-row");
+      controls.append(toggle, remove);
+      item.append(controls);
       if (enabled) {
         if (plugin.prompts.length) {
           const prompts = node("ul", "settings-list");
@@ -1303,7 +1328,7 @@ async function renderExtensionsSettings(page, catalogPage, openCatalog) {
         if (page.isConnected) showError("settings-error", error);
       }
     });
-    page.append(importButton);
+    page.querySelector(".market-filters").append(importButton);
   }
   page.append(list);
   draw();
@@ -1320,7 +1345,7 @@ function renderQuestionSettings(page) {
   const toggle = node('input','bb-switch');toggle.type='checkbox';toggle.setAttribute('role','switch');
   toggle.setAttribute('aria-label',tr('Показывать кнопки ответов'));toggle.checked=agentAnswerButtons();
   const sample=node('div','settings-row');
-  const note=node('small','settings-status',tr('Пример не изменяет чат.'));
+  const note=node('small','settings-note',tr('Пример не изменяет чат.'));
   const example=bbCard(tr('Пример'),bbRow(tr('Что проверить сначала?'),null,null),sample,note);
   function draw(){
     sample.replaceChildren();
@@ -1345,7 +1370,7 @@ async function renderConcurrencySettings(page) {
   limit.max = "64";
   limit.value = config.max_concurrent_agents ?? "";
   limit.placeholder = tr("Без ограничения");
-  settingsForm(page, [settingsField(tr("Одновременные запуски агентов"), limit)], tr("Сохранить"), () =>
+  settingsForm(page, [bbRow(tr("Одновременные запуски агентов"), tr("От 1 до 64. Остальные запуски ждут в очереди."), limit)], tr("Сохранить"), () =>
     saveCoreSettings({ max_concurrent_agents: limit.value ? Number(limit.value) : null })
   );
 }
@@ -1374,16 +1399,14 @@ async function renderRetrySettings(page) {
   retries.min = "0";
   retries.max = "3";
   retries.value = config.provider_start_retries ?? 0;
-  page.append(settingsHint(tr("Ошибки запуска CLI"), tr("От 0 до 3 повторов. После успешного запуска процесса Mecode не повторяет запрос к модели.")));
-  settingsForm(page, [settingsField(tr("Повторные попытки"), retries)], tr("Сохранить"), () => saveCoreSettings({ provider_start_retries: Number(retries.value) }));
+  settingsForm(page, [bbRow(tr("Повторные попытки"), tr("От 0 до 3 повторов. После успешного запуска процесса Mecode не повторяет запрос к модели."), retries)], tr("Сохранить"), () => saveCoreSettings({ provider_start_retries: Number(retries.value) }));
 }
 
 async function renderGitSettings(page, roomId) {
   const prefix = node("input");
   prefix.value = settingsPreferences.branchPrefix;
   prefix.placeholder = tr("Без префикса");
-  page.append(node("p", "", tr("Префикс добавляется к имени новой ветки чата. Например, feature/ или fix-.")));
-  settingsForm(page, [settingsField(tr("Префикс новой ветки"), prefix)], tr("Сохранить"), async () => {
+  settingsForm(page, [bbRow(tr("Префикс новой ветки"), tr("Префикс добавляется к имени новой ветки чата. Например, feature/ или fix-."), prefix)], tr("Сохранить"), async () => {
     const value = prefix.value;
     await settingInvoke("workspace_validate_branch_prefix", { prefix: value });
     setDesktopPreference("branchPrefix", value);
@@ -1424,7 +1447,7 @@ async function renderGitSettings(page, roomId) {
     item.firstElementChild.append(node("span", "change-kind", gitChangeName(change.status)));
     list.append(item);
   }
-  page.append(status.changes.length ? list : node("p", "settings-empty", tr("Рабочая копия чистая")));
+  if (status.changes.length) page.append(list);
   if (status.truncated) page.append(node("p", "settings-empty", tr("Показана часть изменений.")));
 }
 
@@ -1458,7 +1481,7 @@ async function renderPullRequestSettings(page,roomId) {
 }
 
 function renderUsageSettings(page) {
-  const chart=node('section','settings-usage');
+  const chart=node('section','settings-usage'),period=node('div');
   const cards=node('div','prefs-quotas');
   const refresh=settingsButton(tr('Обновить'), async()=>{
     const confirmed=await confirmChatAction(tr('Обновить лимиты?'), tr('Будет запрошена квота всех провайдеров. Проверка Claude может израсходовать часть лимита.'), tr('Обновить'));
@@ -1466,14 +1489,15 @@ function renderUsageSettings(page) {
     await loadLimits(true,'all');
   },'bb-button');
   refresh.disabled=quotaRequest || !connected;
-  page.append(bbCard(tr('Квоты и подписки'),bbRow(tr('Последние данные'), tr('Только для провайдеров, которые передают лимиты. Процент показывает использованную долю.'),refresh)),cards,node('h4','bb-card-title',tr('Расход токенов')),chart);
-  renderQuotaCards(cards,limitAgentIds());
-  void loadLimits();
-  void renderModelsContent(chart);
-  page.append(settingsButton(tr("Показать лимиты слева"), () => {
+  const aside=settingsButton(tr("Показать лимиты слева"), () => {
     $("settings-dialog").close();
     $("open-limits").click();
-  }, "bb-button"));
+  }, "bb-button");
+  page.append(bbCard(tr('Квоты и подписки'),bbRow(tr('Последние данные'), tr('Только для провайдеров, которые передают лимиты. Процент показывает, сколько осталось.'),refresh),
+    bbRow(tr("Лимиты рядом с чатами"),tr("Те же данные в панели слева."),aside)),cards,settingsHeading(tr('Расход токенов'),period),chart);
+  renderQuotaCards(cards,limitAgentIds());
+  void loadLimits();
+  void renderTokenUsage(chart,period);
 }
 
 async function renderLibrarySettings(page, kind) {
@@ -1487,11 +1511,13 @@ async function renderLibrarySettings(page, kind) {
   editor.required = true;
   editor.maxLength = 32000;
   const clear = settingsButton(tr("Новая запись"), () => edit(null));
+  const heading = settingsHeading(tr("Новая запись"));
   let record = null;
   let currentFilter = 0;
 
   function edit(entry) {
     record = entry;
+    heading.firstElementChild.textContent = entry?.title || tr("Новая запись");
     title.value = entry?.title || "";
     editor.value = entry?.text || "";
     title.focus();
@@ -1505,7 +1531,7 @@ async function renderLibrarySettings(page, kind) {
     for (const entry of results) {
       const item = node("li");
       const row = node("div", "settings-row");
-      row.append(settingsButton(entry.title, () => edit(entry)));
+      row.append(settingsButton(entry.title, () => edit(entry), "library-title"));
       if (kind === "workflow") {
         const use = settingsButton(tr("В поле чата"), () => {
           $("settings-dialog").close();
@@ -1552,7 +1578,7 @@ async function renderLibrarySettings(page, kind) {
         } catch (error) {
           if (page.isConnected) showError("settings-error", error);
         }
-      }));
+      }, "icon-button is-danger"));
       item.append(row);
       list.append(item);
     }
@@ -1562,19 +1588,22 @@ async function renderLibrarySettings(page, kind) {
   search.addEventListener("input", () => void refresh().catch((error) => {
     if (page.isConnected) showError("settings-error", error);
   }));
-  if (kind === "workflow") page.append(node("p", "", tr("Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому.")));
   search.placeholder=tr("Поиск по названию и тексту");
   search.setAttribute("aria-label",search.placeholder);
-  if(kind==="skill") {
-    page.append(node("p", "settings-note", tr("Создайте навык или импортируйте SKILL.md. Чтобы добавить инструкции в сообщение, выберите «Навыки» в чате.")));
+  const toolbar=node("div","settings-row library-controls");toolbar.append(search,clear);
+  page.append(toolbar,list,heading);
+  const fields=[settingsField(tr("Название"), title), settingsField(tr("Текст"), editor)];
+  if (kind === "workflow") fields.push(node("p", "settings-note", tr("Разделяйте шаги строкой с тремя дефисами (---). При запуске выбранный агент выполнит шаги по порядку в отдельном чате. Шаг можно начать с @claude, @codex или @acp — тогда его выполнит этот агент, например проверку можно поручить другому.")));
+  if (kind === "skill") {
     title.placeholder=tr("Название навыка");
     editor.placeholder=tr("Инструкции для агента");
-    skillImport(page,edit);
+    const {button,file,info}=skillImport(edit);
+    toolbar.append(button,file);
+    fields.push(info);
   }
-  const toolbar=node("div","settings-row library-controls");toolbar.append(search,clear);
-  page.append(toolbar,list);
-  settingsForm(page, [settingsField(tr("Название"), title), settingsField(tr("Текст"), editor)], tr("Сохранить"), async () => {
+  settingsForm(page, fields, tr("Сохранить"), async () => {
     record = await settingInvoke("save_library_entry", { entry: { id: record?.id, kind, title: title.value, text: editor.value } });
+    heading.firstElementChild.textContent = record.title;
     await refresh();
   });
   const runList = node("ul", "settings-list");
@@ -1582,7 +1611,7 @@ async function renderLibrarySettings(page, kind) {
     const refreshRuns = settingsButton(tr("Обновить"), () => void renderWorkflowRuns(runList).catch((error) => {
       if (page.isConnected) showError("settings-error", error);
     }));
-    page.append(node("h4", "", tr("История запусков")), refreshRuns, runList);
+    page.append(settingsHeading(tr("История запусков"), refreshRuns), runList);
     await renderWorkflowRuns(runList);
   }
   await refresh();
@@ -1695,6 +1724,6 @@ function providerListCard(config, status) {
     return wrapper;
   });
   const card = bbCard(tr("Встроенные агенты"), ...rows);
-  card.insertBefore(node("p", "settings-note", tr("Новые чаты используют выбранного адресата. Отключённые агенты скрываются в списке чата.")), card.querySelector(".bb-card-body"));
+  card.append(node("p", "settings-note", tr("Новые чаты используют выбранного адресата. Отключённые агенты скрываются в списке чата.")));
   return card;
 }

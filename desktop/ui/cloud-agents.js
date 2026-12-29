@@ -10,6 +10,17 @@ function cloudCovered(rect,hit){
     for(let x=rect.left+margin;x<rect.right-margin;x+=step)if(!hit(x,y))return true;
   return false;
 }
+// In a narrow window and in the minimal layout the chat list and the context panel lie over the page.
+// The site takes the space beside them instead of disappearing.
+function cloudBeside(rect,drawers){
+  let {left,top,right,bottom}=rect;
+  const middle=(left+right)/2;
+  for(const drawer of drawers){
+    if(drawer.right<=middle)left=Math.max(left,drawer.right);
+    else if(drawer.left>=middle)right=Math.min(right,drawer.left);
+  }
+  return {left,top,right,bottom};
+}
 // The native side takes physical pixels. devicePixelRatio includes both Windows scaling and zoom.
 function cloudArea(rect,ratio){
   const x=Math.round(rect.left*ratio),y=Math.round(rect.top*ratio);
@@ -26,7 +37,8 @@ function installCloudPanel(){
   let open=null,sent="",busy=false,timer=0,focus=false,reload=false;
   const wanted=()=>{
     if(!open)return null;
-    const rect=host.getBoundingClientRect();
+    const drawers=["sidebar","inspector"].map($).filter(drawer=>drawer.classList?.contains("is-open"));
+    const rect=cloudBeside(host.getBoundingClientRect(),drawers.map(drawer=>drawer.getBoundingClientRect()));
     return cloudCovered(rect,(x,y)=>host.contains(document.elementFromPoint(x,y)))?null:cloudArea(rect,devicePixelRatio);
   };
   function named(id,name){

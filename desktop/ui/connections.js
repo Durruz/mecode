@@ -58,9 +58,11 @@ async function renderConnections(page,localOnly=false) {
   const button=(label,fn)=>settingsButton(label,fn,"bb-button");
   const hint=text=>el("p","cx-note",text);
   const list=el("div","cx-list"),editor=el("div","cx-editor");
-  const heading=el("div","cx-line");
-  heading.append(el("strong","",tr("Мои подключения · ")+saved.length),button(tr("Добавить"),()=>show()));
-  if(!localOnly) page.append(button(tr("Открыть локальные сервисы"),openServiceWindow));
+  const heading=el("div","cx-line cx-heading");
+  const links=el("div","cx-actions");
+  if(!localOnly) links.append(button(tr("Открыть локальные сервисы"),openServiceWindow));
+  links.append(button(tr("Добавить"),()=>show()));
+  heading.append(el("h4","",tr("Мои подключения · ")+saved.length),links);
   page.append(heading,list,editor);
   for (const [id,p] of saved) {
     const row=el("div","cx-line cx-saved");
@@ -331,8 +333,8 @@ async function renderConnections(page,localOnly=false) {
       try {await loadAcpProfiles();} catch {report(tr("Профиль сохранён. Откройте настройки заново для обновления списка."));return;}
       if(page.isConnected)await openSettingsSection("connections");
     }),"send");
-    const actions=el("div","cx-line");
-    actions.append(probe,save);
+    const actions=el("div","cx-submit");
+    actions.append(save,probe);
     const pair=el("div","cx-pair");
     pair.append(settingsField(tr("Название"),name),settingsField(tr("Упоминание"),alias));
     const tools=el("div","cx-line");

@@ -125,7 +125,7 @@ def check(page, folder, _url):
     ask("Включить код плагина?", "extensions_set_code_enabled", page.locator(".plugin-code-off").get_by_role("button").first.click, "Включить", "песочнице")
 
     page.evaluate("openSettings('automations')")
-    ask("Удалить автоматизацию?", "automations_delete", page.locator("#settings-dialog .project-card").get_by_role("button", name="Удалить", exact=True).click, "Удалить", "Отчёт")
+    ask("Удалить автоматизацию?", "automations_delete", page.locator("#settings-dialog .auto-card").get_by_role("button", name="Удалить", exact=True).click, "Удалить", "Отчёт")
     page.evaluate("openSettings('extensions')")
     plugin = page.locator("#settings-dialog li", has_text="Плагин · 1.0")
     ask("Включить код плагина?", "extensions_set_code_enabled", plugin.get_by_role("button", name="Включить код…").click, "Включить", "iframe", "confirm-settings.png")

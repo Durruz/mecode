@@ -1,8 +1,7 @@
 .cp-stats {
   display:grid;
   gap:12px;
-  padding:15px 18px;
-  border-block:1px solid var(--prefs-line);
+  padding:15px var(--prefs-x, 18px);
   font-size:13px;
 }
 .cp-stats small, .cp-preview small, .cp-preview .cp-meta {

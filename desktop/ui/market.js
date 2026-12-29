@@ -66,12 +66,12 @@ function marketFilters(page,draw) {
   return (plugin,installed)=>marketMatches(plugin,search.value,category.value,installed);
 }
 
-function skillImport(page,edit) {
+function skillImport(edit) {
   const file=node("input");
   file.type="file";
   file.accept=".md";
   file.hidden=true;
-  const info=node("p","settings-note",tr("Импортируйте SKILL.md из папки Claude Code или Codex либо напишите инструкции ниже. Проверьте текст перед сохранением. Скрипты и соседние файлы не импортируются."));
+  const info=node("p","settings-note",tr("Импортируйте SKILL.md из папки Claude Code или Codex либо напишите инструкции сами. Проверьте текст перед сохранением. Скрипты и соседние файлы не импортируются."));
   const button=settingsButton(tr("Импортировать SKILL.md"),()=>file.click(),"bb-button");
   file.onchange=async()=>{
     const chosen=file.files[0];
@@ -85,7 +85,7 @@ function skillImport(page,edit) {
       showError("settings-error",null);
     } catch(e) {showError("settings-error",e);}
   };
-  page.append(info,button,file);
+  return {info,button,file};
 }
 
 function serverAccess(server) {

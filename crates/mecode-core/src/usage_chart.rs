@@ -18,16 +18,24 @@ pub struct Provider {
 #[derive(Default, Serialize)]
 pub struct Model {
     pub tokens: u64,
+    /// Часть tokens, прочитанная из кэша: она стоит намного дешевле нового текста.
+    pub cached: u64,
+    /// Ответы, которые дала сама модель, и чужие ответы, где она была помощником.
+    pub turns: usize,
+    pub helped: usize,
     pub estimated: bool,
 }
 
 impl Provider {
-    fn add(&mut self, model: &str, tokens: u64, estimated: bool) {
-        if tokens == 0 {
+    fn add(&mut self, usage: crate::tokens::ModelUsage, main: bool, estimated: bool) {
+        if usage.total() == 0 {
             return;
         }
-        let value = self.models.entry(model.into()).or_default();
+        let tokens = usage.total();
+        let value = self.models.entry(usage.model).or_default();
         value.tokens = value.tokens.saturating_add(tokens);
+        value.cached = value.cached.saturating_add(usage.cache_read_tokens);
+        *(if main { &mut value.turns } else { &mut value.helped }) += 1;
         value.estimated |= estimated;
     }
 }
@@ -43,21 +51,11 @@ fn aggregate(rows: impl Iterator<Item = TokenUsage>, edges: &[i64]) -> Vec<Day> 
         let id = row.profile.clone().unwrap_or_else(|| row.agent.name());
         let group = days[index].providers.entry(id).or_default();
         group.usage.add(&row);
-        if row.models.is_empty() {
-            group.add(
-                row.model.as_deref().unwrap_or_default(),
-                row.total_input().saturating_add(row.total_output()),
-                !row.exact,
-            );
-        } else {
-            for m in &row.models {
-                let total = m
-                    .input_tokens
-                    .saturating_add(m.cache_read_tokens)
-                    .saturating_add(m.cache_write_tokens)
-                    .saturating_add(m.output_tokens);
-                group.add(&m.model, total, !row.exact);
-            }
+        let models = row.by_model();
+        let main = row.model.clone().or_else(|| models.iter().max_by_key(|m| m.total()).map(|m| m.model.clone())).unwrap_or_default();
+        for usage in models {
+            let own = usage.model == main;
+            group.add(usage, own, !row.exact);
         }
         if row.provider.is_some() {
             group.label = row.provider;
@@ -112,6 +110,29 @@ mod tests {
             (1, 18, 7)
         );
         assert_eq!((p.models["a"].tokens, p.models["b"].tokens), (15, 3));
+    }
+    #[test]
+    fn helper_model_is_part_of_the_total_and_session_sums_are_not() {
+        // Числа из настоящего журнала: ход Opus, часть работы сделал Haiku, в usage его нет.
+        let turn = |models: serde_json::Value| {
+            let mut r = row(10);
+            r.exact = true;
+            r.model = Some("opus".into());
+            (r.input_tokens, r.output_tokens) = (Some(6), Some(2597));
+            (r.cache_read_tokens, r.cache_write_tokens) = (Some(486_370), Some(19_624));
+            r.models = serde_json::from_value(models).unwrap();
+            aggregate(std::iter::once(r), &[0, 20]).remove(0).providers.remove("claude").unwrap()
+        };
+        let opus = serde_json::json!({"model":"opus","input_tokens":6,"output_tokens":2597,"cache_read_tokens":486_370,"cache_write_tokens":19_624});
+        let p = turn(serde_json::json!([opus, {"model":"haiku","input_tokens":300,"output_tokens":34,"cache_read_tokens":160_000}]));
+        assert_eq!((p.usage.total(), p.usage.cache_read_tokens), (668_931, 646_370));
+        assert_eq!(p.usage.total(), p.models.values().map(|m| m.tokens).sum::<u64>());
+        let (opus, haiku) = (&p.models["opus"], &p.models["haiku"]);
+        assert_eq!((opus.turns, opus.helped, haiku.turns, haiku.helped), (1, 0, 0, 1));
+        assert_eq!((haiku.tokens, haiku.cached), (160_334, 160_000));
+        // Старый CLI присылает расход за весь сеанс: главная модель в нём больше самого хода.
+        let p = turn(serde_json::json!([{"model":"opus","cache_read_tokens":9_000_000}, {"model":"haiku","input_tokens":50_000}]));
+        assert_eq!((p.usage.total(), p.models.len(), p.models["opus"].tokens), (508_597, 1, 508_597));
     }
     #[test]
     fn malformed_period_rejected_before_io() {

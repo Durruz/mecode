@@ -226,13 +226,12 @@
   & .setup-header h2 { font: 500 clamp(22px, 3vw, 28px)/1.2 var(--clay-serif); }
   & .setup-steps li { border-bottom-width: 2px; font-weight: 500; }
   & .setup-footer { background: transparent; }
-  & #settings-dialog #settings-page-title { font-family: var(--clay-serif); font-weight: 500; }
+  & #settings-dialog #settings-page-title { font-family: var(--clay-serif); font-weight: 500; letter-spacing: -.01em; }
+  & #settings-dialog #settings-content :is(h4, .bb-card-title):not(.update-box *) { font-family: var(--clay-serif); font-size: 18px; line-height: 1.35; font-variant-numeric: lining-nums; }
   & #settings-dialog #settings-page-group { color: var(--muted); font-weight: 400; }
   & #settings-dialog .settings-nav-item { font-weight: 400; border-color: transparent; }
   & #settings-dialog .settings-nav-item[aria-current=page] { background: var(--selected); color: var(--text); font-weight: 500; }
   & #settings-dialog .settings-nav-item[aria-current=page] svg { color: var(--text); }
-  & #settings-dialog #settings-search:focus { border-color: var(--line-strong); outline: 0; }
-  & #settings-dialog #settings-close { border-color: transparent; background: transparent; }
 }
 @media (hover: hover) {
   :root[data-design=clay] {

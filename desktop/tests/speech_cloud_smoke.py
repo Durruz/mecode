@@ -287,6 +287,33 @@ def check(page, folder, _url):
     agent_fits(page)
     page.locator("#inspector-toggle").click()
     print("PASS Duet hides under dialogs and follows the panels")
+    # In the minimal layout the chat list lies over the page. It closes once an agent is chosen from it,
+    # and opened later it leaves the site the space beside it.
+    drawer = "$('sidebar').classList.contains('is-open')"
+    page.evaluate("$('minimal-toggle').click()")
+    for button, name in (("nav-dot", "Dot"), ("nav-duet", "Claude Duet")):
+        page.locator("#navigation-toggle").click()
+        page.wait_for_function(drawer)
+        page.locator("#" + button).click()
+        agent_fits(page, name)
+        assert not page.evaluate(drawer), name
+    page.locator("#navigation-toggle").click()
+    page.wait_for_function(drawer)
+    for _ in range(25):
+        edge = page.evaluate("Math.round($('sidebar').getBoundingClientRect().right*devicePixelRatio)")
+        shown = agent_window("Claude Duet")
+        if shown and shown[0] == edge:
+            break
+        page.wait_for_timeout(200)
+    else:
+        raise AssertionError((shown, edge))
+    page.locator("#nav-projects").click()
+    agent_hidden(page)
+    assert not page.evaluate(drawer) and page.locator("#projects-view").is_visible()
+    page.evaluate("$('minimal-toggle').click()")
+    page.locator("#nav-duet").click()
+    agent_fits(page)
+    print("PASS the chat list does not hide Dot and Duet in the minimal layout")
     duet.evaluate("window.stillHere=1")
     page.locator(".room-button").first.click()
     agent_hidden(page)

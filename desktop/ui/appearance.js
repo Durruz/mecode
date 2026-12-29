@@ -361,7 +361,7 @@ function renderUiConfigEditor(page) {
           config.buttons.splice(index, 1);
           drawButtons();
           changed();
-        }, "bb-button");
+        }, "bb-button is-danger");
         row.append(field(tr("Название"), label), field(tr("Действие"), kind));
         if (button.action.kind === "prompt") {
           const text = node("textarea", "bb-input ui-button-text");

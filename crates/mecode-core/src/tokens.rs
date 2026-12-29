@@ -32,6 +32,16 @@ pub struct ModelUsage {
     pub cache_write_tokens: u64,
 }
 
+impl ModelUsage {
+    pub fn total_input(&self) -> u64 {
+        self.input_tokens.saturating_add(self.cache_read_tokens).saturating_add(self.cache_write_tokens)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total_input().saturating_add(self.output_tokens)
+    }
+}
+
 /// Точный usage хода из финального события провайдера.
 ///
 /// `input_tokens` — только некэшированный вход, как его считает API; кэш хранится
@@ -121,23 +131,40 @@ pub struct TokenUsage {
 }
 
 impl TokenUsage {
+    /// Расход хода по моделям. Все суммы считаются из этого списка, поэтому доли моделей всегда дают целое.
+    ///
+    /// Claude Code поручает часть работы модели поменьше, и в общий usage хода её токены не входят:
+    /// они есть только в разбивке. Когда разбивки нет или она не про этот ход, верим usage.
+    pub fn by_model(&self) -> Vec<ModelUsage> {
+        let turn = ModelUsage {
+            model: self.model.clone().unwrap_or_default(),
+            input_tokens: self.input_tokens.unwrap_or(self.prompt_tokens),
+            output_tokens: self.output_tokens.unwrap_or(self.response_tokens),
+            cache_read_tokens: self.cache_read_tokens.unwrap_or(0),
+            cache_write_tokens: self.cache_write_tokens.unwrap_or(0),
+        };
+        let main = self.models.iter().find(|m| m.model == turn.model).map_or(0, ModelUsage::total);
+        let known = self.models.iter().fold(0u64, |sum, m| sum.saturating_add(m.total()));
+        // Главная модель крупнее самого хода: CLI прислал сумму за весь сеанс, а не прирост.
+        if known < turn.total() || main > turn.total() { vec![turn] } else { self.models.clone() }
+    }
+
     /// Вход для сумм: точный (вход + кэш) либо оценка по тексту.
     pub fn total_input(&self) -> u64 {
-        match self.input_tokens {
-            Some(input) => input
-                .saturating_add(self.cache_read_tokens.unwrap_or(0))
-                .saturating_add(self.cache_write_tokens.unwrap_or(0)),
-            None => self.prompt_tokens,
-        }
+        self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.total_input()))
     }
 
     /// Выход для сумм: точный либо оценка.
     pub fn total_output(&self) -> u64 {
-        self.output_tokens.unwrap_or(self.response_tokens)
+        self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.output_tokens))
     }
 
     pub fn cached_tokens(&self) -> u64 {
-        self.cache_read_tokens.unwrap_or(0)
+        self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.cache_read_tokens))
+    }
+
+    fn cache_written(&self) -> u64 {
+        self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.cache_write_tokens))
     }
 }
 
@@ -162,8 +189,8 @@ impl UsageTotals {
         self.turns += 1;
         self.input_tokens = self.input_tokens.saturating_add(usage.total_input());
         self.output_tokens = self.output_tokens.saturating_add(usage.total_output());
-        self.cache_read_tokens = self.cache_read_tokens.saturating_add(usage.cache_read_tokens.unwrap_or(0));
-        self.cache_write_tokens = self.cache_write_tokens.saturating_add(usage.cache_write_tokens.unwrap_or(0));
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(usage.cached_tokens());
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(usage.cache_written());
         if !usage.exact {
             self.estimated_turns += 1;
         }
@@ -202,8 +229,8 @@ impl AccountedUsage {
         self.turns += 1;
         self.input_tokens = self.input_tokens.saturating_add(entry.total_input());
         self.output_tokens = self.output_tokens.saturating_add(entry.total_output());
-        self.cache_read_tokens = self.cache_read_tokens.saturating_add(entry.cache_read_tokens.unwrap_or(0));
-        self.cache_write_tokens = self.cache_write_tokens.saturating_add(entry.cache_write_tokens.unwrap_or(0));
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(entry.cached_tokens());
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(entry.cache_written());
         self.estimated_turns += usize::from(!entry.exact);
         self.last_at = self.last_at.max(Some(entry.ts));
     }

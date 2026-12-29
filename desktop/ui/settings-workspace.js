@@ -74,7 +74,7 @@ async function renderWorkspaceScope(page, id) {
   if (id === 'memory') {
     if (roomId) content.append(settingsHint(tr('Общая память агентов'), tr('Заметки, карта проекта и контекст выбранной папки.'),
       settingsButton(tr('Открыть память'), () => openProjectMemory(roomId), 'bb-button')));
-    content.append(node('h4','bb-card-title',tr('Личная библиотека')),node('p','settings-note',tr('Эти записи доступны во всех чатах. Вставляйте их в сообщение вручную.')));
+    content.append(settingsHeading(tr('Личная библиотека')),node('p','settings-note',tr('Эти записи доступны во всех чатах. Вставляйте их в сообщение вручную.')));
     await renderLibrarySettings(content, 'memory');
   } else if (id === 'git') await renderGitSettings(content,roomId);
   else if (roomId && id === 'files') await renderWorkspaceFiles(content,'',undefined,roomId);

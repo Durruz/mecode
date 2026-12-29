@@ -68,6 +68,16 @@ test("A cloud agent hides under anything drawn over its panel",()=>{
   for(const [x,y] of [[312,112],[555,333],[1040,740]])assert.equal(env.cloudCovered(rect,except(x,y,x+40,y+40)),true);
   assert.equal(env.cloudCovered(rect,except(296,100,304,800)),false);
 });
+test("With the chat list open over the page the agent stays beside it",()=>{
+  const env=vm.createContext({});
+  vm.runInContext(ui("cloud-agents.js"),env);
+  const rect={left:0,top:100,right:1200,bottom:800},beside=(...drawers)=>({...env.cloudBeside(rect,drawers)});
+  assert.deepEqual(beside(),rect);
+  assert.deepEqual(beside({left:0,right:244}),{...rect,left:244});
+  assert.deepEqual(beside({left:860,right:1200}),{...rect,right:860});
+  // A drawer over most of a phone-sized window leaves no useful space: the site hides as under a menu.
+  assert.deepEqual({...env.cloudBeside({left:0,top:0,right:360,bottom:600},[{left:0,right:244}])},{left:0,top:0,right:360,bottom:600});
+});
 test("Its area is in physical pixels without gaps",()=>{
   const env=vm.createContext({});
   vm.runInContext(ui("cloud-agents.js"),env);

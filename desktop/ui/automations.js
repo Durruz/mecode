@@ -1,5 +1,5 @@
 async function renderAutomationsSettings(page) {
-  const list = node("div");
+  const list = node("div", "prefs-stack");
   const title = node("input");
   title.required = true;
   const room = node("select");
@@ -47,8 +47,8 @@ async function renderAutomationsSettings(page) {
   }
   kind.addEventListener("change", updateScheduleFields);
 
-  const editor = node("section", "project-section");
-  const heading = node("h5");
+  const editor = node("section", "bb-card");
+  const heading = node("h4", "bb-card-title");
   let editingId;
   let editRevision = 0;
   function edit(entry) {
@@ -79,7 +79,7 @@ async function renderAutomationsSettings(page) {
     editor.querySelector(".settings-status").textContent = "";
   }
 
-  function action(label, handler) {
+  function action(label, handler, style) {
     const button = settingsButton(label, async () => {
       button.disabled = true;
       showError("settings-error", null);
@@ -90,7 +90,7 @@ async function renderAutomationsSettings(page) {
       } finally {
         button.disabled = false;
       }
-    });
+    }, style);
     return button;
   }
 
@@ -100,7 +100,7 @@ async function renderAutomationsSettings(page) {
     const entries = await settingInvoke("automations_list");
     if (revision !== refreshRevision) return;
     const cards = entries.map((entry) => {
-      const card = node("section", "project-card");
+      const card = node("section", "auto-card");
       const chat = rooms.get(entry.room_id);
       const dayNames = [tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Вс")];
       const days = (entry.weekdays || []).map((day) => dayNames[day - 1]).filter(Boolean).join(", ");
@@ -111,9 +111,12 @@ async function renderAutomationsSettings(page) {
         ? tr`В ${entry.schedule.time}${days ? ` · ${days}` : tr(" · ежедневно")}`
         : tr`Каждые ${entry.schedule.minutes} мин.`) + ` · ${zone}${entry.catch_up ? tr(" · догон") : ""}`;
       const lastRun = entry.last_run ? new Date(entry.last_run).toLocaleString(uiLocale) : tr("Запусков пока нет");
+      const name = node("div", "auto-name");
+      name.append(node("strong", "", entry.title),
+        node("span", entry.enabled ? "pref-badge is-on" : "pref-badge", entry.enabled ? tr("Включено") : tr("Выключено")));
       card.append(
-        node("strong", "", entry.title),
-        node("p", "", `${chat?.title || tr("Чат не найден")} · ${schedule} · ${entry.enabled ? tr("Включено") : tr("Выключено")}`),
+        name,
+        node("p", "", `${chat?.title || tr("Чат не найден")} · ${schedule}`),
         node("small", "", [lastRun, trCore(entry.last_status)].filter(Boolean).join(" · "))
       );
       const actions = node("div", "settings-row");
@@ -131,7 +134,7 @@ async function renderAutomationsSettings(page) {
           await settingInvoke("automations_delete", { id: entry.id });
           if (editingId === entry.id) edit();
           await refresh();
-        })
+        }, "icon-button is-danger")
       );
       card.append(actions);
       return card;
@@ -143,7 +146,7 @@ async function renderAutomationsSettings(page) {
   top.append(settingsButton(tr("＋ Новая автоматизация"), () => {
     edit();
     title.focus();
-  }), action(tr("Обновить"), refresh));
+  }, "bb-button"), action(tr("Обновить"), refresh));
   editor.append(heading);
   settingsForm(editor, [
     settingsField(tr("Название"), title),

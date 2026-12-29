@@ -667,7 +667,6 @@ function renderFeed(scrollToEnd = false, focus = null) {
 }
 
 let startPeriod = 7;
-let startTokenPeriod = 7;
 
 let showStartStats = false;
 function toggleStartStats(open) {
@@ -736,7 +735,7 @@ function renderStartScreen() {
   const filters = node("div", "stats-tabs");
   filters.setAttribute("aria-label", tr("Период создания чатов"));
   for (const days of [7, 30, 90]) {
-    const filter = node("button", "stats-tab", tr`${days} д.`);
+    const filter = node("button", "stats-tab", `${days} ${tr.count(days, "день|дня|дней")}`);
     filter.type = "button";
     filter.setAttribute("aria-pressed", String(days === startPeriod));
     filter.addEventListener("click", () => {
@@ -761,7 +760,7 @@ function renderStartScreen() {
     if (activeTab === tabOverview) {
       renderOverviewContent(panel, startPeriod);
     } else if (activeTab === tabModels) {
-      renderModelsContent(panel);
+      void renderTokenUsage(panel);
     } else {
       renderQuotasContent(panel);
     }
@@ -866,111 +865,6 @@ function renderOverviewContent(area, period) {
   area.append(chart);
 }
 
-async function renderModelsContent(area, period = startTokenPeriod) {
-  area.replaceChildren();
-  const filters = node("div", "stats-tabs");
-  filters.setAttribute("aria-label", tr("Период расхода токенов"));
-  for (const days of [7, 30, 90]) {
-    const filter = node("button", "stats-tab", tr`${days} д.`);
-    filter.type = "button";
-    filter.dataset.days = String(days);
-    filter.setAttribute("aria-pressed", String(days === period));
-    filter.addEventListener("click", () => {
-      if (period === days) return;
-      startTokenPeriod = days;
-      void renderModelsContent(area, days).then(() => {
-        area.querySelector(`.stats-tabs [data-days="${days}"]`)?.focus({ preventScroll: true });
-      });
-    });
-    filters.append(filter);
-  }
-  area.append(filters);
-  const status = node("p", "metric-sub", connected ? tr("Загружаем расход токенов…") : tr("Локальный сервер недоступен."));
-  area.append(status);
-  if (!connected) return;
-  let summary;
-  try {
-    summary = await loadTokenSummary(period);
-  } catch (error) {
-    status.textContent = tr`Не удалось загрузить расход токенов: ${errorText(error)}`;
-    return;
-  }
-  if (!status.isConnected) return;
-  if (!summary.groupList.length) {
-    status.textContent = tr`За последние ${period} дней нет записей о расходе токенов.`;
-    return;
-  }
-  const colors = ["#8898ff", "#59b6d2", "#ac86df", "#e7a37f", "#84bd9c", "#d2c46e", "#c98bb8", "#73c2b4"];
-  const groupList = summary.groupList;
-  const ids = groupList.map((group) => group.key);
-  const peak = Math.max(1, ...[...summary.days.values()].map((day) => day.total));
-  const chart = node("div", "chart-area");
-  chart.append(node("span", "chart-title", tr`Токены по провайдерам и моделям · ${period} дней`));
-  const plot = node("div", "model-usage-plot");
-  plot.style.gap = period > 7 ? "2px" : "5px";
-  const dayList = [...summary.days.values()];
-  const labelEvery = period > 7 ? Math.ceil(period / 7) : 1;
-  for (const day of dayList) {
-    const column = node("div", "model-usage-column");
-    const stack = node("div", "model-usage-stack");
-    stack.title = `${day.label}: ${day.total.toLocaleString(uiLocale)}`;
-    for (const [groupIndex, key] of ids.entries()) {
-      const count = day.groups.get(key);
-      if (!count) continue;
-      const slice = node("span", "model-usage-slice");
-      slice.style.height = `${100 * count / peak}%`;
-      slice.style.background = colors[groupIndex % colors.length];
-      stack.append(slice);
-    }
-    column.append(stack);
-    if (labelEvery === 1) column.append(node("span", "metric-sub", day.label));
-    plot.append(column);
-  }
-  const trend = node("canvas", "model-usage-trend");
-  trend.width = 700;
-  trend.height = 152;
-  trend.setAttribute("aria-hidden", "true");
-  const context = trend.getContext("2d");
-  if (context) {
-    context.strokeStyle = "#b0c9ff";
-    context.lineWidth = 2;
-    for (const [index, day] of dayList.entries()) {
-      const x = (index + 0.5) * 700 / period;
-      const y = 149 - 146 * day.total / peak;
-      if (index === 0) context.moveTo(x, y);
-      else context.lineTo(x, y);
-    }
-    context.stroke();
-    plot.append(trend);
-  }
-  chart.append(plot);
-  if (labelEvery > 1) {
-    const axis = node("div", "model-usage-axis");
-    const marks = [...new Set([0, Math.round((period - 1) / 3), Math.round(2 * (period - 1) / 3), period - 1])];
-    for (const mark of marks) axis.append(node("span", "", dayList[mark].label));
-    chart.append(axis);
-  }
-  const legendCount = Math.min(groupList.length, 8);
-  for (let index = 0; index < legendCount; index++) {
-    const group = groupList[index];
-    const row = node("div", "model-usage-legend");
-    const key = node("span", "model-usage-key");
-    key.style.background = colors[index % colors.length];
-    const label = node("span", "", group.model ? `${group.provider} · ${group.model}` : tr`${group.provider} · модель не указана`);
-    if (!group.model) label.title = tr("Старая запись журнала: провайдер не сообщил модель.");
-    row.append(key, label, node("span", "", `${group.estimated ? "≈ " : ""}${group.total.toLocaleString(uiLocale)}`));
-    chart.append(row);
-  }
-  if (groupList.length > legendCount) {
-    chart.append(node("small", "metric-sub", tr`Ещё ${groupList.length - legendCount} групп — в журнале расхода.`));
-  }
-  if (summary.estimated) {
-    chart.append(node("small", "metric-sub", tr`≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
-  }
-  status.remove();
-  area.replaceChildren(filters, chart, usageDetails(summary));
-}
-
 async function fillTokenOverview(container, period) {
   container.replaceChildren();
   const heading = node("div", "chart-heading");
@@ -998,19 +892,10 @@ async function fillTokenOverview(container, period) {
     container.append(node("p", "chart-empty", tr`За ${period} дн. нет учтённых ходов.`));
     return;
   }
-  const metrics = node("div", "metrics-grid token-metrics");
-  for (const [label, value] of [[tr("Токены"), summary.total], [tr("Вход"), summary.input], [tr("Выход"), summary.output]]) {
-    const card = node("div", "metric-card");
-    card.append(node("span", "metric-label", label), node("span", "metric-value", Number(value).toLocaleString(uiLocale)));
-    metrics.append(card);
-  }
-  container.append(metrics);
-  if (summary.cached) {
-    container.append(node("small", "metric-sub", tr`Из них из кэша: ${summary.cached.toLocaleString(uiLocale)} (входит во вход, отдельно не суммируется).`));
-  }
-  if (summary.estimated) {
-    container.append(node("small", "metric-sub", tr`≈ ${summary.estimated} из ${summary.turns} ходов — оценка по тексту: провайдер не прислал usage.`));
-  }
+  const facts = node("div", "usage-view");
+  facts.append(usageFacts(summary));
+  container.append(facts);
+  if (summary.estimated) facts.append(node("p", "usage-note", usageGuess(summary)));
   for (const [provider, total] of summary.providerList.slice(0, 4)) {
     const row = node("div", "token-provider-row");
     row.append(node("span", "", provider), node("span", "", Number(total).toLocaleString(uiLocale)));
@@ -2860,7 +2745,7 @@ function refreshTokenSurfaces() {
   const active = document.querySelector('.stats-tabs .stats-tab[aria-pressed="true"]');
   if (active?.textContent === tr("Модели")) {
     const panel = document.querySelector(".start-content .stats-panel");
-    if (panel) void renderModelsContent(panel);
+    if (panel) void renderTokenUsage(panel);
   }
 }
 

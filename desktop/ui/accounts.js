@@ -408,11 +408,14 @@ window.cliAccounts = (() => {
       for(const key of providers){
         const b=await run(key,"list");
         if(!root.isConnected)return;
-        root.append(node("h3","",labels[key]));
+        root.append(node("h4","",labels[key]));
         for(const p of b.profiles){
           const row=button("",()=>{selected=key;void render(page).then(()=>root.parentElement||page.querySelector('[data-profile="'+p.id+'"]')?.focus()).catch(e=>showError("settings-error",e));},"ca-select ca-summary");
           const info=node("span","ca-info");
-          info.append(node("strong","",p.name+(p.id===b.active?tr(" · Активен"):"")),node("small","",details(p)),timerFor(key,p));
+          const name=node("span","ca-name");
+          name.append(node("strong","",p.name));
+          if(p.id===b.active)name.append(node("span","ca-state",tr("Активен")));
+          info.append(name,node("small","",details(p)),timerFor(key,p));
           if(p.updated)info.append(node("small","",tr("Данные от ")+new Date(p.updated).toLocaleString(uiLocale)));
           row.append(info);
           root.append(row);
@@ -579,15 +582,16 @@ window.cliAccounts = (() => {
         },"ca-select");
         choose.setAttribute("aria-pressed",String(current));
         choose.dataset.profile = p.id;
-        const info = node("span","ca-info"), title = node("strong","",p.name);
+        const info = node("span","ca-info"), title = node("span","ca-name");
         choose.disabled=!p.ready && !!pendingLogin;
         const text = pendingLogin===p.id ? tr("Вход…") : current ? tr("Активен") : !p.ready ? tr("Войти") : tr("Выбрать");
+        title.append(node("strong","",p.name),node("span","ca-state",text));
         const reserve = p.include ? tr`Резерв на 5 ч ${p.hours}% · на неделю ${p.week}%` : tr("Только вручную");
         info.append(title,node("small","ca-balance",details(p)),node("small","",reserve));
         const low = node("small","ca-low",tr("Достигнут порог"));
         low.hidden = !(p.margin !== null && p.margin <= 0 && p.include && book.auto);
         info.append(low);
-        choose.append(info,node("span","ca-state",text));
+        choose.append(info);
         const edit = button(tr("Пороги"),()=>editor(agent,p,()=>{
           draw();
           rows.querySelector('[data-profile="'+p.id+'"]')?.focus();
@@ -631,6 +635,7 @@ window.cliAccounts = (() => {
           actions.append(remove);
         }
         info.append(timerFor(agent,p));
+        const account=node("div","ca-account");
         const position=node("div","ca-position");
         for(const [delta,label] of [[-1,tr("Выше")],[1,tr("Ниже")]]){
           const arrow=button(delta<0?"↑":"↓",()=>move(p.id,idx+delta));
@@ -645,7 +650,8 @@ window.cliAccounts = (() => {
         row.ondragend=()=>{dragged=null;rows.querySelectorAll("[data-drop]").forEach(r=>delete r.dataset.drop);};
         row.ondrop=e=>{e.preventDefault();delete row.dataset.drop;if(dragged&&p.id!==dragged)void move(dragged,idx);dragged=null;};
         row.append(position,choose,actions);
-        rows.append(row,historyFor(p));
+        account.append(row,historyFor(p));
+        rows.append(account);
       }
       if (!rows.childElementCount) rows.append(node("p","ca-help",tr("Аккаунт не найден.")));
     }

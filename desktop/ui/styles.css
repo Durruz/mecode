@@ -943,16 +943,6 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
   border-radius: 2px;
   background: color-mix(in srgb, #749bff var(--heat), var(--page));
 }
-.model-usage-plot { position: relative; display: flex; align-items: stretch; gap: 5px; }
-.model-usage-trend { position: absolute; inset: 0 0 auto; width: 100%; height: 76px; pointer-events: none; }
-.model-usage-column { flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: 76px auto; text-align: center; gap: 3px; }
-.model-usage-axis { display: flex; justify-content: space-between; gap: 6px; padding-top: 2px; }
-.model-usage-axis span { color: var(--muted); font-size: 10px; white-space: nowrap; }
-.model-usage-stack { display: flex; flex-direction: column-reverse; border-bottom: 1px solid var(--line); }
-.model-usage-slice { display: block; opacity: .8; }
-.model-usage-stack:hover .model-usage-slice { opacity: 1; }
-.model-usage-legend { display: grid; grid-template-columns: 7px 1fr auto; align-items: center; gap: 6px; font-size: 11px; }
-.model-usage-key { height: 7px; border-radius: 2px; }
 .tip-icon { font-size: 13px; }
 
 /* Unified container wrapping tabs + content */
@@ -1116,7 +1106,6 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .limits-tabs button[data-profile] { min-width: 22px; padding-inline: 3px; }
 /* Обзор: расход токенов за выбранный период. */
 .start-token-card { display: grid; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-.token-metrics { gap: 6px; }
 .token-provider-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
 .token-provider-row > :last-child { color: var(--text); font-variant-numeric: tabular-nums; }
 @container (max-width: 190px) {
