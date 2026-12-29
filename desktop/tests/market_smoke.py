@@ -43,7 +43,7 @@ def check(page, folder, _url):
     })
     page.locator('input[placeholder="Название навыка"]').wait_for()
     skills.get_by_text("Сохранить",exact=True).click()
-    skills.get_by_text("Локальный тест",exact=True).wait_for()
+    skills.get_by_role("button",name="Локальный тест",exact=True).wait_for()
     page.evaluate("document.getElementById('settings-dialog').close()")
     page.evaluate("openSkills()")
     page.locator("#skills-list").get_by_text("Локальный тест",exact=True).click()
