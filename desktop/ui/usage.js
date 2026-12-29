@@ -8,21 +8,21 @@ function usageEdges(period, today = new Date()) {
 // Границы считаем в календаре окна. Ядро возвращает готовые итоги,
 // а для настроек — одни и те же дни на все три периода.
 const usagePending = new Map();
-function tokenReport(period, chart) {
+function tokenReport(period, chart, rates) {
   const edges = usageEdges(period);
-  const key = [chart, ...edges].join(',');
+  const key = JSON.stringify([chart, edges, rates]);
   if (!usagePending.has(key)) {
     const labels = {...names};
     for (const [id, info] of providerInfo) if (info.name) labels[id] = info.name;
-    const query = request('/api/tokens/summary', 'POST', {edges, labels, chart})
+    const query = request('/api/tokens/summary', 'POST', {edges, labels, chart, rates})
       .finally(() => usagePending.delete(key));
     usagePending.set(key, query);
   }
   return usagePending.get(key);
 }
 
-async function loadTokenSummary(period) {
-  return (await tokenReport(period, false)).periods[period];
+async function loadTokenSummary(period, rates) {
+  return (await tokenReport(period, false, rates)).periods[period];
 }
 
 const usagePeriods = [7, 30, 90];

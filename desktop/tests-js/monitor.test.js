@@ -4,33 +4,23 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
 const ui=name=>fs.readFileSync(path.join(__dirname,"../ui",name+".js"),"utf8");
-const ctx=vm.createContext({document:{addEventListener(){}}});
-vm.runInContext(ui("monitor"),ctx);
-function day(n) {
-  const agent = {label:"Same",usage:{turns:1,input_tokens:n,output_tokens:2,cache_read_tokens:3,cache_write_tokens:1,estimated_turns:1}};
-  return {providers:{codex:agent,claude:agent}};
-}
-test("Периоды включают сегодня, одноимённые агенты считаются отдельно",()=>{
-  const days=Array.from({length:30},(_,i)=>day(i+10));
-  for (const n of [1,7,30]) {
-    const rows=ctx.agentTotals(days,n);
-    assert.equal(rows.length,2);
-    assert.equal(rows[0].input,n*(79-n)/2);
-    assert.equal(rows[0].turns,n);
-    assert.equal(rows[1].estimates,n);
-    assert.equal(rows[1].read,3*n);
-  }
-  assert.equal(ctx.agentTotals([{providers:{}}],1).length,0);
+test("В отчёт попадают только тарифы, ошибка одного профиля не мешает остальным",()=>{
+  const reads=[];
+  const localStorage={
+    "mecode.rates.v1.codex":"[2,10,1,3]", "mecode.rates.v1.a":"[0,0,0,0]",
+    "mecode.rates.v1.b":"{bad", "mecode.rates.v1.c":"[1,2,null,4]",
+    "mecode.rates.v1.d":"[1,2]", "mecode.other":"[1,2,3,4]",
+    getItem(key){reads.push(key);return this[key];}
+  };
+  const ctx=vm.createContext({document:{addEventListener(){}},localStorage});
+  vm.runInContext(ui("monitor"),ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.monitorRates())),{codex:[2,10,1,3],a:[0,0,0,0]});
+  assert.equal(reads.includes("mecode.other"),false);
 });
-test("Кэш входит во вход и оплачивается один раз по своему тарифу",()=>{
-  const [row]=ctx.agentTotals([day(10)],1);
-  assert.equal(ctx.agentCharge(row,[2,10,1,3]),38/1e6);
-  assert.equal(ctx.agentCharge(row,[2,10,2,2]),40/1e6);
-});
-test("Отсутствующий тариф отличается от нулевого",()=>{
-  const [row]=ctx.agentTotals([day(20)],1);
-  for(const rates of [null,undefined,[-1,1,1,1],[0,NaN,0,0],[0,0]]) assert.equal(ctx.agentCharge(row,rates),null);
-  assert.equal(ctx.agentCharge(row,[0,0,0,0]),0);
+test("Без доступа к локальному хранилищу отчёт открывается без тарифов",()=>{
+  const ctx=vm.createContext({document:{addEventListener(){}}});
+  vm.runInContext(ui("monitor"),ctx);
+  assert.deepEqual(Object.keys(ctx.monitorRates()),[]);
 });
 test("Тысяча фрагментов рисуется за один кадр, при смене чата обновление отменяется",()=>{
   const app=ui("app");

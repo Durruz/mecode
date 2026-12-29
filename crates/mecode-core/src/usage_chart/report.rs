@@ -1,6 +1,6 @@
 //! Один проход по журналу. Для виджетов отдаём только итоги, для графика —
 //! один ряд дней и готовые срезы с общими номерами и цветами моделей.
-use super::{Day, Model, aggregate, validate};
+use super::{Day, Model, UsageTotals, aggregate, expenses::charge, validate};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -11,6 +11,9 @@ pub struct ReportRequest {
     labels: BTreeMap<String, String>,
     #[serde(default)]
     chart: bool,
+    /// Общий тариф виджета за вход, выход и чтение кэша.
+    #[serde(default)]
+    rates: [Option<f64>; 3],
 }
 
 #[derive(Default, Serialize)]
@@ -36,6 +39,8 @@ struct Period {
     cached: u64,
     turns: usize,
     estimated: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost: Option<f64>,
     provider_list: Vec<(String, u64)>,
     rows: Vec<Row>,
     scale: Option<Scale>,
@@ -112,7 +117,7 @@ fn paint(rows: &mut [Row]) {
 impl ReportRequest {
     pub fn read(self, path: &Path) -> anyhow::Result<Report> {
         validate(&self.edges, true)?;
-        let days = aggregate(crate::tokens::entries(path), &self.edges);
+        let days = aggregate(crate::tokens::entries(path), &self.edges, self.chart);
         Ok(self.build(&days))
     }
 
@@ -128,6 +133,7 @@ impl ReportRequest {
         for &length in periods {
             let whole = length == days.len();
             let mut result = Period::default();
+            let mut totals = UsageTotals::default();
             let mut providers = BTreeMap::new();
             let mut positions = BTreeMap::new();
             let mut peak = 0;
@@ -139,11 +145,7 @@ impl ReportRequest {
                 };
                 for (agent, provider) in &day.providers {
                     let usage = &provider.usage;
-                    result.input = result.input.saturating_add(usage.input_tokens);
-                    result.output = result.output.saturating_add(usage.output_tokens);
-                    result.cached = result.cached.saturating_add(usage.cache_read_tokens);
-                    result.turns += usage.turns;
-                    result.estimated += usage.estimated_turns;
+                    totals.merge(usage);
                     plot.total = plot.total.saturating_add(usage.total());
                     let label = provider
                         .label
@@ -195,7 +197,16 @@ impl ReportRequest {
                     report.days.push(plot);
                 }
             }
-            result.total = result.input.saturating_add(result.output);
+            result.total = totals.total();
+            result.input = totals.input_tokens;
+            result.output = totals.output_tokens;
+            result.cached = totals.cache_read_tokens;
+            result.turns = totals.turns;
+            result.estimated = totals.estimated_turns;
+            // В виджете запись в кэш всегда стоит как вход. Отдельная цена чтения необязательна.
+            if let [Some(input), Some(output), read] = self.rates {
+                result.cost = charge(&totals, [input, output, read.unwrap_or(input), input]);
+            }
             result.provider_list = providers.into_iter().collect();
             result
                 .provider_list
@@ -229,6 +240,7 @@ mod tests {
             edges: (0..=n).map(|d| d * 86_400_000).collect(),
             labels: BTreeMap::from([("claude".into(), "Claude".into())]),
             chart,
+            rates: [None; 3],
         }
     }
 
@@ -259,6 +271,27 @@ mod tests {
         Day {
             providers: BTreeMap::from([("claude".into(), p)]),
         }
+    }
+
+    #[test]
+    fn widget_rates_keep_writes_in_input_and_allow_free_reads() {
+        let cost = |rates, cached| {
+            let mut q = request(1, false);
+            q.rates = rates;
+            let mut day = sample();
+            let usage = &mut day.providers.get_mut("claude").unwrap().usage;
+            usage.input_tokens = 1_000_000;
+            usage.output_tokens = 100_000;
+            usage.cache_read_tokens = cached;
+            usage.cache_write_tokens = 20_000;
+            q.build(&[day]).periods[&1].cost
+        };
+        assert_eq!(cost([None, Some(0.), None], 0), None);
+        assert_eq!(cost([Some(0.), Some(0.), None], 0), Some(0.));
+        assert_eq!(cost([Some(2.), Some(5.), None], 800_000), Some(2.5));
+        assert_eq!(cost([Some(2.), Some(5.), Some(0.2)], 800_000), Some(1.06));
+        assert_eq!(cost([Some(2.), Some(5.), Some(0.)], 800_000), Some(0.9));
+        assert_eq!(cost([Some(2.), Some(0.), Some(0.)], 2_000_000), Some(0.));
     }
 
     #[test]

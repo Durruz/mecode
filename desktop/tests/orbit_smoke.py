@@ -1,4 +1,6 @@
 """Verify Orbit in a disposable WebView2 profile. No external API calls."""
+from datetime import datetime, timezone
+import json
 import browser_smoke
 
 CODEX = r'''
@@ -31,9 +33,20 @@ def check(page, folder, _url):
     page.locator("#orbit-dashboard").wait_for()
     page.locator("#orbit-dashboard summary").click()
     controls = page.locator("#orbit-options")
+    entry = dict(ts=datetime.now(timezone.utc).isoformat(), agent="codex", room_id="test",
+                 prompt_tokens=0, response_tokens=0, after_compaction=False, exact=True,
+                 input_tokens=180000, cache_read_tokens=800000, cache_write_tokens=20000, output_tokens=100000)
+    with (folder.parent / "profile" / "tokens.jsonl").open("a", encoding="utf8") as journal:
+        journal.write(json.dumps(entry)+"\n")
+    for label, value in [("Вход", "2"), ("Выход", "5")]:
+        field = controls.get_by_label(label, exact=True)
+        field.fill(value)
+        field.press("Tab")
+    wait("orbitMetrics?.cost === 2.5")
     cached_price = controls.get_by_label("Кэш (чтение)", exact=True)
     cached_price.fill("0.15")
     cached_price.press("Tab")
+    wait("orbitMetrics?.cost === 1.02 && document.querySelector('#orbit-usage').textContent.includes('1,02')")
     assert page.evaluate("JSON.parse(localStorage.getItem(orbitWidgetKey)).rates[2]") == 0.15
     page.evaluate("configureOrbitWidgets()")
     assert cached_price.input_value() == "0.15"

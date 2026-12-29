@@ -127,6 +127,7 @@ fn router_with_origin(
         .route("/api/tokens", get(tokens))
         .route("/api/tokens/daily", post(daily_tokens))
         .route("/api/tokens/summary", post(token_summary))
+        .route("/api/tokens/expenses", post(token_expenses))
         .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(persistent::routes())
@@ -895,6 +896,14 @@ async fn token_summary(
     State(hub): State<Arc<Hub>>,
     Json(query): Json<mecode_core::usage_chart::ReportRequest>,
 ) -> ApiResult<mecode_core::usage_chart::Report> {
+    let path = hub.data_dir().join("tokens.jsonl");
+    Ok(Json(tokio::task::spawn_blocking(move || query.read(&path)).await??))
+}
+
+async fn token_expenses(
+    State(hub): State<Arc<Hub>>,
+    Json(query): Json<mecode_core::usage_chart::ExpenseRequest>,
+) -> ApiResult<mecode_core::usage_chart::Expenses> {
     let path = hub.data_dir().join("tokens.jsonl");
     Ok(Json(tokio::task::spawn_blocking(move || query.read(&path)).await??))
 }

@@ -10,14 +10,8 @@ function readOrbitWidgets() {
   return {order:[...new Set([...known(prefs?.order), ...keys])], hidden:known(prefs?.hidden),
     rates:[0,1,2].map(i => typeof prefs?.rates?.[i] === "number" && Number.isFinite(prefs.rates[i]) && prefs.rates[i]>=0 ? prefs.rates[i] : null)};
 }
-function orbitSpend(summary, rates) {
-  const [input, output, cache] = rates;
-  if (![input,output].every(rate => Number.isFinite(rate) && rate >= 0)) return tr("Тариф не задан");
-  // The aggregate input already contains cached reads and writes. Charge reads
-  // at the separate rate, and the remaining input (including cache writes) once.
-  const cached = Math.min(summary.input, Math.max(0, Number(summary.cached) || 0));
-  const cacheRate = Number.isFinite(cache) && cache >= 0 ? cache : input;
-  const amount = ((summary.input-cached)*input + cached*cacheRate + summary.output*output)/1e6;
+function orbitSpend(amount) {
+  if (!Number.isFinite(amount)) return tr("Тариф не задан");
   return "≈ " + amount.toLocaleString(uiLocale, {style:"currency",currency:"USD",maximumFractionDigits:4});
 }
 const orbitWidgets = readOrbitWidgets();
@@ -60,7 +54,8 @@ function configureOrbitWidgets() {
     if (i===2) input.title=tr("Если цена не задана, применяется тариф входа. Запись в кэш учитывается как обычный вход.");
     input.onchange=() => {
       if (!input.reportValidity()) return;
-      orbitWidgets.rates[i] = input.value === "" ? null : input.valueAsNumber;
+      orbitWidgets.rates = orbitWidgets.rates.with(i, input.value === "" ? null : input.valueAsNumber);
+      orbitMetrics = undefined;
       save();
     };
     label.append(input); panel.append(label);
@@ -92,7 +87,7 @@ function renderOrbitWidgets() {
   server.title = server.textContent + tr(" — открыть локальные сервисы");
   const summary = $("orbit-usage");
   summary.textContent = !connected ? tr("Нет связи") : orbitMetrics === undefined ? tr("Загрузка…") : !orbitMetrics ? tr("Нет данных") :
-    (orbitMetrics.estimated ? "≈ " : "") + orbitMetrics.total.toLocaleString(uiLocale) + tr(" ток. · ") + orbitSpend(orbitMetrics,orbitWidgets.rates);
+    (orbitMetrics.estimated ? "≈ " : "") + orbitMetrics.total.toLocaleString(uiLocale) + tr(" ток. · ") + orbitSpend(orbitMetrics.cost);
   for (const [i,key] of orbitWidgets.order.entries()) {
     const item = $("widget-"+key);
     item.hidden = !visible.includes(key);
@@ -101,7 +96,12 @@ function renderOrbitWidgets() {
   if (!connected || orbitFetching || Date.now()-lastOrbitFetch<30000) return;
   lastOrbitFetch=Date.now(); orbitFetching=true;
   const jobs = [];
-  if (visible.includes("usage")) jobs.push(loadTokenSummary(1).then(x => orbitMetrics=x, () => orbitMetrics=null));
+  if (visible.includes("usage")) {
+    const rates = orbitWidgets.rates;
+    jobs.push(loadTokenSummary(1,rates).catch(()=>null).then(summary=>{
+      if (rates === orbitWidgets.rates) orbitMetrics=summary;
+    }));
+  }
   if (visible.includes("servers")) {
     let specs;
     try { specs=JSON.parse(localStorage.getItem("mecode.runtime.config.v1")); } catch {}

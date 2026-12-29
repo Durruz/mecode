@@ -33,23 +33,25 @@ test("Orbit restores only known widgets once and tolerates missing or broken pre
   assert.deepEqual([...prefs.hidden],["agents"]);
   assert.deepEqual([...prefs.rates],[null,0,null]);
 });
-test("Missing prices are distinct from a free model, cost uses separate input and output rates",()=>{
+test("Orbit formats the reported cost and distinguishes free usage from a missing rate",()=>{
   const {orbitSpend}=load(null);
-  const summary={input:500000,output:100000};
-  assert.match(orbitSpend(summary,[null,0]),/не задан/);
-  assert.match(orbitSpend(summary,[0,0]),/0,00/);
-  assert.match(orbitSpend(summary,[2,5]),/1,50/);
+  assert.match(orbitSpend(undefined),/не задан/);
+  assert.match(orbitSpend(0),/0,00/);
+  assert.match(orbitSpend(1.5),/1,50/);
 });
 
-test("Orbit cache pricing migrates previous rates and charges cache read only once",()=>{
-  const {orbitSpend}=load(null);
+test("Requests share a summary only when the rates match, including legacy rates",async()=>{
   const old=load('{"rates":[2,5]}').readOrbitWidgets();
   assert.deepEqual([...old.rates],[2,5,null]);
   const prefs=load('{"rates":[2,5,0.2]}').readOrbitWidgets();
   assert.deepEqual([...prefs.rates],[2,5,0.2]);
-  const summary={input:1000000,output:100000,cached:800000};
-  assert.match(orbitSpend(summary,prefs.rates),/1,06/);
-  assert.match(orbitSpend(summary,old.rates),/2,50/);
-  assert.match(orbitSpend(summary,[2,5,0]),/0,90/);
-  assert.match(orbitSpend({input:100,output:0,cached:200},[2,5,0]),/0,00/);
+  const queries=[];
+  const context={providerInfo:new Map(),names:{},request:async(url,method,query)=>{
+    queries.push([...query.rates]);
+    return {periods:{1:{cost:query.rates[2]===null ? 2.5 : 1.06}}};
+  }};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../ui/usage.js"),"utf8"),context);
+  const reports=await Promise.all([old.rates,prefs.rates,[...prefs.rates]].map(rates=>context.loadTokenSummary(1,rates)));
+  assert.deepEqual(queries,[[2,5,null],[2,5,0.2]]);
+  assert.deepEqual(reports.map(r=>r.cost),[2.5,1.06,1.06]);
 });

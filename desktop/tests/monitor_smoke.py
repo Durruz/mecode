@@ -48,7 +48,7 @@ def check(page, folder, _url):
     for field,value in zip(panel.locator(".monitor-rates input").all(),["2","10","1","2"]):
         field.fill(value)
     panel.get_by_text("Сохранить тариф",exact=True).click()
-    assert "0,195" in panel.locator(".monitor-total").inner_text(),panel.inner_text()
+    panel.locator(".monitor-total").get_by_text("0,195").wait_for()
     panel.get_by_text("30 дней",exact=True).click()
     assert panel.locator(".monitor-row").count()==3
     assert "1 из 3" in panel.locator(".monitor-total").inner_text()
@@ -61,6 +61,14 @@ def check(page, folder, _url):
     page.locator("#orbit-more-menu").get_by_role("button",name="Ресурсы и расходы").click()
     wait("document.querySelector('.monitor-total')?.innerText.includes('0,195') && !document.querySelector('.monitor-flex input').disabled")
     assert limit.input_value()=="1"
+    panel.get_by_text("Сегодня",exact=True).click()
+    panel.locator(".monitor-row summary").click()
+    assert panel.locator(".monitor-rates input").evaluate_all("inputs=>inputs.map(i=>i.value)") == ["2","10","1","2"]
+    panel.get_by_text("Сбросить",exact=True).click()
+    panel.locator(".monitor-total").get_by_text("Тарифы не заданы").wait_for()
+    assert page.evaluate("localStorage.getItem('mecode.rates.v1.codex')") is None
+    panel.get_by_text("30 дней",exact=True).click()
+    assert "Тарифы не заданы" in panel.locator(".monitor-total").inner_text()
     panel.get_by_role("button",name="Закрыть").click()
     print("PASS Windows metrics, three periods, missing rates, cache, persistent tariff and global limit",flush=True)
     page.evaluate("folder=>createQuickChat(folder)",str(folder))

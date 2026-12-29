@@ -162,14 +162,10 @@ impl TokenUsage {
     pub fn cached_tokens(&self) -> u64 {
         self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.cache_read_tokens))
     }
-
-    fn cache_written(&self) -> u64 {
-        self.by_model().iter().fold(0, |sum, m| sum.saturating_add(m.cache_write_tokens))
-    }
 }
 
 /// Суммы по группе ходов с разделением точных и оценочных записей.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageTotals {
     pub turns: usize,
     pub input_tokens: u64,
@@ -186,13 +182,26 @@ impl UsageTotals {
     }
 
     pub fn add(&mut self, usage: &TokenUsage) {
+        self.add_models(&usage.by_model(), usage.exact);
+    }
+
+    pub(crate) fn merge(&mut self, other: &Self) {
+        self.turns += other.turns;
+        self.estimated_turns += other.estimated_turns;
+        self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(other.cache_read_tokens);
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(other.cache_write_tokens);
+    }
+
+    pub(crate) fn add_models(&mut self, models: &[ModelUsage], exact: bool) {
         self.turns += 1;
-        self.input_tokens = self.input_tokens.saturating_add(usage.total_input());
-        self.output_tokens = self.output_tokens.saturating_add(usage.total_output());
-        self.cache_read_tokens = self.cache_read_tokens.saturating_add(usage.cached_tokens());
-        self.cache_write_tokens = self.cache_write_tokens.saturating_add(usage.cache_written());
-        if !usage.exact {
-            self.estimated_turns += 1;
+        self.estimated_turns += usize::from(!exact);
+        for model in models {
+            self.input_tokens = self.input_tokens.saturating_add(model.total_input());
+            self.output_tokens = self.output_tokens.saturating_add(model.output_tokens);
+            self.cache_read_tokens = self.cache_read_tokens.saturating_add(model.cache_read_tokens);
+            self.cache_write_tokens = self.cache_write_tokens.saturating_add(model.cache_write_tokens);
         }
     }
 }
@@ -226,12 +235,13 @@ impl AccountedUsage {
     }
 
     fn add(&mut self, entry: &TokenUsage) {
+        let usage = summarize([entry]);
         self.turns += 1;
-        self.input_tokens = self.input_tokens.saturating_add(entry.total_input());
-        self.output_tokens = self.output_tokens.saturating_add(entry.total_output());
-        self.cache_read_tokens = self.cache_read_tokens.saturating_add(entry.cached_tokens());
-        self.cache_write_tokens = self.cache_write_tokens.saturating_add(entry.cache_written());
-        self.estimated_turns += usize::from(!entry.exact);
+        self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
+        self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);
+        self.cache_read_tokens = self.cache_read_tokens.saturating_add(usage.cache_read_tokens);
+        self.cache_write_tokens = self.cache_write_tokens.saturating_add(usage.cache_write_tokens);
+        self.estimated_turns += usage.estimated_turns;
         self.last_at = self.last_at.max(Some(entry.ts));
     }
 

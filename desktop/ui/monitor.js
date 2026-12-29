@@ -1,29 +1,21 @@
 "use strict";
 
-function agentTotals(days, period) {
-  const groups = new Map();
-  for (const {providers} of days.slice(-period)) {
-    for (const [id, {label, usage}] of Object.entries(providers)) {
-      const row = groups.get(id) || {id, input:0, output:0, read:0, write:0, turns:0, estimates:0};
-      row.label = label || row.label;
-      row.input += usage.input_tokens;
-      row.output += usage.output_tokens;
-      row.read += usage.cache_read_tokens || 0;
-      row.write += usage.cache_write_tokens || 0;
-      row.turns += usage.turns;
-      row.estimates += usage.estimated_turns || 0;
-      groups.set(id, row);
-    }
-  }
-  return [...groups.values()].sort((a,b) => (b.input+b.output)-(a.input+a.output));
-}
+const monitorRatePrefix = "mecode.rates.v1.";
 
-function agentCharge(row, rates) {
-  if (!Array.isArray(rates) || rates.length !== 4 ||
-      !rates.every(n => Number.isFinite(n) && n >= 0)) return null;
-  const [input, output, read, write] = rates;
-  const raw = Math.max(0, row.input - row.read - row.write);
-  return (raw*input + row.output*output + row.read*read + row.write*write)/1e6;
+function monitorRates() {
+  const rates = Object.create(null);
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(monitorRatePrefix)) continue;
+      try {
+        const values = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(values) && values.length===4 && values.every(Number.isFinite)) {
+          rates[key.slice(monitorRatePrefix.length)] = values;
+        }
+      } catch {}
+    }
+  } catch {}
+  return rates;
 }
 
 function monitorMetric(label, percent, description) {
@@ -78,8 +70,8 @@ function openMonitor() {
   queue.append(activity,settingsField(tr("Одновременно"),limit),apply);
   const toolbar=node("div","monitor-flex"), periods=node("div","monitor-periods");
   const report=node("section","monitor-report"), error=hint("");
-  const refresh=btn(tr("Обновить"),load);
-  let period=7, days=[], timer, sampling=false;
+  const refresh=btn(tr("Обновить"),()=>load());
+  let period=7, expenses, rates, timer, sampling=false;
   for (const [n,name] of [[1,tr("Сегодня")],[7,tr("7 дней")],[30,tr("30 дней")]]) {
     const tab=btn(name,()=>{period=n;draw();});
     tab.dataset.period=n;
@@ -124,64 +116,68 @@ function openMonitor() {
   void sample();
   void load();
 
-  async function load() {
-    refresh.disabled=true;
+  async function load(change) {
+    refresh.disabled=report.inert=true;
     error.textContent=tr("Загружаю статистику…");
     try {
-      days=await request("/api/tokens/daily","POST",usageEdges(30));
+      const next=monitorRates();
+      if (change) {
+        if (change.values) next[change.id]=change.values;
+        else delete next[change.id];
+      }
+      const source=change ? {periods:expenses} : {edges:usageEdges(30)};
+      const result=await request("/api/tokens/expenses","POST",{source,rates:next});
+      if (change) {
+        const key=monitorRatePrefix+change.id;
+        if (change.values) localStorage.setItem(key,JSON.stringify(change.values));
+        else localStorage.removeItem(key);
+      }
+      rates=next;
+      expenses=result;
       draw();
       error.textContent="";
     } catch(e) {error.textContent=tr("Не удалось обновить статистику. ")+errorText(e);}
-    finally {refresh.disabled=false;}
+    finally {refresh.disabled=report.inert=false;}
   }
 
   function draw() {
     for(const tab of periods.children) tab.setAttribute("aria-pressed",String(+tab.dataset.period===period));
-    const rows=agentTotals(days,period);
+    if (!expenses) return;
+    const {rows,total,priced,cost,estimates}=expenses[period];
     report.replaceChildren();
     if (!rows.length) {report.append(hint(tr("В этом периоде нет учтённых ходов.")));return;}
     const summary=node("div","monitor-flex monitor-total");
     report.append(summary);
     const count=n=>n.toLocaleString(uiLocale);
     const usd=n=>n.toLocaleString(uiLocale,{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:6});
-    let total=0, priced=0, cost=0, estimates=0;
     for(const row of rows) {
-      const key="mecode.rates.v1."+row.id;
-      let rates;
-      try {rates=JSON.parse(localStorage.getItem(key));} catch {}
-      const amount=agentCharge(row,rates);
-      total+=row.input+row.output;
-      estimates+=row.estimates;
-      if (amount!==null) {cost+=amount; priced++;}
+      const {amount}=row;
       const item=node("details","monitor-row"), title=node("summary");
       const name=row.label || providerInfo.get(row.id)?.name || names[row.id] || row.id;
       const stats=node("div");
-      stats.append(node("strong","",name),hint(tr("Вход ")+count(row.input)+tr("  ·  Выход ")+count(row.output)+tr("  ·  Ходов ")+count(row.turns)));
-      title.append(stats,node("b","",(row.estimates?"≈ ":"")+count(row.input+row.output)+tr(" ток.")),
+      stats.append(node("strong","",name),hint(tr("Вход ")+count(row.input_tokens)+tr("  ·  Выход ")+count(row.output_tokens)+tr("  ·  Ходов ")+count(row.turns)));
+      title.append(stats,node("b","",(row.estimated_turns?"≈ ":"")+count(row.total)+tr(" ток.")),
         node("span","",amount===null?tr("Задать тариф"):"≈ "+usd(amount)));
       const form=node("form","monitor-rates"), fields=[];
       [tr("Вход"),tr("Выход"),tr("Чтение кэша"),tr("Запись кэша")].forEach((label,i)=>{
         const input=node("input");
         input.type="number"; input.step="any"; input.min="0"; input.max="1000000";
         input.required=i<2;
-        if(amount!==null)input.value=rates[i];
+        if(amount!==null)input.value=rates[row.id][i];
         if(i>=2)input.placeholder=tr("Как вход");
         fields.push(input);
         form.append(settingsField(label,input));
       });
       const save=node("button","bb-button",tr("Сохранить тариф"));
-      const msg=hint("");
-      const reset=btn(tr("Сбросить"),()=>{
-        try {localStorage.removeItem(key);draw();} catch(e) {msg.textContent=errorText(e);}
-      });
+      const reset=btn(tr("Сбросить"),()=>load({id:row.id}));
       form.onsubmit=e=>{
         e.preventDefault();
         const values=fields.map(f=>f.value===""?fields[0].valueAsNumber:f.valueAsNumber);
-        try {localStorage.setItem(key,JSON.stringify(values));draw();} catch(err) {msg.textContent=errorText(err);}
+        void load({id:row.id,values});
       };
       form.append(save,reset);
-      item.append(title,hint(tr("Включено во вход · чтение кэша ")+count(row.read)+tr(" · запись ")+count(row.write)+tr(" · оценочных ходов ")+row.estimates),
-        hint(tr("USD за 1 млн токенов. Тариф применяется ко всем моделям агента за весь период.")),form,msg);
+      item.append(title,hint(tr("Включено во вход · чтение кэша ")+count(row.cache_read_tokens)+tr(" · запись ")+count(row.cache_write_tokens)+tr(" · оценочных ходов ")+row.estimated_turns),
+        hint(tr("USD за 1 млн токенов. Тариф применяется ко всем моделям агента за весь период.")),form);
       report.append(item);
     }
     const coverage=priced<rows.length?tr(" · с тарифом ")+priced+tr(" из ")+rows.length:"";
