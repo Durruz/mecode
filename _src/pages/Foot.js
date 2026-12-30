@@ -10,7 +10,7 @@ class Component extends DCLogic {
   componentWillUnmount() { this.off(); this.undo.forEach((f) => f()); this.tail.stop(); this.pull.stop(); }
   onSite() { this.tail.dye(MC.SKINS[MC.tintOn('amber')]); this.pull.dye(MC.SKINS[MC.tintOn(this.ground())]); }
   ground() { const n = this.after(); return { why: 'paper', codex: 'modes', harness: 'home', about: 'news' }[n] || n; }
-  after() { return { board: 'modes', modes: 'why', why: 'agents', agents: 'news', news: 'download', download: 'board', lost: 'board', claude: 'codex', codex: 'harness', harness: 'about', about: 'download' }[this.props.page] || null; }
+  after() { return { board: 'modes', modes: 'why', why: 'agents', agents: 'news', news: 'download', download: 'board', lost: 'board', claude: 'codex', codex: 'harness', harness: 'about', about: 'download', privacy: 'download' }[this.props.page] || null; }
   // Подвал один на все страницы: при переходе меняется только верхняя полоса
   wire() {
     this.undo.forEach((f) => f()); this.undo = []; this.tail.stop(); this.pull.stop();

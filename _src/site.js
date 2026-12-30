@@ -323,7 +323,7 @@ const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o
 const OWN = { home: 'ivory', board: 'amber', modes: 'graphite', why: 'coral', agents: 'ivory', news: 'graphite', download: 'ivory', lost: 'coral', dark: 'amber', paper: 'coral', teal: 'ivory', amber: 'graphite', violet: 'graphite', coral: 'ivory', green: 'graphite' };
 const CLASH = { home: 'teal', board: 'graphite', lost: 'graphite', dark: 'graphite', modes: 'violet', violet: 'violet', agents: 'coral', coral: 'coral', news: 'green', green: 'green', download: 'amber', amber: 'amber', teal: 'teal' };
 // Страницы со старыми адресами берут цвет у соседей
-const LOOK = { claude: 'agents', codex: 'modes', harness: 'home', about: 'news' };
+const LOOK = { claude: 'agents', codex: 'modes', harness: 'home', about: 'news', privacy: 'why' };
 const tintOn = (page) => { const ground = LOOK[page] || page; return Site.tint === 'auto' || CLASH[ground] === Site.tint ? OWN[ground] || 'graphite' : Site.tint; };
 
 // Мелочи, общие для всех страниц

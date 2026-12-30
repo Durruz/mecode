@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Конфиденциальность — Mecode</title>
+<meta name="description" content="Что знает о вас сайт Mecode и что отправляет программа: ни куки, ни счётчиков, ни телеметрии. Чаты лежат на вашем компьютере, запросы уходят выбранному провайдеру.">
+<link rel="canonical" href="https://durruz.github.io/mecode/privacy/">
+<link rel="alternate" hreflang="ru" href="https://durruz.github.io/mecode/privacy/">
+<link rel="alternate" hreflang="en" href="https://durruz.github.io/mecode/en/privacy/">
+<link rel="alternate" hreflang="x-default" href="https://durruz.github.io/mecode/privacy/">
+<link rel="icon" href="/mecode/mecode.ico">
+<link rel="apple-touch-icon" href="/mecode/apple-touch-icon.png">
+<meta name="theme-color" content="#fafaf8">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Mecode">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="Конфиденциальность — Mecode">
+<meta property="og:description" content="Что знает о вас сайт Mecode и что отправляет программа: ни куки, ни счётчиков, ни телеметрии. Чаты лежат на вашем компьютере, запросы уходят выбранному провайдеру.">
+<meta property="og:url" content="https://durruz.github.io/mecode/privacy/">
+<meta property="og:image" content="https://durruz.github.io/mecode/img/og-ru.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Конфиденциальность — Mecode","description":"Что знает о вас сайт Mecode и что отправляет программа: ни куки, ни счётчиков, ни телеметрии. Чаты лежат на вашем компьютере, запросы уходят выбранному провайдеру.","inLanguage":"ru","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/privacy/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
+<link rel="preload" as="font" type="font/woff2" href="/mecode/fonts/sn-pro-latin.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/mecode/fonts/sn-pro-cyrillic.woff2" crossorigin>
+<link rel="stylesheet" href="/mecode/app/app.css?v=5f800083">
+<script src="/mecode/app/app.js?v=e264c68c" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">К содержанию</a>
+<div class="site" data-l="ru" data-p="why" data-k="privacy">
+<div data-c="Top" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;privacy&quot;}">
+<template data-if="rel.plain"><p class="soon"><i></i><span><template data-if="rel.soon">Сайт уже показывает Mecode 0.14, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.15.0<!--/t-->: доски и проводов в ней ещё нет.</template><template data-if="rel.next">Сайт уже показывает Mecode 0.14.1, она скоро выйдет. Сейчас можно скачать <!--t rel.v-->0.15.0<!--/t-->: режимы в ней выглядят проще.</template> <a href="/mecode/news/">Что есть сейчас</a></span></p></template>
+<div class="cap"><header class="top" data-float="0" style="--cord: rgb(208,88,59)" data-b="{&quot;data-float&quot;:&quot;{{ float }}&quot;,&quot;style&quot;:&quot;--cord: {{ cord }}&quot;}">
+<template data-if="open"><div class="sheet" data-open="1">
+<a class="row" href="/mecode/board/" style="--c: #8d979e"><i></i>Доска</a>
+<a class="row" href="/mecode/modes/" style="--c: var(--violet)"><i></i>Режимы</a>
+<a class="row" href="/mecode/why/" style="--c: #fafaf8"><i></i>Преимущества</a>
+<a class="row" href="/mecode/agents/" style="--c: var(--coral)"><i></i>Агенты</a>
+<a class="row" href="/mecode/news/" style="--c: var(--green)"><i></i>Что нового</a>
+<a class="row" href="/mecode/download/" style="--c: var(--amber)"><i></i>Скачать</a>
+<button type="button" class="row earrow" aria-pressed="false" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg><template data-if="sound">Звук включён</template><!--if mute-->Включить звук<!--/if--></button>
+</div></template>
+<div class="topin" style data-b="{&quot;style&quot;:&quot;{{ inkOpen }}&quot;}">
+<a class="logo" href="/mecode/"><svg viewBox="180 178 664 674" width="32" height="32" fill="none" stroke="currentColor" stroke-width="84" aria-hidden="true"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>Mecode</a>
+<nav class="nav" aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.nav }}&quot;}" data-r="r.nav">
+<a href="/mecode/board/" data-k="board" data-b="{&quot;aria-current&quot;:&quot;{{ cur.board }}&quot;}">Доска</a>
+<a href="/mecode/modes/" data-k="modes" data-b="{&quot;aria-current&quot;:&quot;{{ cur.modes }}&quot;}">Режимы</a>
+<a href="/mecode/why/" data-k="why" data-b="{&quot;aria-current&quot;:&quot;{{ cur.why }}&quot;}">Преимущества</a>
+<a href="/mecode/agents/" data-k="agents" data-b="{&quot;aria-current&quot;:&quot;{{ cur.agents }}&quot;}">Агенты</a>
+<a href="/mecode/news/" data-k="news" data-b="{&quot;aria-current&quot;:&quot;{{ cur.news }}&quot;}">Что нового</a>
+<i class="navplug" data-hop="0" style="opacity: 0" data-b="{&quot;data-hop&quot;:&quot;{{ hop }}&quot;,&quot;style&quot;:&quot;opacity: {{ seated }}&quot;}" data-r="r.plug"></i>
+</nav>
+<div class="bar">
+<a class="rocker" data-on="ru" href="/mecode/en/privacy/" hreflang="en" aria-label="English version" data-b="{&quot;data-on&quot;:&quot;{{ l }}&quot;,&quot;href&quot;:&quot;{{ other }}&quot;,&quot;hreflang&quot;:&quot;{{ otherLang }}&quot;,&quot;aria-label&quot;:&quot;{{ w.lang }}&quot;}"><span>РУС</span><span>ENG</span></a>
+<button type="button" class="ear" aria-pressed="false" aria-label="Включить звук" title="Включить звук" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;,&quot;aria-label&quot;:&quot;{{ w.sound }}&quot;,&quot;title&quot;:&quot;{{ w.sound }}&quot;}" data-e="click:hush"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.6L12 5.6v12.8l-4.4-3.9H4z"></path><path class="w" d="M15.4 9a4.2 4.2 0 0 1 0 6M17.9 6.4a8 8 0 0 1 0 11.2"></path><path class="x" d="M16 9.6l4.8 4.8M20.8 9.6L16 14.4"></path></svg></button>
+<a class="btn sm" href="/mecode/download/" data-b="{&quot;href&quot;:&quot;{{ get }}&quot;,&quot;title&quot;:&quot;{{ w.get }}&quot;}">Скачать</a>
+<button type="button" class="burger" aria-expanded="false" aria-label="Меню" data-b="{&quot;aria-expanded&quot;:&quot;{{ open }}&quot;,&quot;aria-label&quot;:&quot;{{ w.menu }}&quot;}" data-e="click:menu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path class="b1" d="M4 7.5h16M4 16.5h16"></path><path class="b2" d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+</div>
+</header></div>
+</div>
+<main id="main" tabindex="-1">
+<div data-c="Privacy" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;privacy&quot;}">
+<section class="tale" style="padding-bottom: clamp(48px, 5vw, 76px)" data-r="r.box">
+<div class="wrap lead" style="align-items: flex-start">
+<h1 class="big" style="flex: 1 1 520px; max-width: 11em">Конфиденциаль&shy;ность</h1>
+<p class="sub" style="flex: 1 1 380px; max-width: 46ch; margin-top: 10px">Этот сайт ничего о вас не собирает. Mecode хранит чаты на вашем компьютере и отправляет запросы только тем, кого вы подключили сами.</p>
+</div>
+</section>
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">Этот сайт</h2>
+<table class="t plain"><tbody>
+<tr><th scope="row" style="width: 30%">Куки</th><td>Нет.</td></tr>
+<tr><th scope="row">Счётчики и реклама</th><td>Нет. Мы не знаем, кто и сколько раз сюда заходил.</td></tr>
+<tr><th scope="row">Формы и аккаунты</th><td>Нет, вводить личные данные здесь негде.</td></tr>
+<tr><th scope="row">Проверка файла</th><td>На странице <a class="link" href="/mecode/download/">«Скачать»</a> контрольную сумму считает ваш браузер. Файл никуда не отправляется.</td></tr>
+<tr><th scope="row">Память браузера</th><td>Выбранный цвет провода, громкость звука и номер последнего выпуска. Они остаются в браузере, их можно стереть вместе с данными сайта.</td></tr>
+<tr><th scope="row">GitHub</th><td>Сайт лежит на GitHub Pages. GitHub <a class="link" href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">записывает IP‑адреса посетителей</a> ради безопасности, даже если вы не вошли в аккаунт. Не чаще раза в час страница спрашивает у GitHub номер последнего выпуска. Действует <a class="link" href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">политика GitHub</a>.</td></tr>
+</tbody></table>
+</div>
+</section>
+<section class="sec dark">
+<div class="wrap side">
+<h2 class="h2">Программа Mecode</h2>
+<table class="t plain"><tbody>
+<tr><th scope="row" style="width: 30%">Чаты и настройки</th><td>Лежат на вашем компьютере в папке <code>%APPDATA%\mecode</code>. У автора Mecode доступа к ним нет.</td></tr>
+<tr><th scope="row">Запросы агентам</th><td>Ваше сообщение и нужный контекст уходят провайдеру, которого вы выбрали: Anthropic, OpenAI или другому. Дальше действуют его правила.</td></tr>
+<tr><th scope="row">Статистика</th><td>Mecode её не собирает и не отправляет.</td></tr>
+<tr><th scope="row">Обновления</th><td>Раз в шесть часов Mecode спрашивает у GitHub, вышла ли новая версия. Проверку можно выключить в настройках.</td></tr>
+<tr><th scope="row">Голос</th><td>Если диктовку распознаёт ваш компьютер, запись удаляется, как только готов текст. Если вы выбрали распознавание OpenAI, Windows или агента, звук обрабатывают они. Mecode записи не хранит.</td></tr>
+<tr><th scope="row">API‑ключи</th><td>Лежат в хранилище паролей Windows, а не в файлах чатов.</td></tr>
+<tr><th scope="row">Загрузки</th><td>Программы, модели распознавания и плагины скачиваются только после вашего нажатия: через WinGet, с GitHub и Hugging Face.</td></tr>
+</tbody></table>
+</div>
+</section>
+<section class="sec">
+<div class="wrap side">
+<h2 class="h2">Вопросы</h2>
+<div class="prose">
+<p>Задайте их в <a class="link" href="https://github.com/Durruz/mecode/issues">Issues на GitHub</a>. Раздел открытый: не пишите туда ключи, пароли и личные данные.</p>
+<p>Код сайта и программы открыт, всё написанное здесь можно проверить. Если появится аналитика или свой сервер, эта страница изменится раньше них. Последняя правка: 30 декабря 2026 года.</p>
+</div>
+</div>
+</section>
+</div>
+</main>
+<div data-c="Foot" data-o="{&quot;inside&quot;:true,&quot;page&quot;:&quot;privacy&quot;}">
+
+
+<a class="next" href="/mecode/download/" style="--n: var(--amber); --nt: #14171a" data-b="{&quot;href&quot;:&quot;{{ nextHref }}&quot;,&quot;style&quot;:&quot;--n: {{ nextColor }}; --nt: {{ nextInk }}&quot;}" data-e="pointerenter:lean pointerleave:away focus:lean blur:away" data-r="r.next">
+<span class="wrap" style="display: block; z-index: 1">
+<span style="display: block; font-size: clamp(18px, 1.5vw, 22px); font-weight: 600">Дальше</span>
+<span class="big" style="display: block; margin-top: 10px">
+
+
+
+
+Скачать
+
+
+
+
+</span>
+</span>
+<i class="hole" aria-hidden="true" data-r="r.hole"></i>
+<canvas class="lay" aria-hidden="true" style="z-index: 2" data-r="r.nextCanvas"></canvas>
+</a>
+
+<footer class="foot dark">
+<div class="wrap cols">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<p style="max-width: 34ch; color: #fafaf8; font-size: 19px; font-weight: 600; line-height: 1.4">Mecode соединяет ИИ-агентов на вашем компьютере. Бесплатно, с открытым кодом.</p>
+<div><p style="margin-bottom: 8px; font-size: 16px">Провод на этом сайте</p>
+<div class="spools" role="radiogroup" aria-label="Цвет провода" data-b="{&quot;aria-label&quot;:&quot;{{ w.cord }}&quot;}">
+<template data-for="s spools"><button type="button" class="spool" role="radio" style="--c: " data-b="{&quot;aria-checked&quot;:&quot;{{ s.on }}&quot;,&quot;aria-label&quot;:&quot;{{ s.name }}&quot;,&quot;title&quot;:&quot;{{ s.name }}&quot;,&quot;style&quot;:&quot;--c: {{ s.color }}&quot;}" data-e="click:s.pick"><i></i></button></template><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Белый" title="Белый" style="--c: rgb(226,222,210)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Чёрный" title="Чёрный" style="--c: rgb(40,45,50)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Жёлтый" title="Жёлтый" style="--c: rgb(212,154,39)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Бирюзовый" title="Бирюзовый" style="--c: rgb(27,144,158)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="false" aria-label="Сиреневый" title="Сиреневый" style="--c: rgb(126,88,199)"><i></i></button><button type="button" class="spool" role="radio" aria-checked="true" aria-label="Коралловый" title="Коралловый" style="--c: rgb(208,88,59)"><i></i></button><!--/for-->
+</div></div>
+<div class="fsnd"><button type="button" class="tap" aria-pressed="false" style="--c: var(--amber)" data-b="{&quot;aria-pressed&quot;:&quot;{{ sound }}&quot;}" data-e="click:ear"><i></i>Звук</button><label class="fader"><input type="range" min="0" max="100" step="5" value="0" aria-label="Громкость" data-b="{&quot;value&quot;:&quot;{{ vol }}&quot;,&quot;aria-label&quot;:&quot;{{ w.loud }}&quot;}" data-e="input:loud"></label></div>
+</div>
+<nav aria-label="Страницы" data-b="{&quot;aria-label&quot;:&quot;{{ w.pages }}&quot;}"><a href="/mecode/board/">Доска</a><a href="/mecode/modes/">Режимы</a><a href="/mecode/why/">Преимущества</a><a href="/mecode/agents/">Агенты</a><a href="/mecode/news/">Что нового</a><a href="/mecode/download/">Скачать</a></nav>
+<nav aria-label="Подробнее" data-b="{&quot;aria-label&quot;:&quot;{{ w.more }}&quot;}"><a href="/mecode/claude-code/">Claude Code</a><a href="/mecode/codex/">Codex CLI</a><a href="/mecode/harness/">Что такое харнесс</a><a href="/mecode/about/">Как устроен Mecode</a><a href="/mecode/privacy/">Конфиденциальность</a></nav>
+<nav aria-label="Проект" data-b="{&quot;aria-label&quot;:&quot;{{ w.project }}&quot;}"><a href="https://github.com/Durruz/mecode">Код на GitHub</a><a href="https://github.com/Durruz/mecode/blob/main/docs/USER-GUIDE.md" data-b="{&quot;href&quot;:&quot;{{ w.guideHref }}&quot;}">Руководство</a><a href="https://github.com/Durruz/mecode/releases">Все выпуски</a><a href="https://github.com/Durruz/mecode/issues/new">Сообщить об ошибке</a></nav>
+<svg viewBox="180 178 664 674" width="104" height="106" fill="none" stroke="#fafaf8" stroke-width="84" aria-hidden="true" style="justify-self: end"><ellipse cx="334" cy="606" rx="80" ry="200" transform="rotate(-21 334 606)"></ellipse><ellipse cx="512" cy="515" rx="80" ry="200" transform="rotate(-21 512 515)"></ellipse><ellipse cx="690" cy="424" rx="80" ry="200" transform="rotate(-21 690 424)"></ellipse></svg>
+</div>
+<p class="wrap" style="margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--soft)">Mecode — независимый проект, он не связан с Anthropic и OpenAI. Claude и Claude Code — товарные знаки Anthropic, Codex и ChatGPT — товарные знаки OpenAI, Windows — товарный знак Microsoft.</p>
+</footer>
+</div>
+</div>
+</body>
+</html>

@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const REL = {"v":"0.15.0","date":"2026-12-30","size":10019779,"sha":"cfaaf2f8839aecd1582080e5443ab0a48a6bc05e30973ba413ed15099b1e6e1e"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","lost":"404"};
+const REL = {"v":"0.15.0","date":"2026-12-30","size":10019779,"sha":"cfaaf2f8839aecd1582080e5443ab0a48a6bc05e30973ba413ed15099b1e6e1e"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","privacy":"privacy","lost":"404"};
 const LOGIC = {};
 class DCLogic {
   constructor(props) { this.props = props || {}; this.state = {}; this.$q = []; }
@@ -350,13 +350,13 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=e0d9c7a2'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=e264c68c'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
 const OWN = { home: 'ivory', board: 'amber', modes: 'graphite', why: 'coral', agents: 'ivory', news: 'graphite', download: 'ivory', lost: 'coral', dark: 'amber', paper: 'coral', teal: 'ivory', amber: 'graphite', violet: 'graphite', coral: 'ivory', green: 'graphite' };
 const CLASH = { home: 'teal', board: 'graphite', lost: 'graphite', dark: 'graphite', modes: 'violet', violet: 'violet', agents: 'coral', coral: 'coral', news: 'green', green: 'green', download: 'amber', amber: 'amber', teal: 'teal' };
-const LOOK = { claude: 'agents', codex: 'modes', harness: 'home', about: 'news' };
+const LOOK = { claude: 'agents', codex: 'modes', harness: 'home', about: 'news', privacy: 'why' };
 const tintOn = (page) => { const ground = LOOK[page] || page; return Site.tint === 'auto' || CLASH[ground] === Site.tint ? OWN[ground] || 'graphite' : Site.tint; };
 const join = (c) => { return Site.on(() => { if (c.onSite) c.onSite(); c.forceUpdate(); }); };
 const refs = (c, names) => Object.fromEntries(names.map((k) => [k, (e) => { c.el[k] = e; }]));
@@ -623,7 +623,7 @@ LOGIC.News = (() => {
 class Component extends DCLogic {
   el = {};
   r = MC.refs(this, ['line', 'cv', 'grip']);
-  V = [['0.4', '12 декабря', 'December 12'], ['0.7', '15 декабря', 'December 15'], ['0.8', '16 декабря', 'December 16'], ['0.9', '18 декабря', 'December 18'], ['0.10', '22 декабря', 'December 22'], ['0.11', '22 декабря', 'December 22'], ['0.12', '23 декабря', 'December 23'], ['0.13', '27 декабря', 'December 27'], ['0.14', '', ''], ['0.14.2', '29 декабря', 'December 29'], ['0.15.0', '', '']];
+  V = [['0.4', '12 декабря', 'December 12'], ['0.7', '15 декабря', 'December 15'], ['0.8', '16 декабря', 'December 16'], ['0.9', '18 декабря', 'December 18'], ['0.10', '22 декабря', 'December 22'], ['0.11', '22 декабря', 'December 22'], ['0.12', '23 декабря', 'December 23'], ['0.13', '27 декабря', 'December 27'], ['0.14', '', ''], ['0.14.2', '29 декабря', 'December 29'], ['0.15.1', '', '']];
   state = { i: this.last(), up: 'idle', part: 0 };
   last() { const v = MC.Site.rel.v; return Math.max(0, this.V.findLastIndex(([x]) => !MC.newer(x, v))); }
   when(i, en) { const [v, ru, e] = this.V[i], r = MC.Site.rel; if (ru) return en ? e : ru; if (MC.newer(v, r.v)) return en ? 'coming next' : 'готовится'; if (!r.date || i !== this.last()) return ''; return new Date(r.date + 'T12:00:00').toLocaleDateString(en ? 'en-US' : 'ru-RU', { day: 'numeric', month: 'long' }); }
@@ -773,6 +773,17 @@ class Component extends DCLogic {
 
 return Component;
 })();
+LOGIC.Privacy = (() => {
+class Component extends DCLogic {
+  el = {};
+  r = MC.refs(this, ['box']);
+  componentDidMount() { this.off = MC.join(this); }
+  componentWillUnmount() { this.off(); }
+  renderVals() { return MC.base(this); }
+}
+
+return Component;
+})();
 LOGIC.Lost = (() => {
 class Component extends DCLogic {
   state = { near: false };
@@ -816,13 +827,14 @@ class Component extends DCLogic {
     this.lang = MC.Site.lang;
   }
   renderVals() {
-    const page = this.props.page || 'home', { Site } = MC, en = Site.lang === 'en', open = this.state.open, b = MC.base(this), skin = MC.SKINS[MC.tintOn(page)].base;
+    const page = this.props.page || 'home', { Site } = MC, en = Site.lang === 'en', open = this.state.open, b = MC.base(this), skin = MC.SKINS[MC.tintOn(page)].base, file = page === 'download';
     return {
       ...b, page, open, float: this.state.float ? 1 : 0, hop: this.state.hop, cord: MC.css(skin), sound: Site.sound, mute: !Site.sound, inkOpen: open ? 'color: #fafaf8; z-index: 2' : '',
       cur: { [page]: 'page' }, seated: ['board', 'modes', 'why', 'agents', 'news'].includes(page) ? 1 : 0,
       menu: () => { this.setState({ open: !open }); },
+      get: file ? b.rel.url : MC.link('download'), // на самой странице «Скачать» кнопка отдаёт файл, а не ведёт сюда же
       other: MC.link(page, en ? 'ru' : 'en'), otherLang: en ? 'ru' : 'en', hush: () => MC.speak(!Site.sound),
-      w: en ? { nav: 'Pages', lang: 'Русская версия', sound: Site.sound ? 'Turn off sound' : 'Turn on sound', menu: 'Menu' } : { nav: 'Страницы', lang: 'English version', sound: Site.sound ? 'Выключить звук' : 'Включить звук', menu: 'Меню' },
+      w: en ? { nav: 'Pages', lang: 'Русская версия', sound: Site.sound ? 'Turn off sound' : 'Turn on sound', menu: 'Menu', get: file ? `Mecode ${b.rel.v}, ${b.rel.mb}` : null } : { nav: 'Страницы', lang: 'English version', sound: Site.sound ? 'Выключить звук' : 'Включить звук', menu: 'Меню', get: file ? `Mecode ${b.rel.v}, ${b.rel.mb}` : null },
     };
   }
 }
@@ -842,7 +854,7 @@ class Component extends DCLogic {
   componentWillUnmount() { this.off(); this.undo.forEach((f) => f()); this.tail.stop(); this.pull.stop(); }
   onSite() { this.tail.dye(MC.SKINS[MC.tintOn('amber')]); this.pull.dye(MC.SKINS[MC.tintOn(this.ground())]); }
   ground() { const n = this.after(); return { why: 'paper', codex: 'modes', harness: 'home', about: 'news' }[n] || n; }
-  after() { return { board: 'modes', modes: 'why', why: 'agents', agents: 'news', news: 'download', download: 'board', lost: 'board', claude: 'codex', codex: 'harness', harness: 'about', about: 'download' }[this.props.page] || null; }
+  after() { return { board: 'modes', modes: 'why', why: 'agents', agents: 'news', news: 'download', download: 'board', lost: 'board', claude: 'codex', codex: 'harness', harness: 'about', about: 'download', privacy: 'download' }[this.props.page] || null; }
   wire() {
     this.undo.forEach((f) => f()); this.undo = []; this.tail.stop(); this.pull.stop();
     const { start, goal, next } = this.el; for (const c of [this.tail, this.pull]) { c.still = MC.quiet.matches; c.skin = null; }
