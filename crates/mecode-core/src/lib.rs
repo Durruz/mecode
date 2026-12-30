@@ -2,6 +2,7 @@
 
 pub mod agents;
 pub mod artifacts;
+pub mod auto_model;
 pub mod automations;
 pub mod canvas;
 pub mod chat_mode;

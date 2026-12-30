@@ -70,6 +70,8 @@ pub(crate) struct RoomState {
     linked: HashMap<AgentId, Vec<canvas::Mark>>,
     /// Сколько раз подряд агента остановил лимит.
     limit_tries: HashMap<AgentId, u8>,
+    /// Агент, вместо которого новый чат начал другой: у него кончился лимит.
+    detour: Option<AgentId>,
 }
 
 struct OpenTurn {
@@ -326,7 +328,7 @@ impl Hub {
             }
             rooms.insert(
                 room.id.clone(),
-                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new(), open: HashMap::new(), linked: HashMap::new(), limit_tries: HashMap::new() },
+                RoomState { room, messages, running: HashMap::new(), hops: 0, uploads: HashMap::new(), workflow_turn: None, run_ids: HashMap::new(), retry: HashMap::new(), open: HashMap::new(), linked: HashMap::new(), limit_tries: HashMap::new(), detour: None },
             );
         }
         let mut limits: AllLimits = std::fs::read_to_string(data_dir.join("limits.json"))
@@ -1182,6 +1184,7 @@ impl Hub {
 
 mod accounts;
 mod after_limit;
+mod auto_pick;
 mod canvas;
 mod changes;
 mod handoff;

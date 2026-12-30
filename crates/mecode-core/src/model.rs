@@ -371,6 +371,14 @@ impl AgentSettings {
         anyhow::ensure!(self.effort.len() <= 20 && ok(&self.effort, "_-"), "недопустимый уровень рассуждения");
         Ok(())
     }
+
+    /// «Подобрать самому» понимает только Mecode. Кто модель не подбирает, работает с моделью по умолчанию.
+    pub(crate) fn drop_auto(&mut self) {
+        if self.model == crate::auto_model::AUTO {
+            self.model.clear();
+            self.effort.clear();
+        }
+    }
 }
 
 /// Заполненность контекста агента в чате.
@@ -857,6 +865,9 @@ pub struct Room {
     /// Карточки изменений, правки которых человек отменил: номера сообщений.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undone: Vec<u64>,
+    /// Модели, которые подобрал Mecode: агент → выбор.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub auto: HashMap<AgentId, crate::auto_model::Pick>,
     /// Лимит исчерпан: чат продолжит сам, когда придёт время.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,

@@ -36,6 +36,8 @@ impl Hub {
             mcp_servers: Vec::new(),
             workspace: room.workspace,
         };
+        let mut spec = spec;
+        spec.settings.drop_auto();
         let cfg = self.room_config(room_id, &preferences, AGENT);
         agents::claude_context::report(&cfg.claude, &spec).await
     }

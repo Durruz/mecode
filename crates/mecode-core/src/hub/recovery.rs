@@ -172,7 +172,7 @@ impl Hub {
                 run_ids: HashMap::new(),
                 retry: HashMap::new(),
                 open: HashMap::new(),
-                linked: HashMap::new(), limit_tries: HashMap::new(),
+                linked: HashMap::new(), limit_tries: HashMap::new(), detour: None,
             },
         );
         self.emit(Event::RoomUpdated {

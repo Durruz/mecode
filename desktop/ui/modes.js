@@ -271,6 +271,7 @@ async function openModeRole(key, place) {
 
 function renderModes(place) {
   if (oldModes.size && connected) moveOldModes();
+  renderAutoOffer(place);
   const room = rooms.get(place.id), mode = room || place === mainPlace ? shownMode(room) : "";
   const holding = Object.values(modes).some(item => item.holds?.(room)), choosing = composerPanel === "mode-role" && composerPlace === place;
   if (place === mainPlace) for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {

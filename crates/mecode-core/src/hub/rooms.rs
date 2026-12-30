@@ -19,6 +19,8 @@ impl Hub {
                 room.chat_tools.push(agent);
             }
         }
+        // Модель выбрал человек: предлагать ступень выше подобранной больше не о чем.
+        if room.agents.get(&agent).is_none_or(|old| old.model != settings.model || old.effort != settings.effort) { room.auto.remove(&agent); }
         room.agents.insert(agent, settings);
         self.store.save_room(&room)?;
         st.room = room.clone();
@@ -355,6 +357,7 @@ impl Hub {
             handed: Vec::new(),
             resume: None,
             undone: Vec::new(),
+            auto: HashMap::new(),
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,
@@ -397,7 +400,7 @@ impl Hub {
             run_ids: HashMap::new(),
             retry: HashMap::new(),
             open: HashMap::new(),
-            linked: HashMap::new(), limit_tries: HashMap::new(),
+            linked: HashMap::new(), limit_tries: HashMap::new(), detour: None,
         };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });

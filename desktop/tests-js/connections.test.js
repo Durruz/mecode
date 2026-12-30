@@ -79,9 +79,10 @@ test("Ручной выбор, порядок каталога и удалени
 
 test("В чате доступны имена с пробелами и текстовый режим по умолчанию",()=>{
   const provider={chat_api:true,visible_models:["ref","demo"],model_names:{ref:"Qwen Local"},capabilities:{permissions:["read","full"]}};
-  const c=vm.createContext({providerInfo:new Map([["p",provider]]),rooms:new Map(),activeId:null});
+  const c=vm.createContext({providerInfo:new Map([["p",provider]]),rooms:new Map(),activeId:null,AUTO_MODEL:"auto",agents:["claude","codex"],autoModelName:"Подобрать самому"});
   const code=ui("composer");
   vm.runInContext(code.slice(code.indexOf("function modelEntries("),code.indexOf("function renderComposerControls(")),c);
+  assert.equal(c.modelLabel("claude","auto"),"Подобрать самому");
   assert.equal(c.modelLabel("p","ref"),"Qwen Local");
   assert.equal(c.modelEntries("p")[0].efforts.length,0);
   assert.equal(c.permissionLabel("p","read"),"Только текст");

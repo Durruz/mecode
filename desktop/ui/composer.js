@@ -79,6 +79,7 @@ function rememberedEffort(edit, save = false) {
 }
 
 function modelLabel(agent, id) {
+  if (id === AUTO_MODEL && agents.includes(agent)) return autoModelName;
   return modelEntry(agent, id)?.name || id || tr("По умолчанию");
 }
 
@@ -144,8 +145,10 @@ function renderComposerControls(room) {
   const showFast = Boolean(room && settings) && canUseFast(composerAgent, entry);
   const fast = showFast && settings.fast;
   $("effort-current").textContent = effortLabel;
-  $("effort-current").hidden = false;
-  const modelSummary = [$("model-current").textContent,effortLabel,fast ? tr("Ускорение") : ""].filter(Boolean).join(" · ");
+  // Уровень подберётся вместе с моделью: «Авто» рядом читалось бы как второй выбор.
+  const automatic = settings?.model === AUTO_MODEL;
+  $("effort-current").hidden = automatic;
+  const modelSummary = [$("model-current").textContent,automatic ? "" : effortLabel,fast ? tr("Ускорение") : ""].filter(Boolean).join(" · ");
   $("model-toggle").title = custom ? tr`Модель агента ${agentName} · ${currentModel}` : tr`Выбрать модель и уровень рассуждения. Сейчас: ${modelSummary}`;
   $("model-toggle").setAttribute("aria-label", custom ? tr`Выбрать модель агента ${agentName}` : tr("Выбрать модель и уровень рассуждения"));
   $("model-toggle").hidden = !hasModels;
@@ -883,7 +886,7 @@ function renderModelPicker() {
   const entries = [...modelEntries(edit.agent, edit.id)];
   if (!custom) {
     if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: tr("По умолчанию") });
-    if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
+    if (edit.model && edit.model !== AUTO_MODEL && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
   }
   const search = $("model-search").value.trim().toLowerCase();
   const busy = edit.loading || agentWritePending || handoffPending;
@@ -905,6 +908,7 @@ function renderModelPicker() {
   const provider = providerInfo.get(edit.agent);
   $("model-refresh").hidden = !provider?.freehand;
   $("model-refresh").disabled = Boolean(edit.fetching || busy);
+  if (!custom && !search) list.append(autoModelOption(edit, busy));
   if (!matches.length && !edit.fetching && !edit.loading) list.append(node("p", "empty-panel", tr("Модели не найдены")));
   for (const entry of matches) {
     const item = node("button", "model-option");
@@ -960,7 +964,8 @@ function renderModelPicker() {
   const slider = $("reasoning-slider");
   slider.max = allEfforts.length - 1;
   slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
-  slider.disabled = busy || persistent || allEfforts.length < 2;
+  const automatic = edit.model === AUTO_MODEL;
+  slider.disabled = busy || persistent || automatic || allEfforts.length < 2;
   // Уровнями модели через API управляет FreeHand, а он работает только с полным доступом.
   $("reasoning-note").hidden = allEfforts.length > 1 || !provider?.chat_api || effectivePermission(composerAgentSettings(rooms.get(edit.id), edit.agent), rooms.get(edit.id), edit.agent) === "full";
   const currentLbl = $("reasoning-current");
@@ -969,7 +974,7 @@ function renderModelPicker() {
   const updateLevel = () => {
     const index = slider.valueAsNumber;
     const v = persistent ? "persistent" : allEfforts[index];
-    currentLbl.textContent = unavailable && index === 0 ? tr("Persistent недоступен") : v ? (effortLabels[v] || v) : tr("Авто");
+    currentLbl.textContent = automatic ? tr("Подберётся с моделью") : unavailable && index === 0 ? tr("Persistent недоступен") : v ? (effortLabels[v] || v) : tr("Авто");
     slider.setAttribute("aria-valuetext", currentLbl.textContent);
     levels.style.setProperty("--effort-position", String(index / Math.max(1, allEfforts.length - 1)));
   };

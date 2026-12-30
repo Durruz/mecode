@@ -140,7 +140,8 @@ def check(page, folder, _url):
     gap = "feedScroll.scrollHeight-feedScroll.clientHeight-feedScroll.scrollTop"
     ended = "messagesFor(activeId).size&&!rooms.get(activeId).busy.length&&[...messagesFor(activeId).values()].at(-1).text.includes('ответа 30')"
     draft, jump = page.locator("#draft"), page.locator("#jump-latest")
-    page.evaluate("folder=>{homeTarget='claude';return createQuickChat(folder)}", str(folder))
+    # Адресат новых чатов берётся из настроек, поэтому Claude получит сообщения и во вкладках ниже.
+    page.evaluate("async folder=>{await saveCoreSettings({default_target:'claude'});return createQuickChat(folder)}", str(folder))
     go.touch()
     draft.fill("Первая задача")
     draft.press("Enter")

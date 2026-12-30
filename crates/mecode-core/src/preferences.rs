@@ -35,6 +35,9 @@ pub struct Preferences {
     /// Продолжать самому, когда обновится исчерпанный лимит.
     #[serde(default)]
     pub continue_after_limit: bool,
+    /// «Подобрать самому»: какую модель брать для простых, обычных и сложных задач.
+    #[serde(default)]
+    pub auto_models: crate::auto_model::AutoModels,
     #[serde(default)]
     pub retention: Retention,
     /// Отключённые провайдеры: им не уходят сообщения и ходы.
@@ -220,6 +223,7 @@ impl Preferences {
                     environment: EnvironmentVars::default(),
                     resume_interrupted: false,
                     continue_after_limit: false,
+                    auto_models: Default::default(),
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
                     acp_agent: AcpLaunch::default(),
@@ -248,6 +252,7 @@ impl Preferences {
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.language.len() <= 16 && self.language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "некорректный язык окна");
+        self.auto_models.validate()?;
         anyhow::ensure!(
             self.custom_instructions.len() <= 16 * 1024,
             "инструкции занимают больше 16 КиБ"
@@ -439,6 +444,7 @@ mod tests {
             environment: EnvironmentVars::default(),
             resume_interrupted: false,
             continue_after_limit: false,
+            auto_models: Default::default(),
             retention: Retention::default(),
             disabled_agents: Vec::new(),
             acp_agent: AcpLaunch::default(),

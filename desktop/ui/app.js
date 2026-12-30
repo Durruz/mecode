@@ -522,6 +522,9 @@ function appendReplyPart(article, group, message) {
   } else if (message.kind === "activity" && parseChanges(message.text)) {
     content.append(changesCard(message));
     group.steps = null;
+  } else if (message.kind === "activity" && parseAutoPick(message.text)) {
+    content.append(autoPickLine(message));
+    group.steps = null;
   } else if (message.kind === "activity") {
     if (!group.steps) openStepBlock(group, content, message);
     const item = activityItem(message, previousMessageTs(message));

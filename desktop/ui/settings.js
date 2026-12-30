@@ -460,7 +460,7 @@ async function renderProviderSettings(page) {
       }))));
   for (const agent of agents) {
     const saved = { ...config.agent_defaults[agent] };
-    const options = [["", tr("По умолчанию")], ...(catalog[agent] || []).filter((model) => model.id).map((model) => [model.id, model.name || model.id])];
+    const options = [["", tr("По умолчанию")], [AUTO_MODEL, autoModelName], ...(catalog[agent] || []).filter((model) => model.id).map((model) => [model.id, model.name || model.id])];
     if (saved.model && !options.some(([id]) => id === saved.model)) options.push([saved.model, saved.model]);
     const model = settingsSelect(options, saved.model);
     const permission = settingsSelect(Object.entries(permissions).filter(([key]) => key !== "full" || saved.permission === "full").map(([key, value]) => [key, value[0]]), saved.permission);
@@ -521,6 +521,7 @@ async function renderProviderSettings(page) {
       bbRow(tr("Модель для новых чатов"), tr("Выберите из каталога или укажите ID вручную. Доступность проверит провайдер при запуске."), controls),
       bbRow(tr("Разрешения для новых чатов"), tr("Режим доступа агента в новых чатах."), permission)));
   }
+  page.append(autoModelsCard(config, catalog));
 }
 
 function renderBrowserSettings(page) {

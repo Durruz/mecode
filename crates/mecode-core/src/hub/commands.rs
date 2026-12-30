@@ -64,6 +64,7 @@ impl Hub {
         if task == Task::Aside {
             settings.permission = Permission::Read;
         }
+        settings.drop_auto();
         TurnSpec {
             inline_rules: false, pair_review: false,
             agent,
@@ -149,6 +150,18 @@ impl Hub {
         Ok(st.room.clone())
     }
 
+    /// Запрос мимо чата: копия сессии или разовый вопрос без неё.
+    pub(super) fn launch_aside(self: &Arc<Self>, spec: TurnSpec, cfg: Config, tx: mpsc::Sender<AgentEvent>, token: CancellationToken) -> tokio::task::JoinHandle<anyhow::Result<()>> {
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            if spec.agent == AgentId::Codex {
+                return hub.codex_servers.run(&cfg.codex, &spec, None, &tx, &token).await
+                    .unwrap_or_else(|| Err(anyhow::anyhow!(CODEX_SERVER_NEEDED)));
+            }
+            agents::run_turn(&cfg, spec, tx, token).await
+        })
+    }
+
     /// Ответ на вопрос в сторону. Его даёт временная копия сессии: ни чат, ни контекст агента не меняются.
     pub async fn aside(self: &Arc<Self>, room_id: &str, agent: AgentId, question: &str) -> anyhow::Result<String> {
         self.aside_with_preview(room_id, agent, question, None).await
@@ -182,14 +195,7 @@ impl Hub {
         // Закрытый вопрос останавливает и агента: запрос из окна прерывается вместе с этой функцией.
         let _stop = token.clone().drop_guard();
         let (tx, mut rx) = mpsc::channel(256);
-        let hub = Arc::clone(self);
-        let work = tokio::spawn(async move {
-            if agent == AgentId::Codex {
-                return hub.codex_servers.run(&cfg.codex, &spec, None, &tx, &token).await
-                    .unwrap_or_else(|| Err(anyhow::anyhow!(CODEX_SERVER_NEEDED)));
-            }
-            agents::run_turn(&cfg, spec, tx, token).await
-        });
+        let work = self.launch_aside(spec, cfg, tx, token);
         // Не показываем незаконченный секрет на границе фрагментов потока.
         let preview = preview.filter(|_| secrets.is_empty());
         let (mut said, mut error, mut usage) = (String::new(), None, None);

@@ -421,6 +421,21 @@ impl Hub {
         limits.windows.iter().filter(|w| 100.0 - w.used_percent - f64::from(reserve(&w.id)) < 1.0)
             .filter_map(|w| w.resets_at).filter(|at| *at > now).max().and_then(|at| chrono::DateTime::from_timestamp(at, 0))
     }
+    /// Сколько процентов осталось в самом заполненном окне аккаунта этого чата за вычетом запаса. `None` — лимиты неизвестны.
+    pub(super) fn limit_margin(&self, agent: AgentId, room: &str) -> Option<f64> {
+        if !matches!(agent, AgentId::Claude | AgentId::Codex) { return None; }
+        let data = self.accounts.lock().unwrap();
+        let book = data.book(agent);
+        let profile = book.get(book.for_room(room)).ok()?;
+        let mut all = self.limits.lock().unwrap();
+        let limits = if profile.id == book.active { slot(&mut all, agent).as_ref() } else { profile.cached.as_ref() }?;
+        let reserve = |window: &str| if !(book.auto && profile.include) { 0 } else if window == "5h" { profile.hours } else { profile.week };
+        let now = Utc::now().timestamp();
+        // Окно, которое уже обновилось, снова полное: старый расход в нём не считается.
+        limits.windows.iter().filter(|w| w.resets_at.is_none_or(|at| at > now))
+            .map(|w| 100.0 - w.used_percent - f64::from(reserve(&w.id))).min_by(f64::total_cmp)
+            .or_else(|| (!limits.windows.is_empty()).then_some(100.0))
+    }
     /// Чат может перейти на другой аккаунт сам.
     pub(super) fn spare_accounts(&self, agent: AgentId, room: &str) -> bool {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) { return false; }

@@ -18,6 +18,8 @@ pub(super) struct TurnProvider {
     keep_open: bool,
     /// Сообщения, которые Claude читает посреди хода.
     inbox: Option<agents::door::Inbox>,
+    /// Модель ещё не выбрана: что оценить перед запуском.
+    wish: Option<auto_pick::Wish>,
 }
 
 impl TurnProvider {
@@ -72,10 +74,14 @@ impl Hub {
             .filter(|owner| only.is_none() && router::mentions(text, &preferences.acp_profiles).iter().all(|named| named == owner));
         let mut targets = only.or(in_pair).map_or_else(|| router::user_targets(text, st.room.default_target, &preferences.acp_profiles), |agent| vec![agent]);
         targets.retain(|&agent| self.agent_enabled(&preferences, agent));
+        if only.is_none() { self.detour_auto(st, &preferences, &mut targets, text); }
         for &agent in &targets {
             if let Some(reason)=self.cli_block_reason(agent,&st.room.id) {
                 anyhow::bail!("{} · {reason}",agent.display());
             }
+        }
+        for (agent, pick) in &mut st.room.auto {
+            pick.offer = only.is_none() && targets.contains(agent) && pick.next.is_some() && crate::auto_model::unhappy(text);
         }
         let attachments = st.take_uploads(&opts.attachments)?;
         let msg = Message {
@@ -737,6 +743,8 @@ impl Hub {
             st.room.sessions.remove(&agent);
         }
         let fresh: Vec<&Message> = fresh.iter().collect();
+        let wish = Self::wish(st, agent, &settings, &fresh, plan);
+        if wish.is_none() { settings.drop_auto(); }
         let session = st.room.sessions.get(&agent).cloned();
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
         let summary = session.is_none().then_some(st.room.summary_for(agent)).flatten()
@@ -927,7 +935,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, sections: Some(sections), prompt_state, keep_open, inbox };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, sections: Some(sections), prompt_state, keep_open, inbox, wish };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -941,7 +949,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, sections, prompt_state, keep_open, mut inbox } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, sections, prompt_state, keep_open, mut inbox, wish } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let pair_review = spec.pair_review;
@@ -971,6 +979,11 @@ impl Hub {
             let (data, workspace) = (self.data_dir.clone(), spec.workspace.clone());
             self.watches_changes(&room_id).then(|| tokio::task::spawn_blocking(move || turn_changes::shoot(&data, &workspace)))
         };
+        // Снимок папки тем временем делается сам.
+        if let Some(wish) = wish {
+            self.pick_model(&room_id, &mut spec, &cfg, wish, &token).await;
+            spec.settings.drop_auto();
+        }
         let mut shots = shots;
         let mut before = None;
         if let Some(task) = shots.as_mut() && let Ok(done) = tokio::time::timeout(Duration::from_millis(1200), &mut *task).await {

@@ -111,6 +111,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/mode", put(set_mode))
         .route("/api/rooms/{id}/resume", put(set_resume))
+        .route("/api/rooms/{id}/agents/{agent}/raise", post(raise_model))
         .route("/api/rooms/{id}/changes/{seq}", get(change_diff).put(undo_changes))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
@@ -856,6 +857,16 @@ struct ResumeUpdate {
 async fn set_resume(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<ResumeUpdate>) -> ApiResult<serde_json::Value> {
     hub.set_resume(&id, body.agent, body.wait)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct RaiseAnswer {
+    accept: bool,
+}
+
+/// Взять модель сильнее подобранной или убрать предложение.
+async fn raise_model(State(hub): State<Arc<Hub>>, Path((id, agent)): Path<(String, AgentId)>, Json(body): Json<RaiseAnswer>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.raise_model(&id, agent, body.accept).await?))
 }
 
 #[derive(Deserialize)]
