@@ -354,6 +354,7 @@ impl Hub {
             outcome: None,
             handed: Vec::new(),
             resume: None,
+            undone: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,

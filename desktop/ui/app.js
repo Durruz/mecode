@@ -155,7 +155,7 @@ function turnSignal(roomId, agent, activity) {
   const resumed = activity === undefined && (!entry.writing || now - entry.last >= STALL_SECONDS * 1000);
   entry.last = now;
   // Итоговый план приходит в самом конце хода и действием не считается.
-  if (activity && parsePlan(activity)) return;
+  if (activity && (parsePlan(activity) || parseChanges(activity))) return;
   entry.writing = activity === undefined;
   if (activity) rememberAction(entry,activity,false);
   else if(activity==="")entry.action=null;
@@ -415,17 +415,8 @@ function showAgentQuestion(card, author, roomId = activeId) {
 }
 
 
-// ---- Группы действий агента: «Изучено · 2 поиска · 1 файл», размышления с длительностью ----
+// ---- Действия агента между репликами: одна строка, под ней весь список. Размышления с длительностью ----
 const THINKING_TEXT = tr("Размышление");
-const activityLabels = {
-  search: count => tr.count(count, "поиск|поиска|поисков"),
-  file: count => tr.count(count, "файл|файла|файлов"),
-  command: count => tr.count(count, "команда|команды|команд"),
-  edit: count => tr.count(count, "правка|правки|правок"),
-  think: count => tr.count(count, "размышление|размышления|размышлений"),
-  other: count => tr.count(count, "действие|действия|действий")
-};
-const activityOrder = ["think", "search", "file", "command", "edit", "other"];
 
 function activityCategory(text) {
   const line = text.trim().replace(/^↳ /, "");
@@ -435,10 +426,6 @@ function activityCategory(text) {
   if (/^(Bash|PowerShell)\b|^\$ /.test(line)) return "command";
   if (/^(Edit|Write|MultiEdit|NotebookEdit)\b|^файлы:/.test(line)) return "edit";
   return "other";
-}
-
-function activityCountText(count, category) {
-  return `${count} ${activityLabels[category](count)}`;
 }
 
 function activityItem(message, previousTs) {
@@ -479,15 +466,27 @@ function canExtendReply(group, message, day) {
     && (message.kind === "activity" || (message.kind === "chat" && group.lastKind === "activity")));
 }
 
-function updateStepPreview(group, text) {
-  const list = appendActivityPreview(group.previewEntries ||= [], text);
-  group.previewEl.replaceChildren(...list.map((entry, index) => {
-    const item = node("span", "step-preview-item", entry.text);
-    if (entry.failed) item.classList.add("is-failed");
-    if (index === list.length - 1) item.classList.add("is-latest");
-    return item;
-  }));
-  group.previewEl.hidden = !list.length;
+// Свёрнутая строка: что сделано, на сколько строк изменились файлы и какие картинки агент смотрел или создал.
+function paintSteps(group, roomId) {
+  const {text, added, removed, pictures} = stepsSummary(group.texts);
+  group.breakdown.textContent = text;
+  group.lines.replaceChildren(...changesCounts(added, removed).childNodes);
+  const key = pictures.join("|");
+  if (group.pictures === key) return;
+  group.pictures = key;
+  const shots = pictures.slice(-3).map(path => {
+    const button = settingsButton("", event => { event.preventDefault(); event.stopPropagation(); openInViewer(path, activityBasename(path), roomId); }, "step-shot"), image = node("img");
+    button.title = activityBasename(path);
+    button.setAttribute("aria-label", tr`Открыть в панели: ${button.title}`);
+    image.alt = "";
+    image.loading = "lazy";
+    // Картинку вне папки чата окно открыть не может: пустое место вместо неё не нужно.
+    image.addEventListener("error", () => button.remove(), {once: true});
+    image.src = viewerSource(roomId, path, "image");
+    button.append(image);
+    return button;
+  });
+  group.shots.replaceChildren(...(pictures.length > 3 ? [node("span", "step-more", "+" + (pictures.length - 3))] : []), ...shots);
 }
 
 // Шаги между двумя репликами агента. Реплики остаются в ленте на своих местах, поэтому блоков в ответе несколько.
@@ -498,12 +497,13 @@ function openStepBlock(group, content, message) {
     || (message.author === "codex" && !settingsPreferences.collapseCodex);
   const summary = node("summary");
   Object.assign(group, {
-    steps, counts: new Map(), previewEntries: [],
+    steps, texts: [], pictures: "",
     breakdown: node("span", "step-count"),
-    previewEl: node("span", "step-preview"),
+    lines: node("span", "change-counts"),
+    shots: node("span", "step-shots"),
     items: node("div", "activity-items")
   });
-  summary.append(group.breakdown, group.previewEl);
+  summary.append(group.breakdown, group.lines, group.shots);
   steps.append(summary, group.items);
   steps.addEventListener("toggle", () => {
     if (!steps.open) steps.classList.remove("search-reveal");
@@ -519,22 +519,18 @@ function appendReplyPart(article, group, message) {
     box.dataset.seq = message.seq;
     content.append(box);
     group.steps = null;
+  } else if (message.kind === "activity" && parseChanges(message.text)) {
+    content.append(changesCard(message));
+    group.steps = null;
   } else if (message.kind === "activity") {
     if (!group.steps) openStepBlock(group, content, message);
     const item = activityItem(message, previousMessageTs(message));
     item.title = clock.format(new Date(message.ts));
     item.dataset.seq = message.seq;
-    const category = activityCategory(message.text.split("\n")[0]);
-    item.dataset.category = category;
+    item.dataset.category = activityCategory(message.text.split("\n")[0]);
     group.items.append(item);
-    group.counts.set(category, (group.counts.get(category) || 0) + 1);
-    // Что сделано, а не сколько раз модель задумалась. Размышления считаем, только если больше ничего не было.
-    const done = activityOrder.filter(key => group.counts.has(key) && (key !== "think" || group.counts.size === 1));
-    // Одно размышление между репликами — не список, хватит слова.
-    const thought = done.length === 1 && done[0] === "think";
-    group.breakdown.textContent = thought ? THINKING_TEXT : done.map(key => activityCountText(group.counts.get(key), key)).join(" · ");
-    updateStepPreview(group, message.text);
-    if (thought) group.previewEl.hidden = true;
+    group.texts.push(message.text);
+    paintSteps(group, message.room_id || activeId);
   } else {
     const checked = splitPairBlock(message.text);
     const answer = splitAgentQuestion(checked.text);
@@ -2613,6 +2609,7 @@ function applyEvent(event) {
       void refreshProjectPermissions(event.room.id).catch(() => {});
     }
     if (previous?.resume?.at !== event.room.resume?.at) refreshLimitCards(event.room.id);
+    if (String(previous?.undone || "") !== String(event.room.undone || "")) refreshChangeCards(event.room.id);
     if (!activeId && !window.mecodeCanvas?.isOpen()) selectRoom(event.room.id);
     else {
       renderRooms();

@@ -94,14 +94,16 @@ function describeActivity(raw, starting=false) {
   const lines = value.split(/\r?\n/);
   const first = lines[0];
   if (!first || first === coreThinking) return {label:tr("Обдумывает задачу"), detail:"", kind:"think"};
+  if (parseChanges(value)) return {label:tr("Изменения файлов"),detail:first.replace(/^[^:]+: /,""),kind:"changes"};
   if (starting && progressPhases.has(value)) return {label:trCore(value),phase:value,detail:"",kind:"progress"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
     const changes=file[2].replace(/(^|, )(update|add|delete|edit) /g,(_,p,k)=>p+({update:"~ ",add:"+ ",delete:"− ",edit:"~ "})[k]);
     const batch=file[1]===coreFiles&&!starting;
-    return {label:read?tr("Читает файл"):batch?tr("Изменения файлов"):/^write$/i.test(file[1])?tr("Пишет файл"):tr("Редактирует файлы"),
-      detail:changes,note:file[1]===coreFiles?"":trCore((lines[1]||"").trim().slice(0,60)),read,batch,kind:"file"};
+    const write=/^write$/i.test(file[1]);
+    return {label:read?tr("Читает файл"):batch?tr("Изменения файлов"):write?tr("Пишет файл"):tr("Редактирует файлы"),
+      detail:changes,note:trCore((lines[1]||"").trim().slice(0,60)),read,write,batch,kind:"file"};
   }
   if (secretValue.test(value)) return {label:tr("Действие с закрытыми данными"), detail:tr("Параметры скрыты"), kind:"hidden"};
   if (/^(Grep|Glob|ToolSearch|WebSearch|WebFetch|поиск):/i.test(first)) {
@@ -154,6 +156,7 @@ function activityPreview(raw, starting=false) {
   if (info.kind==="think") return {text:tr("Размышление"),think:true,failed:false};
   if (info.kind==="plan") return {text:tr("План · ")+detail,think:false,failed:false};
   if (info.kind==="hidden") return {text:tr("Действие с закрытыми данными"),think:false,failed:false};
+  if (info.kind==="changes") return {text:tr("Изменения файлов")+" · "+detail,think:false,failed:false};
   if (info.kind==="command") {
     const name=info.note||commandPurpose(detail,true)||tr("Команда ")+shortCommand(detail);
     if (info.exitCode!==undefined) return {text:name+(info.exitCode===0?"":tr(" · код ")+info.exitCode),think:false,failed:info.exitCode!==0};
@@ -189,17 +192,49 @@ function shortCommand(command) {
   return line.length>70?line.slice(0,69)+"…":line;
 }
 
-// Keeps the last distinct summaries; thinking is dropped as soon as real actions exist.
-function appendActivityPreview(list, raw, limit=3) {
-  const entry=activityPreview(raw);
-  if (!entry.text) return list;
-  if (entry.think && list.some(item=>!item.think)) return list;
-  if (!entry.think) for (let i=list.length-1;i>=0;i--) if (list[i].think) list.splice(i,1);
-  const index=list.findIndex(item=>item.text===entry.text);
-  if (index>=0) list.splice(index,1);
-  list.push(entry);
-  if (list.length>limit) list.splice(0,list.length-limit);
-  return list;
+// Что сделано между двумя репликами, одной строкой: «Изменил 8 файлов, создал 2 файла, выполнено 2 команды», плюс строки и картинки.
+const pictureFile=/\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+function stepsSummary(texts) {
+  const changed=new Map(), created=new Map(), deleted=new Map(), read=new Map(), pictures=new Map(), skills=new Set();
+  const count={command:0,search:0,agent:0,tool:0,other:0};
+  let added=0, removed=0, thoughts=0;
+  const key=path=>path.trim().replace(/\\/g,"/").toLowerCase();
+  const see=path=>{ if (pictureFile.test(path)) pictures.set(key(path),path.trim()); };
+  for (const raw of texts) {
+    const info=describeActivity(raw);
+    if (info.kind==="file") {
+      const [,plus,minus]=/^\+(\d+)(?: −(\d+))?$/.exec(info.note||"")||[];
+      if (!info.read) { added+=Number(plus||0); removed+=Number(minus||0); }
+      for (const part of info.batch?info.detail.split(/,\s*/):[info.detail]) {
+        const [,mark,path]=/^([~+−])\s(.*)$/.exec(part)||[,"",part], id=key(path), name=activityBasename(path);
+        if (!name) continue;
+        see(path);
+        if (info.read) read.set(id,name);
+        else if (mark==="−") { deleted.set(id,name); changed.delete(id); created.delete(id); }
+        // Целиком агент пишет новый файл. Если он его уже открывал или правил, файл не новый.
+        else if (mark==="+" || info.write&&!read.has(id)&&!changed.has(id)) created.set(id,name);
+        else if (!created.has(id)) changed.set(id,name);
+      }
+    } else if (info.kind==="skill") skills.add(info.detail);
+    else if (info.kind==="think") thoughts++;
+    else if (info.kind in count) count[info.kind]++;
+    else if (!["progress","plan","changes","linked"].includes(info.kind)) count.other++;
+  }
+  // Файл, который потом правили, ещё раз среди прочитанных не называем.
+  for (const id of [...changed.keys(),...created.keys()]) read.delete(id);
+  const files=map=>map.size===1?[...map.values()][0]:`${map.size} ${tr.count(map.size,"файл|файла|файлов")}`;
+  const parts=[
+    changed.size&&tr`изменил ${files(changed)}`, created.size&&tr`создал ${files(created)}`, deleted.size&&tr`удалил ${files(deleted)}`,
+    count.command&&`${tr.count(count.command,"выполнена|выполнено|выполнено")} ${count.command} ${tr.count(count.command,"команда|команды|команд")}`,
+    read.size&&tr`прочитал ${files(read)}`,
+    count.search&&tr`сделал ${`${count.search} ${tr.count(count.search,"поиск|поиска|поисков")}`}`,
+    skills.size&&tr`открыл ${skills.size===1?tr`навык ${[...skills][0]}`:`${skills.size} ${tr.count(skills.size,"навык|навыка|навыков")}`}`,
+    count.agent&&tr`поручил помощникам ${`${count.agent} ${tr.count(count.agent,"задачу|задачи|задач")}`}`,
+    count.tool&&tr`вызвал ${`${count.tool} ${tr.count(count.tool,"инструмент|инструмента|инструментов")}`}`,
+    count.other&&`${count.other} ${tr.count(count.other,"действие|действия|действий")}`
+  ].filter(Boolean);
+  const text=parts.join(", ")||(thoughts?tr("Размышление"):"");
+  return {text:text.charAt(0).toLocaleUpperCase(uiLocale)+text.slice(1),added,removed,pictures:[...pictures.values()]};
 }
 
 // Safe compact context for the live card; raw tool detail stays in the recent list.

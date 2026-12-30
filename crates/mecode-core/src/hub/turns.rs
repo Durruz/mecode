@@ -966,6 +966,18 @@ impl Hub {
             secrets.push(key.clone());
         }
         let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
+        // Снимок папки до работы. Агент первые секунды думает, поэтому долгий снимок запуск не задерживает.
+        let shots = if compacting || pair_review || spec.settings.permission == Permission::Read { None } else {
+            let (data, workspace) = (self.data_dir.clone(), spec.workspace.clone());
+            self.watches_changes(&room_id).then(|| tokio::task::spawn_blocking(move || turn_changes::shoot(&data, &workspace)))
+        };
+        let mut shots = shots;
+        let mut before = None;
+        if let Some(task) = shots.as_mut() && let Ok(done) = tokio::time::timeout(Duration::from_millis(1200), &mut *task).await {
+            before = done.ok().flatten();
+            shots = None;
+        }
+        let workspace = spec.workspace.clone();
         let (etx, mut erx) = mpsc::channel(256);
         let tok = token.clone();
         let hub = Arc::clone(&self);
@@ -1345,6 +1357,8 @@ impl Hub {
                 && st.room.cursors.get(&agent).copied() == Some(cursors.1) {
                     st.room.cursors.insert(agent, cursors.0);
                 }
+        if let Some(task) = shots { before = tokio::time::timeout(Duration::from_secs(5), task).await.ok().and_then(Result::ok).flatten(); }
+        if let Some(before) = before { self.show_changes(&room_id, agent, workspace, before, cursors.1).await; }
         let answered = failure.is_none() && provider_error.is_none() && !token.is_cancelled() && !said.trim().is_empty();
         if answered && !compacted && let Some(mut state) = prompt_state
             && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id)

@@ -854,6 +854,9 @@ pub struct Room {
     /// Итог последней команды: по проводам доски уходит он.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<crate::chat_mode::Outcome>,
+    /// Карточки изменений, правки которых человек отменил: номера сообщений.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undone: Vec<u64>,
     /// Лимит исчерпан: чат продолжит сам, когда придёт время.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,

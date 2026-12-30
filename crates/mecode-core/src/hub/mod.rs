@@ -510,6 +510,7 @@ impl Hub {
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
+            self.forget_old_changes();
             self.apply_retention();
         }
     }
@@ -1201,6 +1202,7 @@ mod rooms;
 mod cache;
 pub mod history;
 mod recovery;
+mod turn_changes;
 mod turns;
 
 #[cfg(test)]

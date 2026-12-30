@@ -407,7 +407,9 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                         .flatten()
                         .map(|c| format!("{} {}", c["kind"].as_str().or_else(|| c["kind"]["type"].as_str()).unwrap_or("edit"), c["path"].as_str().unwrap_or("?")))
                         .collect();
-                    out.push(AgentEvent::Activity(format!("файлы: {}", files.join(", "))));
+                    let mut text = format!("файлы: {}", files.join(", "));
+                    if let Some((added, removed)) = changed_lines(&item["changes"]) { text.push_str(&format!("\n+{added} −{removed}")); }
+                    out.push(AgentEvent::Activity(text));
                 }
                 Some("mcp_tool_call") => {
                     let server = item["server"].as_str().unwrap_or("mcp");
@@ -539,6 +541,22 @@ pub fn parse_token_count(p: &Value) -> Vec<AgentEvent> {
 }
 
 /// Лимиты Codex. Ключи отличаются в файле сессии (snake_case) и в app-server (camelCase).
+/// Сколько строк добавлено и убрано. У нового и удалённого файла вместо разницы приходит его содержимое.
+fn changed_lines(changes: &Value) -> Option<(usize, usize)> {
+    let mut sum = (0, 0);
+    for change in changes.as_array()? {
+        let Some(diff) = change["diff"].as_str().filter(|diff| !diff.is_empty()) else { continue };
+        let kind = change["kind"].as_str().or_else(|| change["kind"]["type"].as_str()).unwrap_or("update");
+        let count = |mark: char| diff.lines().filter(|line| line.starts_with(mark) && !line.starts_with("+++ ") && !line.starts_with("--- ")).count();
+        match kind {
+            "add" if !diff.starts_with("@@") => sum.0 += diff.lines().count(),
+            "delete" if !diff.starts_with("@@") => sum.1 += diff.lines().count(),
+            _ => { sum.0 += count('+'); sum.1 += count('-'); }
+        }
+    }
+    (sum != (0, 0)).then_some(sum)
+}
+
 pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Option<Limits> {
     let windows: Vec<LimitWindow> = [("primary", "5h"), ("secondary", "7d")]
         .iter()
@@ -775,5 +793,8 @@ mod tests {
         assert_eq!(parse_line(&c), vec![AgentEvent::Activity("$ ls → 0".into())]);
         let f = json!({"type":"item.completed","item":{"type":"file_change","changes":[{"path":"a.rs","kind":"update"}]}});
         assert_eq!(parse_line(&f), vec![AgentEvent::Activity("файлы: update a.rs".into())]);
+        let changes = json!([{"path":"a.rs","kind":{"type":"update"},"diff":"@@ -1,2 +1,2 @@\n-old\n+new\n+more\n same"},{"path":"b.rs","kind":"add","diff":"one\n-two\n"}]);
+        assert_eq!(changed_lines(&changes), Some((4, 1)));
+        assert_eq!(changed_lines(&json!([{"path":"a.rs","kind":"update"}])), None);
     }
 }

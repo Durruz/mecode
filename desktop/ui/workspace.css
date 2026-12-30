@@ -446,19 +446,20 @@
 .agent-reply .message-meta { min-height:24px; }
 .agent-reply .message-meta strong { overflow-wrap:anywhere; }
 .reply-steps { font-size:13px; color:var(--muted); margin:0 0 10px; }
-.reply-steps > summary { display:flex; flex-wrap:wrap; width:fit-content; max-width:100%; box-sizing:border-box; align-items:center; gap:3px 9px; padding:3px 1px; cursor:pointer; list-style:none; font-weight:500; line-height:1.5; }
+.reply-steps > summary { display:flex; width:100%; box-sizing:border-box; align-items:center; gap:8px; min-height:26px; padding:3px 1px; cursor:pointer; list-style:none; line-height:1.5; }
 .reply-steps > summary::-webkit-details-marker { display:none; }
-.reply-steps > summary::after { content:""; order:2; flex:none; width:6px; height:6px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
+.reply-steps > summary::after { content:""; order:3; flex:none; width:6px; height:6px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
 .reply-steps[open] > summary::after { transform:translateY(-2px) rotate(135deg); }
 .reply-steps[open] > summary,.reply-steps > summary:hover { color:var(--text); }
-.step-count { order:1; min-width:0; overflow-wrap:anywhere; }
-.step-preview { order:3; flex:1 0 100%; display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0; max-width:100%; box-sizing:border-box; position:relative; padding:2px 0 1px 13px; font-size:12px; font-weight:400; line-height:1.5; color:var(--muted); }
-.step-preview::before { content:""; position:absolute; left:3px; top:7px; bottom:7px; width:1px; background:var(--line-strong); opacity:.55; }
-.step-preview[hidden],.reply-steps[open] > summary .step-preview { display:none; }
-.step-preview-item { position:relative; min-width:0; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }
-.step-preview-item::before { content:""; position:absolute; left:-10px; top:.62em; width:3px; height:3px; border-radius:50%; background:currentColor; opacity:.65; }
-.step-preview-item.is-latest { color:var(--text); font-weight:500; }
-.step-preview-item.is-failed { color:var(--warning); }
+.step-count { order:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.reply-steps .change-counts { order:2; }
+/* Картинки, которые агент смотрел или сделал. */
+.step-shots { order:4; margin-left:auto; display:flex; align-items:center; gap:4px; flex:none; }
+.step-shots:empty { display:none; }
+.step-more { padding-right:3px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.step-shot { width:32px; height:20px; padding:0; overflow:hidden; border:1px solid var(--line-strong); border-radius:5px; background:var(--panel); }
+.step-shot img { display:block; width:100%; height:100%; object-fit:cover; }
+.step-shot:hover { border-color:var(--accent); }
 .activity-items .activity-details.is-helper { margin-left:16px; }
 .activity-items .activity-details.is-failed summary { color:var(--warning); }
 .activity-items .activity-thought { font-size:12px; opacity:.75; }

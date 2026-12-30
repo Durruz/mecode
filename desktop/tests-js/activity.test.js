@@ -8,7 +8,7 @@ const app=ui('app');
 function fixture(){
   const document={hidden:false,addEventListener(name,fn){this[name]=fn;}};
   const ctx=vm.createContext({document});
-  vm.runInContext(ui('activity')+'\n'+app.slice(app.indexOf('const turnInfo ='),app.indexOf('const sending =')),ctx);
+  vm.runInContext(ui('changes-card')+'\n'+ui('activity')+'\n'+app.slice(app.indexOf('const turnInfo ='),app.indexOf('const sending =')),ctx);
   return ctx;
 }
 test('Текущая операция, результат и код выхода не дублируют команду',()=>{
@@ -191,20 +191,31 @@ test('Долгая команда показывает цель и ожидан�
   }
   assert.equal(entry.recent.length,2);
 });
-test('Сводка хранит три последних различных действия и пропускает размышление',()=>{
-  const {appendActivityPreview:add}=fixture(),list=[];
-  add(list,'Размышление');
-  assert.deepEqual(list.map(x=>x.text),['Размышление']);
-  add(list,'Grep: tool_loop');
-  add(list,'Размышление');
-  add(list,'Grep: tool_loop');
-  assert.deepEqual(list.map(x=>x.text),['Поиск «tool_loop»']);
-  for(const text of ['Read: D:/w/claude_api.rs','Bash: cd /d/work && cargo check\nПроверить сборку проекта','Edit: D:/w/tool_loop.rs','Read: D:/w/claude_api.rs']) add(list,text);
-  assert.deepEqual(list.map(x=>x.text),['Проверить сборку проекта','Правка tool_loop.rs','Чтение claude_api.rs']);
-  assert.ok(list.every(x=>!x.think));
-  add(list,'$ git diff --token private-demo');
-  assert.deepEqual(list.map(x=>x.text),['Правка tool_loop.rs','Чтение claude_api.rs','Действие с закрытыми данными']);
-  assert.ok(!JSON.stringify(list).includes('private-demo'));
+test('Строка между репликами называет сделанное: файлы, команды, строки и картинки',()=>{
+  const sum=(...texts)=>JSON.parse(JSON.stringify(fixture().stepsSummary(texts)));
+  assert.equal(sum('Размышление').text,'Размышление');
+  assert.equal(sum('Размышление','$ cargo test → 0').text,'Выполнена 1 команда','размышления рядом с делом не считаем');
+  assert.equal(sum(...Array(9).fill('Bash: rg total'),'Skill: dataviz').text,'Выполнено 9 команд, открыл навык dataviz');
+  const work=sum('Read: D:/w/tokens.rs','Edit: D:/w/tokens.rs\n+4 −3','Edit: D:\\w\\tokens.rs\n+1 −0','Write: D:/w/new.rs\n+12','Write: D:/w/other.rs\n+3','Read: D:/w/hover.png','Grep: total');
+  assert.equal(work.text,'Изменил tokens.rs, создал 2 файла, прочитал hover.png, сделал 1 поиск','один файл в разных видах пути — один файл');
+  assert.deepEqual([work.added,work.removed,work.pictures],[20,3,['D:/w/hover.png']]);
+  assert.equal(sum('Read: a.rs','Write: a.rs\n+5').text,'Изменил a.rs','открытый раньше файл не новый');
+  assert.equal(sum('файлы: add src/a.rs, update b.rs, update c.rs\n+7 −2').text,'Изменил 2 файла, создал a.rs');
+  assert.equal(sum('файлы: add a.rs','файлы: delete a.rs').text,'Удалил a.rs');
+  const hidden=sum('$ git diff --token private-demo');
+  assert.ok(hidden.text && !JSON.stringify(hidden).includes('private-demo'));
+});
+test('Карточка изменений: запись ядра разбирается целиком или не разбирается вовсе',()=>{
+  const {parseChanges,changesOrder,changesBar}=fixture(), tree='a'.repeat(40);
+  const text=`Изменения: +130 −22\n@ ${tree} ${tree} 2 C:/Base Me/app\nM 120 0 src/my file.rs\nD 0 22 old.rs\n@ ${tree} ${tree} 1 C:/Base Me/site\nA - - logo.png`;
+  const data=JSON.parse(JSON.stringify(parseChanges(text)));
+  assert.deepEqual([data.added,data.removed,data.total,data.parts],[130,22,3,['C:/Base Me/app','C:/Base Me/site']]);
+  assert.deepEqual(data.files.map(file=>[file.kind,file.added,file.path,file.part]),[['M',120,'src/my file.rs',0],['D',0,'old.rs',0],['A',null,'logo.png',1]]);
+  assert.deepEqual([...changesOrder(data.files)].map(file=>file.path),['src/my file.rs','old.rs','logo.png']);
+  for(const bad of ['Изменения','Изменения: +1 −0',`Изменения: +1 −0\nM 1 0 a`,`Изменения: +1 −0\n@ ${tree} ${tree} 1 C:/a\nчто-то ещё`]) assert.equal(parseChanges(bad),null,bad);
+  const wide=changesBar({added:900,removed:100},1000),small=changesBar({added:1,removed:0},1000);
+  assert.ok(wide[0]>wide[1]&&wide[1]>=2&&wide[0]+wide[1]<=36);
+  assert.ok(small[0]>=2&&small[1]===0,'маленькую правку тоже видно');
 });
 test('Карточка хода называет действие и показывает, над чем оно выполняется',()=>{
   const ctx=fixture(),room={id:'r',busy:['codex']},entry=ctx.turnEntry('r','codex',true);

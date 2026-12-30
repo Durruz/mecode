@@ -123,8 +123,8 @@ def check(page, folder, _url):
     assert page.locator("#feed .agent-reply").count() == 1
     order = page.evaluate("""()=>[...document.querySelector('#feed .agent-reply .message-content').children].filter(e=>e.matches('.reply-steps,.reply-part'))
       .map(e=>e.matches('.reply-part')?e.querySelector('.markdown').innerText.trim():'· '+e.querySelector('.step-count').innerText)""")
-    assert order == ["· 1 поиск · 2 файла", "Нашёл место, правлю подсчёт.", "· 1 команда · 1 правка", "Тесты прошли. Проверяю крайние случаи.",
-                     "· 1 файл · 1 команда · 1 правка · 1 действие", "Исправил подсчёт токенов. Тесты прошли."], order
+    assert order == ["· Прочитал 2 файла, сделал 1 поиск", "Нашёл место, правлю подсчёт.", "· Изменил tokens.rs, выполнена 1 команда", "Тесты прошли. Проверяю крайние случаи.",
+                     "· Создал notes.md, прочитал runs.rs, поручил помощникам 1 задачу, 1 действие", "Исправил подсчёт токенов. Тесты прошли."], order
     parts = page.locator("#feed .reply-part")
     assert all(parts.nth(i).is_visible() for i in range(3)) and page.locator("#feed .reply-steps[open]").count() == 0
     # Кнопки всегда стоят только под последней репликой, у остальных появляются при наведении и ленту не двигают.
@@ -141,7 +141,7 @@ def check(page, folder, _url):
     assert [steps.nth(i).evaluate("e=>e.open") for i in range(3)] == [False, True, False]
     names = steps.nth(1).locator(".activity-details > summary").all_inner_texts()
     assert names == ["Правка tokens.rs · +2 −1", "Прогнать тесты ядра"], names
-    assert "Чтение hub.rs" in steps.first.locator("summary").first.inner_text()
+    assert steps.nth(1).locator("summary .change-plus").inner_text() == "+2"
     page.screenshot(path=str(out / "steps-feed.png"), animations="disabled")
     print("PASS readable steps", flush=True)
     assert not errors, errors

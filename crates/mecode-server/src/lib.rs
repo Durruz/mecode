@@ -111,6 +111,7 @@ fn router_with_origin(
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/mode", put(set_mode))
         .route("/api/rooms/{id}/resume", put(set_resume))
+        .route("/api/rooms/{id}/changes/{seq}", get(change_diff).put(undo_changes))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
         .route("/api/rooms/{id}/agents/{agent}/stop", post(stop_agent))
@@ -819,6 +820,29 @@ async fn set_target(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(bo
 /// `null` возвращает обычный чат.
 async fn set_mode(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(mode): Json<Option<mecode_core::chat_mode::ChatMode>>) -> ApiResult<serde_json::Value> {
     hub.set_mode(&id, mode)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ChangeFile {
+    #[serde(default)]
+    part: usize,
+    path: String,
+}
+
+async fn change_diff(State(hub): State<Arc<Hub>>, Path((id, seq)): Path<(String, u64)>, Query(file): Query<ChangeFile>) -> ApiResult<serde_json::Value> {
+    let diff = tokio::task::spawn_blocking(move || hub.change_diff(&id, seq, file.part, &file.path)).await.map_err(anyhow::Error::from)??;
+    Ok(Json(json!({ "diff": diff })))
+}
+
+#[derive(Deserialize)]
+struct ChangeUndo {
+    undo: bool,
+}
+
+/// `undo: false` возвращает отменённые правки.
+async fn undo_changes(State(hub): State<Arc<Hub>>, Path((id, seq)): Path<(String, u64)>, Json(body): Json<ChangeUndo>) -> ApiResult<serde_json::Value> {
+    tokio::task::spawn_blocking(move || hub.undo_changes(&id, seq, body.undo)).await.map_err(anyhow::Error::from)??;
     Ok(Json(json!({ "ok": true })))
 }
 
