@@ -57,7 +57,7 @@ window.mecodeCanvas = (() => {
   let board = {nodes: [], wires: []}, revision = 0, words = {}, loaded = false, isOpen = false;
   let camera = readCamera(), hasCamera = Boolean(camera);
   camera ||= {x: 0, y: 0, zoom: 1};
-  let active = null, chosenWire = null, linking = null, labels = [], shown = new Map();
+  let active = null, chosenWire = null, linking = null, labels = [], shown = new Map(), tasksZoom = 0;
   let before = {id: null, panes: []}, panKey = false, gesture = null;
   const selected = new Set(), windows = new Map(), undoList = [];
 
@@ -74,8 +74,8 @@ window.mecodeCanvas = (() => {
       if (!wire.wait || wire.to !== n.id || !queued && !wire.task?.trim()) continue;
       const from = byId(wire.from), source = from?.kind === "chat" && rooms.get(from.room);
       if (!unfinished(source)) continue;
-      if (source.teams?.some(team => team.ready)) return tr`Ждёт, когда вы перенесёте правки команды из «${nameOf(from)}»`;
-      return queued ? tr`Ждёт ответа из «${nameOf(from)}»` : tr`Начнёт сам, когда ответит «${nameOf(from)}»`;
+      if (source.teams?.some(team => team.ready)) return tr`Ждёт, когда вы перенесёте правки команды из «${labelOf(from)}»`;
+      return queued ? tr`Ждёт ответа из «${labelOf(from)}»` : tr`Начнёт сам, когда ответит «${labelOf(from)}»`;
     }
     return "";
   }
@@ -129,6 +129,7 @@ window.mecodeCanvas = (() => {
   function rest() {
     root.classList.remove("is-moving");
     localStorage.setItem(cameraKey, JSON.stringify(camera));
+    if (tasksZoom !== camera.zoom) paintTasks();
     wake();
   }
   // Возвращает остановку. У полёта камеры и переезда окон она своя: движение холста не бросает окна на полпути.
@@ -391,6 +392,11 @@ window.mecodeCanvas = (() => {
   const nameOf = n => n.kind === "chat" ? titleOf(rooms.get(n.room))
     : n.kind === "note" ? (n.text || "").trim().split("\n")[0].slice(0, 80) || tr("Заметка")
     : n.url ? new URL(n.url).host : tr("Сайт");
+  // В подсказках одни «Новый чат» не различить: пока у чата нет своего названия, рядом стоит агент.
+  const labelOf = n => {
+    const room = n.kind === "chat" && rooms.get(n.room), target = room?.default_target;
+    return room && titleOf(room) === tr("Новый чат") ? `${tr("Новый чат")} · ${names[target] || tr("Все агенты")}` : nameOf(n);
+  };
   function refreshWindow(id) {
     const n = byId(id), view = windows.get(id);
     if (!n || !view) return;
@@ -412,7 +418,7 @@ window.mecodeCanvas = (() => {
       put(view.agent, target === "all" ? tr("Все агенты") : names[target] || tr("Агент"));
       put(view.cardTitle, name);
       put(view.cardText, stateText);
-      put(view.cardWords, canvasPlain(word?.text));
+      put(view.cardWords, !waiting && state.step || canvasPlain(word?.text));
       if (view.face.dataset.agent !== agent) {
         view.face.dataset.agent = agent;
         view.face.replaceChildren(agent === "all" ? glyph("chat") : canvasFace(agent), node("span", "", agent === "all" ? tr("Все агенты") : names[agent] || tr("Агент")));
@@ -537,7 +543,7 @@ window.mecodeCanvas = (() => {
     const room = rooms.get(roomId), box = node("div", "cw-blank");
     const seated = byRoom(roomId), sources = board.wires.filter(w => w.to === seated?.id).map(w => byId(w.from)).filter(Boolean);
     box.append(node("strong", "", sources.length ? titleOf(room) : tr("Новый чат")));
-    if (sources.length) box.append(node("p", "", tr`С первым сообщением агент получит содержимое связанных окон: ${sources.map(n => `«${nameOf(n)}»`).join(", ")}`));
+    if (sources.length) box.append(node("p", "", tr`С первым сообщением агент получит содержимое связанных окон: ${sources.map(n => `«${labelOf(n)}»`).join(", ")}`));
     box.append(node("p", "", tr`Папка: ${shortWorkspace(room?.workspace)}`));
     box.append(settingsButton(tr("Выбрать другую папку"), () => pickFolder(roomId), "bb-button"));
     return box;
@@ -596,8 +602,7 @@ window.mecodeCanvas = (() => {
           return dot;
         }));
       }
-      const task = w.wait ? canvasPlain(w.task) : "", short = task.length > 44 ? task.slice(0, 43).trimEnd() + "…" : task;
-      if (group.children[5].textContent !== short) group.children[5].textContent = short;
+      group.task = w.wait ? canvasPlain(w.task) : "";
       group.middle = shape.middle;
       if (from.color) group.dataset.color = from.color;
       else delete group.dataset.color;
@@ -605,7 +610,20 @@ window.mecodeCanvas = (() => {
       group.classList.toggle("is-chosen", chosenWire === key);
     }
     for (const old of known.values()) old.remove();
+    paintTasks();
     paintPill();
+  }
+  // Задания подписаны над проводами. Два провода из одного окна идут рядом, и длинные подписи легли бы друг на друга.
+  function paintTasks() {
+    const signed = [...lines.querySelectorAll(".canvas-wire")].filter(group => group.isConnected), {zoom} = camera;
+    for (const group of signed) {
+      const near = signed.filter(other => other !== group && other.task && Math.abs(other.middle.y - group.middle.y) * zoom < 18)
+        .map(other => Math.abs(other.middle.x - group.middle.x) * zoom);
+      const room = g.clamp(Math.floor((Math.min(...near, 320) - 14) / 7), 0, 44), {task} = group;
+      const short = task.length <= room ? task : room < 6 ? "" : task.slice(0, room - 1).trimEnd() + "…";
+      if (group.children[5].textContent !== short) group.children[5].textContent = short;
+    }
+    tasksZoom = zoom;
   }
   function paintPill() {
     const group = chosenWire && [...lines.querySelectorAll(".canvas-wire")].find(el => el.dataset.key === chosenWire);
@@ -616,10 +634,10 @@ window.mecodeCanvas = (() => {
     const key = pill.dataset.key = chosenWire, [from, to] = key.split(">").map(byId);
     // Доску могли перечитать, пока открыта подсказка: правим провод, который лежит на ней сейчас.
     const own = () => board.wires.find(w => wireKey(w) === key), wire = own();
-    const what = () => from.kind === "note" ? tr`Заметка уйдёт в «${nameOf(to)}» со следующим запросом`
-      : from.kind === "site" ? tr`Адрес сайта уйдёт в «${nameOf(to)}» со следующим запросом`
-      : own()?.wait && own().task?.trim() ? tr`Когда «${nameOf(from)}» ответит, «${nameOf(to)}» начнёт сам с этим заданием`
-      : tr`Последний ответ из «${nameOf(from)}» уйдёт в «${nameOf(to)}» со следующим запросом`;
+    const what = () => from.kind === "note" ? tr`Заметка уйдёт в «${labelOf(to)}» со следующим запросом`
+      : from.kind === "site" ? tr`Адрес сайта уйдёт в «${labelOf(to)}» со следующим запросом`
+      : own()?.wait && own().task?.trim() ? tr`Когда «${labelOf(from)}» ответит, «${labelOf(to)}» начнёт сам с этим заданием`
+      : tr`Последний ответ из «${labelOf(from)}» уйдёт в «${labelOf(to)}» со следующим запросом`;
     const parts = [node("span", "", what())];
     if (from.kind === "chat" && wire) {
       const label = node("label", "canvas-pill-wait"), box = node("input");
@@ -663,7 +681,10 @@ window.mecodeCanvas = (() => {
       parts.push(task);
     }
     pill.classList.toggle("has-task", Boolean(wire?.wait));
+    const held = pill.contains(document.activeElement);
     pill.replaceChildren(...parts);
+    // Галочку перерисовали под рукой: без фокуса Esc и пробел ушли бы мимо подсказки.
+    if (held) (pill.querySelector("input") || root).focus({preventScroll: true});
     seatPill(group.middle);
   }
   // Подсказка стоит под серединой линии, а у края экрана отодвигается внутрь: все кнопки остаются на виду.
@@ -696,7 +717,7 @@ window.mecodeCanvas = (() => {
     }
     change(() => board.wires.push({from, to, ...shapeOf(shape || {})}));
     pulse([{from, to}]);
-    toast(tr`«${nameOf(target)}» получит это со следующим запросом.`, true);
+    toast(tr`«${labelOf(target)}» получит это со следующим запросом.`, true);
   }
   function startLink(from, side) {
     linking = {from, side};

@@ -227,8 +227,15 @@ function liveTurn(room, agent, now=Date.now()) {
   const phase=entry?.writing ? {label:tr("Пишет ответ"),detail:""} : action || {label:entry?.reply?tr("Завершает работу"):tr("Начинает работу"),detail:""};
   const idle=entry?Math.max(0,Math.floor((now-entry.last)/1000)):0;
   const waiting=phase.shell && idle>=STALL_SECONDS;
-  return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn:idle>=STALL_SECONDS,
-    warning:waiting?tr("Ждём результат команды · без обновлений ")+formatElapsed(now-entry.last):idle>=STALL_SECONDS?tr("Нет новых событий ")+idle+tr(" с"):""};
+  // Пока модель рассуждает, событий нет: несколько минут тишины здесь обычное дело.
+  const warn=idle>=(phase.kind==="think"?THINK_SECONDS:STALL_SECONDS);
+  return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn,
+    warning:waiting?tr("Ждём результат команды · без обновлений ")+formatElapsed(now-entry.last):warn?tr("Нет новых событий ")+idle+tr(" с"):""};
+}
+
+// Последний сделанный шаг. На высоком уровне рассуждений агент молчит минутами, и по нему видно, что он не завис.
+function lastStep(room, agent) {
+  return turnEntry(room.id,agent)?.recent?.at(-1)?.text||"";
 }
 
 const RECENT_LIMIT=60;

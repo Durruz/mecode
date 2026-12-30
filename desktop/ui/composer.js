@@ -961,6 +961,8 @@ function renderModelPicker() {
   slider.max = allEfforts.length - 1;
   slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
   slider.disabled = busy || persistent || allEfforts.length < 2;
+  // Уровнями модели через API управляет FreeHand, а он работает только с полным доступом.
+  $("reasoning-note").hidden = allEfforts.length > 1 || !provider?.chat_api || effectivePermission(composerAgentSettings(rooms.get(edit.id), edit.agent), rooms.get(edit.id), edit.agent) === "full";
   const currentLbl = $("reasoning-current");
   // Деления шкалы стоят ровно на уровнях выбранной модели.
   levels.style.setProperty("--effort-steps", String(Math.max(1, allEfforts.length - 1)));

@@ -335,12 +335,14 @@ class SplitChat {
       if (button.hidden) return;
     }
     const entry = modelEntry(agent, settings.model || "", this.id), {effort = ""} = settings;
-    name.textContent = entry?.name || settings.model || tr("По умолчанию");
+    // У моделей через API в имени стоит ещё и поставщик, места на него здесь нет.
+    const full = entry?.name || settings.model || tr("По умолчанию");
+    name.textContent = providerInfo.get(agent)?.visible_models ? full.split("/").at(-1) : full;
     fast.hidden = !settings.fast || !canUseFast(agent, entry);
     level.textContent = effortLabels[effort] || effort || tr("Авто");
     // У модели без уровней выбирать нечего, слово «Авто» только сбивало бы.
     level.hidden = !effort && regularEfforts(entry).length < 2;
-    const summary = [name.textContent, level.hidden ? "" : level.textContent, fast.hidden ? "" : tr("Ускорение")].filter(Boolean).join(" · ");
+    const summary = [full, level.hidden ? "" : level.textContent, fast.hidden ? "" : tr("Ускорение")].filter(Boolean).join(" · ");
     button.title = tr`Выбрать модель и уровень рассуждения. Сейчас: ${summary}`;
   }
 

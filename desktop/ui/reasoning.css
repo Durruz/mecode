@@ -5,6 +5,7 @@
   inherits: true;
   initial-value: 0;
 }
+.reasoning-note { margin: -2px 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
 .reasoning-options {
   /* Размеры. Ширина ручки задаёт и ход настоящего ползунка под рисунком. */
   --effort-knob-size: 24px;

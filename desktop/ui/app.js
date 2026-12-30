@@ -129,6 +129,7 @@ const streams = new Map();
 // Состояние хода для карточки в чате: когда начался, что агент делает, когда последний раз подавал признаки жизни.
 const turnInfo = new Map();
 const STALL_SECONDS = 30;
+const THINK_SECONDS = 300;
 
 function turnEntry(roomId, agent, create = false) {
   let byAgent = turnInfo.get(roomId);

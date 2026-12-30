@@ -161,8 +161,11 @@ def check(w):
 
     pill = page.locator(".canvas-pill")
     pick("low", "main")
+    # Все чаты ещё безымянные: различить их помогает агент.
+    pill.get_by_text("Последний ответ из «Новый чат · Claude» уйдёт в «Новый чат · Claude»").wait_for()
     pill.get_by_label("Ждать ответа").click()
     page.keyboard.press("Escape")
+    pill.wait_for(state="hidden")  # галочку перерисовали, но клавиши остались у подсказки
     # Все провода ждут — вышел бы круг, и доска его не включает: схема сама себя бесконечно не гоняет.
     for source, target in (("main", "left"), ("left", "low")):
         pick(source, target)
@@ -170,6 +173,26 @@ def check(w):
         page.keyboard.press("Escape")
     saved = wires()
     assert [saved[key]["wait"] for key in (("low", "main"), ("main", "left"), ("left", "low"))] == [True, True, False], saved
+    # Задания на соседних проводах подписаны рядом и не налезают друг на друга ни в каком масштабе.
+    for target, text in (("left", "Выполни часть 1 из плана главного чата и запусти тесты"), ("right", "Выполни часть 2 из плана главного чата и запусти тесты")):
+        pick("main", target)
+        box = pill.get_by_label("Ждать ответа")
+        if not box.is_checked():
+            box.click()
+        pill.get_by_label("Задание на проводе").fill(text)
+        page.keyboard.press("Escape")
+        pill.wait_for(state="hidden")
+    for zoom in (None, "Мельче", "Крупнее"):
+        if zoom:
+            page.get_by_role("button", name=zoom).click()
+            page.wait_for_timeout(400)
+        one, two = (page.locator(".cwire-task", has_text="Выполни").nth(i).bounding_box() for i in (0, 1))
+        assert one["x"] + one["width"] < two["x"] or two["x"] + two["width"] < one["x"], (zoom, one, two)
+    w.shot("tasks")
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+z")
+    page.get_by_role("button", name="Показать все окна").click()
+    page.wait_for_timeout(250)
     # Провели заново с другой стороны: провод тот же, ожидание осталось.
     inside = at("left", -.3, .5)[0]
     draw("low", "left", (inside, at("low", 0, .5)[1]), (inside, at("main", 0, .5)[1]), at("main", .015, .5))

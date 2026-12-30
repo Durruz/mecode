@@ -64,6 +64,15 @@ test('Таймер хода, отсутствие событий, поток о�
   entry.start=0;entry.last=30000;
   assert.equal(ctx.liveTurn(room,'codex',61000).elapsed,'1 мин 1 с');
   assert.equal(ctx.liveTurn(room,'codex',61000).warn,true);
+  assert.equal(ctx.lastStep(room,'codex'),entry.recent.at(-1).text);
+  // Модель рассуждает молча по несколько минут: тревогу поднимать рано, а последний шаг остаётся на виду.
+  ctx.turnSignal('r','codex','Размышление');
+  entry.last=30000;
+  const thinking=ctx.liveTurn(room,'codex',200000);
+  assert.deepEqual([thinking.label,thinking.warn,thinking.warning],['Обдумывает задачу',false,'']);
+  assert.equal(ctx.liveTurn(room,'codex',331000).warn,true);
+  assert.equal(ctx.lastStep(room,'codex'),entry.recent.at(-1).text);
+  assert.ok(ctx.lastStep(room,'codex'));
   ctx.turnSignal('r','codex');
   assert.equal(ctx.liveTurn(room,'codex').label,'Пишет ответ');
   assert.equal(ctx.liveTurn(room,'codex').warn,false);

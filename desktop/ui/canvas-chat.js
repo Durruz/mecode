@@ -96,7 +96,8 @@ class CanvasChat extends SplitChat {
         this.turn.append(row);
       }
       const state = liveTurn(room, agent), [, name, text, time] = row.children;
-      const label = waits && !room.busy.includes(agent) ? waits : [state.label, state.context].filter(Boolean).join(" · ");
+      const done = state.kind === "think" && lastStep(room, agent);
+      const label = waits && !room.busy.includes(agent) ? waits : [state.label, state.context, done && tr`последний шаг: ${done}`].filter(Boolean).join(" · ");
       const values = [[name, names[agent] || agent], [text, label], [time, state.elapsed]];
       for (const [element, value] of values) if (element.textContent !== value) element.textContent = value;
       row.classList.toggle("is-stalled", Boolean(state.warn));
@@ -134,7 +135,10 @@ function canvasState(room, word) {
   const run = modeState(room);
   if (run) return run.asks ? {key: "ask", rank: 0, label: tr("Ждут вас"), text: run.title} : {key: "work", rank: 2, label: tr("В работе"), text: run.title};
   const agent = room.busy?.[0];
-  if (agent) return {key: "work", rank: 2, label: tr("В работе"), text: liveTurn(room, agent).label};
+  if (agent) {
+    const {label, elapsed} = liveTurn(room, agent);
+    return {key: "work", rank: 2, label: tr("В работе"), text: [label, elapsed].filter(Boolean).join(" · "), step: lastStep(room, agent)};
+  }
   if (room.queued?.length) return {key: "work", rank: 2, label: tr("В работе"), text: tr("В очереди")};
   if (!word) return {key: "empty", rank: 4, label: tr("Не начаты"), text: tr("Пустой чат")};
   if (word.kind === "error") return {key: "error", rank: 0, label: tr("Ждут вас"), text: tr("Ошибка")};

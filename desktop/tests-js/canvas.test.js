@@ -197,4 +197,9 @@ test('Доска · ход, оборванный перезапуском, жд�
   const cut = state({busy: [], queued: []}, word('system', 'Ход (Claude, Codex) был прерван перезапуском Mecode.'));
   assert.deepEqual([cut.key, cut.rank, cut.text], ['error', 0, 'Прервано']);
   assert.equal(state({busy: [], queued: []}, word('claude', 'Кольца готовы.')).text, 'Новый ответ');
+  // Агент молча думает: по времени и последнему шагу видно, что он не завис.
+  const live = vm.runInNewContext('class SplitChat {}\n' + read('canvas-chat.js') + ';canvasState', {modeState: () => null, roomIsUnread: () => true,
+    liveTurn: () => ({label: 'Обдумывает задачу', elapsed: '10 мин 2 с'}), lastStep: () => 'Перепроверка подозрений'});
+  const busy = live({busy: ['claude'], queued: []}, word('claude', 'Посмотрю код.'));
+  assert.deepEqual([busy.key, busy.text, busy.step], ['work', 'Обдумывает задачу · 10 мин 2 с', 'Перепроверка подозрений']);
 });

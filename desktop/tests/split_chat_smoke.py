@@ -64,6 +64,7 @@ def check(page, folder, _url):
     panel.wait_for()
     assert page.locator("#split-form #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_hidden()
     assert page.locator("#reasoning-slider").is_disabled() and model.locator(".model-level").is_hidden(), "без полного доступа уровней у этой модели нет"
+    assert page.locator("#reasoning-note").inner_text() == "Уровни у этой модели появятся с полным доступом."
     panel.locator('.model-option[data-model="Beta"]').click()
     wait("!agentWritePending")
     page.keyboard.press("Escape")
@@ -87,6 +88,7 @@ def check(page, folder, _url):
     page.locator("#reasoning-slider").focus()
     page.keyboard.press("End")
     wait("!agentWritePending && $('reasoning-current').textContent==='Высокое'")
+    assert page.locator("#reasoning-note").is_hidden()
     page.keyboard.press("Escape")
     assert model.locator(".model-level").inner_text() == "Высокое"
     assert page.evaluate("([left,right,agent])=>[left,right].map(id=>rooms.get(id).agents[agent]?.effort||'')", [ids["left"], ids["right"], ids["profile"]]) == ["", "high"]
