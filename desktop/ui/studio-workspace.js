@@ -1,7 +1,7 @@
 "use strict";
 window.mecodeStudio=(()=>{
   if(!window.__TAURI__?.core?.invoke)return null;
-  const {add,get,put,title,text,group,button,option,close,open,panelGo,error}=window.mecodeDesk;
+  const {add,get,put,text,button,option,close,open,panelGo,card,line,choice,empty,glyph}=window.mecodeDesk;
   const html=document.documentElement;
   let tabs,hub,live,activeTab="",signature="";
   const store=(key,value)=>{put(key,value);apply();};
@@ -78,126 +78,178 @@ window.mecodeStudio=(()=>{
       }
     }
   }
+  const ago=time=>relativeCommitDate(time/1000);
   add("live",tr("Агенты"),root=>{
-    root.append(title(tr("Задачи во всех чатах")),text(tr("Откройте нужный чат или выведите его рядом с текущим.")),
-      group(button(tr("Задачи проекта"),()=>panelGo("tasks")),button(tr("Автопилот"),()=>{close();void pickChatMode("autopilot");})));
-    const list=node("div","ms-live");root.append(list);
+    root.actions.append(button(tr("Задачи проекта"),()=>panelGo("tasks")),button(tr("Автопилот"),()=>{close();void pickChatMode("autopilot");}));
+    const list=node("div","ms-live"),recent=node("div","desk-chats");
+    const past=card(tr("Недавно закончили"),"",recent);
+    root.append(list,past);
+    function row(r){
+      const box=node("article","ms-status"),actions=node("div","desk-row");
+      box.dataset.id=r.id;
+      if(activeId&&r.id!==activeId&&!paneFor(r.id)&&chatPanes.some(p=>!p.id)){
+        actions.append(button(tr("Рядом"),()=>{
+          const p=chatPanes.find(p=>!p.id);if(!p)throw Error(tr("Все панели заняты."));
+          close();p.open(r.id);
+        }));
+      }
+      actions.append(button(tr("Открыть"),()=>{close();jump(r.id,true);}));
+      if(r.busy?.length)actions.append(button(tr("Остановить"),()=>stopChat(r.id),"desk-btn desk-danger"));
+      box.append(node("strong"),node("div","ms-agents"),actions);
+      return box;
+    }
     function paint(){
       if(!root.isConnected)return;
       const active=sortRooms([...rooms.values()].filter(r=>!r.archived&&(r.busy?.length||r.queued?.length||r.persistent?.status==="paused")));
-      const ids=new Set();
+      const ids=new Set(active.map(r=>r.id));
+      for(const old of [...list.children])if(!ids.has(old.dataset.id))old.remove();
       for(const r of active){
-        ids.add(r.id);
-        let row=Array.from(list.children).find(e=>e.dataset.id===r.id);
-        if(!row){
-          row=node("div","ms-status");row.dataset.id=r.id;
-          const name=node("strong"),sub=node("small");
-          const actions=group(button(tr("Открыть"),()=>{close();jump(r.id,true);}));
-          if(activeId&&r.id!==activeId&&!paneFor(r.id)&&chatPanes.some(p=>!p.id)){
-            actions.append(button(tr("Рядом"),()=>{
-              const p=chatPanes.find(p=>!p.id);if(!p)throw Error(tr("Все панели заняты."));
-              close();p.open(r.id);
-            }));
-          }
-          row.append(name,sub,actions);list.append(row);
-        }
-        row.querySelector("strong").textContent=r.title;
-        row.querySelector("small").textContent=[...new Set([...(r.busy||[]),...(r.queued||[])])].map(a=>(names[a]||a)+" · "+agentStatusText(r,a).text).join(" / ")||tr("На паузе");
+        let box=Array.from(list.children).find(e=>e.dataset.id===r.id);
+        if(!box){box=row(r);list.append(box);}
+        box.querySelector("strong").textContent=roomTitle(r);
+        const agents=[...new Set([...(r.busy||[]),...(r.queued||[])])].map(a=>{
+          const state=agentStatusText(r,a),item=node("span",state.warn?"is-warn":"");
+          const dot=node("i","desk-dot");dot.dataset.state=r.busy?.includes(a)?"now":"idle";
+          item.append(dot,node("b","",names[a]||a)," "+state.text);
+          return item;
+        });
+        if(!agents.length)agents.push(node("span","",tr("На паузе")));
+        box.querySelector(".ms-agents").replaceChildren(...agents);
       }
-      for(const row of [...list.children])if(!ids.has(row.dataset.id))row.remove();
-      if(!active.length)list.append(text(tr("Сейчас все агенты свободны.")));
+      if(!active.length)list.append(empty("live",tr("Сейчас все агенты свободны."),tr("Когда агент возьмётся за работу в любом чате, он появится здесь.")));
+      const done=[...rooms.values()].filter(r=>!r.archived&&!r.workflow&&r.last_activity&&!ids.has(r.id))
+        .sort((a,b)=>Date.parse(b.last_activity)-Date.parse(a.last_activity)).slice(0,6);
+      const key=done.map(r=>r.id+r.last_activity+roomTitle(r)).join();
+      past.hidden=!done.length;
+      if(recent.dataset.key!==key){
+        recent.dataset.key=key;
+        recent.replaceChildren(...done.map(r=>{
+          const b=button("",()=>{close();jump(r.id,true);},"desk-chat"),dot=node("i");
+          dot.dataset.state="done";
+          b.append(dot,node("strong","",roomTitle(r)),node("small","",ago(Date.parse(r.last_activity))));
+          return b;
+        }));
+      }
       setTimeout(paint,1400);
     }
     paint();
-  });
+  },tr("Кто сейчас работает во всех чатах"));
+  // Совпадение подсвечено: видно, почему сообщение попало в список.
+  function marked(excerpt,q){
+    const out=node("p"),plain=excerpt.toLowerCase(),want=q.toLowerCase();
+    let from=0;
+    for(let at=plain.indexOf(want);want&&at>=0;at=plain.indexOf(want,from)){
+      out.append(excerpt.slice(from,at),node("mark","",excerpt.slice(at,at+want.length)));
+      from=at+want.length;
+    }
+    out.append(excerpt.slice(from));
+    return out;
+  }
   add("search",tr("Поиск"),root=>{
-    const term=node("input","ms-query");term.type="search";term.placeholder=tr("Введите фрагмент сообщения");term.setAttribute("aria-label",tr("Поиск по всем сообщениям"));
-    const box=node("div","ms-matches");root.append(title(tr("Во всех переписках")),term,box);
+    const field=node("label","ms-field"),term=node("input","ms-query");
+    term.type="search";term.placeholder=tr("Введите фрагмент сообщения");term.setAttribute("aria-label",tr("Поиск по всем сообщениям"));
+    field.append(glyph("search"),term);
+    const box=node("div","ms-matches");root.append(field,box);
     let timer,requestId=0;
     term.oninput=()=>{
       const q=term.value.trim(),n=++requestId;
       clearTimeout(timer);
-      if(q.length<2){box.replaceChildren(text(tr("Введите хотя бы два символа.")));return;}
-      box.replaceChildren(text(tr("Ищу…")));
+      if(q.length<2){box.replaceChildren(empty("search",tr("Поиск по всем чатам"),tr("Введите хотя бы два символа.")));return;}
       timer=setTimeout(async()=>{
         if(!root.isConnected)return;
         try{
-          const matches=await request("/api/search/messages?"+new URLSearchParams({q}));
+          const matches=(await request("/api/search/messages?"+new URLSearchParams({q}))).filter(m=>rooms.has(m.room_id));
           if(n!==requestId||!root.isConnected)return;
-          box.replaceChildren();
-          for(const m of matches){
-            if(!rooms.has(m.room_id))continue;
+          if(!matches.length){box.replaceChildren(empty("search",tr("Совпадений нет."),tr("Попробуйте другое слово или его часть.")));return;}
+          box.replaceChildren(node("small","ms-count",matches.length>=50?tr("Показаны последние 50 сообщений"):tr("Найдено сообщений: ")+matches.length),...matches.map(m=>{
             const row=button("",()=>{
               close();
               selectRoom(m.room_id,{load:false});
               window.mecodeViews?.revealChat();
               return loadHistory(m.room_id,false,m.seq);
             },"ms-result");
-            row.append(node("strong","",m.room_title),text(m.excerpt));box.append(row);
-          }
-          if(!box.children.length)box.append(text(tr("Совпадений нет.")));
+            row.append(node("strong","",m.room_title),node("small","",(m.author==="user"?tr("Вы"):names[m.author]||m.author)+" · "+ago(Date.parse(m.ts))),marked(m.excerpt,q));
+            return row;
+          }));
         }catch(e){if(n===requestId)box.replaceChildren(text(errorText(e)));}
       },220);
     };
     term.oninput();term.focus();
-  });
+  },tr("По всем перепискам сразу"));
+  let shownKind="";
   add("events",tr("Уведомления"),root=>{
-    root.append(group(title(tr("Последние события")),button(tr("Все и непрочитанные"),()=>{close();openInbox();}),
-      button(tr("Прочитать все"),()=>{for(const n of notices)n.read=true;saveInbox();open("events");})));
-    const recent=notices.map(n=>({title:n.source||names[n.agent]||tr("Агент"),time:n.at,body:n.label,room:n.room,read:n.read}));
-    if(!recent.length)root.append(text(tr("Здесь появятся результаты проверок, завершённые задачи и смены аккаунтов.")));
-    for(const e of recent){
-      const slot=node("div","ms-event");
-      slot.append(node("strong","",(e.read?"":"• ")+e.title),node("time","",new Date(e.time).toLocaleString(uiLocale)),text(e.body));
-      if(e.room&&rooms.has(e.room))slot.append(button(tr("К чату"),()=>{close();jump(e.room,true);}));
-      root.append(slot);
+    const read=button(tr("Прочитать все"),()=>{for(const n of notices)n.read=true;saveInbox();open("events");});
+    read.disabled=!notices.some(n=>!n.read);
+    root.actions.append(read);
+    if(!notices.length){root.append(empty("events",tr("Уведомлений пока нет."),tr("Здесь появятся результаты проверок, завершённые задачи и смены аккаунтов.")));return;}
+    const list=node("div","ms-events");
+    const day=time=>{
+      const d=new Date(time),today=new Date();today.setHours(0,0,0,0);
+      const days=Math.round((today-new Date(time).setHours(0,0,0,0))/86400000);
+      return days===0?tr("Сегодня"):days===1?tr("Вчера"):d.toLocaleDateString(uiLocale,{weekday:"long",day:"numeric",month:"long"});
+    };
+    function draw(){
+      list.replaceChildren();
+      let heading="",last=null;
+      for(const n of notices){
+        if(shownKind&&!(shownKind==="unread"?!n.read:shownKind===n.kind))continue;
+        const when=day(n.at),room=rooms.get(n.room),key=[when,n.room,n.kind,n.source||n.agent,n.label].join("\n");
+        // Подряд одно и то же из одного чата: одна строка со счётчиком.
+        if(last?.key===key){last.count++;last.badge.textContent="×"+last.count;last.badge.hidden=false;continue;}
+        if(when!==heading){heading=when;list.append(node("h4","",when));}
+        const slot=button("",()=>{
+          n.read=true;saveInbox();
+          if(room){close();jump(n.room,true);}else if(noticePlaces[n.source]){close();noticePlaces[n.source][1]();}
+        },"ms-event"),badge=node("b"),head=node("span"),name=node("strong","",(n.source?tr(n.source):names[n.agent]||tr("Агент"))+" · "+trCore(n.label));
+        badge.hidden=true;slot.dataset.kind=n.kind;slot.classList.toggle("is-new",!n.read);
+        head.append(name,node("small","",room?roomTitle(room):noticePlaces[n.source]?.[0]||tr("Чат недоступен")));
+        slot.append(glyph(n.kind in {done:1,input:1,error:1,stop:1}?n.kind:"done"),head,badge,
+          node("time","",new Date(n.at).toLocaleTimeString(uiLocale,{hour:"2-digit",minute:"2-digit"})));
+        list.append(slot);last={key,badge,count:1};
+      }
+      if(!list.childElementCount)list.append(empty("events",tr("Здесь пусто"),tr("Таких уведомлений нет.")));
     }
-  });
+    root.append(choice([["",tr("Все")],["unread",tr("Непрочитанные")],["input",tr("Нужен ответ")],["error",tr("Ошибки")],["done",tr("Завершённые")]],shownKind,kind=>{shownKind=kind;draw();}),list);
+    draw();
+  },tr("Ответы, проверки и ошибки во всех чатах"));
   add("view",tr("Вид"),async root=>{
-    root.append(title(tr("Рабочее место")),
-      option(tr("Обновлённая боковая панель и вкладки"),get("modern",true),v=>store("modern",v)),
-      option(tr("Показывать вкладки открытых чатов"),get("tabs",true),v=>store("tabs",v)),
-      option(tr("Компактные карточки действий"),get("tight",true),v=>store("tight",v)),
-      option(tr("Чаты справа, инструменты слева при ширине от 1200 px"),get("swap",false),v=>store("swap",v)),
-      title(tr("Оформление")));
-    const colors=group();
-    for(const [id,label] of Object.entries({native:tr("Как в теме"),...badges})){
-      const b=button(label,()=>{
-        store("tint",id);
-        for(const x of colors.children)x.setAttribute("aria-pressed",String(x===b));
-      });
-      b.dataset.tint=id;b.setAttribute("aria-pressed",String(id===get("tint","native")));colors.append(b);
-    }
-    const modes=group();
-    for(const [key,label] of [["system",tr("Системная")],["light",tr("Светлая")],["dark",tr("Тёмная")]]){
-      const b=button(label,()=>{
-        uiMotion.reveal(()=>setDesktopPreference("colorMode",key));
-        for(const x of modes.children)x.setAttribute("aria-pressed",String(x===b));
-      });
-      b.setAttribute("aria-pressed",String(settingsPreferences.colorMode===key));modes.append(b);
-    }
-    root.append(modes,colors,group(button(tr("Темы и шрифты"),()=>{close();openSettings("appearance");}),button(tr("Горячие клавиши"),()=>{close();openSettings("keyboard");})),
-      title(tr("Профили работы")),text(tr("Меняют режим запросов Codex, порог автосжатия для всех чатов и плотность карточек. Модели и данные входа останутся прежними.")));
-    const feedback=text("");
+    root.actions.append(button(tr("Горячие клавиши"),()=>{close();openSettings("keyboard");}),button(tr("Темы и шрифты"),()=>{close();openSettings("appearance");}));
+    const colors=choice(Object.entries({native:tr("Как в теме"),...badges}),get("tint","native"),id=>store("tint",id));
+    colors.classList.add("ms-tints");
+    for(const b of colors.children)b.dataset.tint=b.dataset.value;
+    const modes=choice([["system",tr("Системная")],["light",tr("Светлая")],["dark",tr("Тёмная")]],settingsPreferences.colorMode,key=>uiMotion.reveal(()=>setDesktopPreference("colorMode",key)));
+    const place=(name,hint,key,initial)=>line(name,hint,option("",get(key,initial),v=>store(key,v)));
+    const tightRow=place(tr("Компактные карточки действий"),tr("Ходы агентов занимают меньше места."),"tight",true);
     const presets=[[tr("Программирование"),"smart",80,true],[tr("Учёба"),"standard",85,false],[tr("Экономия"),"clean",65,true],[tr("Максимум"),"smart",95,false]];
+    const grid=node("div","ms-presets"),feedback=node("p","desk-text");
+    feedback.setAttribute("role","status");
     for(const [name,mode,limit,tight] of presets) {
-      const row=group(node("strong","",name),text(({smart:tr("Умный"),standard:tr("Стандартный"),clean:tr("Чистый")})[mode]+tr(" · сжатие при ")+limit+"%"),
-        button(tr("Применить"),async()=>{
-          const prefs=await request("/api/settings");
-          await saveCoreSettings({provider_options:{codex_prompt_mode:mode},context_compaction:{...prefs.context_compaction,safety_gate:true,auto_percent:limit}});
-          store("tight",tight);put("preset",name);
-          feedback.textContent=tr`Применён профиль «${name}».`;
-          root.querySelectorAll(".ms-preset button").forEach(b=>b.setAttribute("aria-pressed",String(b.parentElement===row)));
-          root.querySelectorAll('input[type="checkbox"]')[2].checked=tight;
-        }));
-      row.classList.add("ms-preset");row.querySelector("button").setAttribute("aria-pressed",String(get("preset","")===name));root.append(row);
+      const pick=button("",async()=>{
+        const prefs=await request("/api/settings");
+        await saveCoreSettings({provider_options:{codex_prompt_mode:mode},context_compaction:{...prefs.context_compaction,safety_gate:true,auto_percent:limit}});
+        store("tight",tight);put("preset",name);
+        feedback.textContent=tr`Применён профиль «${name}».`;
+        for(const b of grid.children)b.setAttribute("aria-pressed",String(b===pick));
+        tightRow.querySelector("input").checked=tight;
+      },"ms-preset");
+      pick.append(node("strong","",name),node("span","",tr("Запросы Codex: ")+({smart:tr("Умный"),standard:tr("Стандартный"),clean:tr("Чистый")})[mode]),
+        node("span","",tr`Сжатие чата при ${limit}%`),node("span","",tight?tr("Карточки компактные"):tr("Карточки просторные")));
+      pick.setAttribute("aria-pressed",String(get("preset","")===name));grid.append(pick);
     }
-    root.append(feedback,text(tr("В чистом режиме могут не сработать кнопки вопросов и генерация изображений.")),title(tr("Избранные модели")));
+    const favourite=node("div");
     for(const agent of ["codex","claude"]){
-      const keys=[...pinnedModels(agent)];
-      root.append(text((names[agent]||agent)+" · "+(keys.length?keys.join(", "):tr("Нажмите звезду рядом с моделью в списке выбора."))));
+      const keys=[...pinnedModels(agent)],chips=node("div","ms-chips");
+      chips.append(...keys.map(key=>node("span","",key)));
+      favourite.append(line(names[agent]||agent,keys.length?"":tr("Нажмите звезду рядом с моделью в списке выбора."),chips));
     }
-  });
+    root.append(card(tr("Оформление"),"",line(tr("Тема"),"",modes),line(tr("Цвет"),"",colors)),
+      card(tr("Рабочее место"),"",
+        place(tr("Обновлённая боковая панель и вкладки"),"","modern",true),
+        place(tr("Показывать вкладки открытых чатов"),"","tabs",true),tightRow,
+        place(tr("Чаты справа, инструменты слева"),tr("Когда окно шире 1200 px."),"swap",false)),
+      card(tr("Профили работы"),tr("Меняют режим запросов Codex, порог автосжатия для всех чатов и плотность карточек. Модели и данные входа останутся прежними. В чистом режиме могут не сработать кнопки вопросов и генерация изображений."),grid,feedback),
+      card(tr("Избранные модели"),"",favourite));
+  },tr("Тема, панели и готовые профили"));
   window.addEventListener("DOMContentLoaded",()=>{
     live=node("b","nav-badge");live.hidden=true;
     hub=button("",()=>open("live"),"sidebar-nav-item ms-hub");

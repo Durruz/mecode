@@ -250,7 +250,7 @@ def check(page, folder, _url):
     page.locator('.ms-result').first.click()
     page.locator('#draft').wait_for()
     page.evaluate("() => {mecodeViews.show('project'); mecodeDesk.open('events')}")
-    page.locator('.ms-event').filter(has_text='Тест перехода').get_by_text('К чату').click()
+    page.locator('.ms-event').filter(has_text='Тест перехода').click()
     page.locator('#draft').wait_for()
     print("PASS inbox, search and event list reveal the chat", flush=True)
     assert not errors, errors
