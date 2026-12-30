@@ -1202,7 +1202,7 @@ window.mecodeCanvas = (() => {
   }
   // Провод ведут от точки на стороне окна. Доска помнит путь мыши: обведут соседей — линия их обойдёт.
   function startWire(event, id, side) {
-    const from = seat(byId(id)), trail = [];
+    const from = seat(byId(id)), trail = [], others = board.nodes.filter(n => n.id !== id).map(seat);
     let over = null, moved = false, line = null;
     const mark = (next, goal) => {
       if (over !== next) windows.get(over)?.el.classList.remove("is-target");
@@ -1221,7 +1221,7 @@ window.mecodeCanvas = (() => {
         // Частые точки ничего не добавляют, а считать линию пришлось бы дольше.
         if (!last || Math.hypot(p.x - last.x, p.y - last.y) * camera.zoom > 3) trail.push(p);
         const next = windowAt(e)?.dataset.id, target = next !== id && byId(next)?.kind === "chat" ? seat(byId(next)) : null;
-        line = g.trace(from, side, trail.at(-1) === p ? trail : [...trail, p], target, camera.zoom);
+        line = g.trace(from, side, trail.at(-1) === p ? trail : [...trail, p], target, camera.zoom, target ? others.filter(n => n.id !== next) : []);
         loose.setAttribute("d", line.d);
         mark(next, target && line.side);
       },

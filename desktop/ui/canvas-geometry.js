@@ -181,24 +181,35 @@ const canvasGeometry = (() => {
     return {x: box.x + box.w * x, y: box.y + box.h * y, nx, ny};
   }
 
+  // Точки вдоль куска кривой, по ним меряют путь и ищут ближайшее место. Их на каждом куске поровну.
+  const steps = 12;
+  function sample(p, c, e, q) {
+    return Array.from({length: steps}, (_, i) => {
+      const t = (i + 1) / steps, u = 1 - t, mix = key => u ** 3 * p[key] + 3 * u * u * t * c[key] + 3 * u * t * t * e[key] + t ** 3 * q[key];
+      return {x: mix("x"), y: mix("y")};
+    });
+  }
   // Плавная линия через точки. Из окна выходит и в окно входит под прямым углом к стороне.
   function through(points) {
     const last = points.length - 1, a = points[0], b = points[last];
     const heading = (p, q) => { const length = far(p, q) || 1; return {x: (q.x - p.x) / length, y: (q.y - p.y) / length}; };
     const way = i => i === 0 && a.nx !== undefined ? {x: a.nx, y: a.ny} : i === last && b.nx !== undefined ? {x: -b.nx, y: -b.ny}
       : heading(points[Math.max(0, i - 1)], points[Math.min(last, i + 1)]);
+    // Резкий поворот скругляем коротко: длинная дуга выехала бы за угол и легла на соседнее окно.
+    const soft = i => {
+      if (i === 0 || i === last) return 1;
+      const p = heading(points[i - 1], points[i]), q = heading(points[i], points[i + 1]);
+      return .1 + .9 * ((1 + p.x * q.x + p.y * q.y) / 2) ** 2;
+    };
     const round = n => Math.round(n * 10) / 10, spots = [{x: a.x, y: a.y}];
     let d = `M${round(a.x)} ${round(a.y)}`;
     for (let i = 0; i < last; i++) {
       const p = points[i], q = points[i + 1], out = way(i), into = way(i + 1), length = far(p, q);
       // Прямой провод гнётся заметно, а между нарисованными точками линия идёт почти как рука.
-      const reach = last === 1 ? clamp(length * .45, Math.min(44, length * .5), 260) : Math.min(length * .36, 160);
-      const c = {x: p.x + out.x * reach, y: p.y + out.y * reach}, e = {x: q.x - into.x * reach, y: q.y - into.y * reach};
+      const reach = last === 1 ? clamp(length * .45, Math.min(44, length * .5), 260) : Math.min(length * .36, 160), near = reach * soft(i), next = reach * soft(i + 1);
+      const c = {x: p.x + out.x * near, y: p.y + out.y * near}, e = {x: q.x - into.x * next, y: q.y - into.y * next};
       d += `C${round(c.x)} ${round(c.y)} ${round(e.x)} ${round(e.y)} ${round(q.x)} ${round(q.y)}`;
-      for (let n = 1; n <= 12; n++) {
-        const t = n / 12, u = 1 - t, mix = key => u ** 3 * p[key] + 3 * u * u * t * c[key] + 3 * u * t * t * e[key] + t ** 3 * q[key];
-        spots.push({x: mix("x"), y: mix("y")});
-      }
+      spots.push(...sample(p, c, e, q));
     }
     return {d, start: {x: a.x, y: a.y}, end: {x: b.x, y: b.y}, middle: along(spots, .5), spots};
   }
@@ -228,7 +239,7 @@ const canvasGeometry = (() => {
 
   const curve = (a, b, c, d) => {
     const middle = {x: (a.x + 3 * b.x + 3 * c.x + d.x) / 8, y: (a.y + 3 * b.y + 3 * c.y + d.y) / 8};
-    return {d: `M${a.x} ${a.y}C${b.x} ${b.y} ${c.x} ${c.y} ${d.x} ${d.y}`, start: a, end: d, middle, spots: [a, middle, d]};
+    return {d: `M${a.x} ${a.y}C${b.x} ${b.y} ${c.x} ${c.y} ${d.x} ${d.y}`, start: a, end: d, middle, spots: [a, ...sample(a, b, c, d)]};
   };
   const inRow = (from, to) => Math.min(from.y + from.h, to.y + to.h) - Math.max(from.y, to.y) > Math.min(from.h, to.h) * .35;
   // Стороны, которые доска выбирает сама: соседи в ряду смотрят вверх, остальные друг на друга.
@@ -309,9 +320,22 @@ const canvasGeometry = (() => {
     return away[side] <= Math.min(reach, box.w * .2, box.h * .2) ? side : undefined;
   }
 
-  /** Провод, который ведут рукой. `side` — сторона, за которую взялись, `trail` — путь мыши, `to` — окно под ней или null.
-   *  Повели прямо — линия ляжет сама, обвели вокруг окон — останется такой, как провели. */
-  function trace(from, side, trail, to, zoom = 1) {
+  // Быстрая мышь оставляет редкие точки и может перескочить окно целиком. Промежутки заполняем, чтобы этого не пропустить.
+  function dense(trail, gap) {
+    return trail.flatMap((p, i) => {
+      const parts = i ? Math.min(200, Math.ceil(far(trail[i - 1], p) / gap)) : 1;
+      return Array.from({length: parts}, (_, n) => n === parts - 1 ? p : between(trail[i - 1], p, (n + 1) / parts));
+    });
+  }
+  // Сколько точек линии спрятано за окнами, мимо которых рука прошла стороной.
+  function covered(line, free, others) {
+    return others.filter(box => !free.some(p => inside(box, p))).reduce((sum, box) => sum + line.spots.filter(p => inside(box, p)).length, 0);
+  }
+
+  /** Провод, который ведут рукой. `side` — сторона, за которую взялись, `trail` — путь мыши, `to` — окно под ней или null,
+   *  `others` — остальные окна. Повели прямо — линия ляжет сама, обвели вокруг окон — останется такой, как провели. */
+  function trace(from, side, trail, to, zoom = 1, others = []) {
+    trail = dense(trail, Math.min(from.w, from.h, to?.w || Infinity, to?.h || Infinity) / 4);
     const tip = trail.at(-1), own = trail.findLastIndex(p => inside(from, p));
     const entry = to ? trail.findLastIndex(p => !inside(to, p)) : trail.length - 1, free = trail.slice(own + 1, entry + 1);
     const out = own >= 0 && own < trail.length - 1 ? crossed(from, trail[own], trail[own + 1]) : side;
@@ -322,30 +346,43 @@ const canvasGeometry = (() => {
     const swerve = Math.max(0, ...free.map(p => nearest(chord, p).away));
     if (swerve <= Math.max(36 / zoom, far(...chord) * .2)) {
       if (!to) return {...through([a, tip]), wire: {}};
-      const wire = plain(from, to, {...(!crossing && {from_side: side}), ...(goal && {to_side: goal})});
-      return {...wirePath(from, to, wire), wire, side: sidesOf(from, to, wire).to};
+      const wire = plain(from, to, {...(!crossing && {from_side: side}), ...(goal && {to_side: goal})}), line = wirePath(from, to, wire);
+      // На длинном проводе обход одного окна мало отличается от прямой, но человек его обвёл: рисунок остаётся.
+      if (!covered(line, free, others)) return {...line, wire, side: sidesOf(from, to, wire).to};
     }
     if (!to) return {...through([a, ...turns([a, ...free, tip], zoom), tip]), wire: {}};
     const last = goal || crossed(to, trail[entry + 1] || tip, trail[entry]), b = anchor(to, last);
-    // У самого окна линия идёт к середине стороны, а не к месту, где её пересекла мышь.
-    const clear = free.filter(p => far(p, a) > 30 && far(p, b) > 30 && !inside({x: to.x - 26, y: to.y - 26, w: to.w + 52, h: to.h + 52}, p));
-    const points = turns([a, ...clear, b], zoom), way = [a, ...points, b], whole = lengthOf(way) || 1;
-    let passed = 0;
-    const wire = {from_side: crossing ? out : side, to_side: last, bends: points.map((p, i) => bendOf(a, b, p, (passed += far(way[i], p)) / whole))};
-    if (!wire.bends.length) delete wire.bends;
-    return {...wirePath(from, to, wire), wire, side: last};
+    // У самых концов линия идёт к середине стороны, а не к месту, где её пересекла мышь.
+    const clear = free.slice(0, free.findLastIndex((_, i) => lengthOf(free.slice(i)) > 40) + 1).filter(p => far(p, a) > 30 && far(p, b) > 30);
+    const draw = share => {
+      const points = turns([a, ...clear, b], zoom, share);
+      const wire = {from_side: crossing ? out : side, to_side: last, bends: points.map((p, i) => bendOf(a, b, p, shareOf([a, ...points, b], i + 1)))};
+      const kept = points.length ? wire : plain(from, to, {from_side: wire.from_side, to_side: last});
+      return {...wirePath(from, to, kept), wire: kept, side: sidesOf(from, to, kept).to};
+    };
+    // Сглаженная линия срезает углы. Если так она зашла за окно, которое рука обошла, повторяем рисунок точнее.
+    let best = null, least = Infinity;
+    for (const share of [1, .5, .25]) {
+      const line = draw(share), hidden = covered(line, clear, [...others, from, to]);
+      if (hidden < least) { best = line; least = hidden; }
+      if (!hidden) break;
+    }
+    return best;
   }
-  function turns(points, zoom) {
-    let slack = Math.max(12 / zoom, lengthOf(points) * .012), found;
+  function turns(points, zoom, share = 1) {
+    let slack = Math.max(12 / zoom, lengthOf(points) * .012) * share, found;
     do { found = simplify(points, slack).slice(1, -1); slack *= 1.5; } while (found.length > maxBends);
     return found;
   }
+  // Доля пути, на которой стоит точка ломаной.
+  const shareOf = (way, index) => lengthOf(way.slice(0, index + 1)) / (lengthOf(way) || 1);
 
   /** За линию взялись в точке `p`: изгиб рядом поедет за мышью, иначе на этом месте появится новый. */
   function bendAt(from, to, wire, p, reach) {
     const sides = sidesOf(from, to, wire), a = anchor(from, sides.from), b = anchor(to, sides.to), bends = [...(wire.bends || [])];
-    let index = bends.findIndex(bend => far(bendPoint(a, b, bend), p) <= reach);
-    if (index < 0) {
+    const away = bends.map(bend => far(bendPoint(a, b, bend), p));
+    let index = away.indexOf(Math.min(...away));
+    if (index < 0 || away[index] > reach) {
       if (bends.length >= maxBends) return null;
       const {spots} = through([a, ...bends.map(bend => bendPoint(a, b, bend)), b]), {share} = nearest(spots, p);
       index = bends.filter(bend => nearest(spots, bendPoint(a, b, bend)).share < share).length;
@@ -355,14 +392,17 @@ const canvasGeometry = (() => {
   }
   function moveBend(from, to, wire, index, p) {
     const sides = sidesOf(from, to, wire), a = anchor(from, sides.from), b = anchor(to, sides.to);
-    return {...wire, bends: wire.bends.map((bend, i) => i === index ? bendOf(a, b, p, bend.at) : bend)};
+    // Изгиб увели к другому концу — и ездить он теперь должен вместе с ним.
+    const way = [a, ...wire.bends.map((bend, i) => i === index ? p : bendPoint(a, b, bend)), b];
+    return {...wire, bends: wire.bends.map((bend, i) => i === index ? bendOf(a, b, p, shareOf(way, i + 1)) : bend)};
   }
   /** Изгиб, который вернули на место, больше не нужен. */
   function easeBend(from, to, wire, index, reach) {
-    const p = bendSpots(from, to, wire)[index], rest = {...wire, bends: wire.bends.filter((_, i) => i !== index)};
-    if (nearest(wirePath(from, to, rest).spots, p).away > reach) return wire;
-    if (!rest.bends.length) delete rest.bends;
-    return plain(from, to, rest);
+    const p = bendSpots(from, to, wire)[index], bends = wire.bends.filter((_, i) => i !== index);
+    const rest = bends.length ? {...wire, bends} : plain(from, to, {from_side: wire.from_side, to_side: wire.to_side});
+    // Сверяем только с куском между соседними изгибами: другая ветка петли может пройти совсем рядом.
+    const piece = wirePath(from, to, rest).spots.slice(index * steps, (index + 1) * steps + 1);
+    return nearest(piece, p).away > reach ? wire : rest;
   }
 
   // Какие ленты держать загруженными: видимые и ближние к середине экрана. `keep` не засыпают никогда.

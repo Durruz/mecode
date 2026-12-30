@@ -181,6 +181,67 @@ test('Доска · готовую линию гнут мышью, а верну
   assert.deepEqual(clean(g.easeBend(top, low, g.moveBend(top, low, bent, 0, at), 0, 10)), {}, 'вернули на место — провод снова обычный');
 });
 
+test('Доска · линия не прячется за окнами, которые рука обошла', () => {
+  // Длинный провод: обход одного окна мало отличается от прямой, но рисунок остаётся.
+  const a = box('a', 0, 0, 200, 200), b = box('b', 1200, 0, 200, 200), wall = box('m', 570, 0, 260, 200);
+  const over = hand([200, 100], [520, -40], [880, -40], [1205, 100]);
+  const long = g.trace(a, 'right', over, b, 1, [wall]);
+  assert.ok(long.wire.bends.length && !hits(long, wall));
+  assert.equal(g.trace(a, 'right', hand([200, 100], [1205, 100]), b, 1, [wall]).wire.bends, undefined, 'вели прямо сквозь окно — изгибы никто не рисовал');
+  // Окно, к которому ведут, тоже обходят: линия не режет его насквозь.
+  const {top, right, low} = plan, behindTop = hand([610, 1075], [1000, 1040], [962, 180], [955, -20], [470, -18], [470, 6]);
+  const round = g.trace(low, 'right', behindTop, top, 1, [plan.left, right]);
+  assert.deepEqual([round.wire.to_side, hits(round, top), hits(round, right)], ['top', 0, 0]);
+  // Издалека сглаживание грубее, но углы чужих окон линия всё равно не срезает.
+  for (const zoom of [1, .5, .3]) {
+    const tight = g.trace(low, 'right', hand([610, 1075], [950, 1075], [950, 440], [945, 175], [930, 175]), top, zoom, [plan.left, right]);
+    assert.equal(hits(tight, right), 0, `масштаб ${zoom}`);
+  }
+  // Быстрая мышь перескочила своё окно между двумя точками.
+  const jump = g.trace(a, 'left', [{x: -5, y: 100}, {x: 700, y: 100}, {x: 1300, y: 100}], b, .1);
+  assert.equal(hits(jump, a), 0);
+});
+
+test('Доска · в сетке окон линия идёт по тем же проходам, что и рука', () => {
+  const boxes = Array.from({length: 9}, (_, i) => box('g' + i, i % 3 * 360, Math.floor(i / 3) * 460, 280, 360));
+  const xs = [-40, 320, 680, 1040], ys = [-50, 410, 870, 1330], close = (list, v) => list.reduce((m, x) => Math.abs(x - v) < Math.abs(m - v) ? x : m);
+  let seed = 7, count = 0;
+  const pick = list => list[(seed = seed * 16807 % 2147483647) % list.length];
+  while (count < 400) {
+    const from = pick(boxes), to = pick(boxes), side = pick(g.sides), goal = pick(g.sides), x = pick(xs), y = pick(ys);
+    if (from === to) continue;
+    const gate = (b, s) => { const {x, y, nx, ny} = g.anchor(b, s); return [[x, y], nx ? [close(xs, x + nx * 40), y] : [x, close(ys, y + ny * 50)], nx]; };
+    const [a, out, wide] = gate(from, side), [b, back, last] = gate(to, goal), {nx, ny} = g.anchor(to, goal);
+    const trail = hand(a, out, wide ? [out[0], y] : [x, out[1]], [x, y], last ? [back[0], y] : [x, back[1]], back, [b[0] - nx * 8, b[1] - ny * 8]);
+    const others = boxes.filter(b => b !== from && b !== to && !trail.some(p => p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h));
+    const line = g.trace(from, side, trail, to, [1, .7, .5, .3][count++ % 4], others);
+    assert.deepEqual(others.filter(b => hits(line, b)).map(b => b.id), [], JSON.stringify([from.id, side, to.id, goal, x, y]));
+  }
+});
+
+test('Доска · изгиб берут ближний, он едет со своим концом и исчезает на своём месте', () => {
+  const {top, low, left, right} = plan;
+  const two = {from_side: 'right', to_side: 'right', bends: [{at: .3, x: 420, y: 0}, {at: .34, x: 420, y: 0}]}, [, second] = g.bendSpots(low, top, two);
+  assert.equal(g.bendAt(low, top, two, second, 200).index, 1, 'в радиусе оба, нужен ближний');
+  // Изгиб увели к верхнему окну: оно уехало, и изгиб вместе с ним.
+  const one = g.moveBend(low, top, {from_side: 'right', to_side: 'right', bends: [{at: .1, x: 300, y: 0}]}, 0, {x: 990, y: 190});
+  const [was] = g.bendSpots(low, top, one), [now] = g.bendSpots(low, {...top, x: 600}, one);
+  assert.ok(now.x - was.x > 540, `сдвинулся на ${now.x - was.x}`);
+  // Дугу между соседями взяли, потянули и вернули.
+  const arc = g.wirePath(left, right).middle, taken = g.bendAt(left, right, {}, arc, 14);
+  assert.deepEqual(clean(g.easeBend(left, right, g.moveBend(left, right, taken.wire, 0, arc), 0, 10)), {});
+  // Петля: рядом проходит другая ветка, но изгиб своей ещё нужен.
+  const loop = {from_side: 'right', to_side: 'right', bends: [{at: .2, x: 500, y: -200}, {at: .5, x: 900, y: 100}, {at: .8, x: 505, y: 420}]};
+  assert.equal(g.easeBend(low, top, loop, 1, 10).bends.length, 3);
+  const spots = g.bendSpots(low, top, loop), crossed = g.moveBend(low, top, loop, 1, {x: spots[0].x + 4, y: spots[0].y + 4});
+  assert.equal(g.easeBend(low, top, crossed, 2, 10).bends.length, 3);
+  // Провод без изгибов не запоминает стороны, которые доска выбрала бы и сама.
+  for (let i = 0; i < 200; i++) {
+    const at = n => Math.sin(i * 12.9 + n * 78.2) * 700, line = g.trace(low, 'top', hand([475, 900], [475 + at(1) / 3, 700 + at(2) / 5], [475 + at(3) / 9, 200]), top);
+    if (!line.wire.bends) assert.deepEqual(clean(g.plain(low, top, line.wire)), clean(line.wire));
+  }
+});
+
 test('Доска · просыпаются только видимые ленты, не больше предела', () => {
   const boxes = Array.from({length: 40}, (_, i) => box('n' + i, (i % 8) * 460, Math.floor(i / 8) * 600));
   const size = {w: 1400, h: 900};
