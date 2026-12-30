@@ -17,17 +17,29 @@ test("Автопилот: подходит любой включённый аг�
 });
 
 test("Автопилот: запуск отправляет цель, пределы и очередь, а чат остаётся за тем же агентом", async () => {
-  const calls = [];
-  const {ctx, get} = modesContext({roomPath: (id, tail = "") => "/api/rooms/" + id + tail, request: async (url, method, body) => { calls.push([method, url, body]); }});
+  const {ctx, get, asked} = modesContext();
   ctx.setChatMode("r1", "autopilot");
   ctx.pilotPick({agent: "acp-deep", steps: 20});
   get("pilotQueues").set("r1", "Документация\nСсылки");
   await get("modes").autopilot.start("r1", "Все тесты проходят", ["a1"]);
-  assert.deepEqual(plain(calls), [
+  assert.deepEqual(plain(asked.filter(([, url]) => !url.endsWith("/mode"))), [
     ["POST", "/api/rooms/r1/persistent", {agent: "acp-deep", objective: "Все тесты проходят", max_minutes: 120, max_rounds: 20, queue: ["Документация", "Ссылки"], attachments: ["a1"]}],
     ["PUT", "/api/rooms/r1/target", {target: "acp-deep"}]]);
   assert.equal(ctx.chatMode("r1"), "", "следующее сообщение — обычное");
   assert.equal(get("pilotQueues").size, 0);
+});
+
+test("Автопилот: следующие цели хранит сам чат, другим они не достаются", async () => {
+  const {ctx, get, asked} = modesContext();
+  ctx.rooms.set("r2", {id: "r2", agents: {}, busy: []});
+  ctx.setChatMode("r1", "autopilot");
+  ctx.pilotPick({queue: ["Документация"], minutes: 60}, "r1");
+  ctx.pilotPick({steps: 10}, "r1");
+  assert.deepEqual(plain(ctx.pilotChoice("r1")), {agent: "claude", minutes: 60, steps: 10, tokens: 0, queue: ["Документация"]});
+  ctx.setChatMode("r2", "autopilot");
+  assert.deepEqual(plain(ctx.pilotChoice("r2")), {agent: "claude", minutes: 60, steps: 10, tokens: 0});
+  await get("modes").autopilot.start("r1", "Цель", []);
+  assert.deepEqual(plain(asked.find(([, url]) => url.endsWith("/persistent"))[2].queue), ["Документация"]);
 });
 
 test("Автопилот: карточка хода называет причину остановки и предлагает нужное действие", () => {

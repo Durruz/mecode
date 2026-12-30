@@ -838,6 +838,18 @@ pub struct Room {
     /// Последний запуск «Сделать и проверить».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair: Option<crate::pair::PairRun>,
+    /// Режим, который человек выбрал этому чату. Пусто — обычный чат.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::chat_mode::ChatMode>,
+    /// Запущенные отсюда команды, которые ещё не отдали итог.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<crate::chat_mode::TeamHold>,
+    /// Итог последней команды: по проводам доски уходит он.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<crate::chat_mode::Outcome>,
+    /// Задания с проводов: ждут, пока чат освободится и начнёт выбранный режим.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handed: Vec<String>,
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

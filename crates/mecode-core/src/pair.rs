@@ -110,6 +110,9 @@ impl PairRun {
         !matches!(self.stage, PairStage::Done | PairStage::Stopped)
     }
 
+    /// Работа идёт сама, человек ей сейчас не нужен.
+    pub fn working(&self) -> bool { self.active() && !self.hold }
+
     /// Чей сейчас ход.
     pub fn owner(&self) -> Option<AgentId> {
         match self.stage {
@@ -266,7 +269,7 @@ impl PairRun {
 }
 
 impl Finding {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         self.file.as_ref().map_or_else(|| self.text.clone(), |file| format!("{file}: {}", self.text))
     }
 }

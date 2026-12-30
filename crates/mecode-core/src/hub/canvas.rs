@@ -179,32 +179,6 @@ impl Hub {
         edges
     }
 
-    /// Кому чат передаёт работу, когда ответил: чат на конце провода и задание для него.
-    pub(super) fn wire_tasks(&self, room_id: &str) -> Vec<(String, String)> {
-        let canvas = self.canvas.lock().unwrap();
-        canvas.boards.iter().flat_map(|board| board.wires.iter().filter_map(|wire| {
-            let from = board.node(&wire.from)?.room.as_deref()?;
-            let to = board.node(&wire.to)?.room.clone()?;
-            (wire.wait && !wire.task.trim().is_empty() && from == room_id && to != room_id).then(|| (to, wire.task.clone()))
-        })).collect()
-    }
-
-    /// Отправляет задание с провода, будто человек только что написал его в чат.
-    pub(super) fn start_by_wire(self: &Arc<Self>, room_id: &str, task: &str) {
-        let reviewing = self.rooms.lock().unwrap().get(room_id)
-            .is_some_and(|st| st.room.pair.as_ref().is_some_and(crate::pair::PairRun::active));
-        let sent = if reviewing {
-            // Обычное сообщение остановило бы проверку на полпути.
-            Err(anyhow::anyhow!("в этом чате идёт «С проверкой»"))
-        } else {
-            self.send(room_id, task, SendOptions::default())
-        };
-        let Err(error) = sent else { return };
-        if let Some(st) = self.rooms.lock().unwrap().get_mut(room_id) {
-            self.push(st, Author::System, MessageKind::Chat, format!("Задание с провода не отправлено: {error}"));
-        }
-    }
-
     /// Что подведено к чату проводами. Видел ли это агент, решает `Links::unseen`, когда известна его сессия.
     pub(super) fn linked_context(&self, rooms: &HashMap<String, RoomState>, room_id: &str, agent: AgentId) -> Option<Links> {
         if rooms.get(room_id)?.room.workflow {
@@ -254,13 +228,9 @@ fn source(rooms: &HashMap<String, RoomState>, node: &Node) -> Option<(String, St
     match node.kind {
         NodeKind::Chat => {
             let st = rooms.get(node.room.as_deref()?)?;
-            let rows = st.messages.read();
-            // Очищенный разговор закончился: за границу не заглядываем.
-            let answer = rows.iter().rev().take_while(|m| !m.is_context_boundary())
-                .find(|m| m.kind == MessageKind::Chat && !matches!(m.author, Author::User | Author::System))?;
-            let text = answer.text.trim();
+            let (text, value) = handover::result(st)?;
             let title = label(&st.room.title);
-            (!text.is_empty()).then(|| (say_format!("чат «{title}»", "chat “{title}”"), text.to_owned(), answer.seq.to_string()))
+            (!text.is_empty()).then(|| (say_format!("чат «{title}»", "chat “{title}”"), text, value))
         }
         NodeKind::Note => {
             let text = node.text.trim();
@@ -273,18 +243,25 @@ fn source(rooms: &HashMap<String, RoomState>, node: &Node) -> Option<(String, St
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::hub::turns::TurnOutcome;
     use serde_json::json;
 
-    struct Desk {
-        hub: Arc<Hub>,
-        dir: PathBuf,
-        rooms: Vec<String>,
+    pub struct Desk {
+        pub hub: Arc<Hub>,
+        pub dir: PathBuf,
+        pub rooms: Vec<String>,
     }
 
     impl Desk {
+        /// Закрыли и открыли снова. Папка данных одна: прежнее ядро сначала отпускает её.
+        pub fn reopen(&mut self) {
+            let spare = Self::open(&self.dir.join("spare"));
+            drop(std::mem::replace(&mut self.hub, spare));
+            self.hub = Self::open(&self.dir);
+        }
+
         fn open(dir: &Path) -> Arc<Hub> {
             // Настоящих агентов проверки не запускают.
             let mut config = Config::default();
@@ -293,7 +270,7 @@ mod tests {
             Hub::new(config, dir).unwrap()
         }
 
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("mecode-desk-{}", uuid::Uuid::new_v4()));
             let hub = Self::open(&dir);
             let rooms = ["Кольца", "Камера"].map(|title| hub.create_room(title, &dir.to_string_lossy()).unwrap().id).to_vec();
@@ -316,12 +293,12 @@ mod tests {
             })).unwrap()
         }
 
-        fn say(&self, room: usize, author: Author, text: &str) {
+        pub fn say(&self, room: usize, author: Author, text: &str) {
             let mut rooms = self.hub.rooms.lock().unwrap();
             self.hub.push(rooms.get_mut(&self.rooms[room]).unwrap(), author, MessageKind::Chat, text.into());
         }
 
-        fn links(&self, room: usize, agent: AgentId) -> Option<Links> {
+        pub fn links(&self, room: usize, agent: AgentId) -> Option<Links> {
             let rooms = self.hub.rooms.lock().unwrap();
             let resumed = rooms[&self.rooms[room]].room.sessions.contains_key(&agent);
             self.hub.linked_context(&rooms, &self.rooms[room], agent)?.unseen(resumed)
@@ -462,7 +439,7 @@ mod tests {
         assert_eq!(desk.hub.canvas().boards[0].nodes.len(), 3);
     }
 
-    fn wait_draft(desk: &Desk, revision: u64, wait: bool) -> BoardDraft {
+    pub fn wait_draft(desk: &Desk, revision: u64, wait: bool) -> BoardDraft {
         serde_json::from_value(json!({
             "revision": revision,
             "nodes": [
@@ -473,7 +450,7 @@ mod tests {
         })).unwrap()
     }
 
-    fn queue_codex(desk: &Desk, room: usize, text: &str) {
+    pub fn queue_codex(desk: &Desk, room: usize, text: &str) {
         let mut rooms = desk.hub.rooms.lock().unwrap();
         let st = rooms.get_mut(&desk.rooms[room]).unwrap();
         desk.hub.push(st, Author::User, MessageKind::Chat, text.into());
@@ -561,7 +538,7 @@ mod tests {
         Ok(())
     }
 
-    async fn wait_idle(desk: &Desk, room: usize) {
+    pub async fn wait_idle(desk: &Desk, room: usize) {
         let _ = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 let view = desk.hub.room(&desk.rooms[room]).unwrap();
@@ -657,15 +634,15 @@ mod tests {
         Ok(())
     }
 
-    const TASK: &str = "@codex проверь работу соседа";
+    pub const TASK: &str = "@codex проверь работу соседа";
 
-    fn task_draft(desk: &Desk, revision: u64) -> BoardDraft {
+    pub fn task_draft(desk: &Desk, revision: u64) -> BoardDraft {
         let mut draft = wait_draft(desk, revision, true);
         draft.wires[0].task = TASK.into();
         draft
     }
 
-    fn begin(desk: &Desk, room: usize, agent: AgentId) {
+    pub fn begin(desk: &Desk, room: usize, agent: AgentId) {
         let mut rooms = desk.hub.rooms.lock().unwrap();
         let st = rooms.get_mut(&desk.rooms[room]).unwrap();
         st.running.insert(agent, CancellationToken::new());
@@ -674,7 +651,7 @@ mod tests {
     }
 
     /// Пустой ответ означает сбой.
-    fn end(desk: &Desk, room: usize, agent: AgentId, said: &str) {
+    pub fn end(desk: &Desk, room: usize, agent: AgentId, said: &str) {
         if !said.is_empty() { desk.say(room, agent.into(), said); }
         desk.hub.finish(&desk.rooms[room], agent, TurnOutcome {
             said: said.into(), failure: said.is_empty().then(|| "ход сорвался".into()), provider_error: None, first_text_ms: None,
@@ -683,7 +660,7 @@ mod tests {
     }
 
     /// Сколько раз чат получил задание с провода.
-    fn tasks(desk: &Desk, room: usize) -> usize {
+    pub fn tasks(desk: &Desk, room: usize) -> usize {
         desk.hub.messages(&desk.rooms[room]).unwrap().iter().filter(|m| m.author == Author::User && m.text == TASK).count()
     }
 
@@ -808,10 +785,7 @@ mod tests {
                 rooms.get_mut(&desk.rooms[0]).unwrap().room.in_flight = vec![AgentId::Codex];
                 for st in rooms.values() { desk.hub.store.save_room(&st.room)?; }
             }
-            // Папка данных одна: прежнее ядро сначала отпускает её.
-            let spare = Desk::open(&desk.dir.join("spare"));
-            drop(std::mem::replace(&mut desk.hub, spare));
-            desk.hub = Desk::open(&desk.dir);
+            desk.reopen();
             desk.hub.turns.lock().unwrap().running = 1; // место занято: ход виден в очереди, но не начинается
             desk.hub.recover_interrupted();
             let queued = desk.hub.room(&desk.rooms[1])?.queued.contains(&AgentId::Codex);

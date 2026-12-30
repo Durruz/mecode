@@ -33,14 +33,6 @@ test("Команда · смена роли не даёт агенту пров�
   assert.equal(now()[1].length, 1);
 });
 
-test("Команда · исполнителю всегда можно менять свою копию, остальные только читают", () => {
-  const {ctx} = modesContext(), room = ctx.rooms.get("r1");
-  room.agents = {codex: {permission: "read", model: "m"}, claude: {permission: "auto"}};
-  assert.deepEqual(plain(ctx.teamSettings(room, "codex", false)), {model: "m", effort: "", fast: false, permission: "edits"});
-  assert.equal(ctx.teamSettings(room, "claude", false).permission, "auto");
-  assert.equal(ctx.teamSettings(room, "claude", true).permission, "read");
-});
-
 test("Команда · заголовок и кнопки меняются вместе с ходом работы", () => {
   const {ctx} = modesContext(), room = ctx.rooms.get("r1");
   const view = (...args) => { const got = ctx.teamRunView(room, teamRun(...args)); return [got.title, plain(got.buttons.map(button => button.label))]; };

@@ -45,6 +45,7 @@ class SplitChat {
     this.el("split-target").onchange = event => changeComposerTarget(event.target.value, this.id);
     this.el("split-model").onchange = event => this.configure("model", event.target.value);
     this.el("split-permission").onchange = event => this.configure("permission", event.target.value);
+    initializeModeButton(this);
     const files = this.el("split-picker");
     this.el("split-attach").onclick = () => {
       const roomId = this.id;
@@ -54,6 +55,16 @@ class SplitChat {
       };
       files.click();
     };
+  }
+
+  // Место, где выбирают режим (modes.js): второй чат и окно доски устроены как главное поле ввода.
+  get form() { return this.el("split-form"); }
+  get panels() { return this.form; }
+  get modeButton() { return this.el("split-mode"); }
+  get modeSetup() { return this.el("split-mode-setup"); }
+  get agent() {
+    const target = rooms.get(this.id)?.default_target;
+    return messageAgents.includes(target) ? target : "";
   }
 
   updateRooms() {
@@ -117,12 +128,14 @@ class SplitChat {
   }
 
   reset() {
+    if (composerPlace === this) closeComposerPopover();
     if (this.id) releaseHistory(this.id);
     this.id = null;
     this.pending = null;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.paintModes();
+    renderModes(this);
     this.feed.replaceChildren();
     this.el("split-live").replaceChildren();
     this.el("split-files").replaceChildren();
@@ -311,6 +324,8 @@ class SplitChat {
     this.el("split-stop").hidden = !room.busy.length && !room.queued?.length;
     this.el("split-stop").disabled = !connected || stopping.has(id);
     this.el("split-attach").disabled = sending.has(id);
+    renderChatMode(shownMode(room) || (target === "all" ? "all" : "single"), disabled || Object.values(modes).some(mode => mode.holds?.(room)), this);
+    renderModes(this);
     this.renderFiles();
     this.updateSend();
   }

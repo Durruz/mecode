@@ -316,6 +316,12 @@ fn main() {
             app.manage(library::Library::new(data_dir.join("library.json")));
             let runs = std::sync::Arc::new(workflows::WorkflowRuns::new(data_dir.join("workflow-runs"))?);
             app.manage(runs.clone());
+            let (wire_hub, wire_runs) = (std::sync::Arc::downgrade(&hub), runs.clone());
+            let _ = hub.team_starter.set(Box::new(move |room, task| {
+                let hub = wire_hub.upgrade().ok_or("Mecode закрывается")?;
+                workflows::start_team_by_wire(&hub, &wire_runs, room, task)
+            }));
+            let held_runs = runs.clone();
             let team_hub = hub.clone();
             let teams = std::sync::Arc::new(move |id: &str, action: &str, index: Option<usize>| {
                 runs.mobile(&team_hub, id, action, index)
@@ -358,6 +364,7 @@ fn main() {
                 let background = hub.clone();
                 tauri::async_runtime::spawn(async move {
                     background.recover_interrupted();
+                    held_runs.settle(&background);
                     background.retention_loop().await
                 });
             }

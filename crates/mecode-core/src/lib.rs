@@ -4,6 +4,7 @@ pub mod agents;
 pub mod artifacts;
 pub mod automations;
 pub mod canvas;
+pub mod chat_mode;
 pub mod checkpoints;
 pub mod code_mode;
 pub mod config;

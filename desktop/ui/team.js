@@ -3,7 +3,6 @@
 // Порядок ведёт desktop/src/workflows/team.rs. Запуск живёт отдельно от чата, в чате от него остаётся запись
 // с номером: по ней карточка в ленте берёт свежее состояние запуска.
 
-const teamChoiceKey = "mecode.team";
 const teamTurns = [8, 16, 24, 40];
 const teamCopying = new Set(); // чаты, где копия проекта ещё готовится
 
@@ -22,37 +21,33 @@ function teamSetup(enabled, saved = {}) {
   const reviewer = free() || lead;
   return {lead, workers, reviewer, turns: teamTurns.includes(saved.turns) ? saved.turns : 16, tokens: Number(saved.tokens) || 0};
 }
-function teamChoice() { return teamSetup(modeAgents(), modeSaved(teamChoiceKey, {})); }
-function teamPick(role, id) {
-  const choice = teamChoice(), next = {...choice, workers: [...choice.workers]};
-  if (role === "lead") next.lead = id;
+function teamChoice(id = mainPlace.id) { return teamSetup(modeAgents(), modeChoice(id, "team")); }
+function teamPick(role, agent, id = mainPlace.id) {
+  const choice = teamChoice(id), next = {...choice, workers: [...choice.workers]};
+  if (role === "lead") next.lead = agent;
   else if (role === "reviewer") {
-    next.reviewer = id;
+    next.reviewer = agent;
     // Проверяющий не делает части: его место занимает прежний проверяющий.
-    next.workers = next.workers.map(worker => worker === id ? choice.reviewer : worker);
+    next.workers = next.workers.map(worker => worker === agent ? choice.reviewer : worker);
   } else {
-    next.workers[Number(role)] = id;
+    next.workers[Number(role)] = agent;
     const readers = modeAgents().filter(teamCanRead);
-    if (!readers.some(reader => !next.workers.includes(reader))) next.workers = next.workers.map(() => id);
+    if (!readers.some(reader => !next.workers.includes(reader))) next.workers = next.workers.map(() => agent);
   }
-  modeSave(teamChoiceKey, next);
+  keepModeChoice(id, "team", next);
 }
-function teamResize(count) {
-  const choice = teamChoice(), others = modeAgents().filter(id => id !== choice.reviewer);
+function teamResize(count, id = mainPlace.id) {
+  const choice = teamChoice(id), others = modeAgents().filter(agent => agent !== choice.reviewer);
   const workers = Array.from({length: count}, (_, i) => choice.workers[i] || others[i % others.length]);
-  modeSave(teamChoiceKey, {...choice, workers});
-}
-// Исполнитель работает в копии проекта, поэтому права на правки ему нужны всегда, а большие берутся из чата.
-function teamSettings(room, agent, reading) {
-  const {model = "", effort = "", fast = false} = composerAgentSettings(room, agent) || {};
-  const now = effectivePermission(composerAgentSettings(room, agent), room, agent);
-  return {model, effort, fast, permission: reading ? "read" : ["auto", "full"].includes(now) ? now : "edits"};
+  keepModeChoice(id, "team", {...choice, workers});
 }
 
 modes.team = {
+  choice: teamChoice,
   reason: () => !window.__TAURI__?.core?.invoke ? tr("Работает в приложении Mecode для Windows") : teamChoice() ? "" : tr("Нужны два агента. Подключите ещё одного"),
-  setup(room) {
-    const {lead, workers, reviewer, turns, tokens} = teamChoice(), last = workers.length + 1;
+  setup(room, id) {
+    const {lead, workers, reviewer, turns, tokens} = teamChoice(id), last = workers.length + 1;
+    const limit = values => { keepModeChoice(id, "team", {...teamChoice(id), ...values}); renderControls(); };
     return {
       cards: [{key: "lead", role: true, agent: lead, name: names[lead], text: tr("делит задачу"), label: tr("Кто делит задачу")},
         ...workers.map((agent, i) => ({key: String(i), role: true, agent, name: names[agent], label: tr`Кто делает часть ${i + 1}`,
@@ -62,15 +57,15 @@ modes.team = {
       text: teamCopying.has(room?.id) ? tr("Готовлю копию проекта для команды…") : tr("Каждый работает в своей копии проекта. В проект правки попадут, когда вы согласитесь."),
       gap: null,
       limits: [modeLimit("workers", tr("Сколько агентов делают части"), [1, 2, 3, 4].map(n => [n, `${n} ${tr.count(n, "исполнитель|исполнителя|исполнителей")}`]), workers.length,
-        n => { teamResize(Number(n)); renderControls(); }),
+        n => { teamResize(Number(n), id); renderControls(); }),
       modeLimit("turns", tr("Предел ответов на всю команду"), teamTurns.map(n => [n, tr`До ${`${n} ${tr.count(n, "ответа|ответов|ответов")}`}`]), turns,
-        n => { modeSave(teamChoiceKey, {...teamChoice(), turns: Number(n)}); renderControls(); }),
-      modeBudget(tokens, n => { modeSave(teamChoiceKey, {...teamChoice(), tokens: n}); renderControls(); })],
+        n => limit({turns: Number(n)})),
+      modeBudget(tokens, n => limit({tokens: n}))],
       placeholder: tr`Опишите большую задачу. ${names[lead]} разделит её на части`
     };
   },
-  role(key) {
-    const choice = teamChoice(), pick = id => teamPick(key, id);
+  role(key, room) {
+    const choice = teamChoice(room.id), pick = agent => teamPick(key, agent, room.id);
     const reading = id => teamCanRead(id) ? "" : tr("не умеет только читать");
     if (key === "lead") return {title: tr("Кто делит задачу"), agent: choice.lead, pick, refuse: reading,
       note: tr("Смотрит проект и раздаёт части. План вы увидите до начала работы.")};
@@ -80,15 +75,10 @@ modes.team = {
       note: tr("Работает в копии проекта, ваши файлы не тронет.")};
   },
   async start(id, goal, attachments) {
-    const {lead, workers, reviewer, turns, tokens} = teamChoice(), room = rooms.get(id);
-    const task = (target, role, reading) => ({target, role, instruction: "", settings: teamSettings(room, target, reading)});
     // Большой проект копируется не сразу: говорим, чего ждём.
     const slow = setTimeout(() => { teamCopying.add(id); renderControls(); }, 700);
     try {
-      keepTeamRun(await settingInvoke("start_team", {roomId: id, team: {
-        goal, isolated: true, parallel: true, leader: true, review: true, max_turns: turns, max_tokens: tokens, minutes: 30,
-        tasks: [task(lead, tr("Руководитель"), true), ...workers.map((agent, i) => task(agent, tr`Часть ${i + 1}`, false)), task(reviewer, tr("Проверяющий"), true)]
-      }, attachments}));
+      keepTeamRun(await settingInvoke("start_team", {roomId: id, goal, mode: {...teamChoice(id), kind: "team"}, attachments}));
     } finally {
       clearTimeout(slow);
       teamCopying.delete(id);

@@ -243,7 +243,7 @@ def check(page, folder, _url):
         light("claude", "edits")
         light("codex", PERMISSION["codex"])
         doer, reviewer = ("codex", "claude") if "--swap" in sys.argv else ("claude", "codex")
-        page.evaluate("([doer,reviewer])=>{localStorage.setItem(pairChoiceKey,JSON.stringify({doer,reviewer,max_rounds:2}));setChatMode(activeId,'pair');renderControls()}", [doer, reviewer])
+        page.evaluate("([doer,reviewer])=>{setChatMode(activeId,'pair',{doer,reviewer,max_rounds:2});renderControls()}", [doer, reviewer])
         started = time.monotonic()
         send(say("Создай файл total.js с функцией total(list): она складывает числа из списка. Больше ничего не добавляй.",
                  "Create total.js with a function total(list) that adds up the numbers in the list. Do not add anything else."))

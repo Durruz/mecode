@@ -2,7 +2,6 @@
 // «Автопилот»: один агент работает шаг за шагом, пока не дойдёт до цели или до предела.
 // Порядок ведёт ядро (hub/persistent.rs). К уровню рассуждения ∞ Persistent у Codex режим не относится.
 
-const pilotChoiceKey = "mecode.pilot";
 const pilotMinutes = [30, 60, 120, 240, 480, 1440], pilotSteps = [10, 20, 50, 100, 200];
 const pilotQueues = new Map(); // чат -> следующие цели, пока их только пишут
 
@@ -11,8 +10,17 @@ function pilotSetup(enabled, saved = {}, preferred = "") {
   if (!agent) return null;
   return {agent, minutes: pilotMinutes.includes(saved.minutes) ? saved.minutes : 120, steps: pilotSteps.includes(saved.steps) ? saved.steps : 50, tokens: Number(saved.tokens) || 0};
 }
-function pilotChoice() { return pilotSetup(modeAgents(), modeSaved(pilotChoiceKey, {}), composerAgent); }
-function pilotPick(values) { modeSave(pilotChoiceKey, {...pilotChoice(), ...values}); renderControls(); }
+function pilotChoice(id = mainPlace.id) {
+  const choice = pilotSetup(modeAgents(), modeChoice(id, "autopilot"), modePlace(id).agent), {queue} = modeChoice(id, "autopilot");
+  return choice && queue?.length ? {...choice, queue} : choice;
+}
+function pilotPick(values, id = mainPlace.id) {
+  const {queue, ...choice} = {...pilotChoice(id), ...values};
+  keepModeChoice(id, "autopilot", choice);
+  // Следующие цели относятся только к этому чату, в исходный выбор они не попадают.
+  if (queue?.length && savedMode(id)?.kind === "autopilot") setChatMode(id, "autopilot", {...choice, queue});
+  renderControls();
+}
 function pilotTime(minutes) {
   const hours = minutes / 60;
   return minutes < 60 ? `${minutes} ${tr.count(minutes, "минуты|минут|минут")}` : `${hours} ${tr.count(hours, "часа|часов|часов")}`;
@@ -22,24 +30,26 @@ function pilotBusy(room) { return Boolean(room?.persistent) && (room.persistent.
 function pilotGoals(text) { return String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean); }
 
 modes.autopilot = {
+  choice: pilotChoice,
   reason: () => pilotChoice() ? "" : tr("Сначала подключите агента"),
   holds: pilotBusy,
   hint: room => room.persistent.hold ? tr("Ответьте агенту, и он продолжит") : tr("Напишите, если хотите что-то поправить. Агент учтёт и продолжит"),
-  setup(room) {
-    const {agent, minutes, steps, tokens} = pilotChoice(), key = room?.id ?? null, open = pilotQueues.has(key);
+  setup(room, id) {
+    const {agent, minutes, steps, tokens, queue = []} = pilotChoice(id), key = room?.id ?? null, open = pilotQueues.has(key) || queue.length > 0;
     const toggle = node("button", "mode-limit", open ? tr("Без следующих целей") : tr("+ Следующие цели"));
     toggle.type = "button";
     toggle.dataset.key = "queue";
-    toggle.addEventListener("click", () => { if (open) pilotQueues.delete(key); else pilotQueues.set(key, ""); renderControls(); });
+    toggle.addEventListener("click", () => { if (open) pilotQueues.delete(key); else pilotQueues.set(key, ""); pilotPick({queue: []}, id); });
     let body = null;
     if (open) {
       body = node("textarea", "mode-queue");
       body.rows = 2;
       body.dataset.key = "goals";
-      body.value = pilotQueues.get(key);
+      body.value = pilotQueues.get(key) ?? queue.join("\n");
       body.placeholder = tr("Каждая цель с новой строки. Агент возьмётся за них, когда закончит первую");
       body.setAttribute("aria-label", tr("Следующие цели"));
       body.addEventListener("input", () => pilotQueues.set(key, body.value));
+      body.addEventListener("change", () => pilotPick({queue: pilotGoals(body.value)}, id));
     }
     return {
       cards: [{key: "goal", agent: "goal", tint: "amber", name: tr("Цель"), text: tr("напишите ниже")},
@@ -48,17 +58,18 @@ modes.autopilot = {
       wires: [{from: 0, to: 1}, {from: 1, to: 2}],
       text: tr("Агент сам решает, что делать дальше, и сам проверяет результат. Остановить его можно в любой момент."),
       gap: modeGap(room, agent, "run"),
-      limits: [modeLimit("minutes", tr("Сколько времени можно работать"), pilotMinutes.map(n => [n, tr`До ${pilotTime(n)}`]), minutes, n => pilotPick({minutes: Number(n)})),
-        modeLimit("steps", tr("Сколько шагов можно сделать"), pilotSteps.map(n => [n, tr`До ${`${n} ${tr.count(n, "шага|шагов|шагов")}`}`]), steps, n => pilotPick({steps: Number(n)})),
-        modeBudget(tokens, n => pilotPick({tokens: n}))],
+      limits: [modeLimit("minutes", tr("Сколько времени можно работать"), pilotMinutes.map(n => [n, tr`До ${pilotTime(n)}`]), minutes, n => pilotPick({minutes: Number(n)}, id)),
+        modeLimit("steps", tr("Сколько шагов можно сделать"), pilotSteps.map(n => [n, tr`До ${`${n} ${tr.count(n, "шага|шагов|шагов")}`}`]), steps, n => pilotPick({steps: Number(n)}, id)),
+        modeBudget(tokens, n => pilotPick({tokens: n}, id))],
       extra: {shape: open, toggle, body},
       placeholder: tr("Какой результат нужен? Например: все тесты проходят")
     };
   },
-  role: () => ({title: tr("Кто идёт к цели"), agent: pilotChoice().agent, access: "any", pick: agent => pilotPick({agent}),
+  role: (key, room) => ({title: tr("Кто идёт к цели"), agent: pilotChoice(room.id).agent, access: "any", pick: agent => pilotPick({agent}, room.id),
     note: tr("Подойдёт любая модель. Чтобы агент сам запускал проверки, дайте ему доступ к командам.")}),
   async start(id, objective, attachments) {
-    const {agent, minutes, steps, tokens} = pilotChoice(), queue = pilotGoals(pilotQueues.get(id) ?? pilotQueues.get(null));
+    const {agent, minutes, steps, tokens, queue: kept = []} = pilotChoice(id), typed = pilotQueues.get(id) ?? pilotQueues.get(null);
+    const queue = typed === undefined ? kept : pilotGoals(typed);
     await request(roomPath(id, "/persistent"), "POST", {agent, objective, max_minutes: minutes, max_rounds: steps, ...(tokens ? {max_tokens: tokens} : {}), queue, attachments});
     pilotQueues.delete(id);
     pilotQueues.delete(null);
@@ -159,11 +170,11 @@ function pilotMessageNode(message) {
   }
   const [state, title] = pilotTitle(result), steps = result.steps || [], count = result.rounds, files = result.files || [];
   const again = {id: "again", label: result.status === "done" ? tr("Новая цель") : tr("Попробовать ещё раз"), main: result.status !== "done", run: () => {
-    pilotPick({agent: result.agent});
-    setChatMode(roomId, "autopilot");
-    if (roomId !== activeId) selectRoom(roomId);
-    if (result.status !== "done" && !draft.value.trim()) { draft.value = result.objective; drafts.set(roomId, draft.value); }
-    draft.focus();
+    setChatMode(roomId, "autopilot", {...pilotChoice(roomId), agent: result.agent});
+    if (roomId !== activeId && !paneFor(roomId)) selectRoom(roomId);
+    const {input} = modePlace(roomId);
+    if (result.status !== "done" && !input.value.trim()) { input.value = result.objective; drafts.set(roomId, input.value); }
+    input.focus({preventScroll: true});
   }};
   return modeResult(roomId, {
     state, title, crew: [result.agent],

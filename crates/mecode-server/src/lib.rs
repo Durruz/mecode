@@ -109,6 +109,7 @@ fn router_with_origin(
         .route("/api/research/fetch", post(research_fetch))
         .route("/api/research/message", post(research_message))
         .route("/api/rooms/{id}/target", put(set_target))
+        .route("/api/rooms/{id}/mode", put(set_mode))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
         .route("/api/rooms/{id}/agents/{agent}/stop", post(stop_agent))
@@ -811,6 +812,12 @@ struct SetTarget {
 
 async fn set_target(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<SetTarget>) -> ApiResult<serde_json::Value> {
     hub.set_target(&id, body.target)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// `null` возвращает обычный чат.
+async fn set_mode(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(mode): Json<Option<mecode_core::chat_mode::ChatMode>>) -> ApiResult<serde_json::Value> {
+    hub.set_mode(&id, mode)?;
     Ok(Json(json!({ "ok": true })))
 }
 

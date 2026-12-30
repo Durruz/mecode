@@ -31,11 +31,18 @@ interface Room {
   default_target: Target;
   parent_id?: string; auto_title?: true; title_from_first_message?: true;
   workflow?: true; archived?: true; archived_at?: string; in_flight?: AgentId[];
+  mode?: ChatMode;                              // выбранный режим, нет — обычный чат
+  teams?: { run: string; ready?: true }[];      // запущенные отсюда команды без итога; ready — правки ждут переноса в проект
+  handed?: string[];                            // задания с проводов доски: ждут, пока чат освободится
   agents: Partial<Record<AgentId, AgentSettings>>;
   context: Partial<Record<AgentId, ContextUsage>>;
   sessions: Partial<Record<AgentId, string>>;  // служебное
   cursors:  Partial<Record<AgentId, number>>;  // служебное
 }
+type ChatMode =
+  | { kind: "pair"; doer: AgentId; reviewer: AgentId; max_rounds: number }
+  | { kind: "team"; lead: AgentId; workers: AgentId[]; reviewer: AgentId; turns: number; tokens?: number }
+  | { kind: "autopilot"; agent: AgentId; minutes: number; steps: number; tokens?: number; queue?: string[] };
 interface RoomView extends Room { busy: AgentId[]; queued: AgentId[] }
 type Permission = "read" | "edits" | "auto" | "full";
 interface AgentSettings { model: string /* "" = по умолчанию */; effort: string /* "" = по умолчанию */;
@@ -110,6 +117,7 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/rooms/{id}/stop` | — | `{ok}` — остановить всех агентов комнаты |
 | POST | `/api/rooms/{id}/agents/{agent}/stop` | — | `{ok}` — остановить ход и снять ожидающие ходы выбранного агента |
 | PUT | `/api/rooms/{id}/target` | `{target}` | `{ok}` |
+| PUT | `/api/rooms/{id}/mode` | `ChatMode` или `null` | `{ok}`. Запоминает режим чата, но работу не начинает. По нему стартует задание с провода доски |
 | PUT | `/api/rooms/{id}/agents/{agent}` | `AgentSettings` | `Room`. Адресат задаётся значением `AgentId`. Настройки действуют со следующего хода |
 | GET | `/api/models` | — | `{claude: ModelInfo[], codex: ModelInfo[]}`. Оба списка сообщают CLI без запроса к модели. Если Claude Code не ответил, список берётся из ядра без ускорения |
 | GET | `/api/rooms/{id}/context` | — | `ContextReport` для сессии Claude в этом чате. Отвечает открытый процесс Claude Code, а если его нет или он занят, отдельный запуск на несколько секунд. Модель не вызывается. Ошибка, если Claude ещё не отвечал или его версия не сообщает разбивку |

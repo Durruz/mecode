@@ -7,6 +7,7 @@
 
 const modes = {};
 const modesKey = "mecode.modes", oldPairRoomsKey = "mecode.pair.rooms";
+const modeKeys = {pair: "mecode.pair", team: "mecode.team", autopilot: "mecode.pilot"};
 const modeTexts = {
   pair: tr("Один делает, второй проверяет, первый исправляет"),
   team: tr("Большую задачу делят на части и делают одновременно"),
@@ -20,22 +21,74 @@ function modeSave(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* выбор не сохранится, работать это не мешает */ }
 }
 
-// ---- Режим чата. `null` — ещё не созданный чат ----
-const chatModes = new Map(Object.entries(modeSaved(modesKey, null)
+// ---- Режим чата ----
+// Выбор хранит сам чат: какой режим, кто что делает и где предел. Ядру он нужен, когда задание приходит по проводу доски.
+// Последний выбор каждого режима остаётся в окне (`modeKeys`) и подставляется чатам, где его ещё не настраивали.
+let homeMode = null; // чат ещё не создан
+const savingModes = new Map(), modeWrites = new Map(); // чат -> выбор, который ядро ещё не сохранило, и очередь записи
+// Прежде окно помнило только название режима, а агенты и пределы были общими на все чаты.
+const oldModes = new Map(Object.entries(modeSaved(modesKey, null)
   || Object.fromEntries(modeSaved(oldPairRoomsKey, []).map(id => [id, "pair"]))));
-function setChatMode(id, mode) {
-  if (mode) chatModes.set(id, mode); else chatModes.delete(id);
-  modeSave(modesKey, Object.fromEntries([...chatModes].filter(([key]) => key)));
+function savedMode(id) {
+  if (id == null) return homeMode;
+  if (savingModes.has(id)) return savingModes.get(id);
+  return rooms.get(id)?.mode || (oldModes.has(id) ? {kind: oldModes.get(id)} : null);
+}
+function modeChoice(id, kind) {
+  const own = savedMode(id);
+  return {...modeSaved(modeKeys[kind], {}), ...(own?.kind === kind ? own : {})};
+}
+// Новый выбор ролей или пределов: его получает этот чат, а другие увидят как исходный.
+function keepModeChoice(id, kind, choice) {
+  modeSave(modeKeys[kind], choice);
+  if (savedMode(id)?.kind === kind) setChatMode(id, kind, choice);
+}
+function setChatMode(id, kind, choice = kind && modes[kind].choice(id)) {
+  const value = kind ? {...choice, kind} : null;
+  if (id == null) { homeMode = value; return; }
+  const before = savedMode(id);
+  if (oldModes.delete(id)) modeSave(modesKey, Object.fromEntries(oldModes));
+  if (!value && !before) return;
+  savingModes.set(id, value);
+  modeWrites.set(id, (modeWrites.get(id) || Promise.resolve()).then(async () => {
+    if (!savingModes.has(id) || savingModes.get(id) !== value) return; // за это время выбрали другое
+    try {
+      await request(roomPath(id, "/mode"), "PUT", value);
+      if (rooms.has(id)) rooms.get(id).mode = value;
+    } catch (error) { showChatError(id, error); }
+    if (savingModes.get(id) === value) savingModes.delete(id);
+    renderControls();
+  }));
+}
+function moveOldModes() {
+  for (const [id, kind] of oldModes) {
+    if (!rooms.has(id) || rooms.get(id).mode || !modes[kind]) oldModes.delete(id);
+    else if (!modes[kind].reason()) setChatMode(id, kind);
+  }
+  modeSave(modesKey, Object.fromEntries(oldModes));
+}
+function forgetChatMode(id) {
+  savingModes.delete(id);
+  modeWrites.delete(id);
+  pilotQueues.delete(id);
 }
 // Режим действует, пока для него хватает агентов.
 function chatMode(id) {
-  const mode = chatModes.get(id);
-  return mode && modes[mode] && !rooms.get(id)?.workflow && !modes[mode].reason() ? mode : "";
+  const kind = savedMode(id)?.kind;
+  return kind && modes[kind] && !rooms.get(id)?.workflow && !modes[kind].reason() ? kind : "";
 }
 // Режим, который видно у поля ввода: пока работа идёт, это её режим.
 function shownMode(room) {
-  return Object.keys(modes).find(key => modes[key].holds?.(room)) || chatMode(room?.id ?? activeId);
+  return Object.keys(modes).find(key => modes[key].holds?.(room)) || chatMode(room?.id ?? null);
 }
+
+// ---- Место, где выбирают режим ----
+// Это главное поле ввода, второй чат или окно доски (`SplitChat`). Меню и окно роли одни на всех: их открывает то место, где их позвали.
+const mainPlace = {
+  get id() { return activeId ?? null; }, get form() { return composer; }, get input() { return draft; }, get panels() { return composer; },
+  get modeButton() { return $("chat-mode"); }, get modeSetup() { return $("mode-setup"); }, get agent() { return composerAgent; }
+};
+function modePlace(id) { return (id ?? null) === mainPlace.id ? mainPlace : paneFor(id) || mainPlace; }
 // Сообщение начинает новую работу, а не дополняет идущую.
 function modeLauncher(id) {
   const mode = chatMode(id), room = rooms.get(id);
@@ -204,21 +257,22 @@ async function setModeAccess(roomId, agent, access) {
 
 // ---- Настройка в поле ввода ----
 let modeRole = null; // открытая карточка роли
-let draftPlaceholder; // обычная подсказка поля ввода
-function modeRoleCard() { return modeRole && $("mode-setup").querySelector(`.mode-card[data-key="${modeRole}"]`); }
-async function openModeRole(key) {
+function modeRoleCard() { return modeRole && composerPlace.modeSetup.querySelector(`.mode-card[data-key="${modeRole}"]`); }
+async function openModeRole(key, place) {
   // Настройки агента хранит чат, поэтому на новом экране он сначала создаётся.
-  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, {fromComposer: true});
-  if (!id || activeId !== id) return;
-  if (composerPanel === "mode-role" && modeRole === key) return closeComposerPopover(true);
+  const id = place.id || await createQuickChat(newChatWorkspace || defaultWorkspace, null, {fromComposer: true});
+  if (!id || place.id !== id) return;
+  if (composerPanel === "mode-role" && composerPlace === place && modeRole === key) return closeComposerPopover(true);
   closeComposerPopover();
   modeRole = key;
-  showComposerPopover("mode-role");
+  showComposerPopover("mode-role", place);
 }
 
-function renderModes(room) {
-  const mode = shownMode(room), holding = Object.values(modes).some(item => item.holds?.(room));
-  for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {
+function renderModes(place) {
+  if (oldModes.size && connected) moveOldModes();
+  const room = rooms.get(place.id), mode = room || place === mainPlace ? shownMode(room) : "";
+  const holding = Object.values(modes).some(item => item.holds?.(room)), choosing = composerPanel === "mode-role" && composerPlace === place;
+  if (place === mainPlace) for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {
     const item = modes[option.dataset.mode];
     if (!item) continue;
     const reason = item.reason();
@@ -226,28 +280,30 @@ function renderModes(room) {
     option.setAttribute("aria-disabled", String(Boolean(reason)));
     option.querySelector("small").textContent = reason || modeTexts[option.dataset.mode];
   }
-  composer.classList.toggle("has-mode", Boolean(mode));
-  const box = $("mode-setup"), view = mode && !holding ? modes[mode].setup(room) : null;
+  place.form.classList.toggle("has-mode", Boolean(mode));
+  const box = place.modeSetup, view = mode && !holding ? modes[mode].setup(room, place.id) : null;
   box.hidden = !view;
   if (!view) {
-    if (composerPanel === "mode-role") closeComposerPopover();
+    if (choosing) closeComposerPopover();
     box.dataset.shape = "";
     box.replaceChildren();
-  } else paintModeSetup(box, room, view);
-  if (composerPanel === "mode-role") renderModeRole();
-  draftPlaceholder ??= draft.placeholder;
-  draft.placeholder = (holding ? modes[mode].hint?.(room) : view?.placeholder) || draftPlaceholder;
-  renderModeRuns(room);
+  } else paintModeSetup(box, room, view, place);
+  if (view && choosing) renderModeRole();
+  // Обычная подсказка поля ввода возвращается вместе с обычным режимом.
+  const input = place.input;
+  input.dataset.plain ??= input.placeholder;
+  const hint = (holding ? modes[mode].hint?.(room) : view?.placeholder) || input.dataset.plain;
+  if (input.placeholder !== hint) input.placeholder = hint;
 }
 // view: {cards, wires, text, gap, limits, extra, placeholder}
-function paintModeSetup(box, room, view) {
+function paintModeSetup(box, room, view, place) {
   let board = box.querySelector(".mode-board");
   if (!board) {
     board = modeBoard();
     box.replaceChildren(board, node("div", "mode-foot"));
   }
-  paintModeBoard(board, view.cards.map(card => card.role ? {...card, open: () => void openModeRole(card.key)} : card), view.wires);
-  const opened = composerPanel === "mode-role" ? modeRole : null;
+  paintModeBoard(board, view.cards.map(card => card.role ? {...card, open: () => void openModeRole(card.key, place)} : card), view.wires);
+  const opened = composerPanel === "mode-role" && composerPlace === place ? modeRole : null;
   for (const card of board.querySelectorAll("button.mode-card")) {
     card.disabled = !connected;
     card.setAttribute("aria-expanded", String(card.dataset.key === opened));
@@ -266,7 +322,7 @@ function paintModeSetup(box, room, view) {
       fix.addEventListener("click", async () => {
         fix.disabled = true;
         try { await setModeAccess(room.id, view.gap.agent, view.gap.access); }
-        catch (error) { showError("inline-error", error); renderControls(); }
+        catch (error) { showChatError(room.id, error); renderControls(); }
       });
       warn.append(" ", fix);
     }
@@ -283,7 +339,7 @@ function paintModeSetup(box, room, view) {
 
 // Окно роли: кто это будет, на какой модели и с каким доступом.
 function renderModeRole() {
-  const panel = $("composer-role-panel"), room = rooms.get(activeId), role = modes[shownMode(room)]?.role(modeRole, room);
+  const panel = $("composer-role-panel"), room = rooms.get(composerPlace.id), role = modes[shownMode(room)]?.role(modeRole, room);
   if (!room || !role) return closeComposerPopover();
   const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const title = node("h2", "section-label", role.title);
@@ -318,7 +374,7 @@ function modeAgentFields(room, agent, access) {
     input.addEventListener("change", async () => {
       input.disabled = true;
       try { await change(input.value); }
-      catch (error) { showError("inline-error", error); renderControls(); }
+      catch (error) { showChatError(room.id, error); renderControls(); }
     });
     row.append(node("span", "", label), input);
     return row;
@@ -511,7 +567,8 @@ function modeResult(roomId, view) {
 // Изменения рабочей папки открываются в панели справа.
 function modeShowChanges(roomId) {
   return {id: "changes", label: tr("Посмотреть изменения"), run: () => {
-    if (roomId !== activeId) selectRoom(roomId);
+    // На доске инструменты справа показывают выбранное окно: уходить с неё незачем.
+    if (roomId !== toolRoom()) window.mecodeCanvas?.paneFor(roomId) ? window.mecodeCanvas.show(roomId) : selectRoom(roomId);
     setPanelVisibility($("inspector"), true, $("inspector-toggle"));
     selectPanel("changes");
   }};
@@ -531,11 +588,11 @@ function modeResultTitle(message) {
   return pair ? pairTitle(pair)[1] : pilot ? pilotTitle(pilot)[1] : "";
 }
 
-async function pickChatMode(mode) {
+async function pickChatMode(mode, place) {
   closeComposerPopover(true);
   const reason = modes[mode]?.reason();
   if (reason) return openSettings("providers");
-  setChatMode(activeId, mode);
+  setChatMode(place.id, mode);
   renderControls();
-  draft.focus();
+  place.input.focus({preventScroll: true});
 }

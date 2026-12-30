@@ -241,11 +241,12 @@ impl Hub {
             unfinished
         };
         let cancelled = self.cancel_waiting(room_id);
-        if cancelled > 0 {
+        let handed = !std::mem::take(&mut st.room.handed).is_empty();
+        if cancelled > 0 || handed {
             st.room.queued.clear();
-            let _ = self.store.save_room(&st.room);
+            let _ = self.keep_room(st);
         }
-        if cancelled > 0 || !st.running.is_empty() {
+        if cancelled > 0 || handed || !st.running.is_empty() {
             for token in st.running.values() {
                 token.cancel();
             }
@@ -257,7 +258,8 @@ impl Hub {
         }
         let mut turns = self.turns.lock().unwrap();
         // Не ждём позднего finish: ждущие соседи снимаются сразу, остальная очередь идёт дальше.
-        if unfinished { turns.cut.push(room_id.to_string()); }
+        // Команду этого чата «Стоп» не трогает: её соседи дождутся.
+        if unfinished && rooms.get(room_id).is_some_and(|st| st.room.teams.is_empty()) { turns.cut.push(room_id.to_string()); }
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(())
     }
@@ -290,7 +292,7 @@ impl Hub {
         }
         // Другие агенты этого чата ещё могут ответить соседям, один остановленный — нет.
         let others = st.running.keys().any(|other| *other != agent) || turns.waiting.iter().any(|(id, _)| id == room_id);
-        if unfinished && !others { turns.cut.push(room_id.to_string()); }
+        if unfinished && !others && st.room.teams.is_empty() { turns.cut.push(room_id.to_string()); }
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(())
     }
@@ -313,11 +315,17 @@ impl Hub {
         cancelled.len()
     }
 
-    /// Чат ещё занят: ход идёт, стоит в очереди или автопилот повторит его после сбоя.
-    fn unfinished(st: &RoomState, turns: &TurnQueue) -> bool {
+    /// Агенты чата заняты: ход идёт, стоит в очереди или режим сам ведёт работу дальше.
+    pub(super) fn working(st: &RoomState, turns: &TurnQueue) -> bool {
         !st.running.is_empty()
             || turns.waiting.iter().any(|(id, _)| *id == st.room.id)
             || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying)
+            || st.room.pair.as_ref().is_some_and(crate::pair::PairRun::working)
+    }
+
+    /// Соседям по проводам рано начинать: чат занят, его команда не отдала итог или он сам ещё не взялся за задание.
+    pub(super) fn unfinished(st: &RoomState, turns: &TurnQueue) -> bool {
+        Self::working(st, turns) || !st.room.teams.is_empty() || !st.room.handed.is_empty()
     }
 
     /// Соседний чат не закончил ход: снимаем ждущие его ходы и все зависимые дальше по цепочке.
@@ -330,9 +338,10 @@ impl Hub {
                 let waiting: Vec<AgentId> = turns.waiting.iter()
                     .filter_map(|(id, agent)| (id == &target).then_some(*agent))
                     .collect();
-                if waiting.is_empty() { continue; }
-                turns.waiting.retain(|(id, _)| id != &target);
                 let Some(st) = rooms.get_mut(&target) else { continue };
+                if waiting.is_empty() && st.room.handed.is_empty() { continue; }
+                turns.waiting.retain(|(id, _)| id != &target);
+                st.room.handed.clear();
                 for &agent in &waiting {
                     st.room.queued.retain(|queued| *queued != agent);
                     self.emit(Event::AgentQueued { room_id: target.clone(), agent, queued: false });
@@ -341,7 +350,7 @@ impl Hub {
                     "Соседний чат не закончил работу, поэтому ход не начался.",
                     "The neighbouring chat did not finish, so the turn did not start."
                 ));
-                if let Err(error) = self.store.save_room(&st.room) {
+                if let Err(error) = self.keep_room(st) {
                     tracing::error!("не удалось сохранить комнату: {error}");
                 }
                 // Этот чат тоже не ответил: его ожидающие соседи дальше по цепочке отменяются.
@@ -402,6 +411,7 @@ impl Hub {
                 self.cancel_waiting_on_failure(rooms, turns, &waits);
             }
         }
+        self.launch_ready(rooms, turns, &waits);
     }
 
     /// Запуск Code Mode: короткая изолированная программа по папке комнаты.
@@ -1383,26 +1393,18 @@ impl Hub {
         let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
-        let mut next = Vec::new();
-        if let Some(st) = rooms.get_mut(room_id) {
-            if !self.finish_room_turn(st, &mut turns, agent, outcome) { turns.halted.insert(room_id.to_string()); }
-            // Работа идёт дальше по проводам, когда ответили все, кого спросили в этом чате.
-            if !Self::unfinished(st, &turns) && !turns.halted.remove(room_id) { next = self.wire_tasks(room_id); }
-        }
-        let retrying = rooms.get(room_id).and_then(|st| st.room.persistent.as_ref()).is_some_and(crate::persistent::PersistentRun::retrying);
-        if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !retrying {
+        if let Some(st) = rooms.get_mut(room_id)
+            && !self.finish_room_turn(st, &mut turns, agent, outcome) {
+                turns.halted.insert(room_id.to_string());
+            }
+        // Автопилот повторит шаг сам, а команда работает отдельно от чата: соседи их дождутся.
+        let goes_on = rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty()
+            || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying));
+        if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !goes_on {
             turns.cut.push(room_id.to_string());
         }
-        if !next.is_empty() {
-            // Задание встаёт в чат раньше запуска очереди: сообщение человека, которое там ждало, уйдёт вместе с ним.
-            drop(turns);
-            drop(rooms);
-            for (to, task) in next { self.start_by_wire(&to, &task); }
-            rooms = self.rooms.lock().unwrap();
-            turns = self.turns.lock().unwrap();
-        }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
-        self.dispatch_turns(&mut rooms, &mut turns);
+        self.pass_on(rooms, turns, room_id);
     }
 
     /// `true` — агент ответил или режим продолжает работу сам. `false` — дальше чату нужен человек.

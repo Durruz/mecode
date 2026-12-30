@@ -83,7 +83,7 @@ def check(w):
     w.allow("DeepSeek не видит файлы проекта.", "Разрешить правки")
     page.locator("#mode-setup .mode-limit[data-key=queue]").click()
     page.locator("#mode-setup .mode-queue").fill("Напиши документацию")
-    page.evaluate("modeSave(pilotChoiceKey,{...pilotChoice(),steps:10})")
+    page.evaluate("pilotPick({steps:10})")
     w.shot("api-setup")
     agents.hold("api")
     w.send("Собери страницу")
@@ -100,7 +100,7 @@ def check(w):
 
     # Предел шагов: работа ждёт, а кнопка даёт ещё столько же.
     w.mode("autopilot")
-    page.evaluate("modeSave(pilotChoiceKey,{...pilotChoice(),steps:10})")
+    page.evaluate("pilotPick({steps:10})")
     page.evaluate("async()=>{await request(roomPath(activeId,'/persistent'),'POST',{agent:pilotChoice().agent,objective:'Ещё три файла',max_rounds:2,max_minutes:30})}")
     w.title("Автопилот дошёл до предела")
     w.shot("limit")

@@ -78,6 +78,8 @@ button.mode-card:is(:hover, [aria-expanded=true]):enabled { border-color: color-
 .mode-setup { margin: 2px 0 10px; }
 .mode-setup[hidden], .mode-runs[hidden], .mode-body[hidden] { display: none; }
 .composer.has-mode :is(.targets, #model-toggle, #fast-toggle, #permission-toggle, #context-toggle) { display: none; }
+/* Во втором чате и в окне доски то же самое: получателя, модель и доступ задают карточки ролей. */
+.composer.has-mode :is(.split-recipient, .split-model-field, [data-part=split-model], [data-part=split-permission]), .canvas-window:has(.composer.has-mode) .cw-head [data-part=split-target] { display: none !important; }
 .mode-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
 .mode-foot > p { flex: 1 1 260px; min-width: 0; margin: 0; }
 .mode-limits { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -90,11 +92,11 @@ button.mode-card:is(:hover, [aria-expanded=true]):enabled { border-color: color-
 
 /* ---- Кнопка и меню режима ---- */
 .chat-mode-picker { position: relative; flex: none; }
-#chat-mode { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--body); font: inherit; font-size: 13px; }
-#chat-mode:hover:enabled, #chat-mode[aria-expanded=true] { background: var(--hover); color: var(--text); }
-#chat-mode:disabled { opacity: 1; }
-#chat-mode:disabled .menu-chevron { display: none; }
-.composer .mode-menu { width: min(400px, calc(100% - 16px)); max-width: none; padding: 6px; z-index: 6; }
+.chat-mode-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--body); font: inherit; font-size: 13px; }
+.chat-mode-button:hover:enabled, .chat-mode-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
+.chat-mode-button:disabled { opacity: 1; }
+.chat-mode-button:disabled .menu-chevron { display: none; }
+:is(.composer, .canvas-view) > .mode-menu { width: min(400px, calc(100% - 16px)); max-width: none; padding: 6px; z-index: 6; }
 .mode-option { display: grid; grid-template-columns: 46px minmax(0, 1fr) 16px; align-items: center; gap: 1px 13px; width: 100%; padding: 9px 11px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--body); font: inherit; text-align: left; }
 .mode-option > svg { grid-row: span 2; width: 46px; height: 28px; color: var(--muted); }
 .mode-option > strong { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.4; }
@@ -108,7 +110,7 @@ button.mode-card:is(:hover, [aria-expanded=true]):enabled { border-color: color-
 .mode-menu hr { height: 1px; margin: 5px 11px; border: 0; background: var(--line); }
 
 /* ---- Окно роли ---- */
-.composer .mode-role { width: min(330px, calc(100% - 16px)); padding: 13px; z-index: 6; }
+:is(.composer, .canvas-view) > .mode-role { width: min(330px, calc(100% - 16px)); padding: 13px; z-index: 6; }
 .mode-role h2 { margin: 0 2px 9px; }
 .mode-agents { display: grid; gap: 3px; margin-bottom: 9px; }
 .mode-agent { display: grid; grid-template-columns: auto minmax(0, 1fr) 16px; align-items: center; gap: 0 10px; min-height: 40px; padding: 6px 9px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; }
@@ -255,7 +257,10 @@ button.mode-file:hover { border-color: var(--line-strong); color: var(--text); }
 /* Рядом с карточкой хода поле ввода остаётся на виду: лента уступает место, а не прокручивается всё вместе. */
 .chat-panes.is-split .mode-runs { max-height: min(46vh, 460px); }
 .chat-panes.is-split .composer-area:is(:has(.mode-runs:not([hidden])), :has(.mode-setup:not([hidden]))) { max-height: calc(82% + var(--snow-room, 0px)); }
-.canvas-window .conversation .composer-area:has(.mode-runs:not([hidden])) { max-height: 82%; }
+.canvas-window .conversation .composer-area:is(:has(.mode-runs:not([hidden])), :has(.mode-setup:not([hidden]))) { max-height: 82%; }
+.canvas-window .mode-setup { max-height: 44cqh; margin: 0 0 6px; overflow: hidden auto; overscroll-behavior: contain; }
+/* Пока в окне доски идёт работа, настройка следующей ждёт: вместе с карточкой хода она вытеснила бы поле ввода. */
+.canvas-window:not(.is-full) .composer-area:has(.mode-runs:not([hidden])) .mode-setup { display: none; }
 .canvas-window { & .mode-board { padding-top: 16px; } & .mode-wires { display: none; } & .mode-runs { max-height: 44cqh; margin-bottom: 8px; } & .mode-run { padding: 10px 11px 8px; box-shadow: none; } & .mode-head h3 { font-size: 15px; } }
 :root:is([data-animations=false], [data-animations=off]) .mode-spin { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mode-spin { animation-duration: 3s; } }

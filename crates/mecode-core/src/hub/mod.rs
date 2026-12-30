@@ -211,6 +211,8 @@ pub(crate) struct TurnQueue {
     cut: Vec<String>,
     /// Чаты, которым по ходу работы понадобился человек: сбой, «Стоп» или вопрос. Дальше по проводам работа не идёт.
     halted: HashSet<String>,
+    /// Чаты, где режим прямо сейчас берётся за задание с провода.
+    launching: HashSet<String>,
 }
 
 impl TurnQueue {
@@ -267,6 +269,8 @@ pub struct Hub {
     runs: Mutex<Vec<crate::runs::RunRecord>>,
     /// Доска чатов. Берём после rooms.
     canvas: Mutex<crate::canvas::Canvas>,
+    /// Запускает команду. Она живёт в приложении для Windows, ядро её не знает.
+    pub team_starter: std::sync::OnceLock<TeamStarter>,
     /// Расписания и планировщик: работают, пока запущен процесс Mecode.
     automations: crate::automations::AutomationStore,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
@@ -383,6 +387,7 @@ impl Hub {
             code_records: Mutex::new(code_records),
             runs: Mutex::new(runs),
             canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
+            team_starter: std::sync::OnceLock::new(),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
             _data_lock: data_lock,
@@ -1171,6 +1176,7 @@ mod accounts;
 mod canvas;
 mod changes;
 mod handoff;
+mod handover;
 mod login_link;
 mod claude_prompt;
 mod codex_prompt;
@@ -1192,6 +1198,7 @@ mod turns;
 mod tests;
 
 pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
+pub use handover::{TeamStarter, TeamState};
 pub use prompts::SendOptions;
 
 pub(crate) use prompts::*;

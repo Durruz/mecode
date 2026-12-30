@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mecode_core::hub::WorkflowOutcome;
+use mecode_core::chat_mode::ChatMode;
+use mecode_core::hub::{TeamState, WorkflowOutcome};
 use mecode_core::{AgentId, Hub};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -231,9 +232,21 @@ impl WorkflowRuns {
             let (_lock, mut run) = self.locked_team(run_id)?;
             let completed = run.completed_steps;
             self.transition(&mut run, WorkflowStatus::Canceled, completed, None)?;
+            team::report(hub, &run);
             Ok(run)
         } else {
             Ok(run)
+        }
+    }
+
+    /// После перезапуска: команда оборвалась вместе с Mecode, а её могут ждать соседи на доске.
+    pub fn settle(&self, hub: &Arc<Hub>) {
+        let Ok(runs) = self.list() else { return };
+        for (room, id) in hub.held_teams() {
+            match runs.iter().find(|run| run.id == id) {
+                Some(run) => team::report(hub, run),
+                None => hub.team_state(&room, &id, TeamState::Cut),
+            }
         }
     }
 
@@ -406,11 +419,25 @@ pub use team::TeamPlan;
 #[cfg(test)]
 use team::TeamTask;
 
+/// Окно присылает задачу и режим чата, состав собирает ядро. `team` — готовый план, если его составили иначе.
 #[tauri::command]
-pub async fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>,
-                        room_id: String, team: TeamPlan, attachments: Option<Vec<String>>) -> Result<WorkflowRun, String> {
+pub async fn start_team(hub: State<'_, Arc<Hub>>, workflows: State<'_, Arc<WorkflowRuns>>, room_id: String, goal: Option<String>,
+                        mode: Option<ChatMode>, team: Option<TeamPlan>, attachments: Option<Vec<String>>) -> Result<WorkflowRun, String> {
     let (hub, workflows) = (hub.inner().clone(), workflows.inner().clone());
-    apart(move || begin_team(&hub, &workflows, room_id, team, &attachments.unwrap_or_default())).await
+    apart(move || {
+        let team = match team {
+            Some(team) => team,
+            None => TeamPlan::chosen(&hub, &room_id, goal.unwrap_or_default(), mode.as_ref())?,
+        };
+        begin_team(&hub, &workflows, room_id, team, &attachments.unwrap_or_default())
+    }).await
+}
+
+/// Задание пришло по проводу доски: состав команды выбран в чате заранее.
+pub fn start_team_by_wire(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: &str, goal: &str) -> Result<(), String> {
+    let mode = hub.room(room_id).map_err(|e| e.to_string())?.room.mode;
+    let team = TeamPlan::chosen(hub, room_id, goal.to_owned(), mode.as_ref())?;
+    begin_team(hub, workflows, room_id.to_owned(), team, &[]).map(drop)
 }
 
 fn begin_team(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, mut team: TeamPlan, attachments: &[String]) -> Result<WorkflowRun, String> {
@@ -436,6 +463,8 @@ fn begin_team(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, mu
     let goal = team.goal.trim().to_owned();
     team.attachments = hub.claim_uploads(&room_id, attachments).map_err(|e| e.to_string())?;
     let files = team.attachments.clone();
+    let lead = team.tasks[0].target;
+    team.linked = hub.board_materials(&room_id, lead);
     let title: String = team.goal.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(64).collect();
     let plan = RunPlan { workflow_id: String::new(), title, target: team.tasks[0].target, steps, team: Some(team) };
     let run = start_run(hub, workflows, room_id.clone(), plan)?;
@@ -446,6 +475,7 @@ fn begin_team(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, mu
             eprintln!("Не удалось записать запуск команды в чат: {error}");
         }
     }
+    hub.show_board_materials(&room_id, lead);
     Ok(run)
 }
 
@@ -504,6 +534,7 @@ fn start_run(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, pla
         .lock()
         .unwrap()
         .insert(run.id.clone(), active.clone());
+    team::report(hub, &run);
     let (hub, workflows) = (hub.clone(), workflows.clone());
     let id = run.id.clone();
     tauri::async_runtime::spawn(async move {
@@ -524,6 +555,8 @@ fn start_run(hub: &Arc<Hub>, workflows: &Arc<WorkflowRuns>, room_id: String, pla
         }
         workflows.active.lock().unwrap().remove(&id);
         drop(lock);
+        let ended = active.lock().unwrap().clone();
+        team::report(&hub, &ended);
     });
     Ok(run)
 }

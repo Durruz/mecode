@@ -1,5 +1,5 @@
 use super::*;
-use mecode_core::{model::Attachment, AgentSettings, Author, MessageKind, say_format, words::say};
+use mecode_core::{model::Attachment, AgentSettings, Author, MessageKind, Permission, say_format, words::say};
 use serde_json::{json, Value};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -15,6 +15,8 @@ pub struct TeamPlan {
     pub(super) store: PathBuf,
     /// Файлы, которые человек приложил к задаче. Их видит каждый участник.
     pub(super) attachments: Vec<Attachment>,
+    /// Материалы с доски, подведённые к чату проводами.
+    pub(super) linked: String,
     /// Проверяющий подтвердил результат.
     approved: bool,
     /// Сколько раз замечания проверяющего уже отправлены на исправление.
@@ -160,6 +162,50 @@ fn path_key(path: &str) -> Result<String, String> {
 }
 
 impl TeamPlan {
+    /// Состав, который человек выбрал в чате. Модель и рассуждение каждого берутся из настроек этого чата.
+    pub(super) fn chosen(hub: &Hub, room_id: &str, goal: String, mode: Option<&ChatMode>) -> Result<Self, String> {
+        let Some(ChatMode::Team { lead, workers, reviewer, turns, tokens }) = mode else { return Err("Выберите в чате режим «Команда»".into()) };
+        let member = |target: AgentId, role: String, reading: bool| {
+            let mut settings = hub.agent_settings(room_id, target).map_err(|e| e.to_string())?;
+            // Исполнитель работает в копии проекта, поэтому права на правки ему нужны всегда, а большие берутся из чата.
+            settings.permission = match settings.permission {
+                _ if reading => Permission::Read,
+                wide @ (Permission::Auto | Permission::Full) => wide,
+                _ => Permission::Edits,
+            };
+            Ok::<_, String>(TeamTask { role, target, instruction: String::new(), settings: Some(settings), files: Vec::new(), fix: false, result: TaskResult::default() })
+        };
+        let mut tasks = vec![member(*lead, say("Руководитель", "Lead").into(), true)?];
+        for (i, worker) in workers.iter().enumerate() { tasks.push(member(*worker, say_format!("Часть {}", "Part {}", i + 1), false)?); }
+        tasks.push(member(*reviewer, say("Проверяющий", "Reviewer").into(), true)?);
+        Ok(Self { goal, tasks, isolated: true, parallel: true, leader: true, review: true, max_turns: *turns, max_tokens: *tokens, minutes: 30, ..Self::default() })
+    }
+
+    /// Правки сделаны в копии проекта и ждут, когда человек их перенесёт.
+    fn unapplied(&self) -> bool {
+        self.isolated && !self.applied && self.tasks.iter().any(|task| !task.result.changed.is_empty())
+    }
+
+    /// Что получит сосед по проводу доски: задача, итог сверки, файлы и отчёты исполнителей.
+    fn outcome(&self) -> String {
+        let mut text = say_format!("Команда выполнила задачу: {}\n", "The team has completed the task: {}\n", self.goal.trim());
+        if self.review {
+            let verdict = remarks(&self.tasks[self.worker_end()].result.answer);
+            text.push_str(&if self.approved { say_format!("Итог сверки: {verdict}\n", "Final check: {verdict}\n") }
+                else { say_format!("При сверке остались замечания: {verdict}\n", "Findings left after the final check: {verdict}\n") });
+        }
+        let files: std::collections::BTreeSet<&str> = self.tasks.iter().flat_map(|task| task.result.changed.iter().map(String::as_str)).collect();
+        if !files.is_empty() {
+            let files = files.into_iter().collect::<Vec<_>>().join(", ");
+            text.push_str(&say_format!("Файлы, перенесённые в проект: {files}\n", "Files moved into the project: {files}\n"));
+        }
+        for task in &self.tasks[usize::from(self.leader)..self.worker_end()] {
+            let report: String = task.result.answer.trim().chars().take(3000).collect();
+            if !report.is_empty() { text.push_str(&format!("\n{}: {report}\n", task.role)); }
+        }
+        text
+    }
+
     pub(super) fn reset_runtime(&mut self) {
         for task in &mut self.tasks {
             task.result = TaskResult::default();
@@ -252,6 +298,11 @@ impl TeamPlan {
             return text;
         }
         let mut text = say_format!("Цель команды: {goal}\n\n", "Team goal: {goal}\n\n");
+        // Исполнителям всё нужное напишет руководитель.
+        if !self.linked.is_empty() && self.read_only_step(i) {
+            text.push_str(&self.linked);
+            text.push_str("\n\n");
+        }
         if self.leader && i == 0 {
             text.push_str(say("Раздели работу между исполнителями. Сначала открой проект и посмотри, что в нём уже есть. Файлы не меняй.\n\
                 Части делают одновременно в разных копиях проекта: у каждой свои файлы, ни одна не ждёт другую. Если задачу разумнее сделать одному, отдай её целиком первому исполнителю, остальным ничего не давай.\n\
@@ -412,6 +463,18 @@ fn tell_source(hub: &Arc<Hub>, room: &str, text: String) {
     if let Some(source) = hub.room(room).ok().and_then(|room| room.room.parent_id) {
         let _ = hub.mode_message(&source, Author::System, MessageKind::Chat, text, Vec::new());
     }
+}
+
+/// Соседи по проводам доски ждут команду вместе с чатом, из которого она запущена. Сообщаем ему, что с ней сейчас.
+pub(super) fn report(hub: &Arc<Hub>, run: &WorkflowRun) {
+    let Some(team) = &run.team else { return };
+    let Some(source) = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id) else { return };
+    hub.team_state(&source, &run.id, match run.status {
+        WorkflowStatus::Completed if team.unapplied() => TeamState::Ready,
+        WorkflowStatus::Completed => TeamState::Done(team.outcome()),
+        WorkflowStatus::Failed | WorkflowStatus::Canceled => TeamState::Cut,
+        WorkflowStatus::Queued | WorkflowStatus::Running | WorkflowStatus::Paused => TeamState::Working,
+    });
 }
 
 pub(super) fn interrupt(run: &mut WorkflowRun) {
@@ -906,6 +969,7 @@ impl WorkflowRuns {
             .lock()
             .unwrap()
             .insert(run.id.clone(), active.clone());
+        report(hub, &run);
         let manager = self.clone();
         let hub = hub.clone();
         let id = run.id.clone();
@@ -920,6 +984,8 @@ impl WorkflowRuns {
             }
             manager.active.lock().unwrap().remove(&id);
             drop(lock);
+            let ended = active.lock().unwrap().clone();
+            report(&hub, &ended);
         });
         Ok(run)
     }
@@ -1104,6 +1170,8 @@ impl WorkflowRuns {
         run.updated_at = unix_time();
         self.save(&run)?;
         *guard = run.clone();
+        drop(guard);
+        report(hub, &run);
         Ok(run)
     }
 }
@@ -1242,6 +1310,93 @@ mod tests {
         )
         .unwrap()
     }
+    const TEAM: &str = r#"{"kind":"team","lead":"claude","workers":["codex","claude"],"reviewer":"claude","turns":8,"tokens":5000}"#;
+
+    /// Ядро с одним чатом: из него запускают команду.
+    fn chat() -> (Arc<Hub>, PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!("mecode-team-chat-{}", uuid::Uuid::new_v4()));
+        let hub = Hub::new(Default::default(), &dir).unwrap();
+        let room = hub.create_room("Корзина", &dir.to_string_lossy()).unwrap().id;
+        (hub, dir, room)
+    }
+
+    #[test]
+    fn chosen_team_takes_models_and_access_from_the_chat() {
+        let (hub, dir, room) = chat();
+        let settings = |permission, model: &str| AgentSettings { permission, model: model.into(), ..Default::default() };
+        hub.set_agent(&room, AgentId::Codex, settings(Permission::Read, "m")).unwrap();
+        hub.set_agent(&room, AgentId::Claude, settings(Permission::Auto, "")).unwrap();
+        let mode: ChatMode = serde_json::from_str(TEAM).unwrap();
+        let plan = TeamPlan::chosen(&hub, &room, "Собери корзину".into(), Some(&mode)).unwrap();
+        let members: Vec<_> = plan.tasks.iter().map(|t| (t.role.as_str(), t.target, t.settings.as_ref().unwrap().permission)).collect();
+        // Исполнителю всегда можно менять свою копию, остальные только читают.
+        assert_eq!(members, [("Руководитель", AgentId::Claude, Permission::Read), ("Часть 1", AgentId::Codex, Permission::Edits),
+            ("Часть 2", AgentId::Claude, Permission::Auto), ("Проверяющий", AgentId::Claude, Permission::Read)]);
+        assert_eq!((plan.tasks[1].settings.as_ref().unwrap().model.as_str(), plan.max_turns, plan.max_tokens), ("m", 8, 5000));
+        assert!(TeamPlan::chosen(&hub, &room, "Собери корзину".into(), None).is_err(), "режим чата уже другой");
+        drop(hub);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn board_materials_go_to_those_who_plan_and_check() {
+        let (hub, dir, room) = chat();
+        let mode: ChatMode = serde_json::from_str(&TEAM.replace(r#""workers":["codex","claude"]"#, r#""workers":["codex"]"#)).unwrap();
+        let mut plan = TeamPlan::chosen(&hub, &room, "Собери корзину".into(), Some(&mode)).unwrap();
+        plan.linked = "ЗАМЕТКА С ДОСКИ".into();
+        let told: Vec<bool> = plan.steps().unwrap().iter().map(|step| step.text.contains("ЗАМЕТКА С ДОСКИ")).collect();
+        assert_eq!(told, [true, false, true], "исполнителю всё нужное пишет руководитель");
+        drop(hub);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn source_chat_knows_whether_the_team_has_finished() {
+        let (hub, dir, room) = chat();
+        let mode: ChatMode = serde_json::from_str(TEAM).unwrap();
+        let service = hub.create_workflow_room("Команда", &room, AgentId::Claude, true).unwrap();
+        let mut run = WorkflowRun { id: service.id.clone(), workflow_id: String::new(), team: TeamPlan::chosen(&hub, &room, "Собери корзину".into(), Some(&mode)).ok(),
+            title: String::new(), room_id: service.id, workspace: dir.clone(), target: AgentId::Claude, status: WorkflowStatus::Running,
+            completed_steps: 0, total_steps: 4, steps: initial_steps(4), created_at: 1, updated_at: 1, error: None };
+        let state = |run: &WorkflowRun| { report(&hub, run); let room = hub.room(&room).unwrap().room; (room.teams.iter().map(|t| t.ready).collect::<Vec<_>>(), room.outcome.map(|o| o.text)) };
+        assert_eq!(state(&run), (vec![false], None));
+        run.status = WorkflowStatus::Paused;
+        assert_eq!(state(&run), (vec![false], None), "план ждёт человека, работа не закончена");
+        run.status = WorkflowStatus::Completed;
+        let team = run.team.as_mut().unwrap();
+        team.approved = true;
+        team.tasks[1].result.changed = vec!["cart.js".into()];
+        team.tasks[1].result.answer = "Собрал корзину".into();
+        team.tasks[3].result.answer = "MECODE_REVIEW: PASS\nВсё сходится".into();
+        assert_eq!(state(&run), (vec![true], None), "правки ещё не в проекте");
+        run.team.as_mut().unwrap().applied = true;
+        let (held, outcome) = state(&run);
+        let outcome = outcome.unwrap();
+        assert!(held.is_empty());
+        for part in ["Собери корзину", "Всё сходится", "cart.js", "Часть 1: Собрал корзину"] { assert!(outcome.contains(part), "{part}: {outcome}"); }
+        assert!(!outcome.contains("MECODE_REVIEW"), "{outcome}");
+        // Без правок переносить нечего: команда закончила сразу.
+        run.team.as_mut().unwrap().tasks[1].result.changed.clear();
+        run.team.as_mut().unwrap().applied = false;
+        run.status = WorkflowStatus::Running;
+        state(&run);
+        run.status = WorkflowStatus::Completed;
+        assert!(state(&run).0.is_empty());
+        // Mecode закрыли посреди работы, а запись о запуске пропала: чат не ждёт её вечно.
+        run.status = WorkflowStatus::Running;
+        assert_eq!(state(&run).0, [false]);
+        let runs = WorkflowRuns::new(dir.join("runs")).unwrap();
+        runs.settle(&hub);
+        assert!(hub.room(&room).unwrap().room.teams.is_empty());
+        // Запись есть, но работу оборвали: список запусков считает её сорванной, чат тоже.
+        state(&run);
+        runs.save(&run).unwrap();
+        runs.settle(&hub);
+        assert!(hub.room(&room).unwrap().room.teams.is_empty());
+        drop(hub);
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn autopilot_locks_agent_and_limits_and_resets_runtime() {
         let mut p = plan();

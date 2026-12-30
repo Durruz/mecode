@@ -99,6 +99,10 @@
   &:focus-visible { outline: 2px solid var(--accent); }
   & option { background: var(--panel); color: var(--text); }
 }
+/* Режим стоит рядом с получателем. Место им уступает название чата: обрезанное слово «Команда» не прочесть. */
+.cw-head [data-part=split-target]:has(+ .chat-mode-picker) { flex: none; max-width: 38%; margin-right: 0; }
+.cw-head .chat-mode-picker { flex: none; max-width: 46%; margin-right: auto; }
+.cw-head .chat-mode-button { gap: 6px; max-width: 100%; padding: 4px 7px; color: var(--muted); font-size: 12.5px; white-space: nowrap; & > span:first-child { overflow: hidden; text-overflow: ellipsis; } }
 .canvas-window[data-kind=note] .cw-title { margin-right: auto; }
 .canvas-view .cw-tool { flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
 .canvas-view .cw-tool:hover { background: var(--hover); color: var(--text); }

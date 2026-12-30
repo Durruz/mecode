@@ -349,6 +349,10 @@ impl Hub {
         Ok(Room {
             persistent: None,
             pair: None,
+            mode: None,
+            teams: Vec::new(),
+            outcome: None,
+            handed: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,
@@ -406,6 +410,13 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         st.room.default_target = target;
+        self.store.save_room(&st.room)?;
+        self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
+        Ok(())
+    }
+
+    /// Сохраняет чат и показывает его окну.
+    pub(super) fn keep_room(&self, st: &RoomState) -> anyhow::Result<()> {
         self.store.save_room(&st.room)?;
         self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
         Ok(())

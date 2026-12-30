@@ -58,7 +58,9 @@ Each agent has its own limit and context. To work in parallel, set how many agen
 
 ### Three modes: With review, Team, Autopilot
 
-Choose a mode in the list above the message field, next to the folder name. The message field shows who does what. Click an agent's card to change the agent, its model or access.
+Choose a mode in the list above the message field, next to the folder name. In a canvas card it is in the title bar, next to the recipient. The message field shows who does what. Click an agent's card to change the agent, its model or access.
+
+Every chat has its own mode: the agents and limits of one chat do not change because of another, and they are kept after a restart. A new chat starts with what you chose last.
 
 | Mode | When to use it | How it works |
 | --- | --- | --- |
@@ -175,7 +177,9 @@ The **?** button at the bottom of the canvas shows the same with a picture.
 **Working in a chain.** Click the wire between two chats and turn on **Wait for the answer**. Now a message in the second chat waits until the first one finishes. Write a task in the field below, such as “Check this and fix the mistakes”, and the second chat starts by itself as soon as the first one answers. The task is shown above the wire.
 
 - If several such wires lead to a chat, it starts when all its neighbours have answered.
-- If several agents answer in the first chat, the second one waits for each of them. **Autopilot** hands the work over when it reaches the goal.
+- If several agents answer in the first chat, the second one waits for each of them.
+- A mode hands the work over when all of it is done: **With review** after the last review, **Autopilot** at the goal, **Team** once you have moved its changes into the project. The neighbour gets the result: what was done, what the review showed and which files changed.
+- If the second chat has a mode, the task on the wire starts it in that mode. **Team** makes a plan and waits for your approval.
 - If the first chat fails, is stopped or asks you a question, the task goes no further.
 - Chats cannot wait for each other in a loop: the canvas will not turn such a wire on.
 

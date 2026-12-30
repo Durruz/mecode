@@ -1913,6 +1913,7 @@ function scheduleMessageSearch() {
 function renderControls() {
   window.mecodeViews?.sync();
   for (const pane of openPanes()) pane.renderControls();
+  window.mecodeCanvas?.refreshModes();
   const room = rooms.get(activeId);
   const workflow = workflowRunsByRoom.get(activeId);
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
@@ -1941,7 +1942,8 @@ function renderControls() {
   renderProfileTargets(target, targetDisabled);
   if (!room && !activeId) renderOrbitWidgets();
   renderChatMode(shownMode(room) || (workflow?.team ? "team" : target === "all" ? "all" : "single"), targetDisabled || Object.values(modes).some(mode => mode.holds?.(room)));
-  renderModes(room);
+  renderModes(mainPlace);
+  renderModeRuns(room);
   const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
   $("missing-target").hidden = !missingTarget;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
@@ -2537,7 +2539,7 @@ function forgetRoom(id) {
   forgetReviewNotes(id);
   pendingFiles.delete(id);
   plannedRooms.delete(id);
-  setChatMode(id, "");
+  forgetChatMode(id);
   if (pinnedRooms.delete(id)) savePinnedRooms();
   if (activeId === id) selectRoom([...rooms.values()].find((item) => isListedRoom(item) && Boolean(item.archived) === showArchive)?.id || null);
   else renderRooms();
@@ -2933,12 +2935,13 @@ composer.addEventListener("change", async (event) => {
   await changeComposerTarget(event.target.value);
 });
 
-async function changeChatMode(mode) {
-  if(modes[mode])return pickChatMode(mode);
-  setChatMode(activeId,"");
-  const single=[composerAgent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
-  if(mode==='single'&&!single){renderControls();return showError('inline-error',tr('Включите агента в настройках.'));}
-  await changeComposerTarget(mode==='all'?'all':single);
+async function changeChatMode(mode,place=mainPlace) {
+  if(modes[mode])return pickChatMode(mode,place);
+  const {id}=place;
+  setChatMode(id,"");
+  const single=[place.agent,...messageAgents].find(id=>providerInfo.get(id)?.enabled);
+  if(mode==='single'&&!single){renderControls();return showChatError(id,tr('Включите агента в настройках.'));}
+  await changeComposerTarget(mode==='all'?'all':single,id);
 }
 async function changeComposerTarget(target, id = activeId) {
   if (!id) {
@@ -3010,7 +3013,7 @@ async function sendChatMessage(id, raw, now, text = raw) {
   const busy = Boolean(rooms.get(id)?.busy?.length) && !rooms.get(id)?.workflow;
   // Во время проверки сообщение дополняет текущий ход: иначе оно бы её закончило.
   const steer = busy && (now || pairRunning(rooms.get(id)));
-  const mode = !plan && id === activeId ? modeLauncher(id) : null;
+  const mode = plan ? null : modeLauncher(id);
   sending.add(id);
   if (activeId === id) uiMotion.launch($("send").querySelector("svg"));
   holiday?.shed(activeId === id ? $("composer") : paneFor(id)?.root.querySelector(".composer"));
@@ -3094,9 +3097,9 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         pendingFiles.delete(null);
       }
       if (plannedRooms.delete(null)) plannedRooms.add(room.id);
-      if (chatModes.has(null)) {
-        setChatMode(room.id, chatModes.get(null));
-        setChatMode(null, "");
+      if (homeMode) {
+        setChatMode(room.id, homeMode.kind, homeMode);
+        homeMode = null;
       }
       newChatWorkspace = null;
     }

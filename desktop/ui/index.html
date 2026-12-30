@@ -295,7 +295,7 @@
           <div class="composer-routing">
             <button class="project-name composer-workspace" id="change-workspace" type="button" title="Выбрать рабочую папку" disabled><span class="folder-icon" aria-hidden="true"></span><span id="project-name">Выбрать папку</span><span class="menu-chevron" aria-hidden="true"></span></button>
             <div class="chat-mode-picker">
-              <button type="button" id="chat-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span id="chat-mode-label">Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
+              <button type="button" class="chat-mode-button" id="chat-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span id="chat-mode-label">Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
             </div>
             <fieldset class="targets">
               <legend class="sr-only">Адресат сообщения</legend><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span>
@@ -482,9 +482,13 @@
         <form class="composer" id="split-form">
           <div class="mention-list" id="split-mention-list" role="listbox" aria-label="Упоминания" hidden></div>
           <div class="composer-routing">
+            <div class="chat-mode-picker">
+              <button type="button" class="chat-mode-button" id="split-mode" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-mode-menu" title="Режим чата"><span>Обычный</span><span class="menu-chevron" aria-hidden="true"></span></button>
+            </div>
             <label class="split-recipient"><span class="orbit-only routing-caption" aria-hidden="true">Кому:</span><select id="split-target" aria-label="Получатель сообщения"></select></label>
             <span id="split-workspace"></span>
           </div>
+          <div id="split-mode-setup" class="mode-setup" role="group" aria-label="Кто что делает" hidden></div>
           <div class="attachment-list" id="split-files" hidden></div>
           <textarea id="split-draft" rows="2" aria-label="Сообщение во втором чате" placeholder="Напишите сообщение или перетащите файлы"></textarea>
           <div class="composer-footer">

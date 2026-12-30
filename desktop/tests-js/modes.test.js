@@ -3,11 +3,15 @@ const {test} = require("node:test");
 const assert = require("node:assert/strict");
 const {modesContext, plain} = require("./modes-context.js");
 
-test("Режимы: выбор хранится у чата, а работает, пока хватает агентов", () => {
-  const {ctx, saved, get} = modesContext();
+const settled = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test("Режимы: выбор хранится у чата, а работает, пока хватает агентов", async () => {
+  const {ctx, asked, get} = modesContext();
   ctx.setChatMode("r1", "pair");
   assert.equal(ctx.chatMode("r1"), "pair");
-  assert.deepEqual(JSON.parse(saved.get("mecode.modes")), {r1: "pair"});
+  await settled();
+  assert.deepEqual(plain(asked), [["PUT", "/api/rooms/r1/mode", {doer: "claude", reviewer: "codex", max_rounds: 2, kind: "pair"}]]);
+  assert.equal(ctx.rooms.get("r1").mode.kind, "pair");
   // Второй агент отключён: чат снова обычный, выбор не пропал.
   ctx.disabledAgentMap = {codex: true, "acp-deep": true};
   assert.equal(ctx.chatMode("r1"), "");
@@ -20,15 +24,57 @@ test("Режимы: выбор хранится у чата, а работает
   ctx.rooms.set("w", {id: "w", workflow: true});
   ctx.setChatMode("w", "team");
   assert.equal(ctx.chatMode("w"), "");
+  await settled();
+  asked.length = 0;
   ctx.setChatMode(null, "autopilot");
+  await settled();
   assert.equal(ctx.chatMode(null), "autopilot");
-  assert.ok(!saved.get("mecode.modes").includes("autopilot"), "выбор на новом экране живёт до первого сообщения");
+  assert.equal(asked.length, 0, "выбор на новом экране живёт до первого сообщения");
 });
 
-test("Режимы: чаты, где раньше включили проверку, её сохраняют", () => {
-  const old = new Map([["mecode.pair.rooms", '["r1"]']]);
-  const {ctx} = modesContext({localStorage: {getItem: key => old.get(key) ?? null, setItem() {}}});
-  assert.equal(ctx.chatMode("r1"), "pair");
+test("Режимы: у каждого чата свои агенты и пределы, новый чат начинает с последнего выбора", async () => {
+  const {ctx} = modesContext();
+  for (const id of ["r2", "r3"]) ctx.rooms.set(id, {id, agents: {}, busy: []});
+  for (const id of ["r1", "r2"]) ctx.setChatMode(id, "pair");
+  ctx.pairPick({doer: "codex"}, "r1");
+  ctx.pairPick({max_rounds: 3}, "r2");
+  assert.deepEqual(plain(ctx.pairChoice("r1")), {doer: "codex", reviewer: "claude", max_rounds: 2});
+  assert.deepEqual(plain(ctx.pairChoice("r2")), {doer: "claude", reviewer: "codex", max_rounds: 3});
+  ctx.setChatMode("r3", "pair");
+  assert.deepEqual(plain(ctx.pairChoice("r3")), {doer: "claude", reviewer: "codex", max_rounds: 3}, "как в последнем настроенном чате");
+  await settled();
+  // Окно открыли заново: выбор пришёл вместе с чатами.
+  const again = modesContext({rooms: new Map([...ctx.rooms].map(([id, room]) => [id, plain(room)]))}).ctx;
+  assert.deepEqual(["r1", "r2"].map(id => [again.chatMode(id), again.pairChoice(id).doer, again.pairChoice(id).max_rounds]), [["pair", "codex", 2], ["pair", "claude", 3]]);
+});
+
+test("Режимы: ядро получает выборы по порядку, а устаревший не записывает", async () => {
+  const seen = [];
+  const {ctx} = modesContext({request: async (path, method, body) => { await settled(); seen.push(body?.kind ?? null); }});
+  ctx.setChatMode("r1", "pair");
+  await Promise.resolve();
+  ctx.setChatMode("r1", "team");
+  ctx.setChatMode("r1", "autopilot");
+  assert.equal(ctx.chatMode("r1"), "autopilot", "в окне виден последний выбор, не дожидаясь ядра");
+  for (let i = 0; i < 6; i++) await settled();
+  assert.deepEqual(seen, ["pair", "autopilot"]);
+  ctx.setChatMode("r1", "");
+  for (let i = 0; i < 4; i++) await settled();
+  ctx.setChatMode("r1", "");
+  for (let i = 0; i < 4; i++) await settled();
+  assert.deepEqual(seen.slice(2), [null], "обычный чат второй раз обычным не делают");
+});
+
+test("Режимы: выбор из прежней версии переезжает в чаты один раз", async () => {
+  for (const [key, value] of [["mecode.modes", '{"r1":"pair","удалён":"team"}'], ["mecode.pair.rooms", '["r1"]']]) {
+    const old = new Map([[key, value], ["mecode.pair", '{"doer":"codex","reviewer":"claude","max_rounds":3}']]);
+    const {ctx, asked, get} = modesContext({localStorage: {getItem: key => old.get(key) ?? null, setItem: (key, value) => old.set(key, value)}});
+    assert.equal(ctx.chatMode("r1"), "pair", "режим виден сразу");
+    ctx.moveOldModes();
+    await settled();
+    assert.deepEqual(plain(asked), [["PUT", "/api/rooms/r1/mode", {doer: "codex", reviewer: "claude", max_rounds: 3, kind: "pair"}]]);
+    assert.deepEqual([old.get("mecode.modes"), get("oldModes").size], ["{}", 0]);
+  }
 });
 
 test("Режимы: пока работа идёт, сообщение дополняет её, а не начинает новую", () => {

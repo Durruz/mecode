@@ -18,6 +18,7 @@ const composerPanels = {
 };
 let composerAgent = "claude";
 let composerPanel = null;
+let composerPlace = null; // где открыто меню: главное поле ввода, второй чат или окно доски (modes.js)
 let modelEdit = null;
 let agentWritePending = false;
 let permissionAgent = null;
@@ -511,10 +512,11 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
 // include the interface zoom; positioning properties use unscaled CSS pixels.
 let stopComposerFit = null;
 // Окно роли открывает карточка агента: она перерисовывается, поэтому каждый раз ищем её заново.
-function composerOpener(key) { return key === "mode-role" ? modeRoleCard() : $(key); }
+function composerOpener(key) { return key === "mode-role" ? modeRoleCard() : key === "chat-mode" ? composerPlace.modeButton : $(key); }
 
 function fitComposerPopover(key) {
-  const menu = $(composerPanels[key]), form = menu.closest("form"), pane = menu.closest(".conversation");
+  // На доске меню лежит поверх холста: внутри окна его обрезал бы край, а масштаб холста сделал бы нечитаемым.
+  const menu = $(composerPanels[key]), form = menu.closest("form") || menu.parentElement, pane = menu.closest(".conversation") || form;
   // Панель контекста длиннее меню, а главное действие у неё внизу.
   const limit = key === "context-toggle" ? 700 : 480;
   const place = () => {
@@ -558,46 +560,58 @@ function fitComposerPopover(key) {
 
 function closeComposerPopover(restoreFocus = false) {
   if (!composerPanel) return;
-  const opener = composerOpener(composerPanel);
-  $(composerPanels[composerPanel]).hidden = true;
+  const opener = composerOpener(composerPanel), menu = $(composerPanels[composerPanel]);
+  // Скрытое меню теряет фокус и просит закрыть себя ещё раз: к этому времени оно уже закрыто.
+  composerPanel = composerPlace = null;
+  modelEdit = null;
+  permissionAgent = null;
+  menu.hidden = true;
   opener?.setAttribute("aria-expanded", "false");
   stopComposerFit?.();
   stopComposerFit = null;
-  composerPanel = null;
-  modelEdit = null;
-  permissionAgent = null;
-  if (restoreFocus) opener?.focus();
+  if (menu.parentElement !== composer) composer.append(menu);
+  if (restoreFocus) opener?.focus({ preventScroll: true });
 }
 
-function renderChatMode(mode, disabled) {
-  const trigger = $("chat-mode");
+function markChatMode(mode) {
+  for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) option.setAttribute("aria-checked", String(option.dataset.mode === mode));
+}
+function renderChatMode(mode, disabled, place = mainPlace) {
+  const trigger = place.modeButton, opened = composerPanel === "chat-mode" && composerPlace === place;
   trigger.disabled = disabled;
-  if (disabled && composerPanel === "chat-mode") closeComposerPopover();
-  for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {
-    const selected = option.dataset.mode === mode, name = option.querySelector("strong").textContent;
-    option.setAttribute("aria-checked", String(selected));
-    if (selected) {
-      $("chat-mode-label").textContent = option.dataset.short || name;
-      trigger.setAttribute("aria-label", tr("Режим чата · ") + name);
-    }
-  }
+  if (disabled && opened) closeComposerPopover();
+  const option = $("chat-mode-menu").querySelector(`[data-mode="${mode}"]`), name = option.querySelector("strong").textContent;
+  trigger.dataset.mode = mode;
+  trigger.firstElementChild.textContent = !modes[mode] && place.plainMode || option.dataset.short || name;
+  trigger.setAttribute("aria-label", tr("Режим чата · ") + name);
+  // Меню одно на все чаты: отмечаем в нём режим того, где оно открыто, а закрытое показывает главный.
+  if (opened || place === mainPlace && composerPanel !== "chat-mode") markChatMode(mode);
 }
 
-function initializeChatMode() {
-  const trigger = $("chat-mode");
-  const menu = $("chat-mode-menu");
-  const options = [...menu.querySelectorAll("[data-mode]")];
+function initializeModeButton(place) {
+  const trigger = place.modeButton, menu = $("chat-mode-menu");
+  trigger.addEventListener("click", () => showComposerPopover("chat-mode", place));
   trigger.addEventListener("keydown", event => {
     if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
-    if (composerPanel !== "chat-mode") showComposerPopover("chat-mode");
-    options[event.key === "ArrowDown" ? 0 : options.length - 1].focus();
+    if (composerPanel !== "chat-mode") showComposerPopover("chat-mode", place);
+    const options = [...menu.querySelectorAll("[data-mode]")];
+    options[event.key === "ArrowDown" ? 0 : options.length - 1].focus({ preventScroll: true });
   });
+  trigger.addEventListener("focusout", event => {
+    if (composerPanel === "chat-mode" && composerPlace === place && !menu.contains(event.relatedTarget)) closeComposerPopover();
+  });
+}
+
+function initializeChatMode() {
+  const menu = $("chat-mode-menu");
+  const options = [...menu.querySelectorAll("[data-mode]")];
+  initializeModeButton(mainPlace);
   menu.addEventListener("click", event => {
-    const item = event.target.closest("[data-mode]");
-    if (!item || trigger.disabled) return;
+    const item = event.target.closest("[data-mode]"), place = composerPlace;
+    if (!item || !place || place.modeButton.disabled) return;
     closeComposerPopover(true);
-    void changeChatMode(item.dataset.mode);
+    void changeChatMode(item.dataset.mode, place);
   });
   menu.addEventListener("keydown", event => {
     const open = options.filter(option => !option.disabled);
@@ -605,23 +619,27 @@ function initializeChatMode() {
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: open.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    open[(next + open.length) % open.length].focus();
+    open[(next + open.length) % open.length].focus({ preventScroll: true });
   });
-  for (const element of [trigger, menu]) element.addEventListener("focusout", event => {
-    if (composerPanel === "chat-mode" && event.relatedTarget !== trigger && !menu.contains(event.relatedTarget)) closeComposerPopover();
+  menu.addEventListener("focusout", event => {
+    if (composerPanel === "chat-mode" && event.relatedTarget !== composerPlace.modeButton && !menu.contains(event.relatedTarget)) closeComposerPopover();
   });
 }
 
-function showComposerPopover(key) {
-  const togglingOff = composerPanel === key;
+function showComposerPopover(key, place = mainPlace) {
+  const togglingOff = composerPanel === key && composerPlace === place;
   if (agentWritePending && !togglingOff && (key === "model-toggle" || key === "permission-toggle")) return;
   closeComposerPopover(togglingOff);
   if (togglingOff) return;
   suggestions.close();
   composerPanel = key;
+  composerPlace = place;
+  const opened = $(composerPanels[key]);
+  if (opened.parentElement !== place.panels) place.panels.append(opened);
   if (key === "mode-role") renderModeRole();
+  if (key === "chat-mode") markChatMode(place.modeButton.dataset.mode);
   composerOpener(key)?.setAttribute("aria-expanded", "true");
-  $(composerPanels[key]).hidden = false;
+  opened.hidden = false;
   stopComposerFit = fitComposerPopover(key);
   if (key === "chat-mode") {
     const menu = $("chat-mode-menu");
@@ -1703,9 +1721,8 @@ function confirmPromptRemoval(row, entry, remove) {
 
 function initializeComposer() {
   initializeChatMode();
-  for (const key of Object.keys(composerPanels).filter(key => key !== "mode-role")) {
+  for (const key of Object.keys(composerPanels).filter(key => key !== "mode-role" && key !== "chat-mode")) {
     $(key).addEventListener("click", async () => {
-      if (key === "chat-mode") return showComposerPopover(key);
       const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
       if (id && activeId === id) showComposerPopover(key);
     });

@@ -65,9 +65,7 @@ def check(w):
 
     # Предел ответов: команда ждёт решения, кнопка поднимает предел и продолжает.
     room, project = w.chat("limit")
-    page.evaluate("""async()=>{const {lead,workers,reviewer}=teamChoice(),room=rooms.get(activeId),task=(target,role,reading)=>({target,role,instruction:'',settings:teamSettings(room,target,reading)});
-        keepTeamRun(await settingInvoke('start_team',{roomId:activeId,attachments:[],team:{goal:'Четвёртая корзина',isolated:true,parallel:true,leader:true,review:true,max_turns:3,max_tokens:0,minutes:30,
-        tasks:[task(lead,'Руководитель',true),...workers.map((agent,i)=>task(agent,'Часть '+(i+1),false)),task(reviewer,'Проверяющий',true)]}}))}""")
+    page.evaluate("async()=>{keepTeamRun(await settingInvoke('start_team',{roomId:activeId,goal:'Четвёртая корзина',mode:{...teamChoice(),kind:'team',turns:3},attachments:[]}))}")
     w.title("План готов, проверьте задания")
     w.press("Начать работу")
     w.title("Команда дошла до предела", 40)

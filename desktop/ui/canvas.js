@@ -63,20 +63,26 @@ window.mecodeCanvas = (() => {
 
   const byId = id => board.nodes.find(n => n.id === id);
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
-  // Почему чат молчит: сосед на проводе с ожиданием работает, стоит в очереди или автопилот повторит шаг.
+  // Чат ещё не отдал соседям итог: отвечает, стоит в очереди, ведёт режим или команду, не взялся за задание с провода. То же считает ядро.
+  const unfinished = room => Boolean(room && (room.busy?.length || room.queued?.length || room.persistent?.status === "active"
+    || pairRunning(room) && !room.pair.hold || room.teams?.length || room.handed?.length));
+  // Почему чат молчит: сосед на проводе с ожиданием ещё не закончил.
   function waitText(n) {
-    const room = rooms.get(n?.room), queued = Boolean(room?.queued?.length);
+    const room = rooms.get(n?.room), queued = Boolean(room?.queued?.length || room?.handed?.length);
     if (!room || !queued && room.busy?.length) return "";
     for (const wire of board.wires) {
       if (!wire.wait || wire.to !== n.id || !queued && !wire.task?.trim()) continue;
       const from = byId(wire.from), source = from?.kind === "chat" && rooms.get(from.room);
-      if (source && (source.busy?.length || source.queued?.length || source.persistent?.status === "active"))
-        return queued ? tr`Ждёт ответа из «${nameOf(from)}»` : tr`Начнёт сам, когда ответит «${nameOf(from)}»`;
+      if (!unfinished(source)) continue;
+      if (source.teams?.some(team => team.ready)) return tr`Ждёт, когда вы перенесёте правки команды из «${nameOf(from)}»`;
+      return queued ? tr`Ждёт ответа из «${nameOf(from)}»` : tr`Начнёт сам, когда ответит «${nameOf(from)}»`;
     }
     return "";
   }
   const seat = n => shown.get(n.id) ? {...n, ...shown.get(n.id)} : n;
   const size = () => ({w: root.clientWidth, h: root.clientHeight});
+  // То, что лежит поверх холста: щелчки и клавиши внутри к самому холсту не относятся.
+  const layers = ".canvas-bar, .canvas-picked, .canvas-notice, .canvas-empty, .canvas-pill, .composer-popover";
   const typing = target => Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
 
   // ---- Камера ----
@@ -94,6 +100,8 @@ window.mecodeCanvas = (() => {
   let frame = 0, restTimer = 0, stopFlight = () => {}, stopSettling = () => {};
   function moveCamera(next) {
     camera = next;
+    // Меню режима стоит у кнопки в окне, а окно уехало.
+    if (composerPlace && composerPlace !== mainPlace) closeComposerPopover();
     frame ||= requestAnimationFrame(paintCamera);
     // Слой закреплён, пока холст движется: иначе браузер перерисовывал бы текст на каждом кадре.
     root.classList.add("is-moving");
@@ -507,7 +515,7 @@ window.mecodeCanvas = (() => {
   function lull(view) {
     view.pane?.sleep();
     view.pane = null;
-    view.head.querySelector("[data-part=split-target]")?.remove();
+    for (const part of view.head.querySelectorAll("[data-part=split-target], .chat-mode-picker")) part.remove();
     if (view.agent) view.agent.hidden = false;
     view.el.classList.remove("is-awake");
   }
@@ -515,9 +523,9 @@ window.mecodeCanvas = (() => {
     const view = windows.get(n.id);
     view.pane = new CanvasChat(view.body, api);
     view.idle = 0;
-    // Получателя выбирают в заголовке окна, поле ввода остаётся компактным.
+    // Получателя и режим выбирают в заголовке окна, поле ввода остаётся компактным.
     view.agent.hidden = true;
-    view.agent.after(view.pane.el("split-target"));
+    view.agent.after(view.pane.el("split-target"), view.pane.modeButton.parentElement);
     void view.pane.open(n.room).then(() => { if (view.pane) view.el.classList.add("is-awake"); });
   }
   function blank(roomId) {
@@ -1155,7 +1163,7 @@ window.mecodeCanvas = (() => {
   root.addEventListener("pointerdown", event => {
     const target = event.target, view = target.closest(".canvas-window"), id = view?.dataset.id;
     land();
-    if (full || target.closest(".canvas-bar, .canvas-picked, .canvas-notice, .canvas-empty, .canvas-pill")) return;
+    if (full || target.closest(layers)) return;
     if (event.button === 1 || (panKey && event.button === 0)) { event.preventDefault(); event.stopPropagation(); return startPan(event); }
     if (event.button !== 0) return;
     if (linking) {
@@ -1199,14 +1207,14 @@ window.mecodeCanvas = (() => {
   root.addEventListener("dblclick", event => {
     // Нажатие на заголовок захватывает мышь для переноса, и щелчок достаётся холсту. Смотрим, что под курсором на самом деле.
     const target = document.elementFromPoint(event.clientX, event.clientY) || event.target, view = target.closest(".canvas-window");
-    if (target.closest("button, input, select, textarea, .canvas-bar, .canvas-picked, .canvas-notice, .canvas-empty, .canvas-pill")) return;
+    if (target.closest("button, input, select, textarea, " + layers)) return;
     if (view && target.closest(".cw-head, .cw-card")) return toggleFull(view.dataset.id);
     if (!view && !target.closest(".canvas-wire")) openMenu(createItems(g.toWorld(camera, pointOf(event))), root, {x: event.clientX, y: event.clientY});
   });
   root.addEventListener("contextmenu", event => {
     const view = event.target.closest(".canvas-window"), at = {x: event.clientX, y: event.clientY};
     if (view && !event.target.closest(".cw-head, .cw-card")) return; // внутри чата остаётся обычное меню
-    if (event.target.closest(".canvas-bar, .canvas-picked, .canvas-empty")) return;
+    if (event.target.closest(".canvas-bar, .canvas-picked, .canvas-empty, .composer-popover")) return;
     event.preventDefault();
     if (view) { choose(view.dataset.id); return windowMenu(byId(view.dataset.id), view, at); }
     openMenu(createItems(g.toWorld(camera, pointOf(event))), root, at);
@@ -1215,7 +1223,7 @@ window.mecodeCanvas = (() => {
   // Колесо листает ленту только в выбранном окне. Иначе холст застревал бы на первом чате под курсором.
   let wheelAt = 0;
   root.addEventListener("wheel", event => {
-    if (full || !event.ctrlKey && event.target.closest(".canvas-pill-task")) return;
+    if (full || !event.ctrlKey && event.target.closest(".canvas-pill-task, .composer-popover")) return;
     const view = event.target.closest(".canvas-window");
     const inside = view && view.dataset.id === active && camera.zoom >= g.liveZoom && !event.ctrlKey && Date.now() - wheelAt > 260
       && event.target.closest(".feed-scroll, textarea, .mention-list, .composer-area");
@@ -1250,6 +1258,8 @@ window.mecodeCanvas = (() => {
 
   // ---- Клавиатура ----
   root.addEventListener("keydown", event => {
+    // Esc сначала закрывает открытое меню режима.
+    if (event.target.closest(".composer-popover") || event.key === "Escape" && composerPanel) return;
     const view = event.target.closest(".canvas-window");
     // Во весь холст это обычный чат: остаются его клавиши и Esc. Список команд и упоминаний Esc закрывает первым.
     if (full) {
@@ -1263,7 +1273,8 @@ window.mecodeCanvas = (() => {
       if (gesture) return release({pointerId: gesture.id}, true);
       return choose(null);
     }
-    if (typing(event.target) || event.target.closest(".canvas-bar button, .canvas-picked button, .cw-head button") && [" ", "Enter"].includes(event.key)) return;
+    if (event.defaultPrevented || typing(event.target)
+      || event.target.closest(".canvas-bar button, .canvas-picked button, .cw-head button, .cw-body :is(button, summary, a)") && [" ", "Enter"].includes(event.key)) return;
     const ctrl = event.ctrlKey || event.metaKey, chosen = [...selected].map(byId).filter(Boolean);
     const done = run => { event.preventDefault(); event.stopPropagation(); run(); };
     if (ctrl && event.code === "KeyZ" && !event.shiftKey) return done(undo);
@@ -1396,6 +1407,10 @@ window.mecodeCanvas = (() => {
       if (!isOpen) return;
       for (const pane of api.panes()) pane.paintTurn();
       for (const n of board.nodes) if (n.kind === "chat" && (rooms.get(n.room)?.busy?.length || modeState(rooms.get(n.room)))) refreshWindow(n.id);
+    },
+    // Команда работает в своих чатах, и событий в этом чате нет: что план ждёт человека, видно только по ней самой.
+    refreshModes() {
+      if (isOpen) for (const n of board.nodes) if (n.kind === "chat" && modeState(rooms.get(n.room))) refreshWindow(n.id);
     },
     // Связь появилась: доска открывается там, где её оставили, спящие ленты просыпаются.
     connected() {

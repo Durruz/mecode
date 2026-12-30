@@ -36,6 +36,11 @@ class CanvasChat extends SplitChat {
     await this.load();
   }
 
+  // Меню режима лежит поверх холста: внутри окна его обрезал бы край.
+  get panels() { return $("canvas-view"); }
+  // Кто отвечает в обычном чате, говорит список получателей рядом.
+  get plainMode() { return tr("Режим"); }
+
   // Место в сетке чатов и выпадающий список окну доски не нужны.
   setVisible() {}
   updateRooms() {}
@@ -124,6 +129,8 @@ function canvasFace(agent) {
 
 // Состояние чата одним словом. `rank` задаёт порядок столбцов в раскладке «По состоянию»: сначала то, что ждёт человека.
 function canvasState(room, word) {
+  // Команда закончила, но без человека её правки в проект не попадут, а соседи по проводам не начнут.
+  if (room.teams?.some(team => team.ready)) return {key: "ask", rank: 0, label: tr("Ждут вас"), text: tr("Перенесите правки команды")};
   const run = modeState(room);
   if (run) return run.asks ? {key: "ask", rank: 0, label: tr("Ждут вас"), text: run.title} : {key: "work", rank: 2, label: tr("В работе"), text: run.title};
   const agent = room.busy?.[0];

@@ -10,7 +10,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 /** `agents` — включённые агенты по порядку. Всё, что скрипт объявил, достаёт `get("имя")`. */
 function modesContext({agents = ["claude", "codex", "acp-deep"], ...extra} = {}) {
-  const saved = new Map();
+  const saved = new Map(), asked = [];
   const about = {"acp-deep": {chat_api: true}, "acp-free": {freehand: true}};
   const ctx = vm.createContext({
     names: {claude: "Claude", codex: "Codex", "acp-deep": "DeepSeek", "acp-free": "FreeHand"},
@@ -23,10 +23,13 @@ function modesContext({agents = ["claude", "codex", "acp-deep"], ...extra} = {})
     availablePermissions: agent => agent === "acp-free" ? ["full"] : ["read", "edits", "auto", "full"],
     describeActivity: text => ({kind: "file", read: text.startsWith("Read"), detail: text.split(": ")[1]}), activityFileNames: detail => [detail],
     tokenNumber: new Intl.NumberFormat("en", {notation: "compact"}), window: {__TAURI__: {core: {invoke() {}}}}, renderControls() {},
+    composerPlace: null, composerPanel: null, paneFor: () => null, showChatError(id, error) { throw error; },
+    roomPath: (id, tail = "") => "/api/rooms/" + id + tail, request: async (path, method, body) => { asked.push([method, path, body]); },
     localStorage: {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)}, ...extra
   });
   for (const file of ["modes.js", "pair.js", "team.js", "pilot.js"]) vm.runInContext(ui(file), ctx);
-  return {ctx, saved, get: name => vm.runInContext(name, ctx)};
+  /** Всё, что ушло в ядро, и то же самое после перезапуска окна: чаты хранят выбор сами. */
+  return {ctx, saved, asked, get: name => vm.runInContext(name, ctx)};
 }
 
 /** Запуск команды: руководитель, исполнители, проверяющий. `states` — состояния шагов по порядку. */

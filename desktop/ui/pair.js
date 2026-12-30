@@ -2,8 +2,6 @@
 // «С проверкой»: один агент делает, второй проверяет без права менять файлы, первый исправляет.
 // Порядок ведёт ядро (hub/pair.rs). Здесь выбор агентов, ход работы и итог.
 
-const pairChoiceKey = "mecode.pair";
-
 // Проверять могут те, кому Mecode умеет запретить правки: Claude, Codex и модели через API.
 function pairCanReview(id) {
   const provider = providerInfo.get(id);
@@ -16,24 +14,25 @@ function pairSetup(enabled, saved = {}, preferred = "") {
   if (!doer || !reviewer) return null;
   return {doer, reviewer, max_rounds: [1, 2, 3].includes(saved.max_rounds) ? saved.max_rounds : 2};
 }
-function pairChoice() { return pairSetup(modeAgents(), modeSaved(pairChoiceKey, {}), composerAgent); }
+function pairChoice(id = mainPlace.id) { return pairSetup(modeAgents(), modeChoice(id, "pair"), modePlace(id).agent); }
 function pairRunning(room) { return Boolean(room?.pair) && !["done", "stopped"].includes(room.pair.stage); }
-function pairPick(values) {
-  const choice = pairChoice(), next = {...choice, ...values};
+function pairPick(values, id = mainPlace.id) {
+  const choice = pairChoice(id), next = {...choice, ...values};
   // Выбрали того же агента на вторую роль: меняем их местами.
   if (next.doer === next.reviewer) {
     if (values.doer) next.reviewer = choice.doer; else next.doer = choice.reviewer;
   }
-  modeSave(pairChoiceKey, next);
+  keepModeChoice(id, "pair", next);
 }
 const pairFindings = count => `${count} ${tr.count(count, "замечание|замечания|замечаний")}`;
 
 modes.pair = {
+  choice: pairChoice,
   reason: () => pairChoice() ? "" : tr("Нужны два агента. Подключите ещё одного"),
   holds: pairRunning,
   hint: room => room.pair.hold ? tr`Ответьте, и ${names[room.pair.doer]} продолжит` : tr("Сообщение дополнит текущий ход"),
-  setup(room) {
-    const {doer, reviewer, max_rounds: rounds} = pairChoice(), most = rounds * 2;
+  setup(room, id) {
+    const {doer, reviewer, max_rounds: rounds} = pairChoice(id), most = rounds * 2;
     return {
       cards: [{key: "doer", role: true, agent: doer, name: names[doer], text: tr("делает"), label: tr("Кто делает")},
         {key: "reviewer", role: true, agent: reviewer, name: names[reviewer], text: tr("проверяет"), label: tr("Кто проверяет")},
@@ -42,18 +41,18 @@ modes.pair = {
       text: tr`${names[reviewer]} только читает файлы. На задачу уйдёт от 2 до ${`${most} ${tr.count(most, "ответа|ответов|ответов")}`}.`,
       gap: modeGap(room, doer, "edits"),
       limits: [modeLimit("rounds", tr("Проверок не больше"), [1, 2, 3].map(n => [n, tr`До ${`${n} ${tr.count(n, "проверки|проверок|проверок")}`}`]), rounds,
-        n => { pairPick({max_rounds: Number(n)}); renderControls(); })],
+        n => { pairPick({max_rounds: Number(n)}, id); renderControls(); })],
       placeholder: tr`Опишите задачу. ${names[doer]} сделает, ${names[reviewer]} проверит`
     };
   },
-  role(key) {
-    const choice = pairChoice();
-    if (key === "reviewer") return {title: tr("Кто проверяет"), agent: choice.reviewer, pick: reviewer => pairPick({reviewer}),
+  role(key, room) {
+    const choice = pairChoice(room.id);
+    if (key === "reviewer") return {title: tr("Кто проверяет"), agent: choice.reviewer, pick: reviewer => pairPick({reviewer}, room.id),
       refuse: id => pairCanReview(id) ? "" : tr("не умеет только читать"), note: tr("Во время проверки менять файлы нельзя, какой бы доступ ни был в чате.")};
-    return {title: tr("Кто делает"), agent: choice.doer, access: "edits", pick: doer => pairPick({doer}),
+    return {title: tr("Кто делает"), agent: choice.doer, access: "edits", pick: doer => pairPick({doer}, room.id),
       note: tr("Этот же агент исправит замечания.")};
   },
-  start: (id, task, attachments) => request(roomPath(id, "/pair"), "POST", {...pairChoice(), task, attachments}),
+  start: (id, task, attachments) => request(roomPath(id, "/pair"), "POST", {...pairChoice(id), task, attachments}),
   covers: (source, room, agent) => source.id === room.id && pairRunning(room) && pairTurn(room.pair) === agent,
   runs: room => pairRunning(room) ? [pairRunView(room)] : []
 };
@@ -154,7 +153,7 @@ function pairMessageNode(message) {
     ...by("dropped").map(item => ({state: "dropped", text: item.text, file: item.file, note: tr`Снято: ${reviewer} согласился с возражением. ${doer}: ${item.note || tr("без объяснения")}`}))];
   const left = [...by("open"), ...by("disputed")], files = result.files || [], actions = [];
   if (left.length) actions.push({id: "fix", label: tr("Исправить остальное"), main: true, run: () => request(roomPath(roomId, "/pair"), "POST", {
-    doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice()?.max_rounds || 2,
+    doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice(roomId)?.max_rounds || 2,
     task: tr("Исправь оставшиеся замечания проверки:\n") + left.map(item => `- ${item.file ? item.file + ": " : ""}${item.text}`).join("\n")
   })});
   if (result.reason && !result.stopped) actions.push({id: "again", label: tr("Проверить ещё раз"), main: !left.length, run: () => request(roomPath(roomId, "/messages"), "POST", {
@@ -162,7 +161,7 @@ function pairMessageNode(message) {
   })});
   const task = result.stopped && [...messagesFor(roomId).values()].filter(item => item.author === "user" && item.seq < message.seq).sort((a, b) => a.seq - b.seq).at(-1);
   if (task?.text) actions.push({id: "retry", label: tr("Попробовать ещё раз"), main: true, run: () => request(roomPath(roomId, "/pair"), "POST", {
-    doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice()?.max_rounds || 2, task: task.text
+    doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice(roomId)?.max_rounds || 2, task: task.text
   })});
   if (files.length) actions.push({...modeShowChanges(roomId), main: !actions.length});
   return modeResult(roomId, {
