@@ -160,14 +160,19 @@ impl Hub {
     }
 
     async fn launch_handed(self: &Arc<Self>, room_id: &str) {
-        let taken = {
+        let (mode, tasks) = {
             let rooms = self.rooms.lock().unwrap();
+            let mut turns = self.turns.lock().unwrap();
+            // Задание успели снять, например кнопкой «Стоп»: начинать нечего, и прежний ответ чата дальше не уходит.
+            let Some(st) = rooms.get(room_id).filter(|st| !st.room.handed.is_empty()) else {
+                turns.launching.remove(room_id);
+                return;
+            };
             // Начинается новая работа: прежний сбой к ней не относится.
-            self.turns.lock().unwrap().halted.remove(room_id);
-            rooms.get(room_id).map(|st| (st.room.mode.clone(), st.room.handed.clone()))
+            turns.halted.remove(room_id);
+            (st.room.mode.clone(), st.room.handed.clone())
         };
-        let (mode, tasks) = taken.unwrap_or_default();
-        let started = if tasks.is_empty() { Ok(()) } else { self.start_mode(room_id, mode, tasks.join("\n\n")).await };
+        let started = self.start_mode(room_id, mode, tasks.join("\n\n")).await;
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
         turns.launching.remove(room_id);
@@ -439,6 +444,25 @@ mod tests {
         begin(&desk, 0, AgentId::Claude);
         end(&desk, 0, AgentId::Claude, "");
         assert!(room(&desk, 1).handed.is_empty() && told(&desk, 1, "ход не начался"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stop_before_the_mode_begins_does_not_pass_the_old_answer_on() -> anyhow::Result<()> {
+        let desk = still(|desk| task_draft(desk, 0));
+        desk.hub.set_mode(&desk.rooms[0], mode(PAIR))?;
+        desk.say(0, AgentId::Claude.into(), "Прежний ответ");
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            rooms.get_mut(&desk.rooms[0]).unwrap().room.handed.push("Построй кольца".into());
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.launching.contains(&desk.rooms[0]), "режим берётся за задание");
+        }
+        desk.hub.stop(&desk.rooms[0])?;
+        until("режим узнал о «Стоп»", || desk.hub.turns.lock().unwrap().launching.is_empty()).await;
+        assert!(room(&desk, 0).pair.is_none() && room(&desk, 0).handed.is_empty());
+        assert_eq!(tasks(&desk, 1), 0, "после «Стоп» следующий чат не начинает");
         Ok(())
     }
 
