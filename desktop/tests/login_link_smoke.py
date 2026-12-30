@@ -76,7 +76,9 @@ def check(page, folder, _url):
     wait("calls.length===2")
     assert page.evaluate("calls")==["copy_login_link","settings_open_url"]
     assert notice.inner_text()==expected
-    assert page.get_by_role("button",name="Удалить аккаунт · Тест",exact=True).is_disabled()
+    page.get_by_role("button",name="Действия с аккаунтом · Тест",exact=True).click()
+    assert page.locator(".pop-menu").get_by_role("menuitem",name="Удалить…",exact=True).is_disabled()
+    page.keyboard.press("Escape")
     assert notice.evaluate("el=>el.matches(':popover-open') && el.getBoundingClientRect().bottom>=innerHeight-60")
     assert "mecode-test" not in page.locator("body").inner_text()
     page.screenshot(path=str(shots/"login.png"))
@@ -94,7 +96,8 @@ def check(page, folder, _url):
     tools.wait_for(state="hidden")
     page.locator(".ca-status").filter(has_text="Аккаунт подключён").wait_for()
     def relog():
-        page.get_by_role("button",name="Сменить вход",exact=True).click()
+        page.get_by_role("button",name="Действия с аккаунтом · Основной",exact=True).click()
+        page.locator(".pop-menu").get_by_role("menuitem",name="Сменить вход",exact=True).click()
         page.locator("dialog.chat-confirm").get_by_role("button",name="Продолжить").click()
         tools.wait_for()
     def finish():

@@ -73,6 +73,11 @@ def check(page, folder, _url):
         out=Path("target/accounts-0111")
         out.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=str(out/(name+".png")))
+    def act(account,action):
+        """Редкие действия с аккаунтом лежат в меню у его карточки."""
+        page.get_by_role("button",name="Действия с аккаунтом · "+account,exact=True).click()
+        page.locator(".pop-menu").get_by_role("menuitem",name=action,exact=True).click()
+        page.locator(".pop-menu").wait_for(state="detached")
     page.locator("#chat-mode").wait_for(state="attached")
     wait(lambda:page.evaluate("typeof connected !== 'undefined' && connected"))
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
@@ -91,7 +96,7 @@ def check(page, folder, _url):
         assert (profile/"cli-accounts"/"codex"/ident/"test-login").is_file()
     page.locator("#ca-auto").check()
     wait(lambda:state()["auto"] and state()["limits"] is not None)
-    page.locator('[aria-label="Пороги · Основной"]').click()
+    act("Основной","Пороги…")
     page.get_by_role("button",name="Оставить 20% и 10%").click()
     screenshot("rules")
     page.click(".ca-editor button[type=submit]")
@@ -172,8 +177,15 @@ def check(page, folder, _url):
     # only a marker to the disposable CODEX_HOME, never the real user's home.
     page.get_by_role("button",name="Codex",exact=True).click()
     page.locator('.ca-row [data-profile=main]').wait_for()
-    assert not page.locator('.ca-row:has([data-profile=main]) .ca-remove').count()
-    assert page.get_by_role("button",name="Открыть ChatGPT",exact=True).count()==1
+    # Остаток виден полосками, основной аккаунт удалить нельзя.
+    levels=page.locator('.ca-account[data-id=main] .ca-track').evaluate_all("bars=>bars.map(b=>[b.getAttribute('aria-valuenow'),b.firstElementChild.style.width])")
+    assert len(levels)==2 and all(width==now+"%" for now,width in levels),levels
+    page.get_by_role("button",name="Действия с аккаунтом · Основной",exact=True).click()
+    entries=page.locator(".pop-menu button").all_inner_texts()
+    assert entries==["Пороги…","Сменить вход","Открыть ChatGPT","Выше","Ниже"],entries
+    page.keyboard.press("Escape")
+    page.locator(".pop-menu").wait_for(state="detached")
+    assert page.locator("#settings-dialog").is_visible(),"Esc закрывает только меню"
     page.evaluate("""()=>{
         const real=settingInvoke;
         window.chatgptLaunches=0;
@@ -182,11 +194,11 @@ def check(page, folder, _url):
           return real(cmd,args);
         };
     }""")
-    page.get_by_role("button",name="Открыть ChatGPT",exact=True).click()
+    act("Основной","Открыть ChatGPT")
     assert page.evaluate("window.chatgptLaunches")==1
     confirm=page.locator("dialog.chat-confirm")
     def system_login(accept):
-        page.get_by_role("button",name="Сменить вход",exact=True).click()
+        act("Основной","Сменить вход")
         confirm.get_by_role("button",name="Продолжить" if accept else "Отмена",exact=True).click()
         confirm.wait_for(state="hidden")
     system_login(False)
@@ -229,7 +241,7 @@ def check(page, folder, _url):
     personal_home=profile/"cli-accounts"/"codex"/personal
     work_home=profile/"cli-accounts"/"codex"/work
     def remove(name,accept):
-        page.get_by_role("button",name="Удалить аккаунт · "+name,exact=True).click()
+        act(name,"Удалить…")
         confirm.wait_for()
         assert "Переписки" in confirm.inner_text()
         if name=="Личный":

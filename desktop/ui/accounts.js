@@ -169,11 +169,8 @@ window.cliAccounts = (() => {
     else mergeQuotas({});
     const profile = active(book);
     if (action === "list" || action === "refresh") {
-      const current = document.querySelector('.ca-page[data-provider="'+agent+'"] .ca-select[data-profile="'+book.active+'"]');
-      if (current && profile) {
-        current.querySelector(".ca-balance").textContent = details(profile);
-        current.querySelector(".ca-low").hidden = !book.reached;
-      }
+      const card = document.querySelector('.ca-page[data-provider="'+agent+'"] .ca-account[data-id="'+book.active+'"]');
+      if (card && profile) card.querySelector(".ca-meters").replaceWith(meters(agent,profile));
     }
     // The global refresh button may be busy with another provider. Probe the
     // selected account directly, including on startup with expired quota data.
@@ -346,6 +343,7 @@ window.cliAccounts = (() => {
   }
 
   const percentage = new Intl.NumberFormat(uiLocale, {maximumFractionDigits:2});
+  const amount = new Intl.NumberFormat(uiLocale, {notation:"compact",maximumFractionDigits:1});
   function details(p) {
     if (!p.ready) return tr("Завершите вход в браузере");
     const remaining = (p.windows || []).filter(w => Number.isFinite(w.used_percent)).map(w =>
@@ -353,18 +351,49 @@ window.cliAccounts = (() => {
       percentage.format(Math.max(0,100-w.used_percent)) + "%");
     return remaining.length ? (p.margin === null ? tr("Ранее · ") : tr("Осталось · ")) + remaining.join("    /    ") : tr("Лимиты ещё не получены");
   }
-  function timers(profile) {
-    return (profile.windows||[]).filter(w=>w.resets_at>0).map(w=>{
-      const label=w.id==="5h"?tr("5 ч"):w.id==="7d"?tr("Неделя"):w.id;
-      const duration=resetText(w.resets_at);
-      return label+" — "+(duration===tr("Истёк")?tr("обновите данные"):tr("сброс через ")+duration);
-    }).join(" · ");
+  // Остаток каждого окна полоской. Черта на ней — запас, который Mecode не тратит.
+  function meters(agent,p) {
+    const box=node("div","ca-meters"), auto=books.get(agent)?.auto && p.include;
+    if(!p.ready){box.append(node("p","ca-empty",tr("Завершите вход в браузере")));return box;}
+    const windows=(p.windows||[]).filter(w=>Number.isFinite(w.used_percent));
+    if(!windows.length){box.append(node("p","ca-empty",tr("Лимиты ещё не получены")));return box;}
+    for(const w of windows) {
+      const left=Math.max(0,Math.min(100,100-w.used_percent)), reserve=!auto?0:w.id==="5h"?p.hours:p.week;
+      const name=w.id==="5h"?tr("5 часов"):w.id==="7d"?tr("Неделя"):w.id;
+      const meter=node("div","ca-meter"), head=node("div","ca-meter-head"), track=node("div","ca-track"), fill=node("i"), over=w.resets_at>0 && w.resets_at*1000<Date.now();
+      meter.dataset.level=left<=reserve?"out":left<20?"low":"ok";
+      meter.classList.toggle("is-old",p.margin===null||over);
+      head.append(node("span","",name),node("strong","",percentage.format(left)+"%"));
+      fill.style.width=left+"%";
+      track.append(fill);
+      if(reserve){const mark=node("b");mark.style.left=reserve+"%";mark.title=tr`Запас ${reserve}%`;track.append(mark);}
+      track.setAttribute("role","meter");
+      for(const [key,value] of [["valuemin",0],["valuemax",100],["valuenow",Math.round(left)]]) track.setAttribute("aria-"+key,String(value));
+      track.setAttribute("aria-label",tr`${name}: осталось ${percentage.format(left)}%`);
+      const reset=node("small","ca-reset");
+      reset.dataset.at=w.resets_at||0;
+      reset.textContent=resetLabel(w.resets_at);
+      meter.append(head,track,reset);
+      if(auto&&left<=reserve)meter.append(node("small","ca-low",tr("Достигнут порог")));
+      box.append(meter);
+    }
+    return box;
   }
+  function resetLabel(at) {
+    if(!(at>0))return "";
+    const duration=resetText(at);
+    return duration===tr("Истёк")?tr("лимит уже обновился"):tr("сброс через ")+duration;
+  }
+  // Расход: столбики за две недели, под ними таблица по дням.
   function historyFor(p) {
-    const history=node("details","ca-history");
-    const dates=Object.entries(p.days||{}).reverse();
-    history.append(node("summary","",tr("Расход по дням")));
-    history.append(node("small","ca-help",dates.length?tr("Токены в Mecode за последние 90 дней с активностью. Оценка указана отдельно."):tr("Здесь появится расход после новых запросов из Mecode.")));
+    const history=node("details","ca-history"), summary=node("summary"), dates=Object.entries(p.days||{}).reverse();
+    if(!dates.length)return null;
+    const day=offset=>{const d=new Date();d.setDate(d.getDate()-offset);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");};
+    const amounts=Array.from({length:14},(_,i)=>{const d=p.days[day(13-i)];return d?d.tokens+d.estimated:0;}), most=Math.max(...amounts,1), spark=node("span","ca-spark");
+    spark.setAttribute("aria-hidden","true");
+    for(const value of amounts){const bar=node("i");bar.style.height=(value?Math.max(12,100*value/most):4)+"%";spark.append(bar);}
+    summary.append(spark,node("span","",tr`${amount.format(amounts.reduce((a,b)=>a+b,0))} токенов за две недели`));
+    history.append(summary,node("small","ca-help",tr("Токены в Mecode за последние 90 дней с активностью. Оценка указана отдельно.")));
     for (const [date,d] of dates) {
       const row=node("div","ca-day");
       row.append(node("time","",date.split("-").reverse().join(".")),node("span","",tr`${d.turns} ход.`),node("span","",percentage.format(d.tokens)+tr(" ток.")+(d.estimated?" + ≈"+percentage.format(d.estimated):"")));
@@ -374,16 +403,15 @@ window.cliAccounts = (() => {
   }
   function clock(root) {
     if(!root.isConnected)return;
-    for(const time of root.querySelectorAll(".ca-reset")) {
-      const p=books.get(time.dataset.agent)?.profiles.find(p=>p.id===time.dataset.id);
-      if(p)time.textContent=timers(p);
-    }
+    for(const time of root.querySelectorAll(".ca-reset")) time.textContent=resetLabel(Number(time.dataset.at));
     setTimeout(()=>clock(root),30000);
   }
-  function timerFor(agent,p){
-    const t=node("small","ca-reset",timers(p));
-    t.dataset.id=p.id;t.dataset.agent=agent;
-    return t;
+  function nameLine(p,state) {
+    const title=node("div","ca-name");
+    title.append(node("strong","",p.name));
+    if(state)title.append(node("span","ca-state",state));
+    if(p.plan)title.append(node("small","ca-plan",p.plan.charAt(0).toUpperCase()+p.plan.slice(1)));
+    return title;
   }
   async function render(page) {
     const agent = selected;
@@ -411,13 +439,8 @@ window.cliAccounts = (() => {
         root.append(node("h4","",labels[key]));
         for(const p of b.profiles){
           const row=button("",()=>{selected=key;void render(page).then(()=>root.parentElement||page.querySelector('[data-profile="'+p.id+'"]')?.focus()).catch(e=>showError("settings-error",e));},"ca-select ca-summary");
-          const info=node("span","ca-info");
-          const name=node("span","ca-name");
-          name.append(node("strong","",p.name));
-          if(p.id===b.active)name.append(node("span","ca-state",tr("Активен")));
-          info.append(name,node("small","",details(p)),timerFor(key,p));
-          if(p.updated)info.append(node("small","",tr("Данные от ")+new Date(p.updated).toLocaleString(uiLocale)));
-          row.append(info);
+          row.append(nameLine(p,p.id===b.active?tr("Активен"):""),meters(key,p));
+          if(p.updated)row.title=tr("Данные от ")+new Date(p.updated).toLocaleString(uiLocale);
           root.append(row);
         }
       }
@@ -433,7 +456,6 @@ window.cliAccounts = (() => {
     toggle.checked = initial.auto;
     const summary = tr("При достижении любого порога будет выбран свободный аккаунт с запасом выше его порогов.") +
       (agent === "claude" ? tr(" Проверка Claude отправляет короткий запрос Haiku и расходует часть лимита.") : "");
-    root.append(bbCard(tr("Лимиты"), bbRow(tr("Автопереключение"), summary, toggle)));
     const tools = node("div","ca-tools"), search = node("input","bb-input");
     search.type = "search";
     search.placeholder = tr("Найти аккаунт");
@@ -451,14 +473,23 @@ window.cliAccounts = (() => {
       catch(e){draw();report(errorText(e),true);}
     };
     tools.append(search, add);
-    const prefs=node("div","ca-prefs");
-    const priority=node("label","",tr("Приоритет"));
-    priority.append(order);prefs.append(priority);
+    const after=node("input","bb-switch");
+    after.type="checkbox";
+    after.setAttribute("role","switch");
+    after.setAttribute("aria-label",tr("Продолжать, когда обновится лимит"));
+    after.disabled=true;
+    void request("/api/settings").then(config=>{after.checked=Boolean(config.continue_after_limit);after.disabled=false;}).catch(()=>{});
+    after.onchange=async()=>{
+      try{await saveCoreSettings({continue_after_limit:after.checked});}
+      catch(e){after.checked=!after.checked;report(errorText(e),true);}
+    };
+    const prefs=[bbRow(tr("Автопереключение"),summary,toggle),bbRow(tr("Кого выбирать первым"),tr("Порядок нужен автопереключению. В своём порядке аккаунты можно перетаскивать."),order),
+      bbRow(tr("Продолжать, когда обновится лимит"),tr("Чат подождёт и сам возьмётся за работу с того же места."),after)];
     const room=activeId;
     const pin=node("select","bb-input ca-pin");
     if(room && rooms.has(room)){
-      const label=node("label","",tr`Для чата «${rooms.get(room).title}»`);
-      label.append(pin);prefs.append(label);
+      pin.setAttribute("aria-label",tr`Для чата «${rooms.get(room).title}»`);
+      prefs.push(bbRow(tr("Аккаунт этого чата"),tr`«${rooms.get(room).title}». Закреплённый чат аккаунты сам не меняет.`,pin));
       pin.onchange=async()=>{
         pin.disabled=true;
         try{
@@ -468,11 +499,10 @@ window.cliAccounts = (() => {
         finally{pin.disabled=false;draw();}
       };
     }
-    root.append(prefs);
     const rows = node("div","ca-rows");
     const loginTools=node("div","ca-login-tools");
-    root.append(tools, status, loginTools, rows, node("p","ca-help",
-      tr("Основной профиль использует вход CLI. Чаты остаются в Mecode. При смене аккаунта следующий запрос начнёт новый сеанс CLI без автоматической пересылки истории.")));
+    root.append(tools, status, loginTools, rows, bbCard(tr("Когда лимит кончается"),...prefs), node("p","ca-help",
+      tr("Чаты остаются в Mecode. После смены аккаунта агент получает задачу, план и последние сообщения чата и продолжает с того же места.")));
     showLoginTools(agent);
     function report(text, failed=false) {
       status.textContent = text;
@@ -569,8 +599,12 @@ window.cliAccounts = (() => {
       for (const [idx,p] of book.profiles.entries()) {
         if (!p.name.toLowerCase().includes(term)) continue;
         const current = p.id === book.active;
-        const row = node("div","ca-row");
-        const choose = button("", async () => {
+        const account = node("div","ca-account"), row = node("div","ca-row"), head = node("div","ca-head");
+        account.dataset.id=p.id;
+        account.classList.toggle("is-active",current);
+        const signing=pendingLogin===p.id;
+        const text = signing ? tr("Вход…") : current ? tr("Активен") : !p.ready ? tr("Войти") : tr("Выбрать");
+        const choose = button(text, async () => {
           if (current) return;
           if (!p.ready) return login(p.id);
           choose.disabled = true;
@@ -581,76 +615,57 @@ window.cliAccounts = (() => {
           } catch (e) {choose.disabled=false; report(errorText(e),true);}
         },"ca-select");
         choose.setAttribute("aria-pressed",String(current));
+        choose.setAttribute("aria-label",text+" · "+p.name);
         choose.dataset.profile = p.id;
-        const info = node("span","ca-info"), title = node("span","ca-name");
         choose.disabled=!p.ready && !!pendingLogin;
-        const text = pendingLogin===p.id ? tr("Вход…") : current ? tr("Активен") : !p.ready ? tr("Войти") : tr("Выбрать");
-        title.append(node("strong","",p.name),node("span","ca-state",text));
-        const reserve = p.include ? tr`Резерв на 5 ч ${p.hours}% · на неделю ${p.week}%` : tr("Только вручную");
-        info.append(title,node("small","ca-balance",details(p)),node("small","",reserve));
-        const low = node("small","ca-low",tr("Достигнут порог"));
-        low.hidden = !(p.margin !== null && p.margin <= 0 && p.include && book.auto);
-        info.append(low);
-        choose.append(info);
-        const edit = button(tr("Пороги"),()=>editor(agent,p,()=>{
-          draw();
-          rows.querySelector('[data-profile="'+p.id+'"]')?.focus();
-          report(tr("Сохранено.") + (books.get(agent).auto ? "" : tr(" Автопереключение выключено.")));
-        }));
-        edit.setAttribute("aria-label",tr("Пороги · ")+p.name);
-        const actions = node("div","ca-actions");
-        if (p.ready) {
-          const refresh = button(tr("Обновить"), async () => {
-            refresh.disabled = true;
-            report(tr`Проверяю лимиты «${p.name}»…`);
-            try {
-              await run(agent,"refresh",{id:p.id});
-              report(tr`Лимиты «${p.name}» обновлены.`);
-              draw();
-              rows.querySelector('[data-profile="'+p.id+'"]')?.focus({preventScroll:true});
-            } catch (e) {refresh.disabled=false; report(errorText(e),true);}
-          });
-          refresh.setAttribute("aria-label",tr("Обновить лимиты · ")+p.name);
-          actions.append(refresh);
-        }
-        actions.append(edit);
-        if(p.id==="main"){
-          info.append(node("small","ca-protected",tr("Системный вход · защищён")));
-          if(agent==="codex"){
-            const relog=button(tr("Сменить вход"),()=>systemLogin(relog));
-            actions.classList.add("ca-system-actions");
-            relog.title=tr("Сменить основной аккаунт Codex через браузер");
-            relog.disabled=!!pendingLogin;
-            const desktop=button(tr("Открыть ChatGPT"),async()=>{
-              try{await settingInvoke("open_chatgpt_desktop",{});}
-              catch(e){report(errorText(e),true);}
-            });
-            actions.append(relog,desktop);
-            info.append(node("small","",tr("В ChatGPT Desktop выберите тот же аккаунт.")));
-          }
-        }else{
-          const remove=button(tr("Удалить"),()=>removeProfile(p,remove),"ca-button ca-remove");
-          remove.setAttribute("aria-label",tr("Удалить аккаунт · ")+p.name);
-          remove.disabled=pendingLogin===p.id;
-          actions.append(remove);
-        }
-        info.append(timerFor(agent,p));
-        const account=node("div","ca-account");
-        const position=node("div","ca-position");
-        for(const [delta,label] of [[-1,tr("Выше")],[1,tr("Ниже")]]){
-          const arrow=button(delta<0?"↑":"↓",()=>move(p.id,idx+delta));
-          arrow.setAttribute("aria-label",label+" · "+p.name);
-          arrow.disabled=termActive()||!book.profiles[idx+delta];
-          position.append(arrow);
-        }
-        row.draggable=!term;
-        row.ondragstart=e=>{dragged=p.id;e.dataTransfer.setData("text/plain",p.name);};
+        const grip=node("span","ca-grip");
+        grip.append(icon("grip",15));
+        grip.title=tr("Перетащите, чтобы изменить порядок");
+        const refresh = button("", async () => {
+          refresh.disabled = true;
+          report(tr`Проверяю лимиты «${p.name}»…`);
+          try {
+            await run(agent,"refresh",{id:p.id});
+            report(tr`Лимиты «${p.name}» обновлены.`);
+            draw();
+            rows.querySelector('[data-profile="'+p.id+'"]')?.focus({preventScroll:true});
+          } catch (e) {refresh.disabled=false; report(errorText(e),true);}
+        },"ca-icon");
+        refresh.append(icon("reload",16));
+        refresh.title=p.updated?tr("Обновить лимиты. Данные от ")+new Date(p.updated).toLocaleString(uiLocale):tr("Обновить лимиты");
+        refresh.setAttribute("aria-label",tr("Обновить лимиты · ")+p.name);
+        refresh.hidden=!p.ready;
+        const main=p.id==="main";
+        const more=button("",()=>popMenu(more,[
+          {label:tr("Пороги…"),run:()=>editor(agent,p,()=>{
+            draw();
+            rows.querySelector('[data-profile="'+p.id+'"]')?.focus();
+            report(tr("Сохранено.") + (books.get(agent).auto ? "" : tr(" Автопереключение выключено.")));
+          })},
+          main&&agent==="codex"&&{label:tr("Сменить вход"),hint:tr("Сменить основной аккаунт Codex через браузер"),disabled:!!pendingLogin,run:()=>systemLogin(more)},
+          main&&agent==="codex"&&{label:tr("Открыть ChatGPT"),hint:tr("В ChatGPT Desktop выберите тот же аккаунт."),run:async()=>{
+            try{await settingInvoke("open_chatgpt_desktop",{});}
+            catch(e){report(errorText(e),true);}
+          }},
+          {label:tr("Выше"),disabled:termActive()||!book.profiles[idx-1],run:()=>move(p.id,idx-1)},
+          {label:tr("Ниже"),disabled:termActive()||!book.profiles[idx+1],run:()=>move(p.id,idx+1)},
+          !main&&{label:tr("Удалить…"),danger:true,disabled:signing,run:()=>removeProfile(p,more)}
+        ]),"ca-icon ca-more");
+        more.append(icon("more",16));
+        more.title=tr("Действия с аккаунтом");
+        more.setAttribute("aria-label",tr("Действия с аккаунтом · ")+p.name);
+        const title=nameLine(p,"");
+        if(!p.include)title.append(node("small","",tr("только вручную")));
+        head.append(grip,title,choose,refresh,more);
+        head.draggable=!term;
+        head.ondragstart=e=>{dragged=p.id;e.dataTransfer.setData("text/plain",p.name);};
         row.ondragover=e=>{if(dragged){e.preventDefault();row.dataset.drop="true";}};
         row.ondragleave=()=>delete row.dataset.drop;
-        row.ondragend=()=>{dragged=null;rows.querySelectorAll("[data-drop]").forEach(r=>delete r.dataset.drop);};
+        head.ondragend=()=>{dragged=null;rows.querySelectorAll("[data-drop]").forEach(r=>delete r.dataset.drop);};
         row.ondrop=e=>{e.preventDefault();delete row.dataset.drop;if(dragged&&p.id!==dragged)void move(dragged,idx);dragged=null;};
-        row.append(position,choose,actions);
-        account.append(row,historyFor(p));
+        row.append(head,meters(agent,p));
+        const spent=historyFor(p);
+        account.append(row,...(spent?[spent]:[]));
         rows.append(account);
       }
       if (!rows.childElementCount) rows.append(node("p","ca-help",tr("Аккаунт не найден.")));
@@ -663,7 +678,6 @@ window.cliAccounts = (() => {
       }
     };
     draw();
-    search.focus({preventScroll:true});
   }
   if (native) window.addEventListener("DOMContentLoaded", () => {
     for (const agent of providers) void sync(agent);

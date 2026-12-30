@@ -113,6 +113,42 @@ function confirmChatAction(title, text, label) {
   });
 }
 
+// Небольшое меню у кнопки. items: {label, run, hint, danger, disabled}, пустые пропускаются.
+function popMenu(trigger, items) {
+  const menu = node("div", "pop-menu"), list = items.filter(Boolean);
+  menu.setAttribute("popover", "auto");
+  menu.setAttribute("role", "menu");
+  for (const { label, run, hint, danger, disabled } of list) {
+    const item = node("button", danger ? "is-danger" : "", label);
+    item.type = "button";
+    item.setAttribute("role", "menuitem");
+    item.disabled = Boolean(disabled);
+    if (hint) item.title = hint;
+    item.addEventListener("click", () => { menu.hidePopover(); trigger.focus({ preventScroll: true }); void run(); });
+    menu.append(item);
+  }
+  menu.addEventListener("keydown", (event) => {
+    const open = [...menu.querySelectorAll("button:enabled")], at = open.indexOf(document.activeElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: open.length - 1 }[event.key];
+    if (event.key === "Escape") event.stopPropagation();
+    if (next === undefined) return;
+    event.preventDefault();
+    open[(next + open.length) % open.length].focus();
+  });
+  menu.addEventListener("toggle", (event) => {
+    if (event.newState !== "closed") return;
+    trigger.style.anchorName = "";
+    trigger.setAttribute("aria-expanded", "false");
+    menu.remove();
+  });
+  trigger.style.anchorName = "--pop-menu";
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "true");
+  (trigger.closest("dialog") || document.body).append(menu);
+  menu.showPopover();
+  menu.querySelector("button:enabled")?.focus({ preventScroll: true });
+}
+
 function messageTool(label, title, action) {
   const button = node("button", "chat-tool", label);
   button.type = "button";

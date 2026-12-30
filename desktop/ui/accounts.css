@@ -108,35 +108,46 @@
 body:has(.ca-page) .chat-confirm { overflow-wrap:anywhere; }
 
 /* ---- Страница настроек «Аккаунты». Общие детали — в preferences.css ---- */
-#settings-dialog .ca-prefs { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
-#settings-dialog .ca-prefs label { display: grid; flex: 1 1 200px; gap: 6px; min-width: 0; color: var(--body); font-size: 13px; }
-#settings-dialog #settings-content .ca-prefs select { width: 100%; }
+.ca-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 26px; align-items: start; min-width: 0; }
+.ca-meter { display: grid; gap: 5px; min-width: 0; --level: var(--change-plus); }
+.ca-meter[data-level=low] { --level: var(--warning); }
+.ca-meter[data-level=out] { --level: var(--change-minus); }
+.ca-meter-head { display: flex; align-items: baseline; justify-content: space-between; color: var(--muted); font-size: 12.5px; }
+.ca-meter-head strong { color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ca-track { position: relative; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--text) 11%, transparent); }
+.ca-track i { display: block; height: 100%; min-width: 3px; border-radius: inherit; background: var(--level); }
+.ca-track b { position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--text); opacity: .7; }
+.ca-meter.is-old :is(.ca-track, .ca-meter-head strong) { opacity: .5; }
+.ca-meter small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ca-meter .ca-low { color: var(--change-minus); }
+.ca-empty { margin: 0; color: var(--muted); font-size: 13px; }
 #settings-dialog :is(.ca-tools, .ca-login-tools) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
 #settings-dialog #settings-content .ca-tools input[type=search] { flex: 1 1 200px; }
 #settings-dialog #settings-content .ca-rows { gap: 10px; }
-#settings-dialog .ca-account { border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
-#settings-dialog .ca-account:has(.ca-select[aria-pressed=true]) { border-color: color-mix(in srgb, var(--accent) 45%, var(--prefs-line)); }
-/* Слева порядок, дальше данные аккаунта, под ними его действия. */
-#settings-dialog .ca-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; padding: 12px var(--prefs-x) 14px 10px; border: 0; }
-#settings-dialog .ca-select { width: 100%; padding: 4px 8px; border-radius: var(--prefs-round); }
-#settings-dialog .ca-select[aria-pressed=true] { background: transparent; cursor: default; }
-#settings-dialog .ca-info { gap: 3px; }
-#settings-dialog .ca-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
-#settings-dialog .ca-info strong { font-size: 13.5px; }
-#settings-dialog .ca-info small { color: var(--prefs-sub); font-size: 12.5px; }
-#settings-dialog .ca-info .ca-low { color: var(--warning); }
-#settings-dialog #settings-content :is(.ca-select[aria-pressed=true], .ca-summary) .ca-state { background: color-mix(in srgb, var(--prefs-ok) 17%, transparent); color: var(--text); }
-#settings-dialog #settings-content .ca-select[aria-pressed=false] .ca-state { padding: 1px 10px; border: 1px solid var(--line-strong); background: var(--prefs-fill); color: var(--text); }
-#settings-dialog .ca-row .ca-actions { display: flex; grid-column: 2; justify-content: flex-start; gap: 8px; max-width: none; padding-left: 8px; }
-#settings-dialog .ca-position { display: grid; gap: 3px; }
-#settings-dialog #settings-content .ca-position .ca-button { width: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--prefs-sub); }
-#settings-dialog #settings-content .ca-position .ca-button:hover:enabled { background: var(--hover); color: var(--text); }
+#settings-dialog .ca-account, #settings-dialog #settings-content .ca-summary { border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .ca-account.is-active { border-color: color-mix(in srgb, var(--accent) 50%, var(--prefs-line)); }
+#settings-dialog .ca-row { display: grid; gap: 14px; padding: 12px var(--prefs-x) 15px; border: 0; }
+#settings-dialog .ca-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 -8px 0 -7px; }
+.ca-grip { display: grid; place-items: center; width: 20px; height: 28px; color: var(--muted); opacity: .55; cursor: grab; }
+.ca-head:hover .ca-grip { opacity: 1; }
+#settings-dialog .ca-name { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; min-width: 0; }
+#settings-dialog .ca-name strong { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+#settings-dialog .ca-name small { color: var(--muted); font-size: 12px; }
+#settings-dialog #settings-content .ca-head .ca-select { flex: none; min-height: 34px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--prefs-fill); color: var(--text); font-size: 12.5px; }
+#settings-dialog #settings-content .ca-head .ca-select[aria-pressed=false]:hover:enabled { background: var(--hover); }
+#settings-dialog #settings-content .ca-head .ca-select[aria-pressed=true] { border-color: transparent; background: color-mix(in srgb, var(--prefs-ok) 18%, transparent); cursor: default; }
+.ca-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.ca-icon:is(:hover, [aria-expanded=true]):enabled { background: var(--hover); color: var(--text); }
 #settings-dialog .ca-history { padding: 9px var(--prefs-x); border-top: 1px solid var(--prefs-line); color: var(--prefs-sub); font-size: 12.5px; }
-#settings-dialog .ca-history summary { cursor: pointer; width: fit-content; font-weight: 400; }
-#settings-dialog .ca-history[open] summary { margin-bottom: 6px; }
+#settings-dialog .ca-history summary { display: flex; align-items: center; gap: 11px; width: fit-content; cursor: pointer; font-weight: 400; list-style: none; }
+#settings-dialog .ca-history summary:hover { color: var(--text); }
+.ca-spark { display: flex; align-items: flex-end; gap: 2px; width: 82px; height: 18px; }
+.ca-spark i { flex: 1; border-radius: 1px; background: color-mix(in srgb, var(--accent) 75%, transparent); }
+#settings-dialog .ca-history[open] summary { margin-bottom: 8px; }
 #settings-dialog .ca-day { display: grid; grid-template-columns: 7rem 6rem minmax(0, 1fr); gap: 5px; padding: 6px 0; font-variant-numeric: tabular-nums; }
-#settings-dialog #settings-content .ca-summary { width: 100%; align-items: center; margin: 0; padding: 12px var(--prefs-x); border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog #settings-content .ca-summary { display: grid; gap: 12px; width: 100%; margin: 0; padding: 13px var(--prefs-x) 15px; text-align: left; }
 #settings-dialog #settings-content .ca-summary:hover { border-color: var(--line-strong); background: var(--hover); }
+#settings-dialog #settings-content .ca-summary .ca-state { padding: 1px 9px; border-radius: 20px; background: color-mix(in srgb, var(--prefs-ok) 17%, transparent); color: var(--text); }
 #settings-dialog #settings-content .ca-page > h4 { margin: 10px 0 -4px; }
 #settings-dialog #settings-content .ca-page .ca-status { color: var(--prefs-ok); }
 #settings-dialog #settings-content .ca-page .ca-error { color: var(--warning); }

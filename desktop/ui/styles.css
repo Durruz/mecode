@@ -1527,3 +1527,15 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 #starter-list button { min-height: 34px; padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: 17px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
 #starter-list button:hover:enabled { border-color: var(--accent); background: var(--hover); }
 .starters small { font-size: 12.5px; }
+
+/* Небольшое меню у кнопки (popMenu в chat-tools.js). */
+.pop-menu:popover-open {
+  position: fixed; position-anchor: --pop-menu; inset: auto; top: calc(anchor(bottom) + 4px); right: anchor(right); position-try-fallbacks: flip-block;
+  margin: 0; min-width: 176px; max-width: 300px; padding: 5px; display: grid; gap: 1px;
+  border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); color: var(--text); box-shadow: 0 12px 32px -12px #0008;
+}
+.pop-menu button { min-height: 32px; padding: 0 11px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; }
+.pop-menu button:is(:hover, :focus-visible):enabled { background: var(--hover); }
+.pop-menu button:focus-visible { outline-offset: -2px; }
+.pop-menu button:disabled { opacity: .5; }
+.pop-menu .is-danger { color: var(--change-minus); }
