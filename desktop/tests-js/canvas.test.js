@@ -99,6 +99,88 @@ test('Доска · провод идёт дугой над соседями и 
   assert.match(drop.d, /^M[\d.-]+ [\d.-]+C/);
 });
 
+// Схема человека: главный чат сверху, два исполнителя, снизу проверяющий, который отдаёт итог главному.
+const plan = {top: box('top', 0, 0, 940, 350), left: box('left', 20, 470, 260, 350), right: box('right', 660, 470, 260, 350), low: box('low', 340, 900, 270, 350)};
+// Рука не ведёт мышь по линейке: между точками есть мелкая дрожь.
+const hand = (...stops) => stops.slice(1).flatMap((to, i) => Array.from({length: 40}, (_, n) => {
+  const from = stops[i], t = (n + 1) / 40;
+  return {x: from[0] + (to[0] - from[0]) * t + Math.sin(n * 2.1) * 3, y: from[1] + (to[1] - from[1]) * t + Math.cos(n * 1.7) * 3};
+}));
+const clean = value => JSON.parse(JSON.stringify(value));
+const hits = (line, b) => line.spots.filter(p => p.x > b.x && p.x < b.x + b.w && p.y > b.y && p.y < b.y + b.h).length;
+
+test('Доска · провод выходит из той стороны, за которую взялись', () => {
+  const {low, right} = plan;
+  for (const [side, start, stop] of [['right', [610, 1075], [790, 645]], ['left', [340, 1075], [150, 645]], ['top', [475, 900], [150, 645]]]) {
+    const to = side === 'right' ? right : plan.left, line = g.trace(low, side, hand(start, stop), to);
+    const {x, y} = g.anchor(low, side);
+    assert.deepEqual(clean(line.start), {x, y}, side);
+    assert.equal(line.wire.bends, undefined, 'вели прямо, изгибов нет');
+    if (side !== 'top') assert.equal(line.wire.from_side, side);
+    assert.ok(g.sides.includes(line.side));
+    assert.deepEqual(clean(line.end), clean((({x, y}) => ({x, y}))(g.anchor(to, line.side))), 'линия приходит в середину стороны');
+    assert.doesNotMatch(line.d, /NaN|Infinity/);
+  }
+  // Мышь прошла наискосок через своё окно: линия всё равно выходит оттуда, где за неё взялись, и за окном не прячется.
+  const slant = g.trace(plan.left, 'left', hand([20, 645], [420, 1040]), low);
+  assert.deepEqual([clean(slant.wire), hits(slant, plan.left)], [{from_side: 'left'}, 0]);
+  // Отпустили у самой кромки — линия придёт именно к ней.
+  assert.equal(g.trace(low, 'right', hand([610, 1075], [910, 645]), right).wire.to_side, 'right');
+});
+
+test('Доска · обычный провод доска по-прежнему ведёт сама', () => {
+  const {top, low} = plan;
+  // Из верхней точки вниз прямо через своё окно: сторона человеку не важна.
+  assert.deepEqual(clean(g.trace(top, 'top', hand([470, 0], [475, 1075]), low).wire), {});
+  assert.deepEqual(clean(g.trace(top, 'bottom', hand([470, 350], [475, 1075]), low).wire), {}, 'та же сторона, что выбрала бы доска');
+  assert.equal(g.wirePath(top, low, {}).d, g.wirePath(top, low).d);
+  // Соседи в ряду: верхняя точка, как и раньше, даёт дугу над окнами.
+  const {left, right} = plan, arc = g.trace(left, 'top', hand([150, 470], [790, 645]), right);
+  assert.deepEqual([clean(arc.wire), arc.d], [{}, g.wirePath(left, right).d]);
+  assert.deepEqual(clean(g.plain(top, low, {from_side: 'bottom'})), {});
+  assert.deepEqual(clean(g.plain(top, low, {from_side: 'left'})), {from_side: 'left'});
+});
+
+test('Доска · линия в обход окон остаётся такой, как её провели', () => {
+  const {top, right, low} = plan, trail = hand([610, 1075], [1080, 1040], [1090, 300], [925, 180]);
+  const line = g.trace(low, 'right', trail, top);
+  assert.deepEqual([line.wire.from_side, line.wire.to_side], ['right', 'right']);
+  assert.ok(line.wire.bends.length >= 2 && line.wire.bends.length <= 24, String(line.wire.bends.length));
+  assert.equal(hits(line, right), 0, 'линия обошла исполнителя, а не прошла за ним');
+  assert.ok(Math.max(...line.spots.map(p => p.x)) > 1040, 'обход там, где вели мышь');
+  // Окна уехали вместе — форма та же. Уехало одно — концы остаются на своих сторонах.
+  const move = (b, x, y) => ({...b, x: b.x + x, y: b.y + y}), same = g.wirePath(move(low, 300, -80), move(top, 300, -80), line.wire);
+  line.spots.forEach((p, i) => { near(same.spots[i].x, p.x + 300); near(same.spots[i].y, p.y - 80); });
+  const one = g.wirePath(move(low, 0, 500), top, line.wire);
+  assert.deepEqual([clean(one.start), clean(one.end)], [{x: 610, y: 1575}, {x: 940, y: 175}]);
+  // Пока мышь над пустым местом, линия идёт за ней.
+  const open = g.trace(low, 'right', trail.slice(0, 80), null);
+  assert.ok(Math.hypot(open.end.x - trail[79].x, open.end.y - trail[79].y) < 1);
+  // Клякса из тысячи точек не раздувает доску.
+  const mess = Array.from({length: 1000}, (_, i) => ({x: 1100 + Math.cos(i / 9) * 220, y: 500 + Math.sin(i / 7) * 420}));
+  const teeth = Array.from({length: 40}, (_, i) => ({x: 1000 + i * 14, y: i % 2 ? 500 : 800}));
+  for (const scrawl of [mess, teeth]) {
+    const wild = g.trace(low, 'right', [...scrawl, {x: 800, y: 200}], top).wire;
+    assert.ok(wild.bends.length <= 24 && wild.bends.every(b => b.at >= 0 && b.at <= 1 && Number.isFinite(b.x + b.y)), String(wild.bends.length));
+  }
+});
+
+test('Доска · готовую линию гнут мышью, а вернув на место, выпрямляют', () => {
+  const {top, low} = plan, before = g.wirePath(top, low), at = before.middle;
+  const taken = g.bendAt(top, low, {}, at, 14);
+  assert.deepEqual([taken.index, taken.wire.from_side, taken.wire.to_side], [0, 'bottom', 'top']);
+  const bent = g.moveBend(top, low, taken.wire, 0, {x: at.x - 400, y: at.y});
+  assert.ok(Math.min(...g.wirePath(top, low, bent).spots.map(p => p.x)) < at.x - 380);
+  assert.deepEqual(clean(g.easeBend(top, low, bent, 0, 10)), clean(bent), 'изгиб нужен');
+  // Второй раз взялись за тот же изгиб: нового рядом не появляется.
+  const [spot] = g.bendSpots(top, low, bent), again = g.bendAt(top, low, bent, {x: spot.x + 5, y: spot.y}, 14);
+  assert.equal(again.wire.bends.length, 1);
+  // Второй изгиб встаёт по порядку пути.
+  const line = g.wirePath(top, low, bent), late = line.spots.at(-4), two = g.bendAt(top, low, bent, late, 5);
+  assert.deepEqual([two.index, two.wire.bends.length], [1, 2]);
+  assert.deepEqual(clean(g.easeBend(top, low, g.moveBend(top, low, bent, 0, at), 0, 10)), {}, 'вернули на место — провод снова обычный');
+});
+
 test('Доска · просыпаются только видимые ленты, не больше предела', () => {
   const boxes = Array.from({length: 40}, (_, i) => box('n' + i, (i % 8) * 460, Math.floor(i / 8) * 600));
   const size = {w: 1400, h: 900};

@@ -18,6 +18,7 @@ const MAX_NODES: usize = 200;
 const MAX_WIRES: usize = 400;
 const MAX_NOTE_CHARS: usize = 20_000;
 const MAX_TASK_CHARS: usize = 4_000;
+const MAX_BENDS: usize = 24;
 const MAX_URL_CHARS: usize = 2_048;
 const SIDE: std::ops::RangeInclusive<f64> = 120.0..=2_400.0;
 /// Дальше этого от начала координат окно не уносят: там его уже не найти.
@@ -78,9 +79,36 @@ pub struct Wire {
     /// Задание человека для чата в конце провода.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub task: String,
+    /// Откуда выходит и куда приходит линия. Пусто — сторону выбирает окно.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_side: Option<Edge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_side: Option<Edge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bends: Vec<Bend>,
     /// Что агент уже получил по этому проводу. Отметки ведёт ядро, окно их не присылает.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<AgentId, String>,
+}
+
+/// Сторона окна, к которой подведён провод.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// Изгиб линии, которую нарисовал человек: отступ от точки прямой между концами провода.
+/// Поэтому форма сохраняется, когда окна двигают.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bend {
+    /// Место на прямой: 0 — начало, 1 — конец.
+    pub at: f64,
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,6 +182,11 @@ impl Board {
             ensure!(self.node(&wire.to).is_some_and(|node| node.kind == NodeKind::Chat), "провод должен вести в чат");
             ensure!(pairs.insert((wire.from.as_str(), wire.to.as_str())), "такой провод уже есть");
             ensure!(wire.task.chars().count() <= MAX_TASK_CHARS, "задание на проводе длиннее {MAX_TASK_CHARS} символов");
+            let near = |v: f64| v.is_finite() && v.abs() <= FAR;
+            ensure!(
+                wire.bends.len() <= MAX_BENDS && wire.bends.iter().all(|bend| (0.0..=1.0).contains(&bend.at) && near(bend.x) && near(bend.y)),
+                "некорректная форма провода"
+            );
         }
         // Провода с ожиданием не должны замыкаться в круг: иначе чаты будут ждать друг друга вечно.
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -236,7 +269,7 @@ mod tests {
     }
 
     fn wire(from: &str, to: &str) -> Wire {
-        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), seen: BTreeMap::new() }
+        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), from_side: None, to_side: None, bends: Vec::new(), seen: BTreeMap::new() }
     }
 
     fn waiting(from: &str, to: &str) -> Wire {
@@ -270,6 +303,20 @@ mod tests {
         let task = |length| Wire { task: "я".repeat(length), ..waiting("a", "b") };
         board(nodes(), vec![task(MAX_TASK_CHARS)]).validate().unwrap();
         board(nodes(), vec![task(MAX_TASK_CHARS + 1)]).validate().unwrap_err();
+    }
+
+    #[test]
+    fn drawn_line_has_limits() {
+        let nodes = || vec![node("a", NodeKind::Chat), node("b", NodeKind::Chat)];
+        let drawn = |bends: Vec<Bend>| board(nodes(), vec![Wire { from_side: Some(Edge::Left), to_side: Some(Edge::Bottom), bends, ..wire("a", "b") }]);
+        let bend = Bend { at: 0.4, x: -320.0, y: 18.0 };
+        drawn(vec![bend; MAX_BENDS]).validate().unwrap();
+        for bad in [vec![bend; MAX_BENDS + 1], vec![Bend { at: 1.2, ..bend }], vec![Bend { at: f64::NAN, ..bend }], vec![Bend { x: f64::INFINITY, ..bend }], vec![Bend { y: 2.0 * FAR, ..bend }]] {
+            assert!(drawn(bad).validate().unwrap_err().to_string().contains("форма провода"));
+        }
+        assert!(serde_json::from_str::<Edge>("\"middle\"").is_err());
+        // Обычный провод в файле выглядит как раньше: прежняя версия его прочтёт.
+        assert_eq!(serde_json::to_value(wire("a", "b")).unwrap(), serde_json::json!({"from": "a", "to": "b", "wait": false}));
     }
 
     #[test]

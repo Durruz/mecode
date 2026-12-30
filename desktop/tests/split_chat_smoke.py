@@ -58,20 +58,38 @@ def check(page, folder, _url):
     left, right = page.locator("#draft"), page.locator("#split-draft")
     left.fill("Задача слева")
     right.fill("Задача справа")
-    page.locator("#split-model").select_option("Beta")
-    wait("!splitChat.writing.size")
-    assert page.locator("#split-model").input_value() == "Beta"
+    # У второго чата та же панель модели, что и у первого: она открывается у его кнопки и меняет только его.
+    model, panel = page.locator("#split-model"), page.locator("#composer-model-panel")
+    model.click()
+    panel.wait_for()
+    assert page.locator("#split-form #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_hidden()
+    assert page.locator("#reasoning-slider").is_disabled() and model.locator(".model-level").is_hidden(), "без полного доступа уровней у этой модели нет"
+    panel.locator('.model-option[data-model="Beta"]').click()
+    wait("!agentWritePending")
+    page.keyboard.press("Escape")
+    panel.wait_for(state="hidden")
+    assert model.locator("strong").inner_text() == "Beta"
     assert "Alpha" in page.locator("#model-current").inner_text()
     page.locator("#model-toggle").click()
-    page.locator("#composer-model-panel").wait_for()
+    panel.wait_for()
+    assert page.locator("#composer #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_visible() and page.locator("#handoff").is_visible()
     assert page.locator("#reasoning-slider").get_attribute("aria-valuetext") == "Авто"
-    page.locator("#composer-model-panel").screenshot(path="target/split-model-picker.png", animations="disabled")
+    panel.screenshot(path="target/split-model-picker.png", animations="disabled")
     page.keyboard.press("Escape")
-    page.locator("#composer-model-panel").wait_for(state="hidden")
+    panel.wait_for(state="hidden")
     page.locator("#split-permission").select_option("read")
     wait("!splitChat.writing.size")
     assert page.locator("#split-permission").input_value() == "read"
     assert page.locator("#permission-current").inner_text() == "Только текст"
+    # С полным доступом у модели появляются уровни рассуждений, и у каждого чата свой.
+    page.evaluate("([id,agent])=>persistAgent(id,agent,{...rooms.get(id).agents[agent],permission:'full',enable_files:true})", [ids["right"], ids["profile"]])
+    model.click()
+    page.locator("#reasoning-slider").focus()
+    page.keyboard.press("End")
+    wait("!agentWritePending && $('reasoning-current').textContent==='Высокое'")
+    page.keyboard.press("Escape")
+    assert model.locator(".model-level").inner_text() == "Высокое"
+    assert page.evaluate("([left,right,agent])=>[left,right].map(id=>rooms.get(id).agents[agent]?.effort||'')", [ids["left"], ids["right"], ids["profile"]]) == ["", "high"]
     page.locator("#split-permission").select_option("text")
     wait("!splitChat.writing.size")
     with page.expect_file_chooser() as picker:

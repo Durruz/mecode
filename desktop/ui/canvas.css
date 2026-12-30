@@ -26,7 +26,7 @@
 .canvas-view [hidden] { display: none !important; }
 .canvas-view.is-panning, .canvas-view.is-panning * { cursor: grabbing !important; }
 .canvas-view.can-pan .canvas-window { pointer-events: none; }
-.canvas-view.is-linking, .canvas-view.is-linking * { cursor: crosshair !important; }
+.canvas-view:is(.is-linking, .is-wiring), .canvas-view:is(.is-linking, .is-wiring) * { cursor: crosshair !important; }
 .canvas-view.is-drop { box-shadow: inset 0 0 0 2px var(--accent); }
 .canvas-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .canvas-view.is-moving .canvas-world { will-change: transform; }
@@ -137,6 +137,9 @@
 }
 .canvas-window[data-color] .conversation .composer { background: color-mix(in oklab, var(--tint) 14%, var(--raised)); }
 .canvas-window[data-color] .conversation .message.user.chat .message-body { background: color-mix(in oklab, var(--tint) 26%, var(--raised)); }
+/* Пока чат пуст, выделять в нём нечего. */
+.cw-blank, .cw-body:has(.cw-blank) :is(.feed-scroll, .composer) { user-select: none; }
+.cw-body:has(.cw-blank) .composer textarea { user-select: text; }
 .cw-blank { display: grid; justify-items: center; gap: 6px; padding: 18% 12px 12px; text-align: center; color: var(--muted); font-size: 13px; }
 .cw-blank strong { font-size: 16px; color: var(--text); }
 .cw-blank p { margin: 0 0 6px; }
@@ -160,7 +163,7 @@
 /* Пока окно не выбрано, страница не перехватывает мышь: сквозь неё можно двигать и приближать холст. */
 .cw-shield { position: absolute; inset: 0; }
 .canvas-window.is-active > .cw-body > .cw-shield { display: none; }
-.canvas-view:is(.is-panning, .is-dragging, .is-linking) .cw-shield { display: block !important; }
+.canvas-view:is(.is-panning, .is-dragging, .is-linking, .is-wiring, .is-bending) .cw-shield { display: block !important; }
 
 /* Развёрнутое окно закрывает холст целиком и выглядит как обычный диалог. Соседи под ним не рисуются и не ловят Tab. */
 .canvas-view[data-full] {
@@ -184,9 +187,6 @@
   & .conversation .composer-area { padding: 8px 20px 18px; }
   & [data-part=split-draft] { min-height: 58px; height: 58px; max-height: 38vh; font-size: 15px; }
   & .send-now span { display: inline; }
-  & :is(#split-model, [data-part=split-model]), & :is(#split-permission, [data-part=split-permission]) { flex: 0 1 auto; }
-  & :is(#split-permission, [data-part=split-permission]) { margin-left: auto; }
-  & :is(#split-send, [data-part=split-send]) { margin-left: 0; }
   & .cw-note { padding: 28px max(24px, calc(50% - 380px)); font-size: 16px; }
 }
 
@@ -235,12 +235,10 @@
   & .canvas-window { border-width: 2px; }
 }
 
-/* Точка на кромке: от неё тянется провод. */
+/* Точка на каждой стороне: от неё тянется провод. */
 .cw-port {
   position: absolute;
   z-index: 2;
-  top: -8px;
-  left: calc(50% - 8px);
   width: 16px;
   height: 16px;
   padding: 0;
@@ -250,11 +248,19 @@
   opacity: 0;
   cursor: crosshair;
   transition: opacity 140ms ease-out, scale 140ms ease-out;
-  /* Запас для мыши снаружи окна. Внутрь он почти не заходит: за верх карточки её двигают. */
-  &::before { content: ""; position: absolute; inset: -10px -7px -1px; border-radius: 12px; }
+  /* Запас для мыши снаружи окна. Внутрь он почти не заходит: там заголовок, полоса прокрутки и поле ввода. */
+  &::before { content: ""; position: absolute; border-radius: 12px; }
   &:hover { scale: 1.35; }
+  &[data-side=top] { top: -8px; left: calc(50% - 8px); &::before { inset: -10px -7px -1px; } }
+  &[data-side=bottom] { bottom: -8px; left: calc(50% - 8px); &::before { inset: -1px -7px -10px; } }
+  &[data-side=left] { left: -10px; top: calc(50% - 8px); &::before { inset: -7px -1px -7px -10px; } }
+  &[data-side=right] { right: -10px; top: calc(50% - 8px); &::before { inset: -7px -10px -7px -1px; } }
 }
-.canvas-window:is(:hover, .is-active, .is-selected) > .cw-port, .cw-port:focus-visible { opacity: 1; }
+.canvas-window:is(:hover, .is-active, .is-selected, .is-target) > .cw-port, .cw-port:focus-visible { opacity: 1; }
+/* Сюда провод придёт, если отпустить мышь сейчас. */
+:is([data-goal=top] > .cw-port[data-side=top], [data-goal=right] > .cw-port[data-side=right], [data-goal=bottom] > .cw-port[data-side=bottom], [data-goal=left] > .cw-port[data-side=left]) {
+  outline: 4px solid color-mix(in oklab, var(--wire) 45%, transparent);
+}
 .cw-grip { position: absolute; z-index: 1; }
 .cw-grip[data-edge=n] { inset: -5px 14px auto; height: 9px; cursor: ns-resize; }
 .cw-grip[data-edge=s] { inset: auto 14px -5px; height: 9px; cursor: ns-resize; }
@@ -277,6 +283,11 @@
 .canvas-wire circle { fill: var(--wire); r: calc(3.6px / var(--zoom, 1)); }
 .canvas-wire:is(:hover, .is-chosen) .cwire-glow { opacity: .32; }
 .canvas-wire.is-chosen .cwire-line { stroke-width: calc(2.8px / var(--zoom, 1)); opacity: 1; }
+/* Изгибы видно у выбранной линии: за них и за саму линию её можно тянуть. */
+.cwire-bends { display: none; }
+.canvas-wire:is(:hover, .is-chosen) .cwire-bends { display: inline; }
+.canvas-wire .cwire-bends circle { r: calc(4.6px / var(--zoom, 1)); fill: var(--page); stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); pointer-events: all; cursor: move; }
+.canvas-view.is-bending { cursor: move; & .canvas-pill { visibility: hidden; } }
 .canvas-wire .cwire-spark { r: calc(6px / var(--zoom, 1)); fill: color-mix(in oklab, var(--wire) 35%, white); filter: drop-shadow(0 0 calc(7px / var(--zoom, 1)) var(--wire)); }
 .canvas-wire.is-waiting .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1)); opacity: .95; }
 .canvas-wire.is-waiting .cwire-glow { opacity: .26; }
@@ -290,11 +301,11 @@
   top: 0;
   left: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   width: max-content;
   max-width: 420px;
-  margin: 12px 0 0;
   padding: 7px 8px 7px 13px;
   transform-origin: 0 0;
   border: 1px solid var(--line-strong);
@@ -308,8 +319,9 @@
 .canvas-pill-remove, .canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
 .canvas-pill-wait { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
 .canvas-pill-wait input { accent-color: var(--accent); }
-.canvas-pill.has-task { flex-wrap: wrap; width: 420px; }
-.canvas-pill.has-task > span { flex: 1 1 180px; }
+.canvas-pill > span { flex: 1 1 180px; }
+.canvas-pill:has(.canvas-pill-straight) > span { flex-basis: 100%; }
+.canvas-pill.has-task { width: 420px; }
 .canvas-pill-task { flex: 1 1 100%; min-height: 56px; max-height: 220px; margin: 1px 5px 1px 0; padding: 7px 10px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
 .canvas-pill-task::placeholder { color: var(--muted); }
 .canvas-guides i { position: absolute; top: 0; left: 0; z-index: 900; background: var(--accent); pointer-events: none; }
@@ -392,6 +404,9 @@
   .canvas-bar > i { margin: 0 2px; }
 }
 @container canvas-window (max-width: 360px) {
+  /* Модель с уровнем рассуждений и доступ в одну строку не помещаются. */
+  .canvas-window :is(#split-form, [data-part=split-form]) .composer-footer { flex-wrap: wrap; }
+  .canvas-window :is(#split-model, [data-part=split-model]) { flex: 1 1 calc(100% - 44px); }
   .cw-agent { display: none; }
 }
 

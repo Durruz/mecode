@@ -153,8 +153,8 @@ The canvas is a surface where chats, notes and sites lie side by side. Open it w
 
 Use it when several chats work on one task. For example, Claude writes the code, Codex reviews it, and the project site is open next to them:
 
-1. **Put chats side by side.** The **Chat** button below creates a new one, or drag an existing chat from the list on the left. A chat card is a real chat: you can type, attach files, change the agent, model and access, and stop a reply.
-2. **Connect them with a wire.** Drag from the dot on the top edge of the first card to the second chat.
+1. **Put chats side by side.** The **Chat** button below creates a new one, or drag an existing chat from the list on the left. A chat card is a real chat: you can type, attach files, change the agent, model, reasoning level and access, and stop a reply.
+2. **Connect them with a wire.** Drag from the dot on any side of the first card to the second chat.
 3. **Write to the second chat.** Its agent gets your message and the latest reply from the first one.
 4. **Ask everyone at once.** Hold Shift, drag around the cards and click **Discuss together**.
 
@@ -172,7 +172,13 @@ The **?** button at the bottom of the canvas shows the same with a picture.
 | Undo | Ctrl+Z on the canvas or the button below. |
 | Remove from the canvas | Delete or the card menu. The chat itself stays in the list. |
 
-**Wires.** With the next message, the agent gets the latest reply of the connected chat, the text of a note or the address of a site. What the agent has already seen is not sent again. The feed shows a “From the canvas: …” line. On its own, such a wire never starts anyone.
+**Wires.** Every side of a card has a dot: drag from it to another chat. With the next message, the agent gets the latest reply of the connected chat, the text of a note or the address of a site. What the agent has already seen is not sent again. The feed shows a “From the canvas: …” line. On its own, such a wire never starts anyone.
+
+**How the line runs.** Move the mouse straight and the canvas lays the wire by itself, starting from the side you took. Lead it around other cards and it stays the way you drew it.
+
+- To end at a certain side, release the mouse right at that edge: its dot lights up.
+- Drag a finished line anywhere to bend it. Click it and choose **Straighten** to let the canvas run it again.
+- To draw it differently, drag between the same cards once more. The wait and the task on the wire stay.
 
 **Working in a chain.** Click the wire between two chats and turn on **Wait for the answer**. Now a message in the second chat waits until the first one finishes. Write a task in the field below, such as “Check this and fix the mistakes”, and the second chat starts by itself as soon as the first one answers. The task is shown above the wire.
 

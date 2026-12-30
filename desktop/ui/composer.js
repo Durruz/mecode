@@ -49,8 +49,8 @@ function isModelApi(agent) {
   return Boolean(provider?.chat_api || provider?.claude_api);
 }
 
-function modelEntry(agent, id) {
-  const entries = modelEntries(agent);
+function modelEntry(agent, id, roomId = activeId) {
+  const entries = modelEntries(agent, roomId);
   return entries.find((entry) => entry.id === id) || (!id ? entries.find((entry) => entry.is_default) : null);
 }
 
@@ -73,7 +73,7 @@ function rememberedEffort(edit, save = false) {
   try {
     if (save && edit.effort !== "persistent") localStorage.setItem(key, edit.effort || "");
     const level = localStorage.getItem(key) || "";
-    if (regularEfforts(modelEntry(edit.agent,edit.model)).includes(level)) return level;
+    if (regularEfforts(modelEntry(edit.agent,edit.model,edit.id)).includes(level)) return level;
   } catch { /* Storage is optional. Auto is a valid fallback. */ }
   return "";
 }
@@ -151,7 +151,7 @@ function renderComposerControls(room) {
   $("model-toggle").hidden = !hasModels;
   const canEdit = connected && !creatingRoom && !room?.workflow;
   $("model-toggle").disabled = !hasModels || !canEdit || Boolean(room && !settings);
-  if (!hasModels && composerPanel === "model-toggle") closeComposerPopover();
+  if (!hasModels && composerPanel === "model-toggle" && composerPlace === mainPlace) closeComposerPopover();
   const [speed, cost] = fastText(composerAgent, entry);
   $("fast-toggle").hidden = !showFast;
   $("fast-toggle").disabled = !canEdit;
@@ -512,7 +512,9 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
 // include the interface zoom; positioning properties use unscaled CSS pixels.
 let stopComposerFit = null;
 // Окно роли открывает карточка агента: она перерисовывается, поэтому каждый раз ищем её заново.
-function composerOpener(key) { return key === "mode-role" ? modeRoleCard() : key === "chat-mode" ? composerPlace.modeButton : $(key); }
+function composerOpener(key) {
+  return key === "mode-role" ? modeRoleCard() : key === "chat-mode" ? composerPlace.modeButton : key === "model-toggle" ? composerPlace.modelButton : $(key);
+}
 
 function fitComposerPopover(key) {
   // На доске меню лежит поверх холста: внутри окна его обрезал бы край, а масштаб холста сделал бы нечитаемым.
@@ -538,8 +540,8 @@ function fitComposerPopover(key) {
     menu.style.bottom = upward ? (box.bottom - anchor) / scale - form.clientTop + "px" : "auto";
     menu.style.maxHeight = Math.max(0,Math.min(limit,(upward ? anchor - top : bottom - anchor) / scale)) + "px";
     menu.classList.toggle("below", !upward);
-    // Меню режима и окно роли стоят под своей кнопкой, а не у края поля.
-    if (whole) {
+    // Меню режима и окно роли стоят под своей кнопкой, а не у края поля. На доске у поля своего края нет, там так стоит и панель модели.
+    if (whole || composerPlace !== mainPlace) {
       const wide = menu.offsetWidth, room = box.width / scale;
       menu.style.left = Math.max(6, Math.min(room - wide - 8, (trigger.left - box.left) / scale)) + "px";
     }
@@ -833,14 +835,14 @@ function modelPinButton(edit, entry, pinned) {
   return star;
 }
 
-async function loadModelEditor(agent = composerAgent, handoff = false) {
-  const room = rooms.get(activeId);
-  const settings = composerAgentSettings(room, agent);
+async function loadModelEditor(agent = composerPlace.agent, handoff = false) {
+  const {id} = composerPlace;
+  const settings = composerAgentSettings(rooms.get(id), agent);
   if (!settings) return;
   const localCatalog = Boolean(providerInfo.get(agent)?.visible_models);
   const provider = providerInfo.get(agent);
   const freehand = provider?.freehand;
-  const edit = { id: activeId, agent, ...settings, loading: !localCatalog, handoff };
+  const edit = { id, agent, ...settings, loading: !localCatalog, handoff };
   modelEdit = edit;
   $("model-options").scrollTop = 0;
   if (freehand) return refreshChatModels(edit);
@@ -865,8 +867,11 @@ function renderModelPicker() {
   const list = $("model-options");
   const scrollTop = list.scrollTop;
   const levels = $("reasoning-options");
-  const activeModel = modelEntry(edit.agent, edit.model);
+  const activeModel = modelEntry(edit.agent, edit.model, edit.id);
   const custom = Boolean(providerInfo.get(edit.agent)?.visible_models);
+  // Во втором чате и на доске агента выбирают в списке получателей, а продолжить в новом чате можно из диалога.
+  const main = composerPlace === mainPlace;
+  $("composer-model-panel").querySelector(".picker-agents").hidden = !main;
   const externalTabs = $("picker-custom-providers");
   externalTabs.replaceChildren();
   for (const profile of acpProfiles.filter((item) => item.visible_models && item.enabled)) {
@@ -875,7 +880,7 @@ function renderModelPicker() {
     button.dataset.pickerAgent = profile.id;
     externalTabs.append(button);
   }
-  const entries = [...modelEntries(edit.agent)];
+  const entries = [...modelEntries(edit.agent, edit.id)];
   if (!custom) {
     if (!entries.some((entry) => entry.id === "")) entries.unshift({ id: "", name: tr("По умолчанию") });
     if (edit.model && !entries.some((entry) => entry.id === edit.model)) entries.push({ id: edit.model, name: edit.model });
@@ -884,7 +889,7 @@ function renderModelPicker() {
   const busy = edit.loading || agentWritePending || handoffPending;
   $("handoff-mode").hidden = !edit.handoff;
   $("cancel-handoff").disabled = handoffPending;
-  $("handoff").hidden = edit.handoff;
+  $("handoff").hidden = edit.handoff || !main;
   $("confirm-handoff").hidden = !edit.handoff;
   $("confirm-handoff").disabled = busy || !connected;
   for (const tab of document.querySelectorAll("[data-picker-agent]")) {
@@ -1795,12 +1800,12 @@ function initializeComposer() {
     });
   });
   $("fast-mode").addEventListener("click", (event) => {
-    if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model))) return;
+    if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model,modelEdit.id))) return;
     void changeModelSettings({fast: !modelEdit.fast},event.currentTarget);
   });
   $("persistent-mode").addEventListener("click", (event) => {
     const edit = modelEdit;
-    if (edit?.agent !== "codex" || !modelEntry(edit.agent,edit.model)?.persistent) return;
+    if (edit?.agent !== "codex" || !modelEntry(edit.agent,edit.model,edit.id)?.persistent) return;
     const enabled = edit.effort === "persistent";
     const previous = rememberedEffort(edit,!enabled);
     void changeModelSettings({effort:enabled ? previous : "persistent"},event.currentTarget);

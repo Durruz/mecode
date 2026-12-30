@@ -156,10 +156,10 @@ window.mecodeCanvas = (() => {
     }, () => { paintCamera(); landed?.(); });
   }
   const zoomBy = (factor, at = {x: size().w / 2, y: size().h / 2}) => { stopFlight(); moveCamera(g.zoomAt(camera, at, camera.zoom * factor)); };
-  // Дуги поднимаются над окнами, поэтому входят в видимую область.
+  // Дуги поднимаются над окнами, а нарисованные линии их обходят, поэтому входят в видимую область.
   function extent(list = board.nodes) {
     const ids = new Set(list.map(n => n.id)), marks = board.wires.filter(w => ids.has(w.from) && ids.has(w.to))
-      .map(w => ({...g.wirePath(byId(w.from), byId(w.to)).middle, w: 0, h: 0}));
+      .map(w => g.bounds(g.wirePath(byId(w.from), byId(w.to), w).spots.map(p => ({...p, w: 0, h: 0}))));
     return g.bounds([...list, ...marks, ...labels.map(l => ({x: l.x, y: l.y - 62, w: 0, h: 0}))]);
   }
   const fitAll = () => fly(g.fit(extent(), size()));
@@ -207,7 +207,7 @@ window.mecodeCanvas = (() => {
     const main = view.boards.find(b => b.id === "main");
     revision = view.revision;
     words = view.words;
-    board = {nodes: main.nodes, wires: main.wires.map(({from, to, wait, task}) => ({from, to, wait: Boolean(wait), task: task || ""}))};
+    board = {nodes: main.nodes, wires: main.wires.map(w => ({from: w.from, to: w.to, wait: Boolean(w.wait), task: w.task || "", ...shapeOf(w)}))};
     // Правка, которую окно не успело отправить перед закрытием.
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem(unsavedKey)); } catch { /* запись испорчена, остаётся доска из ядра */ }
@@ -294,16 +294,21 @@ window.mecodeCanvas = (() => {
   // ---- Окна ----
   function build(n) {
     const el = node("section", "canvas-window"), head = node("header", "cw-head"), body = node("div", "cw-body");
-    const card = node("div", "cw-card"), port = node("button", "cw-port"), title = node("strong", "cw-title");
+    const card = node("div", "cw-card"), title = node("strong", "cw-title");
     const view = {id: n.id, el, head, body, card, title, pane: null};
     el.dataset.id = n.id;
     el.dataset.kind = n.kind;
     el.tabIndex = 0;
-    port.type = "button";
-    port.title = tr("Потяните к чату, который получит это содержимое");
-    port.setAttribute("aria-label", tr("Соединить с чатом"));
-    port.tabIndex = -1; // с клавиатуры то же делает пункт меню «Связать с чатом…»
-    port.onclick = () => startLink(n.id);
+    const ports = g.sides.map(side => {
+      const port = node("button", "cw-port");
+      port.type = "button";
+      port.dataset.side = side;
+      port.title = tr("Потяните линию к чату, который получит это содержимое. Как проведёте, так она и ляжет.");
+      port.setAttribute("aria-label", tr("Соединить с чатом"));
+      port.tabIndex = -1; // с клавиатуры то же делает пункт меню «Связать с чатом…»
+      port.onclick = () => startLink(n.id, side);
+      return port;
+    });
     const more = settingsButton("", () => windowMenu(byId(n.id), more), "icon-button cw-tool");
     more.append(icon("more"));
     more.title = tr("Действия с окном");
@@ -361,7 +366,7 @@ window.mecodeCanvas = (() => {
       card.append(glyph("site"), view.cardTitle);
       head.append(reload, view.address, view.full, more);
     }
-    el.append(head, body, card, port);
+    el.append(head, body, card, ...ports);
     for (const edge of ["n", "e", "s", "w", "ne", "nw", "se", "sw"]) {
       const grip = node("i", "cw-grip");
       grip.dataset.edge = edge;
@@ -551,23 +556,31 @@ window.mecodeCanvas = (() => {
 
   // ---- Провода ----
   const wireKey = w => w.from + ">" + w.to;
+  // Стороны и изгибы, которые выбрал человек. Остальные провода доска ведёт сама.
+  const shapeOf = ({from_side, to_side, bends}) => ({...(from_side && {from_side}), ...(to_side && {to_side}), ...(bends?.length && {bends})});
+  function reshape(w, shape = {}) {
+    const next = shapeOf(shape); // `shape` бывает и самим проводом
+    for (const name of ["from_side", "to_side", "bends"]) delete w[name];
+    Object.assign(w, next);
+  }
   function paintWires() {
     const known = new Map([...lines.querySelectorAll(".canvas-wire")].map(el => [el.dataset.key, el]));
     for (const w of board.wires) {
       const from = byId(w.from), to = byId(w.to);
       if (!from || !to) continue;
-      const key = wireKey(w), shape = g.wirePath(seat(from), seat(to));
+      const key = wireKey(w), shape = g.wirePath(seat(from), seat(to), w);
       let group = known.get(key);
       if (!group) {
         group = svgNode("g", "canvas-wire");
         group.dataset.key = key;
-        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"), svgNode("circle"), svgNode("circle"), svgNode("text", "cwire-task"));
+        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"), svgNode("circle"), svgNode("circle"),
+          svgNode("text", "cwire-task"), svgNode("g", "cwire-bends"));
         loose.before(group);
       }
       known.delete(key);
       if (group.shape !== shape.d) {
         group.shape = shape.d;
-        const [hit, glow, line, start, end, task] = group.children;
+        const [hit, glow, line, start, end, task, bends] = group.children;
         for (const path of [hit, glow, line]) path.setAttribute("d", shape.d);
         for (const [circle, at] of [[start, shape.start], [end, shape.end]]) {
           circle.setAttribute("cx", at.x);
@@ -576,6 +589,12 @@ window.mecodeCanvas = (() => {
         task.setAttribute("x", shape.middle.x);
         task.setAttribute("y", shape.middle.y);
         task.setAttribute("dy", "-.75em");
+        bends.replaceChildren(...(w.bends ? g.bendSpots(seat(from), seat(to), w) : []).map(at => {
+          const dot = svgNode("circle");
+          dot.setAttribute("cx", at.x);
+          dot.setAttribute("cy", at.y);
+          return dot;
+        }));
       }
       const task = w.wait ? canvasPlain(w.task) : "", short = task.length > 44 ? task.slice(0, 43).trimEnd() + "…" : task;
       if (group.children[5].textContent !== short) group.children[5].textContent = short;
@@ -592,7 +611,6 @@ window.mecodeCanvas = (() => {
     const group = chosenWire && [...lines.querySelectorAll(".canvas-wire")].find(el => el.dataset.key === chosenWire);
     pill.hidden = !group;
     if (!group) { chosenWire = null; return; }
-    pill.style.translate = `${group.middle.x}px ${group.middle.y}px`;
     // Пока человек пишет задание, поле остаётся на месте вместе с курсором.
     if (pill.dataset.key === chosenWire && document.activeElement?.matches(".canvas-pill-task")) return;
     const key = pill.dataset.key = chosenWire, [from, to] = key.split(">").map(byId);
@@ -618,6 +636,11 @@ window.mecodeCanvas = (() => {
       label.append(box, tr("Ждать ответа"));
       parts.push(label);
     }
+    if (wire && g.drawn(wire)) {
+      const straighten = settingsButton(tr("Выпрямить"), () => change(() => reshape(own())), "canvas-pill-remove canvas-pill-straight");
+      straighten.title = tr("Вернуть линию, которую доска проводит сама");
+      parts.push(straighten);
+    }
     parts.push(settingsButton(tr("Убрать"), () => removeWire(key), "canvas-pill-remove"));
     if (from.kind === "chat" && wire?.wait) {
       const task = node("textarea", "canvas-pill-task");
@@ -641,24 +664,42 @@ window.mecodeCanvas = (() => {
     }
     pill.classList.toggle("has-task", Boolean(wire?.wait));
     pill.replaceChildren(...parts);
+    seatPill(group.middle);
+  }
+  // Подсказка стоит под серединой линии, а у края экрана отодвигается внутрь: все кнопки остаются на виду.
+  function seatPill(at) {
+    const {x, y, zoom} = camera, view = size(), spot = {x: x + at.x * zoom, y: y + at.y * zoom + 12};
+    if (spot.x > 0 && spot.x < view.w && spot.y > 0 && spot.y < view.h) {
+      spot.x = g.clamp(spot.x, 8, Math.max(8, view.w - pill.offsetWidth - 8));
+      spot.y = g.clamp(spot.y, 8, Math.max(8, view.h - pill.offsetHeight - 84)); // внизу панель доски
+    }
+    pill.style.translate = `${(spot.x - x) / zoom}px ${(spot.y - y) / zoom}px`;
   }
   function refreshBlanks() {
     for (const pane of api.panes()) pane.feed.querySelector(".cw-blank")?.replaceWith(blank(pane.id));
   }
   const removeWire = key => change(() => { board.wires = board.wires.filter(w => wireKey(w) !== key); chosenWire = null; });
-  function connect(from, to) {
+  /** `shape` — стороны и изгибы линии, которую провели мышью. */
+  function connect(from, to, shape = null) {
     linking = null;
     root.classList.remove("is-linking");
     const target = byId(to);
     if (!byId(from) || !target || from === to) return;
     if (target.kind !== "chat") return toast(tr("Провод ведёт в чат: заметка и сайт запросов не получают."));
-    if (board.wires.some(w => w.from === from && w.to === to)) return toast(tr("Эти окна уже соединены."));
-    change(() => board.wires.push({from, to}));
+    if (shape) shape = g.plain(byId(from), target, shape);
+    const known = board.wires.find(w => w.from === from && w.to === to);
+    if (known) {
+      // Линию провели заново: провод остаётся тем же, с ожиданием и заданием, и ложится по новому пути.
+      if (!shape || JSON.stringify(shapeOf(shape)) === JSON.stringify(shapeOf(known))) return toast(tr("Эти окна уже соединены."));
+      change(() => reshape(known, shape));
+      return toast(tr("Линия проведена заново."), true);
+    }
+    change(() => board.wires.push({from, to, ...shapeOf(shape || {})}));
     pulse([{from, to}]);
     toast(tr`«${nameOf(target)}» получит это со следующим запросом.`, true);
   }
-  function startLink(from) {
-    linking = from;
+  function startLink(from, side) {
+    linking = {from, side};
     root.classList.add("is-linking");
     toast(tr("Выберите чат, который получит содержимое этого окна. Esc — отмена."));
   }
@@ -855,6 +896,7 @@ window.mecodeCanvas = (() => {
   function arrange(kind) {
     const list = selected.size > 1 ? [...selected].map(byId).filter(Boolean) : board.nodes;
     if (list.length < 2) return toast(tr("Раскладывать пока нечего: на доске меньше двух окон."));
+    const ids = new Set(list.map(n => n.id));
     const start = g.bounds(list), s = size();
     let spots, next = [];
     if (kind === "grid") spots = g.grid(list, board.wires, start, s.w / s.h);
@@ -872,6 +914,8 @@ window.mecodeCanvas = (() => {
     settle(() => {
       labels = next;
       for (const n of list) Object.assign(n, spots.get(n.id));
+      // Линию рисовали для прежних мест: в новой раскладке обходить ей уже нечего.
+      for (const w of board.wires) if (ids.has(w.from) && ids.has(w.to)) reshape(w);
     });
     save();
     fly(g.fit(extent(list), size()));
@@ -1135,26 +1179,70 @@ window.mecodeCanvas = (() => {
       up(e, cancelled) { if (moved && cancelled) undo(); else if (moved) { save(); wake(); } }
     });
   }
-  function startWire(event, id) {
-    const from = byId(id);
-    let over = null, moved = false;
+  // Провод ведут от точки на стороне окна. Доска помнит путь мыши: обведут соседей — линия их обойдёт.
+  function startWire(event, id, side) {
+    const from = seat(byId(id)), trail = [];
+    let over = null, moved = false, line = null;
+    const mark = (next, goal) => {
+      if (over !== next) windows.get(over)?.el.classList.remove("is-target");
+      delete windows.get(over)?.el.dataset.goal;
+      over = next;
+      const view = windows.get(over);
+      if (!goal || !view) return;
+      view.el.classList.add("is-target");
+      view.el.dataset.goal = goal;
+    };
+    root.classList.add("is-wiring");
     grab(event, {
       move(e) {
         moved = true;
-        const p = g.toWorld(camera, pointOf(e));
-        loose.setAttribute("d", g.loosePath(seat(from), p).d);
-        const next = windowAt(e)?.dataset.id;
-        if (over !== next) {
-          windows.get(over)?.el.classList.remove("is-target");
-          over = next;
-          if (over && over !== id && byId(over)?.kind === "chat") windows.get(over).el.classList.add("is-target");
-        }
+        const p = g.toWorld(camera, pointOf(e)), last = trail.at(-1);
+        // Частые точки ничего не добавляют, а считать линию пришлось бы дольше.
+        if (!last || Math.hypot(p.x - last.x, p.y - last.y) * camera.zoom > 3) trail.push(p);
+        const next = windowAt(e)?.dataset.id, target = next !== id && byId(next)?.kind === "chat" ? seat(byId(next)) : null;
+        line = g.trace(from, side, trail.at(-1) === p ? trail : [...trail, p], target, camera.zoom);
+        loose.setAttribute("d", line.d);
+        mark(next, target && line.side);
       },
       up(e, cancelled) {
+        const to = over;
+        root.classList.remove("is-wiring");
         loose.removeAttribute("d");
-        windows.get(over)?.el.classList.remove("is-target");
-        if (!moved && !cancelled) startLink(id);
-        else if (!cancelled && over) connect(id, over);
+        mark(null);
+        if (cancelled) return;
+        if (!moved) startLink(id, side);
+        else if (to) connect(id, to, line.wire);
+      }
+    });
+  }
+  // Линию тянут за любое место: в нём появляется изгиб. Вернули на место — изгиб пропал.
+  function startBend(event, key) {
+    const first = pointOf(event), own = () => board.wires.find(w => wireKey(w) === key);
+    const ends = () => [own().from, own().to].map(id => seat(byId(id)));
+    let index = -1;
+    grab(event, {
+      move(e) {
+        if (!own()) return; // доску перечитали, и провода больше нет
+        const at = pointOf(e);
+        if (index < 0) {
+          if (Math.hypot(at.x - first.x, at.y - first.y) < 4) return;
+          const taken = g.bendAt(...ends(), own(), g.toWorld(camera, first), 14 / camera.zoom);
+          if (!taken) return;
+          remember();
+          root.classList.add("is-bending");
+          ({index} = taken);
+          reshape(own(), taken.wire);
+        }
+        reshape(own(), g.moveBend(...ends(), own(), index, g.toWorld(camera, at)));
+        paintWires();
+      },
+      up(e, cancelled) {
+        root.classList.remove("is-bending");
+        if (index < 0 || !own()) return;
+        if (cancelled) return undo();
+        reshape(own(), g.easeBend(...ends(), own(), index, 10 / camera.zoom));
+        paintWires();
+        save();
       }
     });
   }
@@ -1169,18 +1257,24 @@ window.mecodeCanvas = (() => {
     if (linking) {
       event.preventDefault();
       event.stopPropagation();
-      return id ? connect(linking, id) : cancelLink();
+      return id ? connect(linking.from, id, linking.side && {from_side: linking.side}) : cancelLink();
     }
     if (!view) {
       const wire = target.closest(".canvas-wire");
       root.focus({preventScroll: true});
       event.preventDefault();
-      if (wire) { choose(null); chosenWire = wire.dataset.key; return paintWires(); }
+      if (wire) {
+        choose(null);
+        chosenWire = wire.dataset.key;
+        paintWires();
+        return startBend(event, chosenWire);
+      }
       if (event.shiftKey) return startMarquee(event);
       choose(null);
       return startPan(event);
     }
-    if (target.closest(".cw-port")) { event.preventDefault(); return startWire(event, id); }
+    const port = target.closest(".cw-port");
+    if (port) { event.preventDefault(); return startWire(event, id, port.dataset.side); }
     const grip = target.closest(".cw-grip");
     if (grip) { event.preventDefault(); return startResize(event, id, grip.dataset.edge); }
     // Издалека окно целиком служит заголовком: поля ввода там всё равно не видно.

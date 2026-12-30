@@ -468,6 +468,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn redrawn_line_keeps_its_shape_and_what_the_agent_has_seen() {
+        let desk = Desk::new();
+        let shaped = |revision, bends: serde_json::Value| {
+            serde_json::from_value::<BoardDraft>(json!({
+                "revision": revision,
+                "nodes": [
+                    {"id": "a", "kind": "chat", "x": 0, "y": 0, "w": 420, "h": 560, "room": desk.rooms[0]},
+                    {"id": "b", "kind": "chat", "x": 500, "y": 0, "w": 420, "h": 560, "room": desk.rooms[1]}
+                ],
+                "wires": [{"from": "a", "to": "b", "from_side": "left", "to_side": "bottom", "bends": bends}]
+            })).unwrap()
+        };
+        desk.hub.save_board("main", shaped(0, json!([{"at": 0.5, "x": -300, "y": 40}]))).unwrap();
+        desk.say(0, Author::Codex, "Кольца готовы");
+        let shape = || {
+            let wire = desk.hub.canvas().boards[0].wires[0].clone();
+            (wire.from_side, wire.to_side, wire.bends.len())
+        };
+        assert_eq!(shape(), (Some(crate::canvas::Edge::Left), Some(crate::canvas::Edge::Bottom), 1));
+        desk.turn(AgentId::Codex, RunStatus::Ok);
+        assert!(desk.links(1, AgentId::Codex).is_none(), "второй раз то же не уходит");
+        desk.hub.save_board("main", shaped(1, json!([]))).unwrap();
+        assert_eq!(shape().2, 0);
+        assert!(desk.links(1, AgentId::Codex).is_none(), "линию провели заново, а содержимое агент уже видел");
+    }
+
+    #[test]
     fn saving_board_keeps_the_wait_flag() {
         let desk = Desk::new();
         desk.hub.save_board("main", wait_draft(&desk, 0, true)).unwrap();

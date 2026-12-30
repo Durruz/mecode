@@ -49,8 +49,12 @@
 :is(#split-chat,[data-part="split-chat"]) :is(#split-target,[data-part="split-target"]) { max-width: 65%; background: var(--selected); color: var(--text); }
 :is(#split-workspace,[data-part="split-workspace"]) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
 :is(#split-form,[data-part="split-form"]) .composer-footer { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-:is(#split-model,[data-part="split-model"]), :is(#split-permission,[data-part="split-permission"]) { flex: 1 1 0; }
+/* Модель слева, доступ справа у кнопки отправки: так же стоит главное поле ввода. */
+:is(#split-model,[data-part="split-model"]) { flex: 0 1 auto; height: 32px; font-size: 13px; }
+:is(#split-model,[data-part="split-model"]) .model-level { flex: 0 100 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:is(#split-permission,[data-part="split-permission"]) { flex: 0 1 auto; margin-left: auto; }
 :is(#split-send,[data-part="split-send"]) { margin-left: auto; }
+:is(#split-permission,[data-part="split-permission"]):not([hidden]) ~ :is(#split-send,[data-part="split-send"]) { margin-left: 0; }
 :is(#split-files,[data-part="split-files"]) { margin-block: 6px; }
 :is(#split-error,[data-part="split-error"]) { overflow-wrap: anywhere; }
 @container chats (max-width: 740px) {
@@ -101,7 +105,7 @@
 :root[data-design=orbit] .split-model-field {
   display:flex; align-items:center; gap:4px; min-width:0; flex:1 1 0;
 }
-:root[data-design=orbit] .split-model-field:has(select[hidden]) { display:none; }
+:root[data-design=orbit] .split-model-field:has(> .model-control[hidden]) { display:none; }
 :root[data-design=orbit] [data-part=split-permission] { flex:0 1 auto; max-width:35%; margin-left:auto; }
 :root[data-design=orbit] [data-part=split-send] { margin-left:0; }
 @media (min-width:651px) and (max-width:940px) {

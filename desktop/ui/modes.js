@@ -86,7 +86,8 @@ function shownMode(room) {
 // Это главное поле ввода, второй чат или окно доски (`SplitChat`). Меню и окно роли одни на всех: их открывает то место, где их позвали.
 const mainPlace = {
   get id() { return activeId ?? null; }, get form() { return composer; }, get input() { return draft; }, get panels() { return composer; },
-  get modeButton() { return $("chat-mode"); }, get modeSetup() { return $("mode-setup"); }, get agent() { return composerAgent; }
+  get modeButton() { return $("chat-mode"); }, get modeSetup() { return $("mode-setup"); }, get agent() { return composerAgent; },
+  get modelButton() { return $("model-toggle"); }
 };
 function modePlace(id) { return (id ?? null) === mainPlace.id ? mainPlace : paneFor(id) || mainPlace; }
 // Сообщение начинает новую работу, а не дополняет идущую.
@@ -386,7 +387,7 @@ function modeAgentFields(room, agent, access) {
     if (!provider?.visible_models && !entries.some(([id]) => id === "")) entries.unshift(["", tr("По умолчанию")]);
     if (!entries.some(([id]) => id === (settings.model || ""))) entries.push([settings.model || "", settings.model || tr("По умолчанию")]);
     fields.push(field("model", tr("Модель"), entries, settings.model || "", model => save({model, effort: "", fast: false})));
-    const levels = regularEfforts(modelEntry(agent, settings.model || ""));
+    const levels = regularEfforts(modelEntry(agent, settings.model || "", room.id));
     if (levels.length > 1) fields.push(field("effort", tr("Рассуждение"), levels.map(level => [level, level ? effortLabels[level] || level : tr("Авто")]),
       levels.includes(settings.effort || "") ? settings.effort || "" : "", effort => save({effort})));
     if (!provider?.visible_models && !modelCatalog?.[agent]) void loadModels().then(() => { if (composerPanel === "mode-role") renderModeRole(); }).catch(() => {});

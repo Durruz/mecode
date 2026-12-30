@@ -129,7 +129,7 @@ def check(page, folder, url):
 
     def link(source, target):
         source.locator(".cw-head").hover()
-        page.mouse.move(*middle(source.locator(".cw-port")))
+        page.mouse.move(*middle(source.locator(".cw-port[data-side=top]")))
         page.mouse.down()
         page.mouse.move(*middle(target.locator(".cw-body")), steps=8)
         page.mouse.up()

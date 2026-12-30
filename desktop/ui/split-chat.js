@@ -43,8 +43,8 @@ class SplitChat {
     this.el("split-now").onclick = () => void this.send(true);
     this.el("split-stop").onclick = () => stopChat(this.id);
     this.el("split-target").onchange = event => changeComposerTarget(event.target.value, this.id);
-    this.el("split-model").onchange = event => this.configure("model", event.target.value);
-    this.el("split-permission").onchange = event => this.configure("permission", event.target.value);
+    this.modelButton.onclick = () => showComposerPopover("model-toggle", this);
+    this.el("split-permission").onchange = event => this.allow(event.target.value);
     initializeModeButton(this);
     const files = this.el("split-picker");
     this.el("split-attach").onclick = () => {
@@ -57,11 +57,12 @@ class SplitChat {
     };
   }
 
-  // Место, где выбирают режим (modes.js): второй чат и окно доски устроены как главное поле ввода.
+  // Место, где выбирают режим и модель (modes.js, composer.js): второй чат и окно доски устроены как главное поле ввода.
   get form() { return this.el("split-form"); }
   get panels() { return this.form; }
   get modeButton() { return this.el("split-mode"); }
   get modeSetup() { return this.el("split-mode-setup"); }
+  get modelButton() { return this.el("split-model"); }
   get agent() {
     const target = rooms.get(this.id)?.default_target;
     return messageAgents.includes(target) ? target : "";
@@ -306,20 +307,14 @@ class SplitChat {
     workspace.textContent = shortWorkspace(room.workspace);
     workspace.title = room.workspace || "";
     const settings = target === "all" ? null : composerAgentSettings(room, target);
-    const model = this.el("split-model");
     const permission = this.el("split-permission");
-    model.hidden = permission.hidden = !settings || !this.el("split-target").value;
+    permission.hidden = !settings || !this.el("split-target").value;
+    this.renderModel(permission.hidden ? null : settings, target, disabled);
     if (!permission.hidden) {
-      const entries = modelEntries(target, id);
-      model.hidden = !entries.length;
-      const selected = settings.model || entries.find(entry => entry.is_default)?.id || "";
-      const models = entries.map(entry => [entry.id, entry.name || entry.id]);
-      if (!entries.some(entry => entry.id === selected)) models.unshift([selected, selected || tr("По умолчанию")]);
-      this.options(model, models, selected);
       const modes = availablePermissions(target, room);
       if (isModelApi(target) && providerPermissions(target).includes("edits")) modes.unshift("text");
       this.options(permission, modes.map(mode => [mode, permissionLabel(target, mode)]), effectivePermission(settings, room, target));
-      model.disabled = permission.disabled = disabled;
+      permission.disabled = disabled;
     }
     this.el("split-stop").hidden = !room.busy.length && !room.queued?.length;
     this.el("split-stop").disabled = !connected || stopping.has(id);
@@ -330,7 +325,26 @@ class SplitChat {
     this.updateSend();
   }
 
-  async configure(field, value) {
+  // Кнопка «модель · рассуждения»: открывает ту же панель, что и у главного поля ввода.
+  renderModel(settings, agent, disabled) {
+    const button = this.modelButton, [name, fast, level] = button.children;
+    button.hidden = !settings || !modelEntries(agent, this.id).length;
+    button.disabled = disabled;
+    if (button.hidden || disabled) {
+      if (composerPanel === "model-toggle" && composerPlace === this) closeComposerPopover();
+      if (button.hidden) return;
+    }
+    const entry = modelEntry(agent, settings.model || "", this.id), {effort = ""} = settings;
+    name.textContent = entry?.name || settings.model || tr("По умолчанию");
+    fast.hidden = !settings.fast || !canUseFast(agent, entry);
+    level.textContent = effortLabels[effort] || effort || tr("Авто");
+    // У модели без уровней выбирать нечего, слово «Авто» только сбивало бы.
+    level.hidden = !effort && regularEfforts(entry).length < 2;
+    const summary = [name.textContent, level.hidden ? "" : level.textContent, fast.hidden ? "" : tr("Ускорение")].filter(Boolean).join(" · ");
+    button.title = tr`Выбрать модель и уровень рассуждения. Сейчас: ${summary}`;
+  }
+
+  async allow(value) {
     const id = this.id;
     const agent = this.el("split-target").value;
     const current = composerAgentSettings(rooms.get(id), agent);
@@ -340,13 +354,9 @@ class SplitChat {
     this.renderControls();
     showChatError(id, null);
     try {
-      if (field === "model") {
-        await persistAgent(id, agent, {...current, model: value, effort: "", fast: false});
-      } else {
-        if (value === "full" && !await confirmChatAction(tr("Разрешить полный доступ?"), permissions.full[1], tr("Разрешить"))) return;
-        if (!isCurrent()) return;
-        await persistPermission(id, agent, current, value, isCurrent);
-      }
+      if (value === "full" && !await confirmChatAction(tr("Разрешить полный доступ?"), permissions.full[1], tr("Разрешить"))) return;
+      if (!isCurrent()) return;
+      await persistPermission(id, agent, current, value, isCurrent);
     } catch (error) {
       showChatError(id, error);
     } finally {
