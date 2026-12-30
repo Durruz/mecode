@@ -1182,6 +1182,7 @@ mod canvas;
 mod changes;
 mod handoff;
 mod handover;
+mod recall;
 mod login_link;
 mod claude_prompt;
 mod codex_prompt;

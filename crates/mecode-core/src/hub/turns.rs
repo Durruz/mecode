@@ -734,6 +734,9 @@ impl Hub {
         // Сводка подставляется только в новую сессию: продолжающая сессия CLI уже содержит разговор.
         let summary = session.is_none().then_some(st.room.summary_for(agent)).flatten()
             .map(|c|compaction::pinned_summary(st,&c.summary,c.seq_end));
+        // Сеанс CLI пропал посреди разговора, например сменился аккаунт. Моделям через API историю дают каждый раз, рецензенту — его задание.
+        let recall = (session.is_none() && !pair_review && (local || (has_claude_api && claude_mode == ClaudeMode::Full)))
+            .then(|| recall::memory(st, agent)).flatten();
         // Later fixes/reviews have a service message but usually no new user message.
         let mut query = fresh.clone();
         if fresh.iter().any(|m| m.kind == MessageKind::Pair)
@@ -754,6 +757,7 @@ impl Hub {
         let mut prompt_state = None;
         let (mut prompt, system, receipt) = if agent == AgentId::Codex {
             let mut input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.as_deref());
+            input.add_memory(recall.as_deref());
             input.add_links(links.as_ref());
             inline_rules = input.inline_rules;
             // A failed or interrupted turn must never leave a stale confirmation.
@@ -797,14 +801,16 @@ impl Hub {
         if pair_review && !matches!(agent, AgentId::Codex | AgentId::Claude) {
             prompt.push_str(crate::pair::REVIEW_SHAPE);
         }
-        if agent != AgentId::Codex && let Some(links) = &links {
-            prompt = format!("{}\n\n---\n\n{prompt}", links.text());
+        if agent != AgentId::Codex {
+            for front in [recall.clone(), links.as_ref().map(canvas::Links::text)].into_iter().flatten() {
+                prompt = format!("{front}\n\n---\n\n{prompt}");
+            }
         }
         let mut sections = receipt.as_ref().map(|r| r.prompt_chars).unwrap_or_else(|| {
             let text: usize = fresh.iter().map(|m| m.text.chars().count()).sum();
             let paths = format_chat(agent, &fresh, false).chars().count() - text;
             let (global, project) = own;
-            let summary = summary.as_deref().map_or(0, |s| s.chars().count());
+            let summary = [&summary, &recall].into_iter().flatten().map(|s| s.chars().count()).sum();
             let total = prompt.chars().count() + if inline_rules { system.chars().count() } else { 0 };
             let rules = total.saturating_sub(text + history_chars + global + project + paths + summary);
             [text + history_chars, global, project, paths, rules, summary]

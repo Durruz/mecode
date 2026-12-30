@@ -111,14 +111,21 @@ impl Prepared {
     }
 
     pub(super) fn add_links(&mut self, links: Option<&canvas::Links>) {
-        if let Some(links) = links {
-            let prefix = format!("{}\n\n---\n\n", links.text());
-            let n = prefix.chars().count();
-            self.text.insert_str(self.offset(), &prefix);
-            self.parts[4] += n;
-            self.receipt.prompt_chars[4] += n;
-            for count in &mut self.receipt.counts { *count += n as u64; }
-        }
+        if let Some(links) = links { self.add_front(&links.text(), 4); }
+    }
+
+    /// Память о прежнем разговоре: в расходе она стоит там же, где сводка сжатия.
+    pub(super) fn add_memory(&mut self, memory: Option<&str>) {
+        if let Some(memory) = memory { self.add_front(memory, 5); }
+    }
+
+    fn add_front(&mut self, text: &str, section: usize) {
+        let prefix = format!("{text}\n\n---\n\n");
+        let n = prefix.chars().count();
+        self.text.insert_str(self.offset(), &prefix);
+        self.parts[4] += n;
+        self.receipt.prompt_chars[section] += n;
+        for count in &mut self.receipt.counts { *count += n as u64; }
     }
 
     pub(super) fn split(mut self) -> (String, String, Receipt) {
@@ -555,6 +562,7 @@ impl Hub {
         );
         let links = self.linked_context(&rooms, &room.id, CODEX)
             .and_then(|l| l.unseen(room.sessions.contains_key(&CODEX)));
+        p.add_memory(st.filter(|_| !room.sessions.contains_key(&CODEX) && predicted.is_none()).and_then(|st| recall::memory(st, CODEX)).as_deref());
         p.add_links(links.as_ref());
         Ok(
             json!({"developerChars":if p.inline_rules && !room.sessions.contains_key(&CODEX) { p.developer.chars().count() } else { 0 },"shortenedChars":original.saturating_sub(history_chars),"historyChars":history_chars,"summaryChars":summary.as_ref().map_or(0,|s|s.chars().count()),"text":p.text,"mode":p.receipt.state.mode,"counts":p.receipt.counts,

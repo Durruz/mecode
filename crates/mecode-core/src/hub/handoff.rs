@@ -78,7 +78,7 @@ fn without_code(text: &str, written: &HashSet<String>) -> String {
     result.trim_end().to_owned()
 }
 
-fn excerpt(text: &str, budget: usize) -> String {
+pub(super) fn excerpt(text: &str, budget: usize) -> String {
     if text.chars().count() <= budget { return text.to_owned(); }
     if budget < 4 { return "…".into(); }
     let head = budget / 3;
