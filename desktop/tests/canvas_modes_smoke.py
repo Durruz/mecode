@@ -96,6 +96,7 @@ def check(w):
         assert zoom != "100"
         a.locator(".chat-mode-button").click()
         inside(menu)
+        menu.evaluate("el=>Promise.all(el.getAnimations().map(animation=>animation.finished))")  # меню вырастает при открытии
         plain = menu.locator("strong").first.evaluate("el=>el.getBoundingClientRect().height/el.offsetHeight")
         assert abs(plain - 1) < .02, ("меню масштаб холста не меняет", plain)
         page.keyboard.press("Escape")
