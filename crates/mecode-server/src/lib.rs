@@ -101,6 +101,7 @@ fn router_with_origin(
         .route("/api/runs/{id}/repeat", post(repeat_run))
         .route("/api/replays", get(replays))
         .route("/api/canvas", get(canvas))
+        .route("/api/canvas/arrange", post(arrange_board))
         // В заметках бывает много текста.
         .route("/api/canvas/{board}", put(save_board).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
         .route("/api/rooms/{id}/pair", post(start_pair))
@@ -532,6 +533,11 @@ async fn branch(
 /// Доска чатов: окна, провода и последние слова чатов.
 async fn canvas(State(hub): State<Arc<Hub>>) -> Json<mecode_core::hub::CanvasView> {
     Json(hub.canvas())
+}
+
+/// Новые места окон для раскладки. Доску это не меняет: её сохраняет окно, и раскладку можно отменить.
+async fn arrange_board(Json(ask): Json<mecode_core::canvas_layout::Request>) -> ApiResult<mecode_core::canvas_layout::Layout> {
+    Ok(Json(mecode_core::canvas_layout::arrange(&ask)?))
 }
 
 async fn save_board(

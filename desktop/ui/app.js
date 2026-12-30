@@ -81,7 +81,7 @@ function renderProfileTargets(target, disabled) {
   overflow.hidden = !collapse;
   const selected = options.find((profile) => profile.id === target);
   overflow.classList.toggle("current", Boolean(selected));
-  $("profile-overflow-label").textContent = selected?.label || tr("Агенты");
+  writeText($("profile-overflow-label"), selected?.label || tr("Агенты"));
   const summary = overflow.querySelector("summary");
   summary.title = selected?.name || tr("Выбрать агента");
   summary.setAttribute("aria-disabled", String(disabled));
@@ -315,6 +315,10 @@ markdown.renderer.rules.image = (tokens, index) => {
   return picture ? `<span class="markdown-picture"${picture}>${label}</span>` : label;
 };
 
+// Та же подпись заново — это новый текстовый узел: браузер пересчитал бы стили всей страницы.
+function writeText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
 function node(tag, className, value) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -612,7 +616,7 @@ function messageNode(message, day) {
     return article;
   }
   if (message.text) {
-    const issue = message.kind === "error" && providerIssue(message.text, message.author);
+    const issue = message.kind === "error" && providerIssue(message.issue);
     const body = issue ? providerDiagnostic(issue, message.text, message) : node("p", "message-body", message.kind === "error" || message.author === "system" ? trCore(message.text) : message.text);
     content.append(body);
     if (message.kind === "error" && !issue && message.author !== "system") appendIssueActions(content, {id: "other"}, message);
@@ -997,7 +1001,7 @@ function appendMessage(message, destination = feed) {
     return;
   }
   if (last?.dataset.day !== day) destination.append(node("div", "day-divider", day));
-  const article = messageNode(diagnostic ? {...message, kind: "error"} : message, day);
+  const article = messageNode(diagnostic ? {...message, kind: "error", issue: {id: "network"}} : message, day);
   if (diagnostic) legacyDiagnostics.set(article, {author: message.author, seq: message.seq, kind: message.kind, text: message.text.trim()});
   article.dataset.day = day;
   if (replyGroups.has(article)) article.dataset.firstSeq = message.seq;
@@ -1182,7 +1186,8 @@ function sortRooms(list) {
 
 function renderRoomSort() {
   const button = $("room-sort");
-  if (!button) return;
+  if (!button || button.dataset.sort === roomSort) return;
+  button.dataset.sort = roomSort;
   const created = roomSort === "created";
   button.replaceChildren(sidebarGlyph('sort'), node('span','', created ? tr('По созданию') : tr('По активности')));
   button.title = created
@@ -1423,6 +1428,13 @@ function shortWorkspace(path) {
   return String(path || '').split(/[\\/]/).filter(Boolean).pop() || tr('Без папки');
 }
 
+// Всё, от чего зависит вид строки. Пока это прежнее, строка остаётся в списке нетронутой.
+function roomRowKey(room, today) {
+  const run = modeState(room), from = room.branch;
+  return [room.title, room.workspace, from ? `${from.room}/${from.seq}/${rooms.get(from.room)?.title || ""}` : "", Math.floor(roomStamp(room) / 60000), today, roomIsUnread(room),
+    room.id === activeId, hasRoomDraft(room.id), run?.title || "", Boolean(run?.asks), room.busy.length > 0, Boolean(room.queued?.length), pinnedRooms.has(room.id)].join("\u0001");
+}
+
 function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
   const row = node("div", "room-row");
   const unread = roomIsUnread(room);
@@ -1564,14 +1576,14 @@ function renderRooms() {
   const focusPinId = focusElement?.classList.contains("room-pin") ? focusId : null;
   const focusMoreId = focusElement?.classList.contains("room-more") ? focusId : null;
   const query = $("room-search").value.trim().toLocaleLowerCase();
-  list.replaceChildren();
   const sorted = sortRooms([...rooms.values()]
     .filter(isListedRoom)
     .filter((room) => Boolean(room.archived) === showArchive)
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
   if (roomSort === "activity" && !query) newestListedRoom = sorted[0] || null;
-  if (!sorted.length) list.append(node("p", "rooms-empty", query ? tr("Чаты не найдены") : showArchive ? tr("Архив пуст") : tr("Чатов пока нет")));
-  appendRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  paintRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  // Порядок сменился, и строка с фокусом переехала вместе с ним.
+  if (focusElement?.isConnected && document.activeElement !== focusElement) focusElement.focus({ preventScroll: true });
   if (!roomMenu.hidden && roomMenuTarget) {
     roomMenuTrigger = [...list.querySelectorAll(".room-more")].find((element) => element.dataset.room === roomMenuTarget) || null;
     roomMenuTrigger?.setAttribute("aria-expanded", "true");
@@ -1932,9 +1944,9 @@ function renderControls() {
   const workflow = workflowRunsByRoom.get(activeId);
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
   const title = room?.title || tr("Чаты проекта");
-  $("room-title").textContent = title;
+  writeText($("room-title"), title);
   $("room-actions").hidden = !room;
-  $("project-name").textContent = workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || tr("Выбрать папку");
+  writeText($("project-name"), workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || tr("Выбрать папку"));
   $("change-workspace").title = workspace ? tr`Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : tr("Выбрать папку для новых чатов");
   $("change-workspace").setAttribute("aria-label", workspace ? tr`Выбрать папку. Сейчас: ${workspace}` : tr("Выбрать рабочую папку"));
   $("change-workspace").disabled = !connected || creatingRoom || choosingWorkspace || sending.has(activeId) || !window.__TAURI__?.dialog?.open;
@@ -1942,7 +1954,7 @@ function renderControls() {
   $("new-room").disabled = !connected || creatingRoom || choosingWorkspace;
   $("rename-room").disabled = !connected;
   $("archive-room").disabled = !connected;
-  $("archive-room").textContent = rooms.get(activeId)?.archived ? tr("Вернуть из архива") : tr("Архивировать");
+  writeText($("archive-room"), rooms.get(activeId)?.archived ? tr("Вернуть из архива") : tr("Архивировать"));
   $("continue-room").disabled = !connected;
   $("worktree-room").disabled = !connected || !room || worktreesInProgress.has(activeId) || !window.__TAURI__?.core?.invoke;
   $("delete-room").disabled = !connected;

@@ -53,6 +53,8 @@
 .history-pinned {display:grid;color:var(--accent);transform:rotate(25deg)}
 #sidebar .room-row {position:relative;display:flex;align-items:center;padding:0;margin:0;gap:0;min-width:0;border-radius:10px;background:transparent;box-shadow:none}
 #sidebar .room-row:hover,#sidebar .room-row:focus-within {background:var(--hover)}
+/* Чатов бывают сотни, а видно двадцать: остальные браузер не раскладывает и не пересчитывает. */
+#sidebar .room-row:not(:hover,:focus-within) {content-visibility:auto;contain-intrinsic-size:auto 46px}
 #sidebar .room-row:has([aria-current=true]) {background:var(--selected);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 19%,transparent) inset}
 #sidebar .room-row:has([aria-current=true])::before {content:'';position:absolute;left:1px;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--accent);pointer-events:none}
 #sidebar .room-row>.room-button {border:0;min-height:53px;padding:8px 10px 8px 12px;gap:6px;border-radius:inherit}

@@ -5,6 +5,8 @@
   min-width: 0;
   min-height: 0;
   container: chats / inline-size;
+  /* Размер колонке задаёт окно, а не её содержимое: набор текста не раскладывает заново боковые панели. */
+  contain: size;
 }
 .chat-panes > .conversation { flex: 1 1 0; }
 .projects-open :is(#split-chat,[data-part="split-chat"]) { display: none; }

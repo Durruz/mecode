@@ -93,7 +93,7 @@ def check(page, folder, _url):
     page.evaluate("""error => {
         const rows = history.get(activeId);
         rows.set(error.seq, {...error, kind:'chat'});
-        rows.set(error.seq+1, {...error, seq:error.seq+1});
+        rows.set(error.seq+1, {...error, seq:error.seq+1, issue:{id:'network'}});  // разбор присылает ядро, на диске его нет
         rows.set(error.seq+2, {...error, seq:error.seq+2, text:'\u0060claude\u0060 завершился с кодом Some(1)\\n'});
         renderFeed(true);
     }""", claude[0])

@@ -280,7 +280,7 @@ function renderModes(place) {
     const reason = item.reason();
     option.classList.toggle("is-off", Boolean(reason));
     option.setAttribute("aria-disabled", String(Boolean(reason)));
-    option.querySelector("small").textContent = reason || modeTexts[option.dataset.mode];
+    writeText(option.querySelector("small"), reason || modeTexts[option.dataset.mode]);
   }
   place.form.classList.toggle("has-mode", Boolean(mode));
   const box = place.modeSetup, view = mode && !holding ? modes[mode].setup(room, place.id) : null;

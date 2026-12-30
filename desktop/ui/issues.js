@@ -57,42 +57,23 @@ function refreshModelCatalog() {
   void loadModels().catch(() => {});
 }
 
-function providerIssue(text, author = "") {
-  const t = String(text || "").toLowerCase();
-  if (t.includes("песочница codex не запустилась")) { // i18n: текст ядра
-    return { id: "sandbox", label: tr("Песочница Codex не запустилась"),
-      hint: tr("В настройках Codex выбрана песочница с правами администратора, но Windows её не подготовила. Поэтому Codex не может выполнять команды и читать файлы. Обычной песочнице такие права не нужны: она тоже ограничивает запись, но слабее закрывает сеть.") };
-  }
-  const program = /не удалось запустить `([^`]+)`/.exec(t)?.[1];
-  if (program) {
-    const agent = /(?:^|[\\/])(claude|codex)(?:\.exe|\.cmd)?(?: app-server)?$/.exec(program)?.[1] || (cliNames[author] ? author : undefined);
-    return { id: "missing", agent, label: agent ? tr`${cliNames[agent]} не найден` : tr("Программа агента не найдена"),
-      hint: agent ? tr("Mecode может установить его сам.") : tr("Проверьте команду запуска в настройках подключения.") };
-  }
-  if (t.includes("request blocked before it reached anthropic") && /\b403\b/.test(t)) {
-    return { id: "network", label: tr("Anthropic отклонил запрос из этой сети"), code: "HTTP 403",
-      hint: tr("Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет.") };
-  }
-  if (/\b403\b/.test(t)) {
-    return { id: "forbidden", label: tr("Провайдер отклонил запрос"), code: "HTTP 403",
-      hint: tr("Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера.") };
-  }
-  if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк|api-ключ не найден/.test(t)) {
-    return { id: "auth", label: tr("Нужен вход"), hint: tr("Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос.") };
-  }
-  if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|hit your [\w -]*limit|insufficient_quota|лимит/.test(t)) {
-    return { id: "limit", label: tr("Лимит исчерпан"), hint: tr("Дождитесь обновления лимита или продолжите с другим агентом.") };
-  }
-  if (/\b529\b|overloaded|service unavailable|internal server error|bad gateway|gateway timeout|high demand|(?:http|status|error)[\s:]*(?:code[\s:]*)?5\d\d\b/.test(t)) {
-    return { id: "overloaded", label: tr("Сервис перегружен"), hint: tr("Это временно. Подождите минуту и повторите.") };
-  }
-  if (/enotfound|econnrefused|econnreset|etimedout|eai_again|fetch failed|getaddrinfo|dns error|connection error|connection refused|connection reset|unable to connect|error sending request|stream disconnected|network error|timed out|превышено время/.test(t)) {
-    return { id: "offline", label: tr("Нет связи с сервисом"), hint: tr("Проверьте интернет, VPN или прокси и повторите.") };
-  }
-  if (/interrupted|aborted|cancell?ed|прерван|оборван/.test(t)) {
-    return { id: "interrupted", label: tr("Ход прерван"), hint: tr("Агент не закончил ответ. Его можно запустить заново с того же сообщения.") };
-  }
-  return null;
+// Что случилось, решает ядро (issue.rs) и присылает вместе с ошибкой: {id, agent}. Здесь подписи и подсказки.
+const issueTexts = {
+  sandbox: [tr("Песочница Codex не запустилась"), tr("В настройках Codex выбрана песочница с правами администратора, но Windows её не подготовила. Поэтому Codex не может выполнять команды и читать файлы. Обычной песочнице такие права не нужны: она тоже ограничивает запись, но слабее закрывает сеть.")],
+  missing: [tr("Программа агента не найдена"), tr("Проверьте команду запуска в настройках подключения.")],
+  network: [tr("Anthropic отклонил запрос из этой сети"), tr("Проверьте сеть и настройки VPN или прокси. Повторный вход не поможет."), "HTTP 403"],
+  forbidden: [tr("Провайдер отклонил запрос"), tr("Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера."), "HTTP 403"],
+  auth: [tr("Нужен вход"), tr("Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос.")],
+  limit: [tr("Лимит исчерпан"), tr("Дождитесь обновления лимита или продолжите с другим агентом.")],
+  overloaded: [tr("Сервис перегружен"), tr("Это временно. Подождите минуту и повторите.")],
+  offline: [tr("Нет связи с сервисом"), tr("Проверьте интернет, VPN или прокси и повторите.")],
+  interrupted: [tr("Ход прерван"), tr("Агент не закончил ответ. Его можно запустить заново с того же сообщения.")]
+};
+function providerIssue(issue) {
+  const [label, hint, code] = issueTexts[issue?.id] || [];
+  if (!label) return null;
+  if (issue.id === "missing" && cliNames[issue.agent]) return {...issue, label: tr`${cliNames[issue.agent]} не найден`, hint: tr("Mecode может установить его сам.")};
+  return {...issue, label, hint, code};
 }
 
 // Когда обновится исчерпанный лимит. Без точных данных ничего не обещаем.

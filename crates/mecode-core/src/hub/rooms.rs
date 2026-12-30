@@ -645,7 +645,7 @@ impl Hub {
 
     pub(crate) fn record_message(&self, st: &mut RoomState, msg: Message) {
         st.messages.push(msg.clone());
-        self.emit(Event::Message { room_id: st.room.id.clone(), message: msg });
+        self.emit(Event::Message { room_id: st.room.id.clone(), message: msg.into() });
     }
 
     /// Новый чат в той же папке, куда переносится история текущего (как «Hand off to new thread»).

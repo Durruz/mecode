@@ -139,12 +139,12 @@ function renderComposerControls(room) {
   $("model-dot").className = `agent-dot ${custom ? "profile-dot" : composerAgent}`;
   const currentModel = modelLabel(composerAgent, settings?.model || "");
   const agentName = names[composerAgent];
-  $("model-current").textContent = custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`;
+  writeText($("model-current"), custom ? currentModel.split("/").at(-1) : `${agentName} · ${currentModel}`);
   const effortLabel = effortLabels[effort] || effort || tr("Авто");
   const entry = modelEntry(composerAgent, settings?.model || "");
   const showFast = Boolean(room && settings) && canUseFast(composerAgent, entry);
   const fast = showFast && settings.fast;
-  $("effort-current").textContent = effortLabel;
+  writeText($("effort-current"), effortLabel);
   // Уровень подберётся вместе с моделью: «Авто» рядом читалось бы как второй выбор.
   const automatic = settings?.model === AUTO_MODEL;
   $("effort-current").hidden = automatic;
@@ -162,7 +162,7 @@ function renderComposerControls(room) {
   $("fast-toggle").title = `${speed}${fast ? tr(" включено") : ""}. ${cost}`;
   $("permission-toggle").disabled = !canEdit || Boolean(room && !settings);
   $("permission-toggle").classList.toggle("full-access", effective === "full");
-  $("permission-current").textContent = permissionLabel(composerAgent, effective);
+  writeText($("permission-current"), permissionLabel(composerAgent, effective));
   $("permission-toggle").title = tr`Выбрать режим доступа. Сейчас: ${$("permission-current").textContent}`;
   if (composerPanel === "permission-toggle") {
     if (permissionAgent === composerAgent) renderPermissionPicker(settings);
@@ -587,7 +587,7 @@ function renderChatMode(mode, disabled, place = mainPlace) {
   if (disabled && opened) closeComposerPopover();
   const option = $("chat-mode-menu").querySelector(`[data-mode="${mode}"]`), name = option.querySelector("strong").textContent;
   trigger.dataset.mode = mode;
-  trigger.firstElementChild.textContent = !modes[mode] && place.plainMode || option.dataset.short || name;
+  writeText(trigger.firstElementChild, !modes[mode] && place.plainMode || option.dataset.short || name);
   trigger.setAttribute("aria-label", tr("Режим чата · ") + name);
   // Меню одно на все чаты: отмечаем в нём режим того, где оно открыто, а закрытое показывает главный.
   if (opened || place === mainPlace && composerPanel !== "chat-mode") markChatMode(mode);

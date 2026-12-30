@@ -964,7 +964,7 @@ impl Message {
 pub enum Event {
     AcpProfilesChanged,
     ProjectPermissionsChanged,
-    Message { room_id: String, message: Message },
+    Message { room_id: String, message: crate::issue::Shown },
     AgentProgress { room_id: String, agent: AgentId, text: String },
     /// План агента изменился. Приходит целиком. После хода остаётся записью в истории.
     AgentPlan { room_id: String, agent: AgentId, plan: crate::plan::Plan },

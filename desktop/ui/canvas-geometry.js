@@ -6,7 +6,7 @@ const canvasGeometry = (() => {
   const minZoom = .1, maxZoom = 1.6;
   // Мельче текст ленты не прочесть: окно показывает карточку, а лента спит.
   const liveZoom = .45;
-  const gap = 40;
+  const gap = 40; // такой же воздух оставляют раскладки в canvas_layout.rs
   const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
   const center = box => ({x: box.x + box.w / 2, y: box.y + box.h / 2});
 
@@ -80,27 +80,6 @@ const canvasGeometry = (() => {
     return {dx: x?.shift || 0, dy: y?.shift || 0, guides};
   }
 
-  // Порядок чтения: строки сверху вниз, внутри строки слева направо.
-  function readingOrder(boxes) {
-    const rows = [];
-    for (const box of [...boxes].sort((a, b) => a.y - b.y || a.x - b.x)) {
-      const row = rows.find(r => center(box).y < r.y + r.h && center(box).y > r.y);
-      if (row) row.items.push(box);
-      else rows.push({y: box.y, h: box.h, items: [box]});
-    }
-    return rows.flatMap(row => row.items.sort((a, b) => a.x - b.x));
-  }
-  // Сначала источник, потом тот, кто его читает. Если провода замкнуты, решает место на доске.
-  function flowOrder(boxes, wires) {
-    const left = readingOrder(boxes), order = [];
-    while (left.length) {
-      const ids = new Set(left.map(b => b.id));
-      const next = Math.max(0, left.findIndex(b => !wires.some(w => w.to === b.id && w.from !== b.id && ids.has(w.from))));
-      order.push(...left.splice(next, 1));
-    }
-    return order;
-  }
-
   // Замкнёт ли провод круг: из его конца уже можно дойти до начала.
   function closesLoop(wires, from, to) {
     const seen = new Set(), next = [to];
@@ -112,58 +91,6 @@ const canvasGeometry = (() => {
       for (const w of wires) if (w.from === id) next.push(w.to);
     }
     return false;
-  }
-
-  function place(columns, start) {
-    const spots = new Map();
-    let x = start.x;
-    for (const column of columns) {
-      let y = start.y;
-      for (const box of column) {
-        spots.set(box.id, {x, y});
-        y += box.h + gap;
-      }
-      x += Math.max(0, ...column.map(b => b.w)) + gap;
-    }
-    return spots;
-  }
-  // Число столбцов выбирается так, чтобы сетка лучше всего заполнила окно.
-  function grid(boxes, wires, start, aspect) {
-    const order = flowOrder(boxes, wires);
-    const build = count => {
-      const spots = new Map(), widths = [];
-      order.forEach((box, i) => { widths[i % count] = Math.max(widths[i % count] || 0, box.w); });
-      let y = start.y;
-      for (let i = 0; i < order.length; i += count) {
-        const row = order.slice(i, i + count);
-        let x = start.x;
-        row.forEach((box, n) => { spots.set(box.id, {x, y}); x += widths[n] + gap; });
-        y += Math.max(...row.map(b => b.h)) + gap;
-      }
-      const size = bounds(order.map(b => ({...b, ...spots.get(b.id)})));
-      return {spots, zoom: Math.min(aspect / size.w, 1 / size.h)};
-    };
-    let best = null;
-    for (let count = 1; count <= order.length; count++) {
-      const next = build(count);
-      if (!best || next.zoom > best.zoom * 1.001) best = next;
-    }
-    return best?.spots || new Map();
-  }
-  function row(boxes, wires, start) {
-    return place(flowOrder(boxes, wires).map(box => [box]), start);
-  }
-  // Столбец на каждую группу, заголовок над столбцом. `keyOf` возвращает {key, label, rank}.
-  function groups(boxes, start, keyOf) {
-    const found = new Map();
-    for (const box of readingOrder(boxes)) {
-      const {key, label, rank = 0} = keyOf(box);
-      if (!found.has(key)) found.set(key, {label, rank, items: []});
-      found.get(key).items.push(box);
-    }
-    const columns = [...found.values()].sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
-    const spots = place(columns.map(c => c.items), start);
-    return {spots, labels: columns.map(c => ({text: c.label, count: c.items.length, ...spots.get(c.items[0].id)}))};
   }
 
   // ---- Провода ----
@@ -414,5 +341,5 @@ const canvasGeometry = (() => {
   }
 
   return {minZoom, maxZoom, liveZoom, gap, clamp, center, toWorld, zoomAt, bounds, fit, overlaps, screen, freeSpot, snap,
-    readingOrder, flowOrder, closesLoop, grid, row, groups, sides: Object.keys(edges), anchor, drawn, plain, wirePath, trace, bendSpots, bendAt, moveBend, easeBend, awake};
+    closesLoop, sides: Object.keys(edges), anchor, drawn, plain, wirePath, trace, bendSpots, bendAt, moveBend, easeBend, awake};
 })();

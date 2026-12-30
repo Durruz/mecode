@@ -12,28 +12,16 @@ function context(extra = {}) {
   return ctx;
 }
 
-test("Ошибка агента: по тексту понятно, что случилось", () => {
+test("Ошибка агента: разбор из ядра превращается в подпись и подсказку", () => {
   const {providerIssue} = context();
-  const cases = {
-    missing: ["не удалось запустить `claude`: установлен ли он и есть ли в PATH?: program not found", "не удалось запустить `codex app-server`", "не удалось запустить `D:\\cli\\claude.exe`: установлен ли он и есть ли в PATH?"],
-    auth: ["API Error: 401 OAuth token has expired", "Not logged in · Please run /login", "API-ключ не найден. Добавьте его в настройках агентов."],
-    limit: ["You've hit your limit · resets 3pm", "You've hit your 5-hour limit · resets 9:10pm (Europe/Moscow)", "HTTP 429 Too Many Requests", "You've hit your usage limit."],
-    overloaded: ["API Error: 529 Overloaded", "API Error: 500 Internal server error", "Selected model is at capacity: high demand"],
-    offline: ["API Error: Connection error.", "getaddrinfo ENOTFOUND api.anthropic.com", "stream disconnected before completion: error sending request for url", "Unable to connect to API (ECONNREFUSED)"],
-    network: ["API Error: Request blocked before it reached Anthropic's API (HTTP 403)"],
-    forbidden: ["HTTP 403: model is not available"],
-    interrupted: ["Ход прерван перезапуском"],
-  };
-  for (const [id, texts] of Object.entries(cases)) for (const text of texts) assert.equal(providerIssue(text)?.id, id, text);
-  assert.equal(providerIssue(cases.missing[0]).agent, "claude");
-  assert.equal(providerIssue(cases.missing[1]).agent, "codex");
-  assert.equal(providerIssue(cases.missing[2]).agent, "claude");
-  assert.equal(providerIssue("не удалось запустить `opencode`: установлен ли он и есть ли в PATH?").agent, undefined);
-  assert.equal(providerIssue("Песочница Codex не запустилась, поэтому его команды не выполняются.").id, "sandbox");
-  // Своя команда запуска: агента называет автор сообщения.
-  assert.equal(providerIssue("не удалось запустить `D:\\my-cli.exe app-server`", "codex").agent, "codex");
-  // Число пятьсот в тексте — ещё не ошибка сервера.
-  assert.equal(providerIssue("Файл длиннее 500 строк"), null);
+  for (const id of ["sandbox", "missing", "network", "forbidden", "auth", "limit", "overloaded", "offline", "interrupted"]) {
+    const issue = providerIssue({id});
+    assert.ok(issue.id === id && issue.label && issue.hint, id);
+  }
+  assert.equal(providerIssue({id: "missing", agent: "codex"}).label, "Codex не найден");
+  assert.equal(providerIssue({id: "forbidden"}).code, "HTTP 403");
+  assert.equal(providerIssue(undefined), null);
+  assert.equal(providerIssue({id: "новая причина"}), null, "ядро новее окна: ошибка показывается обычным текстом");
 });
 
 test("Ошибка агента: время обновления лимита берётся только из точных данных", () => {

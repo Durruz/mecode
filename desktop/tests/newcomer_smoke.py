@@ -204,7 +204,7 @@ def check(page, folder, _url):
 
     # Песочница Codex не запустилась: причина понятна, а другой вид включает сам человек.
     page.evaluate("""()=>{const id=activeId,seq=historyPages.get(id).latest+1;
-      applyEvent({type:'message',room_id:id,message:{seq,author:'codex',kind:'error',ts:new Date().toISOString(),text:'Песочница Codex не запустилась, поэтому его команды не выполняются.'}});}""")
+      applyEvent({type:'message',room_id:id,message:{seq,author:'codex',kind:'error',ts:new Date().toISOString(),text:'Песочница Codex не запустилась, поэтому его команды не выполняются.',issue:{id:'sandbox'}}});}""")
     card = feed.locator(".message.error").last
     card.get_by_text("Песочница Codex не запустилась", exact=True).wait_for()
     shot("sandbox")

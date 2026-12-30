@@ -5166,6 +5166,7 @@
   "радиус скругления — не больше 24 px": "the corner radius can be up to 24 px",
   "размер текста должен быть normal или large": "the text size must be normal or large",
   "размер шрифта терминала — от 10 до 24": "the terminal font size must be from 10 to 24",
+  "раскладка не подходит для этой доски": "this layout does not fit the canvas",
   "рассуждение по умолчанию": "default reasoning",
   "режим доступен только в обычном неархивном чате": "this mode is available only in a regular chat that is not archived",
   "режим не поддерживается адаптером": "the adapter does not support this mode",

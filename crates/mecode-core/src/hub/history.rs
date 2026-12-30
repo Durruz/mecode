@@ -65,7 +65,7 @@ pub struct HistoryPage {
     /// Планы агентов, которые сейчас работают.
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     plans: HashMap<AgentId, crate::plan::Plan>,
-    rows: Vec<Message>,
+    rows: Vec<crate::issue::Shown>,
     previous: Option<u64>,
     next: Option<u64>,
     latest: u64,
@@ -81,7 +81,7 @@ pub struct HistoryPage {
 #[serde(untagged)]
 enum HistoryEvent {
     Row(u64),
-    Message(Message),
+    Message(crate::issue::Shown),
 }
 #[derive(Serialize)]
 struct Marker {
@@ -205,14 +205,14 @@ fn page(all: &[Message], focus: Option<u64>, before_clear: bool, compact: bool) 
             if compact && (first + start..first + end).contains(&index) {
                 HistoryEvent::Row(m.seq)
             } else {
-                HistoryEvent::Message(m.clone())
+                HistoryEvent::Message(m.clone().into())
             }
         })
         .collect();
     HistoryPage {
         previews: HashMap::new(),
         plans: HashMap::new(),
-        rows: visible[start..end].to_vec(),
+        rows: visible[start..end].iter().cloned().map(Into::into).collect(),
         previous,
         next,
         latest: all.last().map_or(0, |m| m.seq),

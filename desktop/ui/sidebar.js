@@ -72,6 +72,34 @@ function sidebarGlyph(name) {
   for(const [k,v] of Object.entries({viewBox:'0 0 24 24',width:16,height:16,'aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':name==='more'?3.4:1.9,'stroke-linecap':'round','stroke-linejoin':'round'})) svg.setAttribute(k,v);
   path.setAttribute('d',paths[name]);svg.append(path);return svg;
 }
+// Строки списка живут между перерисовками: каждое событие чата меняет одну-две, а не все.
+let shownRooms={shape:"",rows:new Map()};
+function paintRoomGroups(list, sorted, query, buildRow) {
+  const today=new Date().toDateString(), rows=new Map();
+  const fresh=room=>{
+    const key=roomRowKey(room,today), known=shownRooms.rows.get(room.id)||rows.get(room.id);
+    const entry=known?.key===key?known:{key,row:buildRow(room)};
+    rows.set(room.id,entry);
+    return entry;
+  };
+  const pinned=(window.mecodeDesk?.get("folders",[])||[]).join();
+  const shape=JSON.stringify([query,showArchive,historyProjects,pinned,today,[...collapsedHistory],sorted.map(room=>[room.id,pinnedRooms.has(room.id),
+    historyProjects?workspaceKey(room.workspace)+(projectForWorkspace(room.workspace)?.name||""):query?"":roomDayGroup(roomStamp(room))])]);
+  if (shape===shownRooms.shape && list.childElementCount) {
+    for (const room of sorted) {
+      const known=shownRooms.rows.get(room.id);
+      if (!known) continue; // группа свёрнута, строки ещё нет
+      const next=fresh(room);
+      if (next!==known) known.row.replaceWith(next.row);
+    }
+    shownRooms.rows=rows;
+    return;
+  }
+  list.replaceChildren();
+  if (!sorted.length) list.append(node("p","rooms-empty",query?tr("Чаты не найдены"):showArchive?tr("Архив пуст"):tr("Чатов пока нет")));
+  appendRoomGroups(list,sorted,query,room=>fresh(room).row);
+  shownRooms={shape,rows};
+}
 function appendRoomGroups(list, sorted, query, buildRow) {
   const pinnedLabel=tr('Закреплённые');
   const groups = new Map([[pinnedLabel,[]]]);

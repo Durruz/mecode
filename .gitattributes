@@ -1,0 +1,7 @@
+# Языки проекта на GitHub: считается код самого Mecode, без чужого кода, проверок и превью.
+desktop/freehand/** linguist-vendored
+desktop/ui/vendor/** linguist-vendored
+desktop/tests/** linguist-vendored
+desktop/tests-js/** linguist-vendored
+design-preview/** linguist-documentation
+examples/** linguist-documentation

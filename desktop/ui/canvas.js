@@ -965,27 +965,33 @@ window.mecodeCanvas = (() => {
     for (const n of board.nodes) if (windows.has(n.id)) seatWindow(n);
     paintWires();
   }
-  function arrange(kind) {
+  // Места считает ядро (canvas_layout.rs). Как называются группы, знает окно.
+  async function layout(list, kind, groupOf = () => ({key: "", label: "", rank: 0})) {
+    const s = size(), ids = new Set(list.map(n => n.id));
+    const boxes = list.map(n => { const {key, label, rank} = groupOf(n); return {id: n.id, x: n.x, y: n.y, w: n.w, h: n.h, group: key, title: label, rank: rank || 0}; });
+    const {spots, labels} = await request("/api/canvas/arrange", "POST", {kind, boxes, wires: board.wires.filter(w => ids.has(w.from) && ids.has(w.to)).map(w => [w.from, w.to]), aspect: s.w / s.h});
+    return {spots, labels};
+  }
+  async function arrange(kind) {
     const list = selected.size > 1 ? [...selected].map(byId).filter(Boolean) : board.nodes;
     if (list.length < 2) return toast(tr("Раскладывать пока нечего: на доске меньше двух окон."));
-    const ids = new Set(list.map(n => n.id));
-    const start = g.bounds(list), s = size();
-    let spots, next = [];
-    if (kind === "grid") spots = g.grid(list, board.wires, start, s.w / s.h);
-    else if (kind === "row") spots = g.row(list, board.wires, start);
-    else {
-      const other = {key: "~", label: tr("Заметки и сайты"), rank: 9};
-      ({spots, labels: next} = g.groups(list, start, n => {
+    const ids = new Set(list.map(n => n.id)), columns = kind === "state" || kind === "project";
+    let found;
+    try {
+      found = await layout(list, columns ? "groups" : kind, columns ? n => {
         const room = n.kind === "chat" && rooms.get(n.room);
-        if (!room) return other;
+        if (!room) return {key: "~", label: tr("Заметки и сайты"), rank: 9};
         if (kind === "state") { const {label, rank} = canvasState(room, words[n.room]); return {key: label, label, rank}; }
         return {key: workspaceKey(room.workspace), label: projectForWorkspace(room.workspace)?.name || workspaceName(room.workspace)};
-      }));
-    }
+      } : undefined);
+    } catch (error) { return toast(errorText(error)); }
+    // Пока ядро считало, окно могли убрать.
+    const next = found.labels, spots = new Map(Object.entries(found.spots));
+    if (!list.every(n => byId(n.id))) return;
     remember();
     settle(() => {
       labels = next;
-      for (const n of list) Object.assign(n, spots.get(n.id));
+      for (const {id} of list) Object.assign(byId(id), spots.get(id));
       // Линию рисовали для прежних мест: в новой раскладке обходить ей уже нечего.
       for (const w of board.wires) if (ids.has(w.from) && ids.has(w.to)) reshape(w);
     });
@@ -1143,17 +1149,16 @@ window.mecodeCanvas = (() => {
     tool("help", tr("Как работает доска"), () => canvasGuide.open(() => root.focus({preventScroll: true}))));
   empty.append(node("h2", "", tr("Доска чатов")), node("p", "", tr("Положите рядом несколько чатов, заметки и сайт проекта. Проводом передайте ответ одного агента другому.")));
   const starters = node("div");
-  starters.append(settingsButton(tr("Новый чат"), () => void newChat(), "send"), settingsButton(tr("Поставить недавние чаты"), () => recent(), "bb-button"),
+  starters.append(settingsButton(tr("Новый чат"), () => void newChat(), "send"), settingsButton(tr("Поставить недавние чаты"), () => void recent().catch(error => toast(errorText(error))), "bb-button"),
     settingsButton(tr("Как это работает"), () => canvasGuide.open(), "bb-button"));
   empty.append(starters);
-  function recent() {
+  async function recent() {
     const list = sortRooms([...rooms.values()].filter(r => isListedRoom(r) && placeable(r))).slice(0, 6);
     if (!list.length) return toast(tr("Чатов пока нет. Начните с нового."));
-    change(() => {
-      board.nodes = list.map(room => ({id: crypto.randomUUID().slice(0, 13), kind: "chat", room: room.id, x: 0, y: 0, ...sizes.chat}));
-      const s = size(), spots = g.grid(board.nodes.map((n, i) => ({...n, x: i * 10})), [], {x: 0, y: 0}, s.w / s.h);
-      for (const n of board.nodes) Object.assign(n, spots.get(n.id));
-    });
+    const nodes = list.map((room, i) => ({id: crypto.randomUUID().slice(0, 13), kind: "chat", room: room.id, x: i * 10, y: 0, ...sizes.chat}));
+    const {spots} = await layout(nodes, "grid");
+    if (board.nodes.length) return;
+    change(() => { board.nodes = nodes.map(n => ({...n, ...spots[n.id]})); });
     fitAll();
   }
 
@@ -1492,7 +1497,7 @@ window.mecodeCanvas = (() => {
     try {
       const first = !loaded && await load();
       if (!isOpen) return;
-      if (first && [...rooms.values()].some(r => isListedRoom(r) && placeable(r))) recent();
+      if (first && [...rooms.values()].some(r => isListedRoom(r) && placeable(r))) await recent();
       sync();
       if (!hasCamera) { hasCamera = true; moveCamera(g.fit(extent(), size())); }
       const start = before.id && byRoom(before.id);

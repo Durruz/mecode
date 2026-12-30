@@ -83,10 +83,10 @@ class SplitChat {
   options(select, choices, value) {
     // Не сбрасываем открытый список при фоновых событиях и вводе в соседнем чате.
     const signature = JSON.stringify(choices);
-    if (select.dataset.options !== signature) {
+    if (select.shownChoices !== signature) {
       select.replaceChildren();
       for (const [id, label] of choices) addOption(select, id, label);
-      select.dataset.options = signature;
+      select.shownChoices = signature;
     }
     if (select.value !== value) select.value = value ?? "";
     select.title = select.selectedOptions[0]?.textContent || "";

@@ -14,19 +14,9 @@ const MARGIN: i64 = 30;
 /// Почему автопилот на паузе. По этой причине видно, что продолжить его может само приложение.
 pub(super) const REASON: &str = "Лимит исчерпан";
 
-/// Ошибка провайдера говорит об исчерпанном лимите. То же различает карточка в окне (`providerIssue` в `issues.js`).
+/// Ошибка провайдера говорит об исчерпанном лимите. Отказ во входе или доступе ожиданием не лечится.
 pub(super) fn spent(text: &str) -> bool {
-    let text = text.to_lowercase();
-    let has = |marks: &[&str]| marks.iter().any(|mark| text.contains(mark));
-    let code = |code: &str| text.match_indices(code).any(|(at, _)| {
-        let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-        edge(text[..at].chars().next_back()) && edge(text[at + code.len()..].chars().next())
-    });
-    // Отказ во входе или доступе ожиданием не лечится.
-    if code("401") || code("403") || has(&["unauthorized", "not logged in", "invalid api key", "invalid_api_key"]) { return false; }
-    let hit = text.split("hit your ").skip(1).any(|rest| rest.split(['.', '·', '\n']).next().is_some_and(|phrase| phrase.contains("limit")));
-    code("429") || hit || has(&["rate limit", "rate_limit", "rate-limit", "ratelimit", "usage limit", "usage_limit", "quota",
-        "too many requests", "limit reached", "лимит"])
+    crate::issue::classify(text, None).is_some_and(|issue| issue.id == crate::issue::Kind::Limit)
 }
 
 impl Hub {

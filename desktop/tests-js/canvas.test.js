@@ -51,41 +51,12 @@ test('Доска · окно прилипает к ближней кромке �
   assert.equal(g.snap(box('a', 38, 120), [other], 8).guides.length, 0);
 });
 
-test('Доска · раскладки не кладут окна друг на друга', () => {
-  const boxes = Array.from({length: 12}, (_, i) => box('n' + i, (i * 137) % 500, (i * 71) % 300, 300 + (i % 3) * 90, 240 + (i % 4) * 110));
-  const start = {x: 10, y: 20};
-  for (const spots of [g.grid(boxes, [], start, 1.6), g.row(boxes, [], start), g.groups(boxes, start, b => ({key: b.w, label: String(b.w)})).spots]) {
-    assert.equal(spots.size, boxes.length);
-    const done = placed(boxes, spots);
-    apart(done);
-    assert.equal(g.bounds(done).x, 10);
-    assert.equal(g.bounds(done).y, 20);
-  }
-  const wide = g.bounds(placed(boxes, g.grid(boxes, [], start, 1.6)));
-  assert.ok(wide.w / wide.h > .8 && wide.w / wide.h < 3.2, `сетка вытянута: ${wide.w}×${wide.h}`);
-});
-
-test('Доска · источник стоит раньше того, кто его читает, замкнутые провода не вешают раскладку', () => {
-  const boxes = [box('c', 0, 0), box('b', 500, 0), box('a', 1000, 0)];
-  const ids = wires => g.flowOrder(boxes, wires).map(b => b.id).join('');
-  assert.equal(ids([]), 'cba');
-  assert.equal(ids([{from: 'a', to: 'b'}, {from: 'b', to: 'c'}]), 'abc');
-  assert.equal(ids([{from: 'a', to: 'b'}, {from: 'b', to: 'a'}]).length, 3);
-});
-
 test('Доска · «Ждать ответа» не замыкает чаты в круг', () => {
   const wires = [{from: 'a', to: 'b'}, {from: 'b', to: 'c'}];
   assert.ok(g.closesLoop(wires, 'c', 'a'), 'цепочка a → b → c замкнулась бы');
   assert.ok(g.closesLoop(wires, 'b', 'a'));
   assert.ok(!g.closesLoop(wires, 'a', 'c'), 'второй путь в ту же сторону кругом не считается');
   assert.ok(!g.closesLoop(wires, 'd', 'a'));
-});
-
-test('Доска · заголовок группы стоит над её столбцом', () => {
-  const boxes = [box('a', 0, 0), box('b', 0, 700), box('c', 500, 0)];
-  const {spots, labels} = g.groups(boxes, {x: 0, y: 0}, b => b.id === 'c' ? {key: 1, label: 'Ждут', rank: 0} : {key: 2, label: 'Готово', rank: 1});
-  assert.deepEqual([...labels].map(l => [l.text, l.count, l.x]), [['Ждут', 1, 0], ['Готово', 2, 460]]);
-  assert.equal(spots.get('c').x, 0);
 });
 
 test('Доска · провод идёт дугой над соседями и сверху вниз к нижнему окну', () => {
