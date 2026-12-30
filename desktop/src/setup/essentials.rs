@@ -626,6 +626,7 @@ mod tests {
         assert!(tauri::async_runtime::block_on(setup_essential("Evil.Package".into(), false)).is_err());
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_program_is_asked_for_its_version_without_hanging() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;

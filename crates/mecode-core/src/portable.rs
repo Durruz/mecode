@@ -931,6 +931,8 @@ mod tests {
         );
     }
 
+    // Пути Windows: на Linux они не считаются полными.
+    #[cfg(windows)]
     #[test]
     fn apply_remaps_paths_and_commands_and_keeps_local_environment() {
         let source = preferences();
@@ -1039,6 +1041,7 @@ mod tests {
         assert_eq!(remap_path("C:/elsewhere", &map), "C:/elsewhere");
     }
 
+    #[cfg(windows)]
     #[test]
     fn mcp_environment_values_are_omitted_and_local_values_survive() {
         use crate::mcp::{McpRegistry, McpServer};

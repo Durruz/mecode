@@ -498,6 +498,7 @@ mod tests {
         assert_eq!(prefs.project_permission(workspace, AgentId::Codex), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn set_reset_normalizes_equivalent_paths() {
         let mut prefs = test_prefs();

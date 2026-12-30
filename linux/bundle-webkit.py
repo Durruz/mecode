@@ -19,7 +19,9 @@ def libraries(binary):
 
 deps = libraries(sys.argv[2])
 engine = "libwebkit2gtk-4.1.so.0"
-helpers = deps[engine].parent / "webkit2gtk-4.1"
+# The loader prints /lib/…, a link to /usr/lib/…, while the engine holds the real path. Replacing only
+# its tail would leave "/usr" in front of the private folder.
+helpers = deps[engine].resolve().parent / "webkit2gtk-4.1"
 for helper in helpers.glob("WebKit*Process"):
     shutil.copy2(helper, out / helper.name)
     deps.update(libraries(helper))
@@ -49,7 +51,7 @@ if not any(name.name.startswith("libjpeg.so") for name in [*out.iterdir(), *spar
 # absolute paths so AppRun can relocate a private copy without changing ELF layout.
 prefix = str(helpers).encode()
 data = (out / engine).read_bytes()
-offsets = [m.start() for m in re.finditer(re.escape(prefix) + rb"(?=\0|/injected-bundle/)", data)]
+offsets = [m.start() for m in re.finditer(rb"(?<![\w/.-])" + re.escape(prefix) + rb"(?=\0|/injected-bundle/)", data)]
 if not offsets or len(prefix) < 22:
     sys.exit("Unrecognized WebKit helper path layout")
 (out / "paths").write_text(" ".join(map(str, [len(prefix), *offsets])) + "\n")

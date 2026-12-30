@@ -324,7 +324,7 @@ mod tests {
         config.buttons[0].action = Action::Command { program: "cmd".into(), args: vec![], cwd: Some("../outside".into()) };
         assert!(config.validate().is_err());
 
-        config.buttons[0].action = Action::Command { program: "cmd".into(), args: vec![], cwd: Some("C:/Windows".into()) };
+        config.buttons[0].action = Action::Command { program: "cmd".into(), args: vec![], cwd: Some(if cfg!(windows) { "C:/Windows" } else { "/etc" }.into()) };
         assert!(config.validate().is_err());
     }
 

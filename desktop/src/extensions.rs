@@ -253,6 +253,8 @@ fn validate_code_path(code: &str) -> Result<(), String> {
         || code.len() > 200
         || code.chars().any(char::is_control)
         || path.is_absolute()
+        // «C:/…» на Linux считается обычным именем, а каталог должен читаться везде одинаково.
+        || code.contains(':')
         || path.components().any(|component| matches!(component, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_)))
         || !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("js"))
     {
