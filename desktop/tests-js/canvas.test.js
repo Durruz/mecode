@@ -108,3 +108,11 @@ test('Доска · просыпаются только видимые лент�
   assert.equal(g.awake(boxes, {x: 0, y: 0, zoom: .3}, size).size, 0, 'издалека все окна — карточки');
   assert.deepEqual([...g.awake(boxes, {x: 0, y: 0, zoom: .3}, size, {keep: new Set(['n39'])})], ['n39'], 'окно, где пишут, не засыпает');
 });
+
+test('Доска · ход, оборванный перезапуском, ждёт человека', () => {
+  const state = vm.runInNewContext('class SplitChat {}\n' + read('canvas-chat.js') + ';canvasState', {modeState: () => null, roomIsUnread: () => true});
+  const word = (author, text) => ({author, kind: 'chat', text, asks: false});
+  const cut = state({busy: [], queued: []}, word('system', 'Ход (Claude, Codex) был прерван перезапуском Mecode.'));
+  assert.deepEqual([cut.key, cut.rank, cut.text], ['error', 0, 'Прервано']);
+  assert.equal(state({busy: [], queued: []}, word('claude', 'Кольца готовы.')).text, 'Новый ответ');
+});
