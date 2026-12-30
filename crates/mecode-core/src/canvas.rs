@@ -17,6 +17,7 @@ pub const MAIN: &str = "main";
 const MAX_NODES: usize = 200;
 const MAX_WIRES: usize = 400;
 const MAX_NOTE_CHARS: usize = 20_000;
+const MAX_TASK_CHARS: usize = 4_000;
 const MAX_URL_CHARS: usize = 2_048;
 const SIDE: std::ops::RangeInclusive<f64> = 120.0..=2_400.0;
 /// Дальше этого от начала координат окно не уносят: там его уже не найти.
@@ -66,6 +67,7 @@ pub struct Node {
 
 /// Провод: содержимое окна `from` уходит в чат `to` вместе со следующим запросом.
 /// С `wait` чат `to` не начинает ход, пока чат `from` работает или стоит в очереди.
+/// Если при этом есть `task`, чат `to` получает это задание сам, как только `from` ответил.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
     pub from: String,
@@ -73,6 +75,9 @@ pub struct Wire {
     /// Ждать окончания хода в начале провода, прежде чем начинать ход в конце.
     #[serde(default)]
     pub wait: bool,
+    /// Задание человека для чата в конце провода.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task: String,
     /// Что агент уже получил по этому проводу. Отметки ведёт ядро, окно их не присылает.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<AgentId, String>,
@@ -148,6 +153,7 @@ impl Board {
             ensure!(wire.from != wire.to && ids.contains(wire.from.as_str()), "провод ни к чему не подключён");
             ensure!(self.node(&wire.to).is_some_and(|node| node.kind == NodeKind::Chat), "провод должен вести в чат");
             ensure!(pairs.insert((wire.from.as_str(), wire.to.as_str())), "такой провод уже есть");
+            ensure!(wire.task.chars().count() <= MAX_TASK_CHARS, "задание на проводе длиннее {MAX_TASK_CHARS} символов");
         }
         // Провода с ожиданием не должны замыкаться в круг: иначе чаты будут ждать друг друга вечно.
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -230,7 +236,7 @@ mod tests {
     }
 
     fn wire(from: &str, to: &str) -> Wire {
-        Wire { from: from.into(), to: to.into(), wait: false, seen: BTreeMap::new() }
+        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), seen: BTreeMap::new() }
     }
 
     fn waiting(from: &str, to: &str) -> Wire {
@@ -261,6 +267,9 @@ mod tests {
         board(nodes(), vec![waiting("a", "b"), waiting("b", "a")]).validate().unwrap_err();
         board(nodes(), vec![waiting("a", "b"), waiting("b", "c"), waiting("c", "a")]).validate().unwrap_err();
         board(nodes(), vec![waiting("n", "a"), waiting("a", "n")]).validate().unwrap_err();
+        let task = |length| Wire { task: "я".repeat(length), ..waiting("a", "b") };
+        board(nodes(), vec![task(MAX_TASK_CHARS)]).validate().unwrap();
+        board(nodes(), vec![task(MAX_TASK_CHARS + 1)]).validate().unwrap_err();
     }
 
     #[test]
@@ -276,6 +285,7 @@ mod tests {
         assert_eq!(canvas.revision, 3);
         assert_eq!(canvas.boards[0].wires.len(), 1);
         assert!(!canvas.boards[0].wires[0].wait, "старый файл читается без ожидания");
+        assert!(canvas.boards[0].wires[0].task.is_empty(), "и без задания");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

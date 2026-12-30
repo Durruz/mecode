@@ -15,6 +15,7 @@ ANSWER = "Кольца готовы, пароль ОРБИТА-42."
 asked = []
 together = threading.Barrier(3, timeout=15)
 gate = threading.Event()  # держит ответ на «Долгий облёт», чтобы застать соседний чат в ожидании
+fuel = [7, 5]
 
 
 class Model(BaseHTTPRequestHandler):
@@ -30,7 +31,7 @@ class Model(BaseHTTPRequestHandler):
             text = f"Принято: {tags[-1]}"
         elif "Долгий облёт" in prompt and "<mecode_linked" not in prompt:
             gate.wait(30)
-            text = "Облёт закончен, топлива 7 процентов."
+            text = f"Облёт закончен, топлива {fuel.pop(0)} процентов."
         elif "Построй кольца" in prompt and "<mecode_linked" not in prompt:
             text = ANSWER
         else:
@@ -192,10 +193,38 @@ def check(page, folder, url):
     page.get_by_text("Чаты ждали бы друг друга по кругу").wait_for()
     assert not waits.is_checked() and [wire["wait"] for wire in board()["wires"]] == [True, False]
     page.locator(".canvas-pill").get_by_role("button", name="Убрать").click()
+    print("PASS чаты не могут ждать друг друга по кругу", flush=True)
+
+    # Задание на проводе: первый чат ответил, и второй начинает без сообщения человека.
+    pick_wire()
+    page.get_by_label("Задание на проводе").click()
+    page.keyboard.type("Проверь расчёт 10")
+    for _ in range(3):
+        page.keyboard.press("Backspace")  # в поле это правка текста, а не удаление провода
+    page.get_by_text("«Какой пароль?» начнёт сам с этим заданием").wait_for()
+    page.screenshot(path="target/canvas-task.png", animations="disabled")
+    page.keyboard.press("Escape")
+    page.locator(".canvas-pill").wait_for(state="hidden")
+    page.locator(".cwire-task").get_by_text("Проверь расчёт", exact=True).wait_for()
+    assert [wire.get("task") for wire in board()["wires"]] == ["Проверь расчёт"]
+    gate.clear()
+    before = len(asked)
+    write(rings, "Ещё виток")
+    arrived(before + 1)
+    camera.locator('.cw-state[title="Начнёт сам, когда ответит «Построй кольца»"]').wait_for()
+    page.screenshot(path="target/canvas-start.png", animations="disabled")
+    gate.set()
+    arrived(before + 2)
+    assert "топлива 5 процентов" in asked[-1] and "Проверь расчёт" in asked[-1], asked[-1]
+    feed(camera).get_by_text(f"Ответ номер {len(asked)}").wait_for()
+    assert feed(camera).get_by_text("Проверь расчёт", exact=True).count() == 1
+    page.wait_for_timeout(500)
+    arrived(before + 2)
+    page.screenshot(path="target/canvas-started.png", animations="disabled")
     pick_wire()
     waits.uncheck()
     assert [wire["wait"] for wire in board()["wires"]] == [False]
-    print("PASS чаты не могут ждать друг друга по кругу", flush=True)
+    print("PASS второй чат сам начал с заданием с провода, когда первый ответил", flush=True)
 
     page.get_by_role("button", name="Новая заметка").click()
     page.keyboard.type("Облёт заканчиваем у луны")
@@ -316,6 +345,8 @@ def check(page, folder, url):
     ready()
     rings.wait_for()
     assert places(board()["nodes"]) == before and page.locator(".canvas-wire").count() == 2
+    rings.locator(".cw-title, .cw-card strong").first.click(force=True)  # выбор окна сохраняет доску заново
+    assert "Проверь расчёт" in [wire.get("task") for wire in board()["wires"]]
     print("PASS после перезагрузки окна доска на месте", flush=True)
 
     page.set_viewport_size({"width": 390, "height": 760})

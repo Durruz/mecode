@@ -99,6 +99,7 @@ impl Hub {
         self.record_message(st, msg.clone());
         st.hops = 0;
         let mut turns = self.turns.lock().unwrap();
+        if !Self::unfinished(st, &turns) { turns.halted.remove(room_id); }
         self.hold_persistent(st, &mut turns, &targets);
         if only.or(in_pair).is_none() && st.room.pair.as_ref().is_some_and(crate::pair::PairRun::active) {
             self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
@@ -1382,25 +1383,39 @@ impl Hub {
         let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
+        let mut next = Vec::new();
         if let Some(st) = rooms.get_mut(room_id) {
-            self.finish_room_turn(st, &mut turns, agent, outcome);
+            if !self.finish_room_turn(st, &mut turns, agent, outcome) { turns.halted.insert(room_id.to_string()); }
+            // Работа идёт дальше по проводам, когда ответили все, кого спросили в этом чате.
+            if !Self::unfinished(st, &turns) && !turns.halted.remove(room_id) { next = self.wire_tasks(room_id); }
         }
         let retrying = rooms.get(room_id).and_then(|st| st.room.persistent.as_ref()).is_some_and(crate::persistent::PersistentRun::retrying);
         if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !retrying {
             turns.cut.push(room_id.to_string());
         }
+        if !next.is_empty() {
+            // Задание встаёт в чат раньше запуска очереди: сообщение человека, которое там ждало, уйдёт вместе с ним.
+            drop(turns);
+            drop(rooms);
+            for (to, task) in next { self.start_by_wire(&to, &task); }
+            rooms = self.rooms.lock().unwrap();
+            turns = self.turns.lock().unwrap();
+        }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.dispatch_turns(&mut rooms, &mut turns);
     }
 
+    /// `true` — агент ответил или режим продолжает работу сам. `false` — дальше чату нужен человек.
     pub(crate) fn finish_room_turn(
         self: &Arc<Self>,
         st: &mut RoomState,
         turns: &mut TurnQueue,
         agent: AgentId,
         outcome: TurnOutcome,
-    ) {
+    ) -> bool {
         let TurnOutcome { said, failure, provider_error, first_text_ms, cancelled, context_changed } = outcome;
+        // Сжатие контекста в журнал запусков не попадает: ответом оно не считается.
+        let mut answered = st.run_ids.contains_key(&agent) && !has_workflow_question(&said);
         st.running.remove(&agent);
         st.room.in_flight.retain(|a| *a != agent);
         let shown = provider_error.is_some() && provider_error == failure;
@@ -1434,14 +1449,18 @@ impl Hub {
             };
             let _ = signals.outcome.send(outcome);
         }
-        if self.finish_persistent_turn(st, turns, agent, status, &said) { return; }
-        if self.finish_pair_turn(st, turns, agent, status, &said) { return; }
+        if self.finish_persistent_turn(st, turns, agent, status, &said) {
+            return st.room.persistent.as_ref().is_some_and(|run| run.active() || run.status == crate::persistent::PersistentStatus::Done);
+        }
+        if self.finish_pair_turn(st, turns, agent, status, &said) {
+            return st.room.pair.as_ref().is_some_and(|run| !run.hold && run.stage != crate::pair::PairStage::Stopped);
+        }
         self.note_reply(st, agent, status, &said);
         if cancelled || st.room.workflow || status == crate::runs::RunStatus::Failed {
             if let Err(e) = self.store.save_room(&st.room) {
                 tracing::error!("не удалось сохранить комнату: {e}");
             }
-            return;
+            return false;
         }
 
         let preferences = self.preferences();
@@ -1457,6 +1476,7 @@ impl Hub {
                         max_agent_hops
                     ),
                 );
+                answered = false;
                 break;
             }
             st.hops += 1;
@@ -1469,5 +1489,6 @@ impl Hub {
             tracing::error!("не удалось сохранить комнату: {e}");
         }
         self.resume_after_reply(st, turns);
+        answered
     }
 }

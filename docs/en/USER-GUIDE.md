@@ -170,7 +170,14 @@ The **?** button at the bottom of the canvas shows the same with a picture.
 | Undo | Ctrl+Z on the canvas or the button below. |
 | Remove from the canvas | Delete or the card menu. The chat itself stays in the list. |
 
-**Wires.** With the next message, the agent gets the latest reply of the connected chat, the text of a note or the address of a site. A wire never starts anyone on its own. What the agent has already seen is not sent again. The feed shows a “From the canvas: …” line.
+**Wires.** With the next message, the agent gets the latest reply of the connected chat, the text of a note or the address of a site. What the agent has already seen is not sent again. The feed shows a “From the canvas: …” line. On its own, such a wire never starts anyone.
+
+**Working in a chain.** Click the wire between two chats and turn on **Wait for the answer**. Now a message in the second chat waits until the first one finishes. Write a task in the field below, such as “Check this and fix the mistakes”, and the second chat starts by itself as soon as the first one answers. The task is shown above the wire.
+
+- If several such wires lead to a chat, it starts when all its neighbours have answered.
+- If several agents answer in the first chat, the second one waits for each of them. **Autopilot** hands the work over when it reaches the goal.
+- If the first chat fails, is stopped or asks you a question, the task goes no further.
+- Chats cannot wait for each other in a loop: the canvas will not turn such a wire on.
 
 **Discussion.** Select several cards and click **Discuss together**. A chat with all enabled agents opens, wired to every selected card.
 

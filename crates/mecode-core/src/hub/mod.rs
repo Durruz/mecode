@@ -209,6 +209,8 @@ pub(crate) struct TurnQueue {
     waiting: VecDeque<(String, AgentId)>,
     /// Чаты, чья работа оборвалась без ответа: `dispatch_turns` снимет ходы, которые ждут их по проводам доски.
     cut: Vec<String>,
+    /// Чаты, которым по ходу работы понадобился человек: сбой, «Стоп» или вопрос. Дальше по проводам работа не идёт.
+    halted: HashSet<String>,
 }
 
 impl TurnQueue {

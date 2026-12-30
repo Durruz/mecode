@@ -63,13 +63,15 @@ window.mecodeCanvas = (() => {
 
   const byId = id => board.nodes.find(n => n.id === id);
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
-  // Кого ждёт сообщение в этом чате: сосед на проводе с ожиданием работает, стоит в очереди или автопилот повторит шаг.
+  // Почему чат молчит: сосед на проводе с ожиданием работает, стоит в очереди или автопилот повторит шаг.
   function waitText(n) {
-    if (!rooms.get(n?.room)?.queued?.length) return "";
+    const room = rooms.get(n?.room), queued = Boolean(room?.queued?.length);
+    if (!room || !queued && room.busy?.length) return "";
     for (const wire of board.wires) {
-      if (!wire.wait || wire.to !== n.id) continue;
+      if (!wire.wait || wire.to !== n.id || !queued && !wire.task?.trim()) continue;
       const from = byId(wire.from), source = from?.kind === "chat" && rooms.get(from.room);
-      if (source && (source.busy?.length || source.queued?.length || source.persistent?.status === "active")) return tr`Ждёт ответа из «${nameOf(from)}»`;
+      if (source && (source.busy?.length || source.queued?.length || source.persistent?.status === "active"))
+        return queued ? tr`Ждёт ответа из «${nameOf(from)}»` : tr`Начнёт сам, когда ответит «${nameOf(from)}»`;
     }
     return "";
   }
@@ -197,7 +199,7 @@ window.mecodeCanvas = (() => {
     const main = view.boards.find(b => b.id === "main");
     revision = view.revision;
     words = view.words;
-    board = {nodes: main.nodes, wires: main.wires.map(({from, to, wait}) => ({from, to, wait: Boolean(wait)}))};
+    board = {nodes: main.nodes, wires: main.wires.map(({from, to, wait, task}) => ({from, to, wait: Boolean(wait), task: task || ""}))};
     // Правка, которую окно не успело отправить перед закрытием.
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem(unsavedKey)); } catch { /* запись испорчена, остаётся доска из ядра */ }
@@ -551,19 +553,24 @@ window.mecodeCanvas = (() => {
       if (!group) {
         group = svgNode("g", "canvas-wire");
         group.dataset.key = key;
-        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"), svgNode("circle"), svgNode("circle"));
+        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"), svgNode("circle"), svgNode("circle"), svgNode("text", "cwire-task"));
         loose.before(group);
       }
       known.delete(key);
       if (group.shape !== shape.d) {
         group.shape = shape.d;
-        const [hit, glow, line, start, end] = group.children;
+        const [hit, glow, line, start, end, task] = group.children;
         for (const path of [hit, glow, line]) path.setAttribute("d", shape.d);
         for (const [circle, at] of [[start, shape.start], [end, shape.end]]) {
           circle.setAttribute("cx", at.x);
           circle.setAttribute("cy", at.y);
         }
+        task.setAttribute("x", shape.middle.x);
+        task.setAttribute("y", shape.middle.y);
+        task.setAttribute("dy", "-.75em");
       }
+      const task = w.wait ? canvasPlain(w.task) : "", short = task.length > 44 ? task.slice(0, 43).trimEnd() + "…" : task;
+      if (group.children[5].textContent !== short) group.children[5].textContent = short;
       group.middle = shape.middle;
       if (from.color) group.dataset.color = from.color;
       else delete group.dataset.color;
@@ -577,11 +584,17 @@ window.mecodeCanvas = (() => {
     const group = chosenWire && [...lines.querySelectorAll(".canvas-wire")].find(el => el.dataset.key === chosenWire);
     pill.hidden = !group;
     if (!group) { chosenWire = null; return; }
-    const [from, to] = chosenWire.split(">").map(byId);
-    const wire = board.wires.find(w => wireKey(w) === chosenWire);
-    const what = from.kind === "chat" ? tr`Последний ответ из «${nameOf(from)}» уйдёт в «${nameOf(to)}» со следующим запросом`
-      : from.kind === "note" ? tr`Заметка уйдёт в «${nameOf(to)}» со следующим запросом` : tr`Адрес сайта уйдёт в «${nameOf(to)}» со следующим запросом`;
-    const parts = [node("span", "", what)];
+    pill.style.translate = `${group.middle.x}px ${group.middle.y}px`;
+    // Пока человек пишет задание, поле остаётся на месте вместе с курсором.
+    if (pill.dataset.key === chosenWire && document.activeElement?.matches(".canvas-pill-task")) return;
+    const key = pill.dataset.key = chosenWire, [from, to] = key.split(">").map(byId);
+    // Доску могли перечитать, пока открыта подсказка: правим провод, который лежит на ней сейчас.
+    const own = () => board.wires.find(w => wireKey(w) === key), wire = own();
+    const what = () => from.kind === "note" ? tr`Заметка уйдёт в «${nameOf(to)}» со следующим запросом`
+      : from.kind === "site" ? tr`Адрес сайта уйдёт в «${nameOf(to)}» со следующим запросом`
+      : own()?.wait && own().task?.trim() ? tr`Когда «${nameOf(from)}» ответит, «${nameOf(to)}» начнёт сам с этим заданием`
+      : tr`Последний ответ из «${nameOf(from)}» уйдёт в «${nameOf(to)}» со следующим запросом`;
+    const parts = [node("span", "", what())];
     if (from.kind === "chat" && wire) {
       const label = node("label", "canvas-pill-wait"), box = node("input");
       box.type = "checkbox";
@@ -592,14 +605,34 @@ window.mecodeCanvas = (() => {
           box.checked = false;
           return toast(tr("Чаты ждали бы друг друга по кругу. Сначала снимите «Ждать ответа» с другого провода."));
         }
-        change(() => { wire.wait = box.checked; });
+        change(() => { own().wait = box.checked; });
       });
       label.append(box, tr("Ждать ответа"));
       parts.push(label);
     }
-    parts.push(settingsButton(tr("Убрать"), () => removeWire(group.dataset.key), "canvas-pill-remove"));
+    parts.push(settingsButton(tr("Убрать"), () => removeWire(key), "canvas-pill-remove"));
+    if (from.kind === "chat" && wire?.wait) {
+      const task = node("textarea", "canvas-pill-task");
+      task.rows = 2;
+      task.maxLength = 4000;
+      task.value = wire.task || "";
+      task.placeholder = tr("Задание для следующего чата, например: проверь и исправь ошибки. Без задания он дождётся вашего сообщения.");
+      task.setAttribute("aria-label", tr("Задание на проводе"));
+      let fresh = true;
+      task.addEventListener("input", () => {
+        if (!own()) return;
+        // Отменяется вся правка целиком, а не каждая буква.
+        if (fresh) { remember(); fresh = false; }
+        own().task = task.value;
+        parts[0].textContent = what();
+        paintWires();
+        refreshWindow(to.id);
+        save();
+      });
+      parts.push(task);
+    }
+    pill.classList.toggle("has-task", Boolean(wire?.wait));
     pill.replaceChildren(...parts);
-    pill.style.translate = `${group.middle.x}px ${group.middle.y}px`;
   }
   function refreshBlanks() {
     for (const pane of api.panes()) pane.feed.querySelector(".cw-blank")?.replaceWith(blank(pane.id));
@@ -1182,7 +1215,7 @@ window.mecodeCanvas = (() => {
   // Колесо листает ленту только в выбранном окне. Иначе холст застревал бы на первом чате под курсором.
   let wheelAt = 0;
   root.addEventListener("wheel", event => {
-    if (full) return;
+    if (full || !event.ctrlKey && event.target.closest(".canvas-pill-task")) return;
     const view = event.target.closest(".canvas-window");
     const inside = view && view.dataset.id === active && camera.zoom >= g.liveZoom && !event.ctrlKey && Date.now() - wheelAt > 260
       && event.target.closest(".feed-scroll, textarea, .mention-list, .composer-area");
@@ -1225,7 +1258,8 @@ window.mecodeCanvas = (() => {
     }
     if (event.key === "Escape") {
       if (linking) return cancelLink();
-      if (typing(event.target)) { view?.el?.focus(); view?.focus({preventScroll: true}); return; }
+      if (event.target.closest(".canvas-pill")) root.focus({preventScroll: true});
+      else if (typing(event.target)) { view?.el?.focus(); view?.focus({preventScroll: true}); return; }
       if (gesture) return release({pointerId: gesture.id}, true);
       return choose(null);
     }

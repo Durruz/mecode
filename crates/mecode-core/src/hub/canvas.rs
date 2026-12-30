@@ -3,7 +3,7 @@
 //! Когда человек пишет в чат, агент вместе с сообщением получает последний ответ соседнего чата,
 //! текст заметки или адрес сайта. Отметка на проводе помнит, что агент это уже видел: повторный запрос
 //! уходит без лишнего текста. Провод с ожиданием не даёт чату на конце начать ход, пока чат в начале
-//! работает или стоит в очереди.
+//! работает или стоит в очереди. С заданием на таком проводе чат на конце начинает сам, когда сосед ответил.
 
 use super::*;
 use crate::canvas::{Board, Node, NodeKind, Wire};
@@ -177,6 +177,32 @@ impl Hub {
             }
         }
         edges
+    }
+
+    /// Кому чат передаёт работу, когда ответил: чат на конце провода и задание для него.
+    pub(super) fn wire_tasks(&self, room_id: &str) -> Vec<(String, String)> {
+        let canvas = self.canvas.lock().unwrap();
+        canvas.boards.iter().flat_map(|board| board.wires.iter().filter_map(|wire| {
+            let from = board.node(&wire.from)?.room.as_deref()?;
+            let to = board.node(&wire.to)?.room.clone()?;
+            (wire.wait && !wire.task.trim().is_empty() && from == room_id && to != room_id).then(|| (to, wire.task.clone()))
+        })).collect()
+    }
+
+    /// Отправляет задание с провода, будто человек только что написал его в чат.
+    pub(super) fn start_by_wire(self: &Arc<Self>, room_id: &str, task: &str) {
+        let reviewing = self.rooms.lock().unwrap().get(room_id)
+            .is_some_and(|st| st.room.pair.as_ref().is_some_and(crate::pair::PairRun::active));
+        let sent = if reviewing {
+            // Обычное сообщение остановило бы проверку на полпути.
+            Err(anyhow::anyhow!("в этом чате идёт «С проверкой»"))
+        } else {
+            self.send(room_id, task, SendOptions::default())
+        };
+        let Err(error) = sent else { return };
+        if let Some(st) = self.rooms.lock().unwrap().get_mut(room_id) {
+            self.push(st, Author::System, MessageKind::Chat, format!("Задание с провода не отправлено: {error}"));
+        }
     }
 
     /// Что подведено к чату проводами. Видел ли это агент, решает `Links::unseen`, когда известна его сессия.
@@ -628,6 +654,144 @@ mod tests {
         }
         let shown = desk.hub.messages(&desk.rooms[1])?;
         assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
+        Ok(())
+    }
+
+    const TASK: &str = "@codex проверь работу соседа";
+
+    fn task_draft(desk: &Desk, revision: u64) -> BoardDraft {
+        let mut draft = wait_draft(desk, revision, true);
+        draft.wires[0].task = TASK.into();
+        draft
+    }
+
+    fn begin(desk: &Desk, room: usize, agent: AgentId) {
+        let mut rooms = desk.hub.rooms.lock().unwrap();
+        let st = rooms.get_mut(&desk.rooms[room]).unwrap();
+        st.running.insert(agent, CancellationToken::new());
+        st.run_ids.insert(agent, "run".into());
+        desk.hub.turns.lock().unwrap().running += 1;
+    }
+
+    /// Пустой ответ означает сбой.
+    fn end(desk: &Desk, room: usize, agent: AgentId, said: &str) {
+        if !said.is_empty() { desk.say(room, agent.into(), said); }
+        desk.hub.finish(&desk.rooms[room], agent, TurnOutcome {
+            said: said.into(), failure: said.is_empty().then(|| "ход сорвался".into()), provider_error: None, first_text_ms: None,
+            cancelled: false, context_changed: false,
+        });
+    }
+
+    /// Сколько раз чат получил задание с провода.
+    fn tasks(desk: &Desk, room: usize) -> usize {
+        desk.hub.messages(&desk.rooms[room]).unwrap().iter().filter(|m| m.author == Author::User && m.text == TASK).count()
+    }
+
+    #[tokio::test]
+    async fn answer_starts_the_next_chat_with_the_task_from_the_wire() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", task_draft(&desk, 0))?;
+        begin(&desk, 0, AgentId::Claude);
+        assert_eq!(tasks(&desk, 1), 0, "пока сосед работает, второй чат молчит");
+        end(&desk, 0, AgentId::Claude, "Кольца готовы");
+        assert!(desk.hub.room(&desk.rooms[1])?.busy.contains(&AgentId::Codex), "чат начал сам");
+        assert_eq!(tasks(&desk, 1), 1);
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.kind == MessageKind::Activity && m.text.contains("чат «Кольца»")), "ответ соседа ушёл вместе с заданием: {shown:?}");
+        wait_idle(&desk, 1).await;
+        // Без «Ждать ответа» задание на проводе остаётся, но никого не запускает.
+        let mut draft = task_draft(&desk, 1);
+        draft.wires[0].wait = false;
+        desk.hub.save_board("main", draft)?;
+        begin(&desk, 0, AgentId::Claude);
+        end(&desk, 0, AgentId::Claude, "Кольца переделаны");
+        assert_eq!(tasks(&desk, 1), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn only_a_real_answer_moves_the_work_along_the_wire() -> anyhow::Result<()> {
+        let question = "```mecode-question\n{\"question\":\"Какой цвет?\",\"options\":[\"A\",\"B\"]}\n```";
+        for said in ["", question] {
+            let desk = Desk::new();
+            desk.hub.save_board("main", task_draft(&desk, 0))?;
+            begin(&desk, 0, AgentId::Claude);
+            end(&desk, 0, AgentId::Claude, said);
+            assert_eq!(tasks(&desk, 1), 0, "сбой и вопрос человеку — не ответ: {said:?}");
+            // Сжатие контекста: ход без записи в журнале запусков.
+            source_busy(&desk);
+            end(&desk, 0, AgentId::Codex, "Контекст сжат");
+            assert_eq!(tasks(&desk, 1), 0, "сжатие контекста — не ответ");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_next_chat_waits_until_every_agent_has_answered() -> anyhow::Result<()> {
+        for said in [["Готово", ""], ["", "Готово"]] {
+            let desk = Desk::new();
+            desk.hub.save_board("main", task_draft(&desk, 0))?;
+            let round = |said: [&str; 2]| {
+                let agents = [AgentId::Claude, AgentId::Codex];
+                for agent in agents { begin(&desk, 0, agent); }
+                end(&desk, 0, agents[0], said[0]);
+                let early = tasks(&desk, 1);
+                end(&desk, 0, agents[1], said[1]);
+                (early, tasks(&desk, 1))
+            };
+            assert_eq!(round(said), (0, 0), "один из двух не ответил: {said:?}");
+            assert_eq!(round(["Готово", "Согласен"]), (0, 1), "прошлый сбой новому ответу не мешает");
+            wait_idle(&desk, 1).await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn autopilot_hands_the_work_over_only_at_the_goal() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        // Место занято: шаги видны в очереди, но настоящий агент не запустится.
+        desk.hub.patch_preferences(json!({"max_concurrent_agents": 1}))?;
+        desk.hub.turns.lock().unwrap().running = 1;
+        desk.hub.save_board("main", task_draft(&desk, 0))?;
+        let run = crate::persistent::PersistentRun::new(serde_json::from_value(json!({"objective": "Построй кольца", "agent": "claude"}))?);
+        let done = format!("Готово\n```mecode-persistent\n{{\"run_id\":\"{}\",\"status\":\"done\",\"summary\":\"кольца стоят\"}}\n```", run.id);
+        desk.hub.rooms.lock().unwrap().get_mut(&desk.rooms[0]).unwrap().room.persistent = Some(run);
+        for (said, expected) in [("Первое кольцо стоит", 0), (done.as_str(), 1)] {
+            {
+                let mut rooms = desk.hub.rooms.lock().unwrap();
+                let st = rooms.get_mut(&desk.rooms[0]).unwrap();
+                let run = st.room.persistent.as_mut().unwrap();
+                (run.pending_seq, run.inflight) = (None, true);
+                st.room.queued.clear();
+                desk.hub.turns.lock().unwrap().cancel_waiting(&desk.rooms[0]);
+            }
+            begin(&desk, 0, AgentId::Claude);
+            end(&desk, 0, AgentId::Claude, said);
+            assert_eq!(tasks(&desk, 1), expected, "{said}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn two_wires_with_tasks_start_the_last_chat_once() -> anyhow::Result<()> {
+        let mut desk = Desk::new();
+        desk.rooms.push(desk.hub.create_room("Итог", &desk.dir.to_string_lossy())?.id);
+        let node = |id: &str, x: u32, room: usize| json!({"id": id, "kind": "chat", "x": x, "y": 0, "w": 420, "h": 560, "room": desk.rooms[room]});
+        desk.hub.save_board("main", serde_json::from_value(json!({
+            "revision": 0,
+            "nodes": [node("a", 0, 0), node("b", 500, 1), node("c", 1000, 2)],
+            "wires": [{"from": "a", "to": "c", "wait": true, "task": TASK}, {"from": "b", "to": "c", "wait": true, "task": TASK}],
+        }))?)?;
+        begin(&desk, 0, AgentId::Claude);
+        begin(&desk, 1, AgentId::Claude);
+        end(&desk, 0, AgentId::Claude, "Кольца готовы");
+        let view = desk.hub.room(&desk.rooms[2])?;
+        assert!(view.busy.is_empty() && view.queued.contains(&AgentId::Codex), "второй сосед ещё работает");
+        end(&desk, 1, AgentId::Claude, "Камера готова");
+        assert!(desk.hub.room(&desk.rooms[2])?.busy.contains(&AgentId::Codex));
+        let shown = desk.hub.messages(&desk.rooms[2])?;
+        assert!(shown.iter().any(|m| m.kind == MessageKind::Activity && m.text.contains("«Кольца»") && m.text.contains("«Камера»")), "ушли оба ответа: {shown:?}");
+        wait_idle(&desk, 2).await;
         Ok(())
     }
 

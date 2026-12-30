@@ -277,6 +277,8 @@
 .canvas-wire.is-waiting .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1)); opacity: .95; }
 .canvas-wire.is-waiting .cwire-glow { opacity: .26; }
 .canvas-wire.is-waiting circle { r: calc(4.6px / var(--zoom, 1)); }
+.cwire-task { fill: var(--text); font-size: calc(12.5px / var(--zoom, 1)); text-anchor: middle; paint-order: stroke; stroke: var(--sheet); stroke-width: calc(5px / var(--zoom, 1)); stroke-linejoin: round; pointer-events: all; cursor: pointer; }
+.canvas-view[data-tiny] .cwire-task { display: none; }
 .canvas-loose { stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); stroke-dasharray: calc(7px / var(--zoom, 1)) calc(6px / var(--zoom, 1)); }
 .canvas-pill {
   position: absolute;
@@ -302,6 +304,10 @@
 .canvas-pill-remove, .canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
 .canvas-pill-wait { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
 .canvas-pill-wait input { accent-color: var(--accent); }
+.canvas-pill.has-task { flex-wrap: wrap; width: 420px; }
+.canvas-pill.has-task > span { flex: 1 1 180px; }
+.canvas-pill-task { flex: 1 1 100%; min-height: 56px; max-height: 220px; margin: 1px 5px 1px 0; padding: 7px 10px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
+.canvas-pill-task::placeholder { color: var(--muted); }
 .canvas-guides i { position: absolute; top: 0; left: 0; z-index: 900; background: var(--accent); pointer-events: none; }
 .canvas-label { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: 12px; width: max-content; font-size: 30px; color: var(--muted); pointer-events: none; }
 .canvas-label strong { font-weight: 600; color: var(--text); }
