@@ -350,7 +350,7 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=e264c68c'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=b1c713ce'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
@@ -361,7 +361,7 @@ const tintOn = (page) => { const ground = LOOK[page] || page; return Site.tint =
 const join = (c) => { return Site.on(() => { if (c.onSite) c.onSite(); c.forceUpdate(); }); };
 const refs = (c, names) => Object.fromEntries(names.map((k) => [k, (e) => { c.el[k] = e; }]));
 const newer = (a, b) => { const x = String(a).split('.'), y = String(b).split('.'); for (let i = 0; i < 3; i++) if ((+x[i] || 0) !== (+y[i] || 0)) return (+x[i] || 0) > (+y[i] || 0); return false; };
-const rel = () => { const r = Site.rel, en = Site.lang === 'en', mb = (r.size / 1e6).toFixed(1), file = `Mecode_${r.v}_x64-setup.exe`; return { v: r.v, mb: en ? `${mb} MB` : `${mb.replace('.', ',')} МБ`, file, url: `https://github.com/Durruz/mecode/releases/download/v${r.v}/${file}`, soon: newer('0.14.0', r.v), out: !newer('0.14.0', r.v), plain: newer('0.14.1', r.v), cards: !newer('0.14.1', r.v), next: !newer('0.14.0', r.v) && newer('0.14.1', r.v) }; };
+const rel = () => { const r = Site.rel, en = Site.lang === 'en', mb = (r.size / 1e6).toFixed(1), file = `Mecode_${r.v}_x64-setup.exe`; return { v: r.v, mb: en ? `${mb} MB` : `${mb.replace('.', ',')} МБ`, file, url: `https://github.com/Durruz/mecode/releases/download/v${r.v}/${file}`, soon: newer('0.14.0', r.v), out: !newer('0.14.0', r.v), linux: !newer('0.15.1', r.v), x86: `https://github.com/Durruz/mecode/releases/download/v${r.v}/Mecode_${r.v}_x86_64.AppImage`, arm: `https://github.com/Durruz/mecode/releases/download/v${r.v}/Mecode_${r.v}_aarch64.AppImage`, plain: newer('0.14.1', r.v), cards: !newer('0.14.1', r.v), next: !newer('0.14.0', r.v) && newer('0.14.1', r.v) }; };
 const base = (c) => ({ l: Site.lang, solo: false, r: c.r, rel: rel() });
 const link = (page, lang = Site.lang) => '/mecode/' + (lang === 'en' ? 'en/' : '') + (URLS[page] && page !== 'lost' ? URLS[page] + '/' : '');
 const seen = (el, f, part = .5) => { if (!el) return () => {}; const o = new IntersectionObserver((l) => { for (const q of l) if (q.isIntersecting) { o.disconnect(); f(); } }, { threshold: part }); o.observe(el); return () => o.disconnect(); };

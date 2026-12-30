@@ -5,7 +5,7 @@
 <canvas class="lay" ref="{{ r.back }}" aria-hidden="true"></canvas>
 <h1 class="word" ref="{{ r.word }}" style="z-index: 1; position: relative; margin: 0"><span lang="ru">Скачать</span><span lang="en">Download</span></h1>
 <div class="wrap getrow">
-<div><p class="h3" style="letter-spacing: -.02em">Mecode {{ rel.v }} [[для Windows 10 и 11||for Windows 10 and 11]]</p><p style="margin-top: 8px; font-size: 19px">{{ rel.mb }}, [[x64, бесплатно. Ставится для текущего пользователя.||x64, free. Installs for the current user.]] <a class="link" style="white-space: nowrap" href="https://github.com/Durruz/mecode/releases/latest">[[Выпуск на GitHub||Release on GitHub]]</a></p></div>
+<div><p class="h3" style="letter-spacing: -.02em">Mecode {{ rel.v }} [[для Windows 10 и 11||for Windows 10 and 11]]</p><p style="margin-top: 8px; font-size: 19px">{{ rel.mb }}, [[x64, бесплатно. Ставится для текущего пользователя.||x64, free. Installs for the current user.]] <a class="link" style="white-space: nowrap" href="https://github.com/Durruz/mecode/releases/latest">[[Выпуск на GitHub||Release on GitHub]]</a></p><sc-if value="{{ rel.linux }}" hint-placeholder-val="{{ true }}"><p style="margin-top: 8px; font-size: 19px">Linux: <a class="link" href="{{ rel.x86 }}">[[для обычного ПК||for x86_64]]</a> [[и||and]] <a class="link" href="{{ rel.arm }}">[[для ARM||for ARM]]</a>, <a class="link" href="https://github.com/Durruz/mecode/blob/main/docs/LINUX.md">[[как запустить||how to start]]</a></p></sc-if></div>
 <a ref="{{ r.goal }}" href="{{ rel.url }}" class="btn" onPointerEnter="{{ spark }}" onFocus="{{ spark }}" style="position: relative; min-height: 96px; padding: 0 48px 10px; border-radius: 28px; font-size: clamp(22px, 2.2vw, 32px); font-weight: 800; letter-spacing: -.03em"><span class="inlet"></span>[[Скачать установщик||Get the installer]]</a>
 </div>
 <canvas class="lay" ref="{{ r.front }}" aria-hidden="true" style="z-index: 2"></canvas>
@@ -51,9 +51,9 @@
 <h2 class="h2">[[Паспорт Mecode||Mecode data plate]]</h2>
 <table class="t plain">
 <tbody>
-<tr><th scope="row" style="width: 28%">[[Система||System]]</th><td style="width: 72%">[[Windows 10 и 11, x64||Windows 10 and 11, x64]]</td></tr>
+<tr><th scope="row" style="width: 28%">[[Система||System]]</th><td style="width: 72%">[[Windows 10 и 11, x64. Linux на обычном ПК и на ARM||Windows 10 and 11, x64. Linux on x86_64 and ARM]]</td></tr>
 <tr><th scope="row">[[Цена||Price]]</th><td>[[Бесплатно. Понадобится аккаунт Claude или ChatGPT, ключ API либо свой сервер с моделью||Free. You need a Claude or ChatGPT account, an API key, or your own server with a model]]</td></tr>
-<tr><th scope="row">[[Где хранит чаты||Where chats are kept]]</th><td>[[На вашем компьютере, в папке||On your computer, in]] <code class="mono" style="font-size: .92em">%APPDATA%\mecode</code></td></tr>
+<tr><th scope="row">[[Где хранит чаты||Where chats are kept]]</th><td>[[На вашем компьютере, в папке||On your computer, in]] <code class="mono" style="font-size: .92em">%APPDATA%\mecode</code>[[, в Linux —||, on Linux in]] <code class="mono" style="font-size: .92em">~/.config/mecode</code></td></tr>
 <tr><th scope="row">[[Обновления||Updates]]</th><td>[[Подписаны, ставятся из программы, проверяются раз в шесть часов. Проверку можно выключить||Signed, installed inside the app, checked every six hours. You can turn the check off]]</td></tr>
 <tr><th scope="row">[[Язык окна||Interface language]]</th><td><sc-if value="{{ rel.soon }}" hint-placeholder-val="{{ true }}">[[Русский, английский появится в 0.14||Russian, English arrives in 0.14]]</sc-if><sc-if value="{{ rel.out }}" hint-placeholder-val="{{ false }}">[[Русский или английский||English or Russian]]</sc-if></td></tr>
 <tr><th scope="row">[[Устройство||Built with]]</th><td>[[Ядро на Rust, окно на Tauri. Код открыт под лицензией MIT||A Rust core and a Tauri window. Open source under the MIT license]]</td></tr>

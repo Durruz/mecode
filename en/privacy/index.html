@@ -25,7 +25,7 @@
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Privacy — Mecode","description":"What the Mecode site knows about you and what the app sends: no cookies, no analytics, no telemetry. Chats stay on your computer, requests go to the provider you chose.","inLanguage":"en","about":{"@type":"SoftwareApplication","name":"Mecode","url":"https://durruz.github.io/mecode/","sameAs":"https://github.com/Durruz/mecode"},"url":"https://durruz.github.io/mecode/en/privacy/","author":{"@type":"Person","name":"Durruz","url":"https://github.com/Durruz"}}</script>
 <link rel="preload" as="font" type="font/woff2" href="/mecode/fonts/sn-pro-latin.woff2" crossorigin>
 <link rel="stylesheet" href="/mecode/app/app.css?v=5f800083">
-<script src="/mecode/app/app.js?v=e264c68c" defer></script>
+<script src="/mecode/app/app.js?v=b1c713ce" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -86,13 +86,15 @@
 <div class="wrap side">
 <h2 class="h2">The Mecode app</h2>
 <table class="t plain"><tbody>
-<tr><th scope="row" style="width: 30%">Chats and settings</th><td>Kept on your computer in <code>%APPDATA%\mecode</code>. The author of Mecode has no access to them.</td></tr>
+<tr><th scope="row" style="width: 30%">Chats and settings</th><td>Kept on your computer: in <code>%APPDATA%\mecode</code> on Windows, in <code>~/.config/mecode</code> on Linux. The author of Mecode has no access to them.</td></tr>
 <tr><th scope="row">Requests to agents</th><td>Your message and the context it needs go to the provider you chose: Anthropic, OpenAI or another one. Their rules apply from there.</td></tr>
 <tr><th scope="row">Telemetry</th><td>Mecode does not collect or send any.</td></tr>
 <tr><th scope="row">Updates</th><td>Every six hours Mecode asks GitHub whether a new version is out. You can turn this off in Settings.</td></tr>
 <tr><th scope="row">Voice</th><td>When your computer transcribes dictation, the recording is deleted as soon as the text is ready. If you choose transcription by OpenAI, Windows or an agent, they process the sound. Mecode does not keep recordings.</td></tr>
-<tr><th scope="row">API keys</th><td>Kept in the Windows credential store, not in chat files.</td></tr>
-<tr><th scope="row">Downloads</th><td>Programs, speech models and plugins are downloaded only when you ask: through WinGet, from GitHub and Hugging Face.</td></tr>
+<tr><th scope="row">Phone access</th><td>Off until you turn it on. The connection is encrypted but goes through Cloudflare servers, so technically Cloudflare can read it. The <a class="link" href="https://www.cloudflare.com/privacypolicy/">Cloudflare privacy policy</a> applies.</td></tr>
+<tr><th scope="row">Computer control</th><td>Off until you turn it on. The contents of the window an agent works with go to its provider with the request. Banks and password managers are off limits, and password fields look empty to the agent.</td></tr>
+<tr><th scope="row">API keys</th><td>Kept in the Windows credential store or the Linux keyring, not in chat files.</td></tr>
+<tr><th scope="row">Downloads</th><td>Programs, speech models and plugins are downloaded only when you ask: through WinGet or Linux packages, from GitHub and Hugging Face.</td></tr>
 </tbody></table>
 </div>
 </section>
@@ -101,7 +103,7 @@
 <h2 class="h2">Questions</h2>
 <div class="prose">
 <p>Ask in <a class="link" href="https://github.com/Durruz/mecode/issues">GitHub Issues</a>. It is public, so do not post keys, passwords or personal data there.</p>
-<p>The code of the site and the app is open, so you can check everything written here. If analytics or our own server ever appear, this page will change first. Last updated: December 30, 2026.</p>
+<p>The code of the site and the app is open, so you can check everything written here. If analytics or our own server ever appear, this page will change first. Last updated: December 31, 2026.</p>
 </div>
 </div>
 </section>
