@@ -8,10 +8,13 @@ case "$(uname -m)" in
     *) loader=/lib64/ld-linux-x86-64.so.2 ;;
 esac
 
-# The loader reports missing libraries and an old glibc with the same words, but its exit status stays 0.
+# Lines about missing libraries and an old glibc, for the window and the processes of WebKit. Only the trace mode of
+# the loader names every missing library: with --list it stops at the first one and says it in other words.
 missing() {
     if [ -x "$loader" ]; then
-        "$loader" --library-path "$1" --list "$desktop" 2>&1 | grep 'not found' || true
+        for program in "$desktop" "$kit"/WebKit*Process; do
+            LD_TRACE_LOADED_OBJECTS=1 "$loader" --library-path "$1" "$program" 2>&1 || true
+        done | grep 'not found' | sort -u || true
     else
         echo "$loader not found"
     fi
@@ -21,19 +24,31 @@ if [ "${1:-}" = --browser ]; then
     shift
     exec "$root/usr/bin/mecode-server" "$@"
 fi
-# Spare libraries exist under these names only in some distributions. The system copy always wins.
-libraries=$kit
-[ -z "$(missing "$libraries")" ] || libraries="$kit:$kit/spare"
+private=$(mktemp -d /tmp/mecode.XXXXXXXXXX)
+trap 'rm -rf "$private"' EXIT
+# Some distributions have these libraries under another name or not at all. A spare one is linked only
+# when the system has none: a second copy next to the graphics driver of the system could break it.
+libraries="$private:$kit"
 lost=$(missing "$libraries")
+while [ -n "$lost" ]; do
+    linked=
+    for name in $(printf '%s\n' "$lost" | sed -n 's/^[[:space:]]*\([^[:space:]]*\) => not found.*/\1/p' | sort -u); do
+        if [ -f "$kit/spare/$name" ] && [ ! -e "$private/$name" ]; then
+            ln -s "$kit/spare/$name" "$private/$name"
+            linked=1
+        fi
+    done
+    [ -n "$linked" ] || break
+    lost=$(missing "$libraries")
+done
 if [ -n "$lost" ]; then
+    rm -rf "$private"
     printf '%s\n%s\n' "Mecode needs glibc and GTK 3 for the desktop window. Starting the browser version." "$lost" >&2
     exec "$root/usr/bin/mecode-server" "$@"
 fi
 
 # WebKit looks for its helper processes by an absolute path. Give a private copy of the engine a path
 # of the same byte length instead of changing the ELF layout.
-private=$(mktemp -d /tmp/mecode.XXXXXXXXXX)
-trap 'rm -rf "$private"' EXIT
 engine=libwebkit2gtk-4.1.so.0
 cp "$kit/$engine" "$private/$engine"
 ln -s "$kit/injected-bundle" "$private/"
@@ -45,7 +60,7 @@ for offset in $offsets; do
 done
 # Only the window and its helpers use the bundled libraries. Mecode drops the variable at once,
 # so agents, git and other programs start with the libraries of the system.
-path="$private:$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+path="$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 quote() { printf %s "$1" | sed "s/'/'\\\\''/g"; }
 for helper in "$kit"/WebKit*Process; do
     name=${helper##*/}

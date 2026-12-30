@@ -32,20 +32,21 @@ shutil.copytree(helpers / "injected-bundle", out / "injected-bundle")
 # The distribution supplies GTK, its modules, graphics drivers and libc.
 system = libraries(deps["libgtk-3.so.0"])
 system["libgtk-3.so.0"] = None
-# GTK of the build host needs these too, but other distributions ship them under another name or not at all:
-# Debian and Fedora have libjpeg.so.62, Ubuntu has libjpeg.so.8. AppRun turns to them only when one is missing.
-rare = ("libjpeg.so", "libgcrypt.so", "libgpg-error.so")
+# Other distributions ship these under another name or not at all: Debian and Fedora have libjpeg.so.62, Ubuntu has
+# libjpeg.so.8, and a system without Wayland may lack libwayland-server. AppRun links only the missing ones.
+rare = ("libjpeg.so", "libgcrypt.so", "libgpg-error.so", "libwayland")
 spare = out / "spare"
 spare.mkdir()
 for name, path in deps.items():
-    if name.startswith(("libGL", "libEGL", "libdrm", "libgbm", "libwayland")):
+    if name.startswith(("libGL", "libEGL", "libdrm", "libgbm")):
         continue
-    if name not in system:
-        shutil.copy2(path, out / name)
-    elif name.startswith(rare):
+    if name.startswith(rare):
         shutil.copy2(path, spare / name)
-if not any(name.name.startswith("libjpeg.so") for name in [*out.iterdir(), *spare.iterdir()]):
-    sys.exit("libjpeg is missing from the bundle")
+    elif name not in system:
+        shutil.copy2(path, out / name)
+for name in ("libjpeg.so", "libwayland-server.so"):
+    if not any(file.name.startswith(name) for file in spare.iterdir()):
+        sys.exit(f"{name} is missing from the bundle")
 
 # Release builds ignore WEBKIT_EXEC_PATH. Record the offsets of the two
 # absolute paths so AppRun can relocate a private copy without changing ELF layout.
