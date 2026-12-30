@@ -26,8 +26,8 @@ if [ "${1:-}" = --browser ]; then
 fi
 private=$(mktemp -d /tmp/mecode.XXXXXXXXXX)
 trap 'rm -rf "$private"' EXIT
-# Some distributions have these libraries under another name or not at all. A spare one is linked only
-# when the system has none: a second copy next to the graphics driver of the system could break it.
+# A spare library is linked only when the system has none under this name: an older copy in front of the system one
+# would break its graphics drivers and sound plugins.
 libraries="$private:$kit"
 lost=$(missing "$libraries")
 while [ -n "$lost" ]; do

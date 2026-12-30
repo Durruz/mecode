@@ -29,22 +29,19 @@ for name in ("WebKitNetworkProcess", "WebKitWebProcess"):
     if not (out / name).is_file():
         sys.exit(f"Missing {helpers / name}")
 shutil.copytree(helpers / "injected-bundle", out / "injected-bundle")
-# The distribution supplies GTK, its modules, graphics drivers and libc.
-system = libraries(deps["libgtk-3.so.0"])
-system["libgtk-3.so.0"] = None
-# Other distributions ship these under another name or not at all: Debian and Fedora have libjpeg.so.62, Ubuntu has
-# libjpeg.so.8, and a system without Wayland may lack libwayland-server. AppRun links only the missing ones.
-rare = ("libjpeg.so", "libgcrypt.so", "libgpg-error.so", "libwayland")
+# Only the engine always comes from here. AppRun links the others when the system has none under that name: its graphics
+# drivers and sound plugins need the libraries they were built with, and those are never older than on this host.
+own = ("libwebkit2gtk", "libjavascriptcoregtk")
+# The distribution supplies libc, the graphics stack and GTK 3 with what GTK cannot do without.
+system = ("ld-linux", "libc.so", "libm.so", "libdl.so", "libpthread.so", "librt.so", "libresolv.so", "libutil.so",
+          "libGL", "libEGL", "libOpenGL", "libdrm", "libgbm", "libgtk-3", "libgdk", "libglib", "libgobject", "libgio",
+          "libgmodule", "libpango", "libcairo", "libatk", "libharfbuzz.so", "libfontconfig", "libfreetype", "libX", "libxcb")
 spare = out / "spare"
 spare.mkdir()
 for name, path in deps.items():
-    if name.startswith(("libGL", "libEGL", "libdrm", "libgbm")):
-        continue
-    if name.startswith(rare):
-        shutil.copy2(path, spare / name)
-    elif name not in system:
-        shutil.copy2(path, out / name)
-for name in ("libjpeg.so", "libwayland-server.so"):
+    if not name.startswith(system):
+        shutil.copy2(path, (out if name.startswith(own) else spare) / name)
+for name in ("libjpeg.so", "libwayland-server.so", "libstdc++.so"):
     if not any(file.name.startswith(name) for file in spare.iterdir()):
         sys.exit(f"{name} is missing from the bundle")
 
