@@ -4,6 +4,7 @@
 
 const previewCommands = new Map();
 let closePreview = null;
+let previewBrowser = null; // браузер открытой панели
 function previewLogLines(lines, search) {
   const term = search.trim().toLocaleLowerCase();
   if (!lines.length) return tr('Логи появятся после запуска.');
@@ -176,6 +177,7 @@ async function renderPreviewPanel(content, room) {
   logPane.append(logHead,search,logs);
   page.append(browser.root, launch, logPane);
   content.replaceChildren(page);
+  previewBrowser = browser;
   apply(null);
 
   let polling = false;
@@ -198,10 +200,17 @@ async function renderPreviewPanel(content, room) {
     window.clearInterval(timer);
     window.removeEventListener('mecode-preview-panel-closed',closePreview);
     browser.dispose();
-    closePreview = null;
+    closePreview = previewBrowser = null;
   };
   window.addEventListener('mecode-preview-panel-closed', closePreview);
   void refresh();
+}
+
+// Локальный сайт проекта открывается рядом с чатом.
+function showPreviewSite(address) {
+  setPanelVisibility($("inspector"), true, $("open-preview"));
+  selectPanel("preview");
+  previewBrowser?.navigate(address, 3);
 }
 
 function initializePreviewUi() {

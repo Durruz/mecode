@@ -147,9 +147,11 @@ document.addEventListener("DOMContentLoaded", () => {
     more.append(entry);
     entries.push([action, entry]);
   }
+  // Эти действия собраны в меню «Проект» рядом (project-menu.js).
+  const ofProject = new Set(["open-project-files", "open-preview", "open-run-review", "open-changes"]);
   function refreshMore() {
     for (const [action,entry] of entries) {
-      entry.hidden = action.checkVisibility() || ("calm" in entry.dataset && !bar.hasAttribute("data-calm"));
+      entry.hidden = action.checkVisibility() || (ofProject.has(action.id) && $("open-project-menu").checkVisibility()) || ("calm" in entry.dataset && !bar.hasAttribute("data-calm"));
       entry.disabled = action.disabled;
     }
   }

@@ -407,8 +407,10 @@ async function loadWorkflowRuns() {
   return runs;
 }
 
-function saveCoreSettings(changes) {
-  return request("/api/settings", "PATCH", changes);
+async function saveCoreSettings(changes) {
+  const saved = await request("/api/settings", "PATCH", changes);
+  if ("default_target" in changes || "disabled_agents" in changes) setDefaultTarget(saved);
+  return saved;
 }
 
 const settingsTargets = [["all", tr("Всем")], ["claude", "Claude"], ["codex", "Codex"]];

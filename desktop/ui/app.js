@@ -31,6 +31,7 @@ async function loadAcpProfiles() {
     initials[profile.id] = Array.from(profile.name).slice(0, 2).join("");
     if (!messageAgents.includes(profile.id)) messageAgents.push(profile.id);
   }
+  followHomeTarget();
   applyDisabledAgents(providers.filter((provider) => !provider.enabled).map((provider) => provider.id));
   // Новые API-профили должны сразу получить фильтр в панели лимитов.
   if (typeof renderLimitTabs === "function") renderLimitTabs();
@@ -208,7 +209,20 @@ const renderMarkdown = createMarkdownRenderer(markdown);
 const clock = new Intl.DateTimeFormat(uiLocale, { hour: "2-digit", minute: "2-digit" });
 const date = new Intl.DateTimeFormat(uiLocale, { day: "numeric", month: "long", year: "numeric" });
 let activeId = null;
-let homeTarget = "all";
+// Кому уходит первое сообщение нового чата. `defaultTarget` берётся из настроек, выбор на стартовом экране действует на один чат.
+let defaultTarget = "all", homeTarget = "all";
+function setDefaultTarget(config) {
+  const id = config.default_target || "all", profile = config.acp_profiles?.entries?.[id];
+  const off = (config.disabled_agents || []).includes(id) || profile?.archived || id.startsWith("acp-") && !profile;
+  const kept = homeTarget !== defaultTarget;
+  defaultTarget = off ? "all" : id;
+  if (!kept) homeTarget = defaultTarget;
+  followHomeTarget();
+}
+// На стартовом экране модель и доступ показаны для того, кому уйдёт сообщение.
+function followHomeTarget() {
+  if (!activeId && messageAgents.includes(homeTarget)) composerAgent = homeTarget;
+}
 let defaultWorkspace = localStorage.getItem("mecode.default-workspace") || "";
 let newChatWorkspace = null;
 let creatingRoom = false;
@@ -2502,6 +2516,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   const target = rooms.get(id)?.default_target;
   if (messageAgents.includes(target)) composerAgent = target;
   else if (!agents.includes(composerAgent)) composerAgent = agents[0];
+  followHomeTarget();
   if (id) localStorage.setItem("mecode.room", id);
   else localStorage.removeItem("mecode.room");
   draft.value = drafts.get(id) || "";
@@ -3103,6 +3118,7 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         homeMode = null;
       }
       newChatWorkspace = null;
+      homeTarget = defaultTarget;
     }
     applyEvent({ type: "room_updated", room });
     if (beside) {
@@ -3762,6 +3778,8 @@ request("/api/settings").then((config) => {
   }
   if (removed.length && activeId) renderFeed(false);
   acpDefaults = config.agent_defaults?.acp || acpDefaults;
+  setDefaultTarget(config);
+  renderControls();
   setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
   // Инструкции агентам и подписи в окнах Windows ядро пишет само: ему нужен язык окна.
   if (window.__TAURI__ && (config.language || "ru") !== uiLanguage) return request("/api/settings", "PATCH", {language: uiLanguage});

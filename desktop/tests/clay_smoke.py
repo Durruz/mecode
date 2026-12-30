@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 
 import browser_smoke
 from claude_fixture import INPUT
@@ -74,7 +75,8 @@ def check(page, folder, _url):
     assert page.locator("#open-inbox").is_visible() and page.locator("#inspector-toggle").is_visible()
     trigger.click()
     labels = menu.locator("button:visible").all_inner_texts()
-    expected = [page.locator("#" + key).get_attribute("aria-label") for key in hidden] + ["Дизайн", "Настройки"]
+    project = ["open-project-files", "open-preview", "open-run-review", "open-changes"]
+    expected = [page.locator("#" + key).get_attribute("aria-label") for key in hidden if key not in project] + ["Дизайн", "Настройки"]
     assert sorted(labels) == sorted(expected), (labels, expected)
     page.screenshot(path=str(shots / "clay-tools.png"), animations="disabled")
     menu.get_by_role("button", name="Ресурсы и расходы").click()
@@ -83,6 +85,35 @@ def check(page, folder, _url):
     menu.get_by_role("button", name="Настройки").click()
     page.locator("#settings-dialog").wait_for()
     page.locator("#settings-close").click()
+    # Всё о папке чата собрано в меню «Проект»: GitHub берётся из папки, сайт спрашивается один раз.
+    for args in (["init", "-q"], ["remote", "add", "origin", "https://github.com/me/shop.git"]):
+        subprocess.run(["git", *args], cwd=folder, check=True)
+    room = page.evaluate("folder=>createQuickChat(folder)", str(folder))
+    page.evaluate("""()=>{window.opened=[];const native=settingInvoke;
+        settingInvoke=(name,args)=>name==='settings_open_url'?(window.opened.push(args.url),Promise.resolve()):native(name,args)}""")
+    about, switch = page.locator("#project-menu"), page.locator("#open-project-menu")
+    switch.click()
+    about.locator("[data-item=github]", has_text="me/shop").click()
+    about.wait_for(state="hidden")
+    switch.click()
+    about.locator("[data-item=site]", has_text="Указать адрес").click()
+    asked = page.locator("dialog.project-site")
+    asked.locator("input").fill("javascript:alert(1)")
+    asked.get_by_role("button", name="Открыть сайт").click()
+    assert asked.locator(".inline-error").inner_text()
+    asked.locator("input").fill("shop.example.com")
+    asked.get_by_role("button", name="Открыть сайт").click()
+    asked.wait_for(state="detached")
+    switch.click()
+    about.locator("[data-item=site]", has_text="shop.example.com").click()
+    assert page.evaluate("opened") == ["https://github.com/me/shop", "https://shop.example.com/", "https://shop.example.com/"]
+    switch.click()
+    page.screenshot(path=str(shots / "clay-project.png"), animations="disabled")
+    about.locator("[data-item=files]").click()
+    page.locator(".project-preview").wait_for()
+    page.evaluate("mecodeViews.close()")
+    page.evaluate("id=>request(roomPath(id),'DELETE')", room)
+    wait("!activeId || !rooms.size")
     # Кто привык к кнопкам, возвращает их в настройках.
     page.evaluate("openSettings('appearance')")
     toggle = page.locator("#settings-dialog .bb-row", has_text="Инструменты в одном меню").locator("input")

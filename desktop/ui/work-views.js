@@ -6,7 +6,7 @@ window.mecodeViews = (() => {
   const bar = document.querySelector(".topbar");
   const picker = $("work-view-picker"), options = $("work-view-options"), toggle = $("work-view-toggle");
   const area = $("work-view"), tools = $("work-view-tools"), content = $("work-view-content");
-  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Проект"), "project"], ["review", tr("Ревью"), "check"], ["canvas", tr("Доска¦холст"), "canvas"]];
+  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Файлы"), "project"], ["review", tr("Ревью"), "check"], ["canvas", tr("Доска¦холст"), "canvas"]];
   const buttons = new Map();
   const minimalKey = "mecode.minimal";
   let minimal = localStorage.getItem(minimalKey) === "true";
@@ -107,6 +107,7 @@ window.mecodeViews = (() => {
   for (const [id, icon, label] of tabs) {
     const b = button(icon, label, () => {
       if (buttons.has(id)) show(id);
+      else if (id === "preview") void projectMenu.site();
       else inspector(id === "review-run" ? "review" : id, b);
     }, true);
     b.dataset.tool = id;

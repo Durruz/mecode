@@ -66,6 +66,7 @@ mod library;
 mod notifications;
 mod preview;
 mod project_files;
+mod project_links;
 mod projects;
 mod run_review;
 mod settings;
@@ -255,6 +256,7 @@ fn main() {
             workflows::cancel_workflow,
             workflows::resume_workflow,
             github::github_issues,
+            project_links::project_links,
             local_runtime::runtime_inventory,
             local_runtime::runtime_status,
             local_runtime::runtime_overview,
