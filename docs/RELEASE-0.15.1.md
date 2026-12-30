@@ -1,10 +1,10 @@
-# Mecode 0.15.0 для Windows x64
+# Mecode 0.15.1 для Windows x64
 
-[Скачать установщик](https://github.com/Durruz/mecode/releases/download/v0.15.0/Mecode_0.15.0_x64-setup.exe) · [Проверить SHA-256](https://github.com/Durruz/mecode/releases/download/v0.15.0/Mecode_0.15.0_x64-setup.exe.sha256) · [English guide](https://github.com/Durruz/mecode/blob/v0.15.0/docs/en/USER-GUIDE.md)
+[Скачать установщик](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe) · [Проверить SHA-256](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe.sha256) · [English guide](https://github.com/Durruz/mecode/blob/v0.15.1/docs/en/USER-GUIDE.md)
 
 Чаты на доске теперь передают работу друг другу сами. Соедините их проводами, напишите задания и отправьте одно сообщение: первый агент ответит, а следующие начнут без вас.
 
-<img src="https://raw.githubusercontent.com/Durruz/mecode/v0.15.0/docs/screenshots/board-chain.png" width="640" alt="Схема на доске: Claude делит задачу, Codex пишет код, DeepSeek пишет тесты, ещё один Claude проверяет обоих">
+<img src="https://raw.githubusercontent.com/Durruz/mecode/v0.15.1/docs/screenshots/board-chain.png" width="640" alt="Схема на доске: Claude делит задачу, Codex пишет код, DeepSeek пишет тесты, ещё один Claude проверяет обоих">
 
 ## Как собрать цепочку
 
@@ -34,6 +34,6 @@
 
 Начиная с 0.10.1 нажмите номер версии рядом с настройками, затем **Проверить обновления → Обновить**. Если работа ещё идёт, выберите **Установить после завершения**.
 
-Для более ранних версий закройте Mecode и запустите установщик поверх текущей версии. Пакет обновления подписан ключом Tauri. Подписи Authenticode нет, поэтому Windows может показать предупреждение о неизвестном издателе.
+Для более ранних версий закройте Mecode и запустите установщик поверх текущей версии. Промежуточная сборка 0.15.0 отдельно не публиковалась, все её изменения вошли сюда. Пакет обновления подписан ключом Tauri. Подписи Authenticode нет, поэтому Windows может показать предупреждение о неизвестном издателе.
 
-[Все действия на доске](https://github.com/Durruz/mecode/blob/v0.15.0/docs/USER-GUIDE.md#доска-чатов) · [Настройки](https://github.com/Durruz/mecode/blob/v0.15.0/docs/SETTINGS.md) · [Что было в 0.14.2](https://github.com/Durruz/mecode/blob/v0.15.0/docs/RELEASE-0.14.2.md)
+[Все действия на доске](https://github.com/Durruz/mecode/blob/v0.15.1/docs/USER-GUIDE.md#доска-чатов) · [Настройки](https://github.com/Durruz/mecode/blob/v0.15.1/docs/SETTINGS.md) · [Что было в 0.14.2](https://github.com/Durruz/mecode/blob/v0.15.1/docs/RELEASE-0.14.2.md)
