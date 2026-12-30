@@ -1393,13 +1393,19 @@ impl Hub {
         let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
-        if let Some(st) = rooms.get_mut(room_id)
-            && !self.finish_room_turn(st, &mut turns, agent, outcome) {
-                turns.halted.insert(room_id.to_string());
+        if let Some(st) = rooms.get_mut(room_id) {
+            if !self.finish_room_turn(st, &mut turns, agent, outcome) {
+                turns.halt(room_id, Some(agent));
+            } else if let Some(who) = turns.halted.get_mut(room_id) {
+                // Прошлый ход этого агента сорвался или его прервало новое сообщение, а теперь он ответил.
+                who.remove(&Some(agent));
             }
-        // Автопилот повторит шаг сам, а команда работает отдельно от чата: соседи их дождутся.
-        let goes_on = rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty()
-            || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying));
+        }
+        // Автопилот повторит шаг сам, команда работает отдельно от чата, а прерванному ходу человек уже отправил замену:
+        // соседи их дождутся.
+        let goes_on = turns.waiting.iter().any(|(id, next)| id == room_id && *next == agent)
+            || rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty()
+                || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying));
         if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !goes_on {
             turns.cut.push(room_id.to_string());
         }

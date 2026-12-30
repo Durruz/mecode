@@ -100,7 +100,8 @@ impl Hub {
 
     /// Чат мог освободиться: если он закончил, работа идёт дальше по проводам. Затем начинается всё, что теперь может начаться.
     pub(super) fn pass_on<'a>(self: &'a Arc<Self>, mut rooms: MutexGuard<'a, HashMap<String, RoomState>>, mut turns: MutexGuard<'a, TurnQueue>, room_id: &str) {
-        let done = rooms.get(room_id).is_some_and(|st| !Self::unfinished(st, &turns)) && !turns.halted.remove(room_id);
+        let done = rooms.get(room_id).is_some_and(|st| !Self::unfinished(st, &turns))
+            && turns.halted.remove(room_id).is_none_or(|who| who.is_empty());
         let next = if done { self.wire_tasks(room_id) } else { Vec::new() };
         if !next.is_empty() {
             // Задание встаёт в чат раньше запуска очереди: сообщение человека, которое там ждало, уйдёт вместе с ним.
@@ -176,7 +177,7 @@ impl Hub {
                 st.room.handed.retain(|known| !tasks.contains(known));
                 if let Err(error) = &started {
                     self.refuse_task(st, error);
-                    turns.halted.insert(room_id.to_owned());
+                    turns.halt(room_id, None);
                     turns.cut.push(room_id.to_owned());
                 }
                 if let Err(error) = self.keep_room(st) { tracing::error!("не удалось сохранить комнату: {error}"); }
@@ -221,7 +222,7 @@ impl Hub {
             }
             (TeamState::Cut, Some(at)) => {
                 st.room.teams.remove(at);
-                turns.halted.insert(room_id.to_owned());
+                turns.halt(room_id, None);
                 turns.cut.push(room_id.to_owned());
             }
             // Итог этой команды уже отдан, или она старше проводов.

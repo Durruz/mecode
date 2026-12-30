@@ -731,6 +731,47 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn message_sent_at_once_replaces_the_turn_and_keeps_the_chain() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", task_draft(&desk, 0))?;
+        begin(&desk, 0, AgentId::Claude);
+        // Во втором чате уже ждёт сообщение человека.
+        queue_codex(&desk, 1, "Проверь сроки");
+        // Свободных мест нет: новый ход сыграет сам тест.
+        desk.hub.turns.lock().unwrap().running += 1_000;
+        desk.hub.send(&desk.rooms[0], "@claude заканчивай", SendOptions { steer: true, ..SendOptions::default() })?;
+        desk.hub.finish(&desk.rooms[0], AgentId::Claude, TurnOutcome {
+            said: String::new(), failure: None, provider_error: None, first_text_ms: None, cancelled: true, context_changed: false,
+        });
+        assert_eq!(tasks(&desk, 1), 0, "прерванный ход — не ответ");
+        let waits = |desk: &Desk| desk.hub.turns.lock().unwrap().waiting.iter().any(|(id, _)| id == &desk.rooms[1]);
+        assert!(waits(&desk), "у прерванного хода есть замена: ждущее сообщение остаётся");
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            rooms.get_mut(&desk.rooms[0]).unwrap().room.queued.clear();
+            desk.hub.turns.lock().unwrap().waiting.retain(|(id, _)| id != &desk.rooms[0]);
+        }
+        begin(&desk, 0, AgentId::Claude);
+        end(&desk, 0, AgentId::Claude, "Готово");
+        assert_eq!(tasks(&desk, 1), 1, "новый ход ответил, и работа пошла дальше");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn agent_that_failed_and_then_answered_no_longer_holds_the_chain() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", task_draft(&desk, 0))?;
+        for agent in [AgentId::Claude, AgentId::Codex] { begin(&desk, 0, agent); }
+        end(&desk, 0, AgentId::Claude, "");
+        begin(&desk, 0, AgentId::Claude);
+        end(&desk, 0, AgentId::Claude, "Со второго раза готово");
+        assert_eq!(tasks(&desk, 1), 0, "Codex ещё работает");
+        end(&desk, 0, AgentId::Codex, "Готово");
+        assert_eq!(tasks(&desk, 1), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn the_next_chat_waits_until_every_agent_has_answered() -> anyhow::Result<()> {
         for said in [["Готово", ""], ["", "Готово"]] {
             let desk = Desk::new();

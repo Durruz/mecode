@@ -209,13 +209,18 @@ pub(crate) struct TurnQueue {
     waiting: VecDeque<(String, AgentId)>,
     /// Чаты, чья работа оборвалась без ответа: `dispatch_turns` снимет ходы, которые ждут их по проводам доски.
     cut: Vec<String>,
-    /// Чаты, которым по ходу работы понадобился человек: сбой, «Стоп» или вопрос. Дальше по проводам работа не идёт.
-    halted: HashSet<String>,
+    /// Кому в чате понадобился человек: агент сорвался, его остановили или он задал вопрос. `None` — не начался режим или оборвалась
+    /// команда. Дальше по проводам работа не идёт, пока тот же агент не ответит.
+    halted: HashMap<String, HashSet<Option<AgentId>>>,
     /// Чаты, где режим прямо сейчас берётся за задание с провода.
     launching: HashSet<String>,
 }
 
 impl TurnQueue {
+    fn halt(&mut self, room_id: &str, who: Option<AgentId>) {
+        self.halted.entry(room_id.to_owned()).or_default().insert(who);
+    }
+
     fn cancel_waiting(&mut self, room_id: &str) -> Vec<AgentId> {
         let mut cancelled = Vec::new();
         self.waiting.retain(|(id, agent)| {
