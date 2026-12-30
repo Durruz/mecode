@@ -33,18 +33,22 @@ test("Cloud agents are opened by a fixed name, not by an address",()=>{
   assert.deepEqual([...html.matchAll(/data-cloud="(\w+)"/g)].map(m=>m[1]),["dot","dot","duet","duet"]);
   assert.doesNotMatch(ui("cloud-agents.js"),/https?:/);
 });
-test("Opening one cloud agent puts the other behind it",async()=>{
+function cloudPanel(){
   const calls=[],elements={},classes=new Set();
   const element=()=>({hidden:true,textContent:"",attributes:{},setAttribute(k,v){this.attributes[k]=v;},focus(){},
     getBoundingClientRect:()=>({left:0,top:0,right:400,bottom:300}),contains:()=>true,firstElementChild:{textContent:""},querySelectorAll:()=>[]});
   const $=id=>elements[id]??=element();
   const env=vm.createContext({$,window:{__TAURI__:{core:{invoke(){}}}},projectsOpen:false,devicePixelRatio:1,showError(){},
     document:{elementFromPoint:()=>({}),addEventListener(){},querySelectorAll:()=>[],body:{classList:{toggle:(n,on)=>on?classes.add(n):classes.delete(n)}}},
-    ResizeObserver:class{observe(){}},setInterval:()=>1,clearInterval(){},requestAnimationFrame(){},
+    ResizeObserver:class{observe(){}},setInterval:()=>1,clearInterval(){},setTimeout,clearTimeout,requestAnimationFrame(){},
     settingInvoke:async(name,args)=>{calls.push([name,args.id,!!args.area]);return args.id&&args.id+".example";}});
   vm.runInContext(ui("cloud-agents.js").replace(/if\(typeof document[\s\S]*$/,"installCloudPanel();"),env);
-  const settle=()=>new Promise(done=>setTimeout(done,5));
+  const settle=()=>new Promise(done=>setImmediate(done));
   const pressed=()=>["duet","dot"].filter(id=>$("nav-"+id).attributes["aria-pressed"]==="true");
+  return {env,$,pressed,classes,calls,settle};
+}
+test("Opening one cloud agent puts the other behind it",async()=>{
+  const {env,$,pressed,classes,calls,settle}=cloudPanel();
   await settle();
   $("nav-duet").onclick();await settle();
   assert.deepEqual([pressed(),$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],[["duet"],"Claude Duet","duet.example"]);
@@ -56,6 +60,50 @@ test("Opening one cloud agent puts the other behind it",async()=>{
   $("nav-dot").onclick();await settle();
   assert.ok(!pressed().length&&$("cloud-panel").hidden&&!classes.size);
   assert.deepEqual(calls.map(call=>call.join()),["cloud_agent_embed,,false","cloud_agent_embed,duet,true","cloud_agent_embed,dot,true","cloud_agent_embed,,false"]);
+});
+test("A site that loads after the initial command is shown without a resize or another click",async()=>{
+  const {env,$,settle}=cloudPanel();
+  await settle();
+  const cloud=env.window.mecodeCloud,requests=[];
+  env.settingInvoke=async(_,args)=>{
+    requests.push(args);
+    return requests.length===1?null:"claude.ai";
+  };
+  cloud.open("duet");await settle();
+  cloud.site("duet","claude.ai");await settle();
+  assert.equal($("cloud-panel-host").firstElementChild.textContent,"");
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].focus,true);
+  cloud.site("duet","claude.ai");await settle();
+  assert.equal(requests.length,2);
+});
+test("A slow first response only shows the selected site, using the current panel bounds",async()=>{
+  const {env,$,settle}=cloudPanel();
+  await settle();
+  const cloud=env.window.mecodeCloud,host=$("cloud-panel-host"),requests=[];
+  let slow,finish;
+  env.setTimeout=callback=>{slow=callback;return 1;};
+  env.settingInvoke=async(_,args)=>{
+    requests.push(args);
+    if(args.id==="dot"&&requests.length===2)return new Promise(done=>{finish=done;});
+    return args.id==="dot"?"chatgpt.com":null;
+  };
+  cloud.open("duet");await settle();
+  assert.equal(host.firstElementChild.textContent,"Загрузка…");
+  slow();
+  assert.match(host.firstElementChild.textContent,/Обновить/);
+  cloud.open("dot");
+  cloud.site("duet","claude.ai");
+  assert.equal($("cloud-panel-site").textContent,"");
+  host.getBoundingClientRect=()=>({left:42,top:0,right:400,bottom:300});
+  cloud.site("dot","chatgpt.com");
+  finish(null);await settle();
+  assert.deepEqual(requests.map(a=>[a.id,a.area.x,a.focus]),[["duet",0,true],["dot",0,true],["dot",42,true]]);
+  assert.equal(host.firstElementChild.textContent,"");
+  cloud.close();await settle();
+  cloud.site("dot","chatgpt.com");await settle();
+  assert.equal(requests.length,4);
+  assert.equal(requests.at(-1).area,null);
 });
 test("A cloud agent hides under anything drawn over its panel",()=>{
   const env=vm.createContext({});

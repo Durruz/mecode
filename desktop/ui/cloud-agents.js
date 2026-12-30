@@ -34,7 +34,14 @@ function installCloudPanel(){
   const ids=Object.keys(cloudAgents),nav=id=>$("nav-"+id);
   const sites={};
   // `open` is the agent on screen. The other one keeps running behind it.
-  let open=null,sent="",busy=false,timer=0,focus=false,reload=false;
+  let open=null,sent="",busy=false,timer=0,opening=false,reload=false,slowTimer=0;
+  function loading(active){
+    clearTimeout(slowTimer);
+    host.firstElementChild.textContent=active?tr("Загрузка…"):"";
+    if(active)slowTimer=setTimeout(()=>{
+      host.firstElementChild.textContent=tr("Сайт долго не отвечает. Нажмите «Обновить» или откройте его в браузере.");
+    },10000);
+  }
   const wanted=()=>{
     if(!open)return null;
     const drawers=["sidebar","inspector"].map($).filter(drawer=>drawer.classList?.contains("is-open"));
@@ -45,6 +52,15 @@ function installCloudPanel(){
     sites[id]=name;
     if(id===open)site.textContent=name;
   }
+  function onSite(id,name){
+    named(id,name);
+    // The first response can arrive while embed is pending or after a switch.
+    // Recompute the area instead of showing the window at its old position.
+    if(id===open&&name&&opening){
+      sent="";
+      void sync();
+    }
+  }
   async function sync(){
     if(busy)return;
     busy=true;
@@ -52,12 +68,17 @@ function installCloudPanel(){
     try{
       // The panel may move, close or switch to the other agent while the native side is still answering.
       for(let area=wanted(),key;(key=JSON.stringify([id=open,area]))!==sent||reload;area=wanted()){
-        const args={id,area,focus:focus&&!!area,reload};
-        sent=key;reload=false;if(area)focus=false;
+        const args={id,area,focus:opening&&!!area,reload};
+        sent=key;reload=false;
         const name=await settingInvoke("cloud_agent_embed",args);
-        if(name&&id)named(id,name);
+        if(name&&id){
+          named(id,name);
+          if(open===id&&area&&opening){opening=false;loading(false);}
+        }
       }
-    }catch(e){if(open===id&&id)showError("cloud-panel-error",e);}
+    }catch(e){
+      if(open===id&&id){loading(false);showError("cloud-panel-error",e);}
+    }
     finally{
       busy=false;
       // A failure must not leave the previous agent over the chat.
@@ -68,14 +89,15 @@ function installCloudPanel(){
     if(next===open)return;
     if(next)window.mecodeViews?.close();
     if(next&&projectsOpen)setProjectsView(false);
-    open=next;focus=!!next;
+    open=next;opening=!!next;reload=false;
     view.hidden=!next;
     document.body.classList.toggle("cloud-open",!!next);
     for(const id of ids)nav(id).setAttribute("aria-pressed",String(id===next));
     for(const chat of document.querySelectorAll("#chat-panes > .conversation"))chat.inert=!!next;
     clearInterval(timer);
+    loading(!!next);
     if(next){
-      $("cloud-panel-title").textContent=host.firstElementChild.textContent=cloudAgents[next];
+      $("cloud-panel-title").textContent=cloudAgents[next];
       site.textContent=sites[next]||"";
       showError("cloud-panel-error",null);
       timer=setInterval(sync,150);
@@ -90,12 +112,12 @@ function installCloudPanel(){
     nav(id).onclick=()=>show(open===id?null:id);
   }
   $("cloud-panel-close").onclick=()=>{const id=open;show(null);nav(id)?.focus();};
-  $("cloud-panel-reload").onclick=()=>{showError("cloud-panel-error",null);reload=focus=true;void sync();};
+  $("cloud-panel-reload").onclick=()=>{showError("cloud-panel-error",null);loading(true);reload=opening=true;void sync();};
   $("cloud-panel-browser").onclick=async()=>{
     try{await settingInvoke("cloud_agent_browser",{id:open});}
     catch(e){showError("cloud-panel-error",e);}
   };
-  window.mecodeCloud={open:show,close:()=>show(null),site:named};
+  window.mecodeCloud={open:show,close:()=>show(null),site:onSite};
   // After this page reloads, an agent may still be on screen from before.
   void sync();
 }

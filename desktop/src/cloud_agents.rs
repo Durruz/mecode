@@ -157,12 +157,17 @@ pub async fn cloud_agent_embed(
         if reload {
             view.navigate(url).map_err(|e| e.to_string())?;
         }
-        if area.is_some() {
+        // Before the first response WebView2 still shows about:blank. Leave the
+        // loading message visible until ContentLoading asks the panel to sync.
+        let host = view.url().map_err(|e| e.to_string())?.host_str().map(str::to_owned);
+        if area.is_some() && host.is_some() {
             place(&view, area, focus)?;
         }
-        return Ok(view.url().ok().and_then(|u| u.host_str().map(str::to_owned)));
+        return Ok(host);
     }
-    let Some(area) = area else { return Ok(None) };
+    if area.is_none() {
+        return Ok(None);
+    }
     let root = crate::local_root(&app, &hub, default_profile.0)?;
     let agent_id = id.to_owned();
     let view = site_window(&app, &label(id), name, &url, root, default_profile.0)
@@ -185,7 +190,8 @@ pub async fn cloud_agent_embed(
         })
         .build()
         .map_err(|e| e.to_string())?;
-    place(&view, Some(area), focus)?;
+    // Keep the new window hidden. Only the main page knows whether this
+    // agent is still selected and which part of the panel is unobstructed.
     allow_notifications(&view, &url).await.map(|_| None)
 }
 
