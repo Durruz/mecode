@@ -4,13 +4,13 @@
 
 **Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
-<a href="https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.14.2 for Windows x64"></a>
+<a href="https://github.com/Durruz/mecode/releases/download/v0.15.0/Mecode_0.15.0_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.15.0 for Windows x64"></a>
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [User guide](docs/en/USER-GUIDE.md) · [Settings](docs/en/SETTINGS.md) · [All releases](https://github.com/Durruz/mecode/releases) · [Report a bug](https://github.com/Durruz/mecode/issues/new)
 
-**Mecode 0.14.2** opens long conversations faster and uses less memory when minimized. You can connect chats on the canvas, ask a second model to review a change, or give a team a shared task.
+In **Mecode 0.15.0** chats on the canvas hand work to each other: connect them with wires, write the tasks and send one message. The three ways to work, the model and the reasoning level are now chosen right in the canvas cards.
 
 The interface is in English and Russian. You choose the language on the first launch, or later in **Settings → General**.
 
@@ -21,10 +21,16 @@ The interface is in English and Russian. You choose the language on the first la
 Claude writes the code, Codex reviews it, and the plan and the project site are open next to them. Everything lies on one canvas, and every chat has its own agent.
 
 1. Click **Canvas** at the top or press Alt+4. Create a chat with the button below or drag an existing one from the list on the left.
-2. Drag from the dot on the top edge of a card to another chat. A wire appears.
+2. Drag from the dot on any side of a card to another chat. A wire appears.
 3. Write to the second chat, for example “Check this”. Its agent gets your message together with the latest reply of the first one.
 
-Wires also pass notes and site addresses. A wire never starts anyone on its own. To ask everyone at once, select the cards and click **Discuss together**. [Everything you can do on the canvas](docs/en/USER-GUIDE.md#chat-canvas)
+Wires also pass notes and site addresses. To ask everyone at once, select the cards and click **Discuss together**.
+
+**A chain of chats.** Click a wire, turn on **Wait for the answer** and write a task. When the first chat answers, the second one starts by itself. In the picture one agent split the task, two did their parts and the fourth reviewed both, after a single message from a person.
+
+<img src="docs/screenshots/board-chain-en.png" width="640" alt="A scheme on the canvas: Claude splits the task, Codex writes the code, DeepSeek writes the tests, another Claude reviews both">
+
+[Everything you can do on the canvas](docs/en/USER-GUIDE.md#chat-canvas)
 
 ## Three ways to work
 
@@ -51,7 +57,7 @@ All three work with Claude, Codex and models connected through an API. [How to u
 
 ## First launch
 
-1. Download **[Mecode_0.14.2_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
+1. Download **[Mecode_0.15.0_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.15.0/Mecode_0.15.0_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
 2. The wizard starts with the language. It installs the programs you are missing, including Claude Code and Codex, and helps you sign in. You can skip any step. If you are updating, back up important data and close Mecode first.
 3. Choose a project folder, create a chat and pick a recipient. Subscriptions and API keys are not included.
 
@@ -63,10 +69,10 @@ All three work with Claude, Codex and models connected through an API. [How to u
 For in-app updates Mecode verifies the Tauri signature itself. When you install manually, Windows may warn about an unknown publisher because the EXE has no Authenticode signature. Run this in the download folder:
 
 ```powershell
-Get-FileHash .\Mecode_0.14.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.15.0_x64-setup.exe -Algorithm SHA256
 ```
 
-Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.14.2/Mecode_0.14.2_x64-setup.exe.sha256). If they differ, do not run the file.
+Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.15.0/Mecode_0.15.0_x64-setup.exe.sha256). If they differ, do not run the file.
 </details>
 
 **Updating.** From 0.10.1 on, click the version number next to settings, then **Check for updates** and **Update**. With 0.10.0 and older, finish your tasks, close Mecode and run the new installer over the current version. [Update settings](docs/en/SETTINGS.md#mecode-updates)
