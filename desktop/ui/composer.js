@@ -177,6 +177,7 @@ function renderComposerControls(room) {
   $("plan-chip").hidden = !planned;
   $("plan-chip").disabled = sending.has(activeId);
   $("toggle-plan").setAttribute("aria-pressed", String(planned));
+  paintComputerToggle();
 }
 
 function contextPercent(usage) {
@@ -1846,6 +1847,7 @@ function initializeComposer() {
   });
   $("toggle-plan").addEventListener("click", togglePlan);
   $("plan-chip").addEventListener("click", togglePlan);
+  for (const id of ["toggle-computer", "computer-chip"]) $(id).addEventListener("click", () => void toggleComputer());
   $("draft-action").addEventListener("click", draftAttachmentAction);
   $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
   $("open-brain").addEventListener("click", () => openProjectMemory());

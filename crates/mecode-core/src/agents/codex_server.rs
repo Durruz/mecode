@@ -11,7 +11,7 @@ use anyhow::{Context, bail, ensure};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
 use super::door::{Inbox, Note};
@@ -19,6 +19,7 @@ use super::running::Running;
 use super::{AgentEvent, Task, TurnSpec, codex};
 use crate::plan::{PlanChange, PlanStep, StepState};
 use crate::config::AgentConfig;
+use crate::hub::CodexQuestions;
 use crate::model::{AgentSettings, Permission};
 use crate::process::ProcessTree;
 
@@ -75,7 +76,13 @@ impl Launch {
             workspace: spec.workspace.clone(),
             settings: spec.settings.clone(),
             mcp: Value::Object(super::cli_servers(spec).into_iter().map(|(name, s)| {
-                (name, json!({"command": s.command, "args": s.args, "env": s.env}))
+                let mut server = json!({"command": s.command, "args": s.args, "env": s.env});
+                if s.name == crate::computer::SERVER {
+                    // Разрешения выдаёт Mecode, а вызов ждёт, пока человек ответит.
+                    server["default_tools_approval_mode"] = json!("approve");
+                    server["tool_timeout_sec"] = json!(600);
+                }
+                (name, server)
             }).collect()),
             developer: spec.system.clone(),
             memories: spec.options.codex_memories,
@@ -157,6 +164,7 @@ impl Pool {
         cfg: &AgentConfig,
         spec: &TurnSpec,
         inbox: Option<Inbox>,
+        questions: Option<CodexQuestions>,
         tx: &Sender<AgentEvent>,
         cancel: &CancellationToken,
     ) -> Option<anyhow::Result<()>> {
@@ -203,6 +211,7 @@ impl Pool {
         };
         server.tree.hold();
         server.protocol.pair_review = spec.pair_review;
+        server.protocol.questions = questions;
         let result = if spec.task == Task::Compact {
             server.protocol.compact(&session, tx, cancel).await
         } else {
@@ -266,6 +275,9 @@ fn turn_text(spec: &TurnSpec) -> String {
     }
 }
 
+/// Номер вопроса Codex и ответ на него.
+type Reply = (Value, Value);
+
 struct Protocol<R, W> {
     lines: Lines<R>,
     writer: W,
@@ -279,6 +291,10 @@ struct Protocol<R, W> {
     last_total: Option<u64>,
     /// Codex сам сообщил о конце хода.
     finished: bool,
+    /// Кому передать вопрос Codex. Пусто — на вопросы отвечаем отказом.
+    questions: Option<CodexQuestions>,
+    /// Ответы человека: номер вопроса и что ответить. Пока он думает, ход идёт дальше.
+    answers: (UnboundedSender<Reply>, UnboundedReceiver<Reply>),
 }
 
 impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
@@ -294,6 +310,8 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
             pair_review: false,
             last_total: None,
             finished: false,
+            questions: None,
+            answers: unbounded_channel(),
         }
     }
 
@@ -318,16 +336,30 @@ impl<R: AsyncBufRead + Unpin, W: AsyncWrite + Unpin> Protocol<R, W> {
 
     async fn read(&mut self) -> anyhow::Result<Value> {
         loop {
-            let line = self.lines.next_line().await?.ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "Codex app-server закрыл соединение",
-                )
-            })?;
+            let line = tokio::select! {
+                line = self.lines.next_line() => line?.ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "Codex app-server закрыл соединение",
+                    )
+                })?,
+                Some((id, result)) = self.answers.1.recv() => {
+                    self.write(json!({"jsonrpc":"2.0", "id":id, "result":result})).await?;
+                    continue;
+                }
+            };
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if let (Some(id), Some(_)) = (message.get("id"), message.get("method")) {
+            if let (Some(id), Some(method)) = (message.get("id"), message.get("method")) {
+                if method == "mcpServer/elicitation/request" && let Some(questions) = self.questions.clone() {
+                    let (id, params, answers) = (id.clone(), message["params"].clone(), self.answers.0.clone());
+                    tokio::spawn(async move {
+                        let result = questions.answer(&params).await;
+                        let _ = answers.send((id, result));
+                    });
+                    continue;
+                }
                 // This headless client cannot grant extra permissions or supply tool input.
                 self.write(json!({"jsonrpc":"2.0", "id":id, "error":{
                     "code":-32601, "message":"Interactive requests are unavailable"
@@ -854,6 +886,31 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn computer_question_waits_for_the_person_while_the_turn_goes_on() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-codex-question-{}", uuid::Uuid::new_v4()));
+        let hub = crate::Hub::new(crate::Config::default(), &dir)?;
+        let room = hub.create_room("Чат", dir.to_str().unwrap())?.id;
+        let (mut client, mut server) = pair();
+        client.questions = Some(hub.codex_questions(&room));
+        server.write(json!({"id":7,"method":"mcpServer/elicitation/request","params":{"mode":"form","message":"Use Notepad?","requestedSchema":{"properties":{}}}})).await?;
+        server.write(json!({"method":"turn/started","params":{}})).await?;
+        // Вопрос не задерживает остальное: следующее событие приходит сразу.
+        assert_eq!(client.read().await?["method"], "turn/started");
+        let ask = loop {
+            if let Some(ask) = hub.computer_view().ask { break ask }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(ask.text, "Use Notepad?");
+        hub.answer_computer(&ask.id, crate::hub::ComputerAnswer::Yes)?;
+        let reply = tokio::select! { _ = client.read() => unreachable!(), line = server.lines.next_line() => line?.unwrap() };
+        assert_eq!(serde_json::from_str::<Value>(&reply)?, json!({"jsonrpc":"2.0","id":7,"result":{"action":"accept","content":{}}}));
+        assert_eq!(client.take_rejected(), 0);
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     async fn receive(peer: &mut TestProtocol, method: &str) -> Value {
         let line = peer.lines.next_line().await.unwrap().unwrap();
         let request: Value = serde_json::from_str(&line).unwrap();
@@ -1042,7 +1099,7 @@ for raw in sys.stdin:
         let (tx, _rx) = mpsc::channel(256);
 
         let pool = Pool::default();
-        let Some(result) = pool.run(&cfg, &spec("DONE"), None, &tx, &CancellationToken::new()).await else {
+        let Some(result) = pool.run(&cfg, &spec("DONE"), None, None, &tx, &CancellationToken::new()).await else {
             // Python не установлен: тест нельзя выполнить на этой машине.
             return;
         };
@@ -1059,7 +1116,7 @@ for raw in sys.stdin:
             cancel.cancel();
         };
         let hanging = spec("HANG");
-        let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, None, &tx, &cancel), stop);
+        let (result, ()) = tokio::join!(pool.run(&cfg, &hanging, None, None, &tx, &cancel), stop);
         result.unwrap().unwrap();
         assert!(ticker::ended(&dir.join("hang")).await, "команда Codex пережила «Стоп»");
         std::fs::remove_dir_all(dir).unwrap();

@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tower_http::cors::CorsLayer;
 
+mod computer;
 mod devices;
 mod lan;
 pub use lan::{Lan, LanStatus, serve_desktop};
@@ -32,6 +33,7 @@ mod push;
 mod remote;
 mod skills;
 
+pub use computer::computer_bridge;
 pub use keys::ApiKeys;
 pub use remote::PublicOrigin;
 pub use push::WebPush;
@@ -146,6 +148,7 @@ fn router_with_origin(
         Some(push) => router.merge(push.routes()),
         None => router,
     };
+    let router = router.merge(computer::routes());
     let router = match &devices {
         Some(devices) => router.merge(devices::routes(devices.clone())),
         None => router,
@@ -173,6 +176,7 @@ pub async fn serve_web(hub: Arc<Hub>, port: u16, keys: ApiKeys, public_origin: O
     let events = hub.subscribe();
     let push = push.map(Arc::new);
     let devices = devices::Devices::open(hub.data_dir())?;
+    hub.computer_address(addr);
     let app = router_with_origin(hub, keys, public_origin, push.clone(), Some(devices));
     let handle = tokio::spawn(async move {
         let server = async {
@@ -266,7 +270,9 @@ async fn guard(
             return refuse(req, (StatusCode::FORBIDDEN, "bad origin")).await;
         }
     }
-    if !keys.allow(&req) {
+    // Агенты приходят со своим ключом, его проверяет сам вход.
+    let agent = req.uri().path() == mecode_core::computer::PATH && req.method() == Method::POST;
+    if !agent && !keys.allow(&req) {
         let error = "Нужен ключ доступа. Откройте Mecode по ссылке из окна сервера: ключ меняется при каждом запуске.";
         return refuse(req, (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))).await;
     }

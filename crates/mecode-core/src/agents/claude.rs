@@ -115,7 +115,9 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     }
     // Без явного разрешения Claude Code в этом режиме не даёт модели список задач (проверено на 2.1.356).
     if spec.task != super::Task::Aside || spec.session.is_some() {
-        cmd.args(["--allowedTools", &PLAN_TOOLS.join(",")]);
+        // О каждой программе на компьютере человека спрашивает сам Mecode, второй вопрос не нужен.
+        let computer = spec.mcp_servers.iter().any(|server| server.name == crate::computer::SERVER).then_some("mcp__mecode_Computer");
+        cmd.args(["--allowedTools", &PLAN_TOOLS.iter().copied().chain(computer).collect::<Vec<_>>().join(",")]);
     }
     let empty_aside = spec.task == super::Task::Aside && spec.session.is_none();
     cmd.arg(if o.claude_chrome && !empty_aside { "--chrome" } else { "--no-chrome" });

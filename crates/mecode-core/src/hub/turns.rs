@@ -992,6 +992,11 @@ impl Hub {
             self.pick_model(&room_id, &mut spec, &cfg, wish, &token).await;
             spec.settings.drop_auto();
         }
+        // Место у компьютера держится до конца хода: функция закончится, и его займёт другой чат.
+        let computer = (spec.task == Task::Reply && !pair_review && self.rooms.lock().unwrap().get(&room_id).is_some_and(|st| st.room.computer))
+            .then(|| self.sit_at_computer(&room_id, &mut spec, agent == AgentId::Codex && cfg!(windows) && agents::codex::own_computer(&cfg.codex), &token))
+            .flatten();
+        let codex_questions = computer.as_ref().filter(|seat| seat.own).map(|_| self.codex_questions(&room_id));
         let mut shots = shots;
         let mut before = None;
         if let Some(task) = shots.as_mut() && let Ok(done) = tokio::time::timeout(Duration::from_millis(1200), &mut *task).await {
@@ -1054,7 +1059,7 @@ impl Hub {
             }
             let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
             if cfg!(windows) && spec.agent == AgentId::Codex
-                && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, inbox.take(), &etx, &tok).await
+                && let Some(result) = hub.codex_servers.run(&cfg.codex, &spec, inbox.take(), codex_questions, &etx, &tok).await
             {
                 return result;
             }
@@ -1290,6 +1295,8 @@ impl Hub {
                     }
                     self.push_with(st, agent.into(), MessageKind::Chat, t, std::mem::take(&mut pictures));
                 }
+                // О наших инструментах Mecode уже написал сам, словами вместо имён и номеров.
+                AgentEvent::Progress(a) | AgentEvent::Activity(a) if computer::own_call(&a) => {}
                 AgentEvent::Progress(a) => {
                     self.emit(Event::AgentProgress { room_id: room_id.clone(), agent, text: redact(a) });
                 }

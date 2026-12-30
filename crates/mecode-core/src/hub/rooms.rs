@@ -359,6 +359,7 @@ impl Hub {
             undone: Vec::new(),
             auto: HashMap::new(),
             seat: None,
+            computer: false,
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,

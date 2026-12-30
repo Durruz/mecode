@@ -892,6 +892,9 @@ pub struct Room {
     /// Окно доски, в которое сел участник команды. Чаты следующих кругов садятся в то же окно.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<String>,
+    /// Человек разрешил агентам этого чата управлять программами на компьютере.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer: bool,
     /// Чат убран из основного списка, но история сохранена.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
@@ -989,6 +992,8 @@ pub enum Event {
     MemoryUsed { room_id: String, agent: AgentId, note_ids: Vec<String>, notes: Vec<String>, folders: usize, instructions: bool },
     /// Агент получил вместе с запросом содержимое связанных окон доски.
     LinksUsed { room_id: String, agent: AgentId, wires: Vec<crate::hub::LinkedWire> },
+    /// Управление компьютером: кто у компьютера и о чём спрашивает человека.
+    Computer { state: crate::hub::ComputerView },
     /// Доску изменило ядро: команда поставила на неё свои окна.
     CanvasChanged { revision: u64 },
     /// Запуск Code Mode завершён, отменён или завершился ошибкой.

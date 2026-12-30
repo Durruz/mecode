@@ -1,0 +1,13 @@
+/* Управление компьютером: вопрос о программе над полем ввода. Полоса поверх окон живёт в computer-strip.css. */
+.computer-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 8px; padding: 12px 12px 12px 14px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 13px; background: var(--raised); color: var(--body); font-size: 13.5px; }
+.computer-ask > svg { flex: none; align-self: flex-start; margin-top: 2px; color: var(--accent); }
+.computer-ask > div:nth-child(2) { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.computer-ask strong { color: var(--text); font-weight: 600; }
+.computer-ask p { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.computer-answers { display: flex; flex-wrap: wrap; gap: 4px; }
+:is(.computer-yes, .computer-other) { min-height: 32px; padding: 3px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.computer-yes { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.computer-yes:hover:enabled { background: var(--accent-hover); }
+.computer-other:hover:enabled { background: var(--hover); }
+:is(.computer-yes, .computer-other):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(.computer-yes, .computer-other):disabled { opacity: .55; cursor: default; }

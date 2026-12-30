@@ -1,13 +1,13 @@
 //! Optional OpenAI transcription and offline dictation. Mecode downloads a pinned whisper.cpp build and a model on request and runs
 //! the recognizer once per recording: no server, no open port, nothing kept in memory afterwards.
+use crate::fetch::{client, download, hidden, Asset, CANCELLED};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use reqwest::{header::RANGE, Client, StatusCode};
+use reqwest::Client;
 use serde::Serialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -18,12 +18,6 @@ use std::{
 };
 use tauri::State;
 
-struct Asset {
-    url: &'static str,
-    file: &'static str,
-    bytes: u64,
-    sha256: &'static str,
-}
 const ENGINE: Asset = Asset {
     url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
     file: "whisper-b5907.zip",
@@ -46,8 +40,6 @@ const MODELS: [(&str, Asset); 2] = [
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     }),
 ];
-const CANCELLED: &str = "Отменено";
-
 fn model(id: &str) -> Result<&'static Asset, String> {
     MODELS
         .iter()
@@ -124,127 +116,6 @@ impl Speech {
     }
 }
 
-async fn download(
-    client: &Client,
-    root: &Path,
-    asset: &Asset,
-    stop: &AtomicBool,
-    mut progress: impl FnMut(u64),
-) -> Result<PathBuf, String> {
-    let target = root.join(asset.file);
-    let part = root.join(format!("{}.part", asset.file));
-    let disk = |e: std::io::Error| format!("Не удалось записать файл на диск. {e}");
-    // A dropped connection continues from the same byte. Several attempts keep slow links usable.
-    let mut failures = 0;
-    loop {
-        let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        if have > asset.bytes {
-            fs::remove_file(&part).map_err(disk)?;
-            continue;
-        }
-        progress(have);
-        if have == asset.bytes {
-            break;
-        }
-        if stop.load(Ordering::SeqCst) {
-            return Err(CANCELLED.into());
-        }
-        let attempt: Result<(), String> = async {
-            let mut reply = client
-                .get(asset.url)
-                .header(RANGE, format!("bytes={have}-"))
-                .send()
-                .await
-                .map_err(|_| "Нет связи с сервером загрузки.".to_string())?;
-            let resumed = reply.status() == StatusCode::PARTIAL_CONTENT;
-            if !resumed && reply.status() != StatusCode::OK {
-                return Err(format!("Сервер загрузки вернул HTTP {}.", reply.status().as_u16()));
-            }
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .append(resumed)
-                .truncate(!resumed)
-                .open(&part)
-                .map_err(disk)?;
-            let mut at = if resumed { have } else { 0 };
-            loop {
-                // Waiting for a chunk must not delay cancellation.
-                let bytes = match tokio::time::timeout(Duration::from_millis(400), reply.chunk()).await {
-                    Err(_) if stop.load(Ordering::SeqCst) => return Err(CANCELLED.into()),
-                    Err(_) => continue,
-                    Ok(chunk) => chunk.map_err(|_| "Загрузка прервалась.".to_string())?,
-                };
-                let Some(bytes) = bytes else { return Ok(()) };
-                at += bytes.len() as u64;
-                if at > asset.bytes {
-                    return Err("Сервер вернул файл другого размера.".into());
-                }
-                file.write_all(&bytes).map_err(disk)?;
-                progress(at);
-                if stop.load(Ordering::SeqCst) {
-                    return Err(CANCELLED.into());
-                }
-            }
-        }
-        .await;
-        let now = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        if now == asset.bytes {
-            continue;
-        }
-        let error = attempt.err().unwrap_or_else(|| "Загрузка прервалась.".into());
-        if error == CANCELLED {
-            return Err(error);
-        }
-        failures = if now > have { 0 } else { failures + 1 };
-        if failures >= 4 {
-            return Err(format!("{error} Проверьте интернет и нажмите «Скачать» ещё раз, загрузка продолжится."));
-        }
-        for _ in 0..(failures + 1) * 5 {
-            if stop.load(Ordering::SeqCst) {
-                return Err(CANCELLED.into());
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    }
-    let (check, expected) = (part.clone(), asset.sha256);
-    let valid = tauri::async_runtime::spawn_blocking(move || {
-        let mut hash = Sha256::new();
-        let mut file = fs::File::open(check)?;
-        let mut buf = vec![0; 1 << 20];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buf[..n]);
-        }
-        let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        Ok::<_, std::io::Error>(actual == expected)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(disk)?;
-    if !valid {
-        fs::remove_file(&part).map_err(disk)?;
-        return Err("Контрольная сумма файла не совпала, файл удалён. Повторите загрузку.".into());
-    }
-    if target.exists() {
-        fs::remove_file(&target).map_err(disk)?;
-    }
-    fs::rename(&part, &target).map_err(disk)?;
-    Ok(target)
-}
-
-fn hidden(command: &mut Command) -> &mut Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    command
-}
-
 // Windows ships bsdtar, which reads ZIP. Relative names keep non-ASCII profile paths off its command line.
 fn unpack(root: &Path) -> Result<(), String> {
     let fail = |_| "Не удалось распаковать whisper.cpp".to_string();
@@ -306,13 +177,7 @@ pub async fn speech_install(
         }
     };
     fs::create_dir_all(&speech.root).map_err(|e| format!("Не удалось создать папку. {e}"))?;
-    // Only fixed HTTPS addresses. The total time is unlimited because the model is large.
-    let client = Client::builder()
-        .https_only(true)
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| "Не удалось создать клиент HTTP")?;
+    let client = client()?;
     if need_engine {
         download(&client, &speech.root, &ENGINE, &shared.stop_download, report).await?;
         let root = speech.root.clone();
@@ -662,6 +527,8 @@ pub async fn speech_transcribe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
     use std::net::TcpListener;
 
     // Serves `body`, cutting every reply after `limit` bytes. Counts requests that asked to resume.

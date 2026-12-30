@@ -439,6 +439,17 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
     out
 }
 
+/// У этого Codex включено своё управление компьютером: плагин, который ставит приложение Codex.
+pub(crate) fn own_computer(cfg: &AgentConfig) -> bool {
+    let Some(home) = cfg.account_home.clone().or_else(codex_home) else { return false };
+    std::fs::read_to_string(home.join("config.toml")).is_ok_and(|text| computer_plugin(&text))
+}
+
+fn computer_plugin(config: &str) -> bool {
+    let mut lines = config.lines().map(str::trim).skip_while(|line| !line.starts_with("[plugins.\"computer-use@"));
+    lines.next().is_some() && lines.take_while(|line| !line.starts_with('[')).any(|line| line.replace(' ', "") == "enabled=true")
+}
+
 /// Папка Codex: `$CODEX_HOME` или `~/.codex`.
 pub fn codex_home() -> Option<PathBuf> {
     if let Some(h) = std::env::var_os("CODEX_HOME") {
@@ -581,6 +592,14 @@ pub fn parse_rate_limits(r: &Value, used: &str, resets: &str, plan: &str) -> Opt
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn own_computer_control_is_seen_in_the_codex_settings() {
+        let on = "[plugins.\"browser@openai-bundled\"]\nenabled = true\n\n[plugins.\"computer-use@openai-bundled\"]\nenabled = true\n[windows]\n";
+        assert!(computer_plugin(on));
+        assert!(!computer_plugin(&on.replace("bundled\"]\nenabled = true\n[windows]", "bundled\"]\nenabled = false\n[windows]\nenabled = true")));
+        assert!(!computer_plugin("[plugins.\"browser@openai-bundled\"]\nenabled = true"));
+    }
 
     #[test]
     fn config_diagnostics_are_nonfatal_but_turn_failures_are_not() {

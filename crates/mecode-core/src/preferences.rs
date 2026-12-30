@@ -38,6 +38,9 @@ pub struct Preferences {
     /// «Подобрать самому»: какую модель брать для простых, обычных и сложных задач.
     #[serde(default)]
     pub auto_models: crate::auto_model::AutoModels,
+    /// Управление программами на компьютере.
+    #[serde(default)]
+    pub computer: crate::computer::ComputerSettings,
     #[serde(default)]
     pub retention: Retention,
     /// Отключённые провайдеры: им не уходят сообщения и ходы.
@@ -224,6 +227,7 @@ impl Preferences {
                     resume_interrupted: false,
                     continue_after_limit: false,
                     auto_models: Default::default(),
+                    computer: Default::default(),
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
                     acp_agent: AcpLaunch::default(),
@@ -253,6 +257,7 @@ impl Preferences {
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(self.language.len() <= 16 && self.language.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "некорректный язык окна");
         self.auto_models.validate()?;
+        self.computer.validate()?;
         anyhow::ensure!(
             self.custom_instructions.len() <= 16 * 1024,
             "инструкции занимают больше 16 КиБ"
@@ -445,6 +450,7 @@ mod tests {
             resume_interrupted: false,
             continue_after_limit: false,
             auto_models: Default::default(),
+            computer: Default::default(),
             retention: Retention::default(),
             disabled_agents: Vec::new(),
             acp_agent: AcpLaunch::default(),

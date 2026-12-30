@@ -71,7 +71,9 @@
   <link rel="stylesheet" href="changes-card.css">
   <script src="changes-card.js" defer></script>
   <link rel="stylesheet" href="auto-model.css">
+  <link rel="stylesheet" href="computer.css">
   <script src="auto-model.js" defer></script>
+  <script src="computer.js" defer></script>
   <script src="activity.js" defer></script>
   <link rel="stylesheet" href="inbox.css">
   <script src="inbox.js" defer></script>
@@ -318,6 +320,7 @@
               </details>
             </fieldset>
             <button type="button" class="plan-chip" id="plan-chip" hidden>План <span aria-hidden="true">×</span></button>
+            <button type="button" class="plan-chip" id="computer-chip" hidden><span>Компьютер</span> <span aria-hidden="true">×</span></button>
           </div>
           <div id="mode-setup" class="mode-setup" role="group" aria-label="Кто что делает" hidden></div>
           <div id="missing-target" class="inline-error" role="status" hidden>Подключение удалено. Выберите получателя сообщения.</div>
@@ -360,6 +363,7 @@
             <button type="button" id="attach-project-context" hidden><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 19V5h7l3 3h8v11zM8 13h8M8 16h5"/></svg> Контекст проекта</button>
             <button type="button" id="open-skills"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 6.500L21 12l-6.5 2.500L12 21l-2.5-6.500L3 12l6.5-2.500z"/></svg> Навыки…</button>
             <button type="button" id="toggle-plan" aria-pressed="false"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg> План</button>
+            <button type="button" id="toggle-computer" aria-pressed="false"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v11H3zM9 20h6M12 16v4M8.500 8.500l3 2.500-3 2.500M13.500 13.500h3"/></svg> Управлять компьютером</button>
             <button type="button" id="open-automations"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2"/></svg> Автоматизация…</button>
             <button type="button" id="open-speech"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.500V21"/></svg> Настройка диктовки…</button>
             <button type="button" id="open-prompts"><svg class="line-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l5 5-5 5M12 18h8"/></svg> Промпты…</button>

@@ -6,6 +6,9 @@ use mecode_core::{Config, Hub};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some(mecode_core::computer::BRIDGE) {
+        std::process::exit(mecode_server::computer_bridge());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

@@ -56,6 +56,7 @@ const settingsSections = [
   ["projects", tr("Проекты"), "Projects", renderProjects],
   ["automations", tr("Автоматизации"), tr("Automations расписание запуск промптов"), renderAutomationsSettings],
   ["machines", tr("Компьютеры"), tr("Machines машины компьютер Keep Awake локальная сеть LAN https сервер телефон код привязка Wi-Fi"), renderMachineSettings],
+  ["computer", tr("Управление компьютером"), tr("Computer use компьютер мышь клавиатура программы окна разрешения agent-desktop снимок экрана"), (page) => renderComputerSettings(page)],
   ["remote", tr("Мобильные устройства"), tr("bb connect Mobile подключение мобильный доступ сервер HTTPS телефон"), renderRemoteSettings],
   ["environment", tr("Переменные окружения"), tr("Environment variables переменные среды"), renderEnvironmentSettings],
   ["updates", tr("Обновления"), tr("Updates версия"), renderUpdatesSettings],
@@ -87,7 +88,7 @@ const settingsGroups = [
   [tr("Приложение"), ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
   [tr("Модели и агенты"), ["connections", "accounts", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   [tr("Рабочее пространство"), ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
-  [tr("Инструменты"), ["automations", "workflows", "browser", "machines", "remote"]],
+  [tr("Инструменты"), ["automations", "workflows", "browser", "computer", "machines", "remote"]],
   [tr("Расширения"), ["ai-plugins", "ai-skills", "extensions", "experiments", "community"]],
 ];
 

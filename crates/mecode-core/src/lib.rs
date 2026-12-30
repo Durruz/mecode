@@ -9,6 +9,7 @@ pub mod canvas_layout;
 pub mod chat_mode;
 pub mod checkpoints;
 pub mod code_mode;
+pub mod computer;
 pub mod config;
 pub mod github;
 pub mod hub;

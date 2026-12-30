@@ -47,6 +47,8 @@ async fn cli_accounts(hub: tauri::State<'_, std::sync::Arc<Hub>>, provider: Stri
 mod mcp_check;
 mod chat_api;
 mod cloud_agents;
+mod computer;
+mod fetch;
 mod local_services;
 mod local_runtime;
 mod monitor;
@@ -99,6 +101,10 @@ fn local_root(app: &tauri::AppHandle, hub: &Hub, default_profile: bool) -> Resul
 }
 
 fn main() {
+    // Так Mecode запускает агент: без окна, только посредник к управлению компьютером.
+    if std::env::args().nth(1).as_deref() == Some(mecode_core::computer::BRIDGE) {
+        std::process::exit(mecode_server::computer_bridge());
+    }
     let (data_dir_override, activation) = desktop_arguments().expect("invalid Mecode arguments");
     let builder = tauri::Builder::default();
     #[cfg(windows)]
@@ -129,6 +135,9 @@ fn main() {
                 window.state::<local_runtime::Servers>().shutdown();
                 if let Some(services) = window.app_handle().get_webview_window("services") {
                     let _ = services.destroy();
+                }
+                if let Some(strip) = window.app_handle().get_webview_window("computer") {
+                    let _ = strip.destroy();
                 }
                 cloud_agents::close_all(window.app_handle());
             }
@@ -279,6 +288,9 @@ fn main() {
             speech::speech_cancel,
             speech::speech_remove,
             speech::speech_transcribe,
+            computer::computer_install,
+            computer::computer_remove,
+            computer::computer_stop,
             cloud_agents::cloud_agent_browser,
             cloud_agents::cloud_agent_embed,
             monitor::resource_snapshot,
@@ -362,6 +374,7 @@ fn main() {
                 attachments::install(&_main_window)?;
                 webview_memory::install(&_main_window);
             }
+            computer::watch(app.handle().clone(), hub.clone(), data_dir_override.is_some());
             {
                 let background = hub.clone();
                 tauri::async_runtime::spawn(async move {

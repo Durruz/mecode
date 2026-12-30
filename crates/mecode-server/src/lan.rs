@@ -64,6 +64,7 @@ pub async fn serve_desktop(
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let addr = tcp.local_addr()?;
     let keys = ApiKeys::random();
+    hub.computer_address(addr);
     let local = router_with_origin(hub.clone(), keys.clone(), None, None, Some(devices.clone()));
     tokio::spawn(async move {
         if let Err(e) = axum::serve(tcp, local).await {

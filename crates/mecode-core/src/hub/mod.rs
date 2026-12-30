@@ -278,6 +278,8 @@ pub struct Hub {
     runs: Mutex<Vec<crate::runs::RunRecord>>,
     /// Что чаты передавали друг другу: из этого собирается запись прогона.
     passes: Mutex<Vec<replay::PassRecord>>,
+    /// Кто управляет компьютером. Вместе с другими замками не берём.
+    computer: Mutex<computer::Desk>,
     /// Доска чатов. Берём после rooms.
     canvas: Mutex<crate::canvas::Canvas>,
     /// Запускает команду. Она живёт в приложении для Windows, ядро её не знает.
@@ -398,6 +400,7 @@ impl Hub {
             code_records: Mutex::new(code_records),
             runs: Mutex::new(runs),
             passes: Mutex::new(replay::load(data_dir)),
+            computer: Mutex::default(),
             canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
             team_starter: std::sync::OnceLock::new(),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
@@ -1198,6 +1201,7 @@ mod claude_prompt;
 mod codex_prompt;
 mod commands;
 mod compaction;
+mod computer;
 mod context;
 mod pair;
 mod persistent;
@@ -1216,6 +1220,8 @@ mod turns;
 mod tests;
 
 pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
+pub use computer::{Answer as ComputerAnswer, ComputerAsk, ComputerHolder, ComputerView};
+pub(crate) use computer::CodexQuestions;
 pub use handover::{TeamStarter, TeamState};
 pub use replay::Replay;
 pub use prompts::SendOptions;

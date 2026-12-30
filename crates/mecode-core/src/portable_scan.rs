@@ -274,6 +274,7 @@ mod tests {
             resume_interrupted: true,
             continue_after_limit: true,
             auto_models: Default::default(),
+            computer: Default::default(),
             retention: Retention::default(),
             disabled_agents: vec![AgentId::Acp],
             acp_agent: AcpLaunch::default(),

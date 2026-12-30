@@ -2578,6 +2578,7 @@ function applyEvent(event) {
   const id = event.room_id;
   const room = rooms.get(id);
   if (event.type === "run_updated") updateOrbitRun(event.run);
+  if (event.type === "computer") return applyComputer(event.state);
   if(event.type==="run_updated" && event.run.status==="running"){
     const run=event.run;
     const entry=turnEntry(run.room_id,run.agent,true);
@@ -2829,6 +2830,7 @@ function connect() {
           try { roomReadState.isUnread(room); } catch { /* состояние не критично */ }
         }
       }
+      void loadComputer();
       const id = rooms.has(desiredRoom) ? desiredRoom
         : window.mecodeCanvas?.isOpen() ? null
         : rooms.has(activeId) ? activeId
@@ -3126,6 +3128,7 @@ async function createQuickChat(workspace = defaultWorkspace || rooms.get(activeI
         pendingFiles.delete(null);
       }
       if (plannedRooms.delete(null)) plannedRooms.add(room.id);
+      await adoptComputer(room.id);
       if (homeMode) {
         setChatMode(room.id, homeMode.kind, homeMode);
         homeMode = null;
