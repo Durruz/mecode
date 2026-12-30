@@ -113,6 +113,9 @@ impl PersistentRun {
     }
     pub fn active(&self) -> bool { self.status == PersistentStatus::Active }
 
+    /// Шаг сорвался, и автопилот сам повторит его через несколько секунд.
+    pub fn retrying(&self) -> bool { self.active() && self.retry_at.is_some() }
+
     /// Работа закончена, итог уже не изменится.
     pub fn over(&self) -> bool { matches!(self.status, PersistentStatus::Done | PersistentStatus::Stopped) }
 

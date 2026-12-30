@@ -232,30 +232,31 @@ impl Hub {
     pub fn stop(self: &Arc<Self>, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
-        {
+        let unfinished = {
             let mut turns = self.turns.lock().unwrap();
+            let unfinished = Self::unfinished(st, &turns);
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Остановлено пользователем");
             self.stop_pair(st, &mut turns, "Остановлено пользователем");
-        }
+            unfinished
+        };
         let cancelled = self.cancel_waiting(room_id);
         if cancelled > 0 {
             st.room.queued.clear();
             let _ = self.store.save_room(&st.room);
         }
-        if cancelled == 0 && st.running.is_empty() {
-            return Ok(());
-        }
-        for token in st.running.values() {
-            token.cancel();
-        }
-        if st.running.is_empty()
-            && let Some(signals) = st.workflow_turn.take() {
-                let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+        if cancelled > 0 || !st.running.is_empty() {
+            for token in st.running.values() {
+                token.cancel();
             }
-        self.push(st, Author::System, MessageKind::Chat, "Остановлено пользователем.".into());
+            if st.running.is_empty()
+                && let Some(signals) = st.workflow_turn.take() {
+                    let _ = signals.outcome.send(WorkflowOutcome::Canceled);
+                }
+            self.push(st, Author::System, MessageKind::Chat, "Остановлено пользователем.".into());
+        }
         let mut turns = self.turns.lock().unwrap();
         // Не ждём позднего finish: ждущие соседи снимаются сразу, остальная очередь идёт дальше.
-        self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+        if unfinished { turns.cut.push(room_id.to_string()); }
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(())
     }
@@ -265,6 +266,7 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let mut turns = self.turns.lock().unwrap();
+        let unfinished = Self::unfinished(st, &turns);
         if st.room.persistent.as_ref().is_some_and(|r| r.agent == agent) {
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Агент остановлен пользователем");
         }
@@ -272,10 +274,8 @@ impl Hub {
             self.stop_pair(st, &mut turns, "Остановлено пользователем");
         }
         let before = turns.waiting.len();
-        let was_running = st.running.contains_key(&agent);
         turns.waiting.retain(|(id, queued)| !(id == room_id && *queued == agent));
-        let removed_waiting = before != turns.waiting.len();
-        if removed_waiting {
+        if before != turns.waiting.len() {
             self.emit(Event::AgentQueued { room_id: room_id.into(), agent, queued: false });
             st.room.queued.retain(|a| *a != agent);
             let _ = self.store.save_room(&st.room);
@@ -287,17 +287,10 @@ impl Hub {
         if let Some(token) = st.running.get(&agent) {
             token.cancel();
         }
-        let stopped_work = (removed_waiting || was_running)
-            && !st.running.keys().any(|other| *other != agent)
-            && !turns.waiting.iter().any(|(id, _)| id == room_id);
-        drop(turns);
-        if removed_waiting || was_running {
-            let mut turns = self.turns.lock().unwrap();
-            if stopped_work {
-                self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
-            }
-            self.dispatch_turns(&mut rooms, &mut turns);
-        }
+        // Другие агенты этого чата ещё могут ответить соседям, один остановленный — нет.
+        let others = st.running.keys().any(|other| *other != agent) || turns.waiting.iter().any(|(id, _)| id == room_id);
+        if unfinished && !others { turns.cut.push(room_id.to_string()); }
+        self.dispatch_turns(&mut rooms, &mut turns);
         Ok(())
     }
 
@@ -319,18 +312,19 @@ impl Hub {
         cancelled.len()
     }
 
+    /// Чат ещё занят: ход идёт, стоит в очереди или автопилот повторит его после сбоя.
+    fn unfinished(st: &RoomState, turns: &TurnQueue) -> bool {
+        !st.running.is_empty()
+            || turns.waiting.iter().any(|(id, _)| *id == st.room.id)
+            || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying)
+    }
+
     /// Соседний чат не закончил ход: снимаем ждущие его ходы и все зависимые дальше по цепочке.
-    pub(crate) fn cancel_waiting_on_failure(&self, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue, source: &str) {
-        let mut dependents: HashMap<String, Vec<String>> = HashMap::new();
-        for (to, sources) in self.wait_edges() {
-            for from in sources {
-                dependents.entry(from).or_default().push(to.clone());
-            }
-        }
-        let mut queue = std::collections::VecDeque::from([source.to_string()]);
+    fn cancel_waiting_on_failure(&self, rooms: &mut HashMap<String, RoomState>, turns: &mut TurnQueue, waits: &HashMap<String, Vec<String>>) {
+        let mut queue = VecDeque::from(std::mem::take(&mut turns.cut));
         let mut seen = HashSet::new();
         while let Some(failed) = queue.pop_front() {
-            for target in dependents.get(&failed).cloned().unwrap_or_default() {
+            for target in waits.iter().filter(|(_, sources)| sources.contains(&failed)).map(|(to, _)| to.clone()) {
                 if !seen.insert(target.clone()) { continue; }
                 let waiting: Vec<AgentId> = turns.waiting.iter()
                     .filter_map(|(id, agent)| (id == &target).then_some(*agent))
@@ -363,6 +357,7 @@ impl Hub {
                     else { self.cli_block_reason(run.agent,&st.room.id) };
                 if let Some(reason) = reason {
                     self.pause_persistent(st, turns, crate::persistent::PersistentStatus::Paused, reason);
+                    if st.running.is_empty() { turns.cut.push(st.room.id.clone()); }
                 }
             }
         }
@@ -377,12 +372,11 @@ impl Hub {
         // Провод с ожиданием держит ход в конце, пока чат в начале работает или стоит в очереди.
         // Такой ход остаётся в очереди, а следующие за ним готовые ходы не ждут.
         let waits = self.wait_edges();
+        self.cancel_waiting_on_failure(rooms, turns, &waits);
         while turns.running < limit {
             let ready = {
-                let blocked = |id: &str| waits.get(id).is_some_and(|sources| sources.iter().any(|source| {
-                    rooms.get(source).is_some_and(|st| !st.running.is_empty())
-                        || turns.waiting.iter().any(|(queued, _)| queued == source)
-                }));
+                let blocked = |id: &str| waits.get(id).is_some_and(|sources| sources.iter()
+                    .any(|source| rooms.get(source).is_some_and(|st| Self::unfinished(st, turns))));
                 turns.waiting.iter().position(|(id, agent)| {
                     rooms.get(id).is_some_and(|st| !st.running.contains_key(agent)) && !blocked(id)
                 })
@@ -396,8 +390,15 @@ impl Hub {
             let pending: Vec<_> = turns.waiting.iter().filter_map(|(id, agent)| (id == &room_id).then_some(*agent)).collect();
             if self.start_turn(st, agent, &preferences, &pending, links) {
                 turns.running += 1;
-            } else if let Some(signals) = st.workflow_turn.take() {
+                continue;
+            }
+            if let Some(signals) = st.workflow_turn.take() {
                 let _ = signals.outcome.send(WorkflowOutcome::Failed("шаг не удалось запустить".into()));
+            }
+            // Сообщение осталось без ответа, например кончился лимит: ждущие соседи его не дождутся.
+            if !codex_prompt::fresh_messages(st, agent).1.is_empty() {
+                turns.cut.push(room_id);
+                self.cancel_waiting_on_failure(rooms, turns, &waits);
             }
         }
     }
@@ -1384,8 +1385,9 @@ impl Hub {
         if let Some(st) = rooms.get_mut(room_id) {
             self.finish_room_turn(st, &mut turns, agent, outcome);
         }
-        if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) {
-            self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+        let retrying = rooms.get(room_id).and_then(|st| st.room.persistent.as_ref()).is_some_and(crate::persistent::PersistentRun::retrying);
+        if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !retrying {
+            turns.cut.push(room_id.to_string());
         }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.dispatch_turns(&mut rooms, &mut turns);

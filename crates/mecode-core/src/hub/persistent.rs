@@ -92,6 +92,8 @@ impl Hub {
             anyhow::ensure!(run.active() || run.hold, "Цикл уже остановлен.");
             if run.active() {
                 self.pause_persistent(st, &mut turns, PersistentStatus::Paused, "Пауза пользователя");
+                if st.running.is_empty() { turns.cut.push(room_id.to_string()); }
+                self.dispatch_turns(&mut rooms, &mut turns);
             } else {
                 st.room.persistent.as_mut().unwrap().hold = false;
                 self.publish_persistent(st);
@@ -110,7 +112,10 @@ impl Hub {
             self.pause_persistent(st, &mut turns, PersistentStatus::Stopped, "Остановлено пользователем");
         }
         if owned && let Some(token) = st.running.get(&agent) { token.cancel(); }
-        Ok(st.room.persistent.clone().unwrap())
+        let run = st.room.persistent.clone().unwrap();
+        if owned && st.running.is_empty() { turns.cut.push(room_id.to_string()); }
+        self.dispatch_turns(&mut rooms, &mut turns);
+        Ok(run)
     }
 
     /// «Стоп» на паузе: ждать нечего, сразу показываем итог.
@@ -272,6 +277,7 @@ impl Hub {
         let Some(st) = rooms.get_mut(room_id) else { return };
         if !st.room.persistent.as_ref().is_some_and(|run| run.id == id && run.active() && run.retry_at.is_some()) { return; }
         if let Err(error) = self.drive_persistent(st, &mut turns) { tracing::error!("не удалось повторить шаг: {error}"); }
+        if !st.room.persistent.as_ref().is_some_and(PersistentRun::active) { turns.cut.push(room_id.to_string()); }
         self.dispatch_turns(&mut rooms, &mut turns);
     }
 

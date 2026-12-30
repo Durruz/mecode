@@ -63,16 +63,15 @@ window.mecodeCanvas = (() => {
 
   const byId = id => board.nodes.find(n => n.id === id);
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
-  // Чат на конце провода с ожиданием, пока чат в начале работает или стоит в очереди.
-  function waitSource(n) {
+  // Кого ждёт сообщение в этом чате: сосед на проводе с ожиданием работает, стоит в очереди или автопилот повторит шаг.
+  function waitText(n) {
+    if (!rooms.get(n?.room)?.queued?.length) return "";
     for (const wire of board.wires) {
       if (!wire.wait || wire.to !== n.id) continue;
-      const from = byId(wire.from);
-      if (!from || from.kind !== "chat") continue;
-      const source = rooms.get(from.room);
-      if (source?.busy?.length || source?.queued?.length) return from;
+      const from = byId(wire.from), source = from?.kind === "chat" && rooms.get(from.room);
+      if (source && (source.busy?.length || source.queued?.length || source.persistent?.status === "active")) return tr`Ждёт ответа из «${nameOf(from)}»`;
     }
-    return null;
+    return "";
   }
   const seat = n => shown.get(n.id) ? {...n, ...shown.get(n.id)} : n;
   const size = () => ({w: root.clientWidth, h: root.clientHeight});
@@ -391,8 +390,7 @@ window.mecodeCanvas = (() => {
       if (!room) return;
       const state = canvasState(room, word), target = room.default_target || "all";
       const agent = room.busy?.[0] || (messageAgents.includes(word?.author) ? word.author : target);
-      const waiting = waitSource(n);
-      const stateText = waiting ? tr`Ждёт ответа из «${nameOf(waiting)}»` : state.text;
+      const waiting = waitText(n), stateText = waiting || state.text;
       view.el.dataset.state = waiting ? "wait" : state.key;
       view.state.title = stateText;
       view.title.title = [room.title, room.workspace].filter(Boolean).join(" · ");
@@ -588,10 +586,14 @@ window.mecodeCanvas = (() => {
       const label = node("label", "canvas-pill-wait"), box = node("input");
       box.type = "checkbox";
       box.checked = Boolean(wire.wait);
-      box.addEventListener("change", () => change(() => {
-        const current = board.wires.find(w => wireKey(w) === chosenWire);
-        if (current) current.wait = box.checked;
-      }));
+      box.addEventListener("change", () => {
+        // Ядро такую доску не примет, и перестали бы сохраняться все правки.
+        if (box.checked && g.closesLoop(board.wires.filter(w => w.wait), from.id, to.id)) {
+          box.checked = false;
+          return toast(tr("Чаты ждали бы друг друга по кругу. Сначала снимите «Ждать ответа» с другого провода."));
+        }
+        change(() => { wire.wait = box.checked; });
+      });
       label.append(box, tr("Ждать ответа"));
       parts.push(label);
     }
@@ -1350,6 +1352,7 @@ window.mecodeCanvas = (() => {
 
   const api = {
     open, close, forget, receive, sees, blank, show, newChat, current,
+    waits: id => waitText(byRoom(id)),
     isOpen: () => isOpen,
     rooms: () => isOpen ? board.nodes.filter(n => n.kind === "chat").map(n => n.room) : [],
     panes: () => [...windows.values()].map(view => view.pane).filter(Boolean),

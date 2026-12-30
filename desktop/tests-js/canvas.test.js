@@ -73,6 +73,14 @@ test('Доска · источник стоит раньше того, кто е
   assert.equal(ids([{from: 'a', to: 'b'}, {from: 'b', to: 'a'}]).length, 3);
 });
 
+test('Доска · «Ждать ответа» не замыкает чаты в круг', () => {
+  const wires = [{from: 'a', to: 'b'}, {from: 'b', to: 'c'}];
+  assert.ok(g.closesLoop(wires, 'c', 'a'), 'цепочка a → b → c замкнулась бы');
+  assert.ok(g.closesLoop(wires, 'b', 'a'));
+  assert.ok(!g.closesLoop(wires, 'a', 'c'), 'второй путь в ту же сторону кругом не считается');
+  assert.ok(!g.closesLoop(wires, 'd', 'a'));
+});
+
 test('Доска · заголовок группы стоит над её столбцом', () => {
   const boxes = [box('a', 0, 0), box('b', 0, 700), box('c', 500, 0)];
   const {spots, labels} = g.groups(boxes, {x: 0, y: 0}, b => b.id === 'c' ? {key: 1, label: 'Ждут', rank: 0} : {key: 2, label: 'Готово', rank: 1});

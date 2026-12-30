@@ -459,8 +459,7 @@ impl Hub {
         for token in st.running.values() {
             token.cancel();
         }
-        // Удалённый сосед уже не закончит: ждущие его ходы снимаются сразу вместе с цепочкой.
-        self.cancel_waiting_on_failure(&mut rooms, &mut turns, room_id);
+        turns.cut.push(room_id.to_string());
         self.dispatch_turns(&mut rooms, &mut turns);
         drop(turns);
         drop(rooms);

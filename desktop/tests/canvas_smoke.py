@@ -14,6 +14,7 @@ import browser_smoke
 ANSWER = "Кольца готовы, пароль ОРБИТА-42."
 asked = []
 together = threading.Barrier(3, timeout=15)
+gate = threading.Event()  # держит ответ на «Долгий облёт», чтобы застать соседний чат в ожидании
 
 
 class Model(BaseHTTPRequestHandler):
@@ -27,6 +28,9 @@ class Model(BaseHTTPRequestHandler):
         if tags := re.findall(r"Разом (\w+)", prompt):
             together.wait()  # ответ уйдёт, только когда ждут все три чата
             text = f"Принято: {tags[-1]}"
+        elif "Долгий облёт" in prompt and "<mecode_linked" not in prompt:
+            gate.wait(30)
+            text = "Облёт закончен, топлива 7 процентов."
         elif "Построй кольца" in prompt and "<mecode_linked" not in prompt:
             text = ANSWER
         else:
@@ -121,14 +125,18 @@ def check(page, folder, url):
     wait("!savingTarget.size")
     page.keyboard.press("Escape")
     page.get_by_role("button", name="Показать все окна").click()
-    rings.locator(".cw-head").hover()
-    page.mouse.move(*middle(rings.locator(".cw-port")))
-    page.mouse.down()
-    page.mouse.move(*middle(fresh.locator(".cw-body")), steps=8)
-    page.mouse.up()
+
+    def link(source, target):
+        source.locator(".cw-head").hover()
+        page.mouse.move(*middle(source.locator(".cw-port")))
+        page.mouse.down()
+        page.mouse.move(*middle(target.locator(".cw-body")), steps=8)
+        page.mouse.up()
+
+    link(rings, fresh)
     state = board()
     by_room = {node.get("room"): node["id"] for node in state["nodes"]}
-    assert state["wires"] == [{"from": by_room[ids["first"]], "to": state["nodes"][-1]["id"]}], state
+    assert state["wires"] == [{"from": by_room[ids["first"]], "to": state["nodes"][-1]["id"], "wait": False}], state
     fresh.get_by_text("получит содержимое связанных окон").wait_for()
     prompt = say(fresh, "Какой пароль?")
     assert "<mecode_linked" in prompt and "ОРБИТА-42" in prompt and "Какой пароль?" in prompt, prompt
@@ -137,6 +145,57 @@ def check(page, folder, url):
     feed(camera).get_by_text("С доски: чат «Построй кольца»").first.wait_for()
     page.screenshot(path="target/canvas.png", animations="disabled")
     print("PASS ответ соседнего чата дошёл до модели по проводу", flush=True)
+
+    # «Ждать ответа»: второй чат получил сообщение, но молчит, пока первый не договорит.
+    def pick_wire():
+        x, y = page.evaluate("""() => {
+            const path = [...document.querySelectorAll(".canvas-wire .cwire-hit")].at(-1), at = path.getPointAtLength(path.getTotalLength() / 2);
+            const p = new DOMPoint(at.x, at.y).matrixTransform(path.getScreenCTM());
+            return [p.x, p.y];
+        }""")
+        page.mouse.click(x, y)
+
+    def arrived(count):
+        for _ in range(150):
+            if len(asked) >= count:
+                break
+            page.wait_for_timeout(80)
+        assert len(asked) == count, asked
+
+    def write(chat, text):
+        field = chat.locator("[data-part=split-draft]")
+        field.fill(text)
+        field.press("Enter")
+
+    waits = page.get_by_label("Ждать ответа")
+    pick_wire()
+    waits.check()
+    assert board()["wires"][0]["wait"] is True
+    before = len(asked)
+    write(rings, "Долгий облёт")
+    arrived(before + 1)
+    write(camera, "Сколько топлива?")
+    camera.locator(".cw-turn").get_by_text("Ждёт ответа из «Построй кольца»").wait_for()
+    assert camera.get_attribute("data-state") == "wait"
+    page.wait_for_timeout(1000)
+    page.screenshot(path="target/canvas-wait.png", animations="disabled")
+    arrived(before + 1)
+    gate.set()
+    arrived(before + 2)
+    assert "топлива 7 процентов" in asked[-1] and "Сколько топлива?" in asked[-1], asked[-1]
+    feed(camera).get_by_text(f"Ответ номер {len(asked)}").wait_for()
+    print("PASS второй чат дождался ответа первого и начал сам", flush=True)
+
+    link(camera, rings)
+    pick_wire()
+    waits.click()
+    page.get_by_text("Чаты ждали бы друг друга по кругу").wait_for()
+    assert not waits.is_checked() and [wire["wait"] for wire in board()["wires"]] == [True, False]
+    page.locator(".canvas-pill").get_by_role("button", name="Убрать").click()
+    pick_wire()
+    waits.uncheck()
+    assert [wire["wait"] for wire in board()["wires"]] == [False]
+    print("PASS чаты не могут ждать друг друга по кругу", flush=True)
 
     page.get_by_role("button", name="Новая заметка").click()
     page.keyboard.type("Облёт заканчиваем у луны")

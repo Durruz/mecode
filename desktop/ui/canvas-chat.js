@@ -78,6 +78,8 @@ class CanvasChat extends SplitChat {
     const room = rooms.get(this.id);
     this.paintModes();
     const working = room && connected ? [...new Set([...room.busy, ...(room.queued || [])])].filter(agent => !Object.values(modes).some(mode => mode.covers?.(room, room, agent))) : [];
+    // «В очереди» не объясняет, почему молчит чат на конце провода с ожиданием.
+    const waits = working.length ? this.owner.waits(this.id) : "";
     this.turn.hidden = !working.length;
     while (this.turn.children.length > working.length) this.turn.lastElementChild.remove();
     working.forEach((agent, i) => {
@@ -89,7 +91,8 @@ class CanvasChat extends SplitChat {
         this.turn.append(row);
       }
       const state = liveTurn(room, agent), [, name, text, time] = row.children;
-      const values = [[name, names[agent] || agent], [text, [state.label, state.context].filter(Boolean).join(" · ")], [time, state.elapsed]];
+      const label = waits && !room.busy.includes(agent) ? waits : [state.label, state.context].filter(Boolean).join(" · ");
+      const values = [[name, names[agent] || agent], [text, label], [time, state.elapsed]];
       for (const [element, value] of values) if (element.textContent !== value) element.textContent = value;
       row.classList.toggle("is-stalled", Boolean(state.warn));
     });

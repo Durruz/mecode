@@ -1032,6 +1032,39 @@ mod tests {
         );
     }
 
+    /// Аккаунт не дал чату ответить: дальше по проводу с ожиданием прежний ответ не уходит.
+    #[tokio::test]
+    async fn blocked_account_stops_the_chat_that_waits_on_a_wire() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-blocked-{}", Uuid::new_v4()));
+        let hub = Hub::new(Config::default(), &dir)?;
+        let [first, second] = ["Кольца", "Камера"].map(|title| hub.create_room(title, &dir.to_string_lossy()).unwrap().id);
+        hub.save_board("main", serde_json::from_value(json!({
+            "revision": 0,
+            "nodes": [
+                {"id": "a", "kind": "chat", "x": 0, "y": 0, "w": 420, "h": 560, "room": first},
+                {"id": "b", "kind": "chat", "x": 500, "y": 0, "w": 420, "h": 560, "room": second}
+            ],
+            "wires": [{"from": "a", "to": "b", "wait": true}]
+        }))?)?;
+        {
+            let mut rooms = hub.rooms.lock().unwrap();
+            let mut turns = hub.turns.lock().unwrap();
+            for (id, agent) in [(&first, CODEX), (&second, AgentId::Claude)] {
+                let st = rooms.get_mut(id).unwrap();
+                hub.push(st, Author::User, MessageKind::Chat, "Проверь".into());
+                st.room.queued.push(agent);
+                hub.queue_turn(&mut turns, id, agent);
+            }
+            hub.accounts.lock().unwrap().codex.login = Some(MAIN.to_owned());
+            hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.waiting.is_empty() && rooms[&second].running.is_empty(), "второй чат не начал со старым ответом");
+        }
+        assert!(hub.messages(&second)?.iter().any(|m| m.text.contains("ход не начался")));
+        drop(hub);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn codex_removal_guards_and_recovery() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("mecode-remove-{}", Uuid::new_v4()));

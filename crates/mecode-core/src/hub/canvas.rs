@@ -259,13 +259,17 @@ mod tests {
     }
 
     impl Desk {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("mecode-desk-{}", uuid::Uuid::new_v4()));
+        fn open(dir: &Path) -> Arc<Hub> {
             // Настоящих агентов проверки не запускают.
             let mut config = Config::default();
             config.claude.bin = dir.join("not-an-agent").to_string_lossy().into_owned();
             config.codex.bin = config.claude.bin.clone();
-            let hub = Hub::new(config, &dir).unwrap();
+            Hub::new(config, dir).unwrap()
+        }
+
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("mecode-desk-{}", uuid::Uuid::new_v4()));
+            let hub = Self::open(&dir);
             let rooms = ["Кольца", "Камера"].map(|title| hub.create_room(title, &dir.to_string_lossy()).unwrap().id).to_vec();
             Self { hub, dir, rooms }
         }
@@ -622,6 +626,54 @@ mod tests {
             let turns = desk.hub.turns.lock().unwrap();
             assert!(!turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "ждущий ход убран сразу");
         }
+        let shown = desk.hub.messages(&desk.rooms[1])?;
+        assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn restart_drops_a_turn_that_waited_for_an_interrupted_chat() -> anyhow::Result<()> {
+        for resume in [false, true] {
+            let mut desk = Desk::new();
+            desk.hub.patch_preferences(json!({"resume_interrupted": resume, "max_concurrent_agents": 1}))?;
+            desk.hub.save_board("main", wait_draft(&desk, 0, true))?;
+            queue_codex(&desk, 1, "@codex проверь кольца");
+            {
+                // Mecode закрыли, пока сосед работал.
+                let mut rooms = desk.hub.rooms.lock().unwrap();
+                rooms.get_mut(&desk.rooms[0]).unwrap().room.in_flight = vec![AgentId::Codex];
+                for st in rooms.values() { desk.hub.store.save_room(&st.room)?; }
+            }
+            // Папка данных одна: прежнее ядро сначала отпускает её.
+            let spare = Desk::open(&desk.dir.join("spare"));
+            drop(std::mem::replace(&mut desk.hub, spare));
+            desk.hub = Desk::open(&desk.dir);
+            desk.hub.turns.lock().unwrap().running = 1; // место занято: ход виден в очереди, но не начинается
+            desk.hub.recover_interrupted();
+            let queued = desk.hub.room(&desk.rooms[1])?.queued.contains(&AgentId::Codex);
+            let told = desk.hub.messages(&desk.rooms[1])?.iter().any(|m| m.text.contains("ход не начался"));
+            assert_eq!((queued, told), (resume, !resume), "сосед продолжит сам: {resume}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waiting_turn_outlives_a_retry_of_the_autopilot() -> anyhow::Result<()> {
+        let desk = Desk::new();
+        desk.hub.save_board("main", wait_draft(&desk, 0, true))?;
+        queue_codex(&desk, 1, "@codex проверь кольца");
+        {
+            // Шаг сорвался, автопилот повторит его через минуту.
+            let mut run = crate::persistent::PersistentRun::new(serde_json::from_value(json!({"objective": "Построй кольца", "agent": "codex"}))?);
+            run.retry_at = Some(Utc::now() + chrono::Duration::seconds(60));
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            rooms.get_mut(&desk.rooms[0]).unwrap().room.persistent = Some(run);
+            let mut turns = desk.hub.turns.lock().unwrap();
+            desk.hub.dispatch_turns(&mut rooms, &mut turns);
+            assert!(turns.waiting.iter().any(|(id, _)| id == &desk.rooms[1]), "сосед ещё не закончил");
+        }
+        desk.hub.stop_persistent(&desk.rooms[0])?;
+        assert!(desk.hub.turns.lock().unwrap().waiting.is_empty(), "после «Стоп» ждать нечего");
         let shown = desk.hub.messages(&desk.rooms[1])?;
         assert!(shown.iter().any(|m| m.author == Author::System && m.text.contains("не начался")), "{shown:?}");
         Ok(())

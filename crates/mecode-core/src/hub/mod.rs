@@ -207,6 +207,8 @@ pub struct MessageMatch {
 pub(crate) struct TurnQueue {
     running: usize,
     waiting: VecDeque<(String, AgentId)>,
+    /// Чаты, чья работа оборвалась без ответа: `dispatch_turns` снимет ходы, которые ждут их по проводам доски.
+    cut: Vec<String>,
 }
 
 impl TurnQueue {
@@ -288,6 +290,7 @@ impl Hub {
         }
         let preferences = Preferences::load(data_dir, &cfg)?;
         let mut rooms = HashMap::new();
+        let mut cut = Vec::new();
         for (mut room, messages) in store.load_mapped(cache::History::from)? {
             room.default_target = preferences.resolve_chat_target(room.default_target);
             if let Some(run) = room.persistent.as_mut().filter(|run| run.active() || run.inflight) {
@@ -299,6 +302,7 @@ impl Hub {
                 run.inflight = false;
                 room.in_flight.retain(|id| *id != agent);
                 store.save_room(&room)?;
+                cut.push(room.id.clone());
             }
             if pair::interrupted(&mut room) {
                 store.save_room(&room)?;
@@ -360,7 +364,7 @@ impl Hub {
             previews: Mutex::default(),
             plans: Mutex::default(),
             console: Mutex::default(),
-            turns: Mutex::new(TurnQueue::default()),
+            turns: Mutex::new(TurnQueue { cut, ..TurnQueue::default() }),
             limits: Mutex::new(limits),
             accounts: Mutex::new(accounts),
             claude_refresh: tokio::sync::Mutex::new(None),
@@ -420,6 +424,7 @@ impl Hub {
                     st.hops = 0;
                 } else {
                     self.push(st, Author::System, MessageKind::Chat, format!("Ход ({names}) был прерван перезапуском Mecode."));
+                    turns.cut.push(st.room.id.clone());
                 }
             }
         }

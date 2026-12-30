@@ -101,6 +101,19 @@ const canvasGeometry = (() => {
     return order;
   }
 
+  // Замкнёт ли провод круг: из его конца уже можно дойти до начала.
+  function closesLoop(wires, from, to) {
+    const seen = new Set(), next = [to];
+    while (next.length) {
+      const id = next.pop();
+      if (id === from) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const w of wires) if (w.from === id) next.push(w.to);
+    }
+    return false;
+  }
+
   function place(columns, start) {
     const spots = new Map();
     let x = start.x;
@@ -188,5 +201,5 @@ const canvasGeometry = (() => {
   }
 
   return {minZoom, maxZoom, liveZoom, gap, clamp, center, toWorld, zoomAt, bounds, fit, overlaps, screen, freeSpot, snap,
-    readingOrder, flowOrder, grid, row, groups, wirePath, loosePath, awake};
+    readingOrder, flowOrder, closesLoop, grid, row, groups, wirePath, loosePath, awake};
 })();
