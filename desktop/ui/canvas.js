@@ -1337,11 +1337,40 @@ window.mecodeCanvas = (() => {
       }
     });
   }
+  // Два пальца двигают холст и меняют масштаб, как карту. Начатое одним пальцем при этом отменяется.
+  const fingers = new Map();
+  let pinch = null;
+  const pinchState = () => {
+    const [a, b] = [...fingers.values()];
+    return {center: {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}, gap: Math.max(24, Math.hypot(a.x - b.x, a.y - b.y))};
+  };
+  function finger(event, down) {
+    if (event.pointerType !== "touch" || full) return false;
+    if (down) fingers.set(event.pointerId, pointOf(event));
+    else if (fingers.has(event.pointerId)) fingers.set(event.pointerId, pointOf(event));
+    if (fingers.size !== 2) return Boolean(pinch);
+    if (down || !pinch) {
+      if (gesture) release({pointerId: gesture.id}, true);
+      stopFlight();
+      pinch = pinchState();
+      return true;
+    }
+    const now = pinchState(), moved = {...camera, x: camera.x + now.center.x - pinch.center.x, y: camera.y + now.center.y - pinch.center.y};
+    moveCamera(g.zoomAt(moved, now.center, moved.zoom * now.gap / pinch.gap));
+    pinch = now;
+    return true;
+  }
+  function lift(event) {
+    if (!fingers.delete(event.pointerId)) return;
+    // Второй палец ещё на экране: он не должен потащить окно под собой.
+    if (!fingers.size) pinch = null;
+  }
   const windowAt = event => document.elementFromPoint(event.clientX, event.clientY)?.closest(".canvas-window");
 
   root.addEventListener("pointerdown", event => {
     const target = event.target, view = target.closest(".canvas-window"), id = view?.dataset.id;
     land();
+    if (finger(event, true)) { event.preventDefault(); event.stopPropagation(); return; }
     if (full || target.closest(layers)) return;
     if (event.button === 1 || (panKey && event.button === 0)) { event.preventDefault(); event.stopPropagation(); return startPan(event); }
     if (event.button !== 0) return;
@@ -1379,9 +1408,12 @@ window.mecodeCanvas = (() => {
     if (active !== id || selected.size > 1) choose(id);
   }, true);
   const cancelLink = () => { linking = null; root.classList.remove("is-linking"); notice.hidden = true; };
-  root.addEventListener("pointermove", event => { if (gesture?.id === event.pointerId) gesture.move(event); });
-  root.addEventListener("pointerup", event => release(event));
-  root.addEventListener("pointercancel", event => release(event, true));
+  root.addEventListener("pointermove", event => {
+    if (finger(event, false)) return;
+    if (gesture?.id === event.pointerId) gesture.move(event);
+  });
+  root.addEventListener("pointerup", event => { lift(event); release(event); });
+  root.addEventListener("pointercancel", event => { lift(event); release(event, true); });
   root.addEventListener("focusin", event => {
     const id = event.target.closest?.(".canvas-window")?.dataset.id;
     if (!id || gesture || id === active || (selected.size > 1 && selected.has(id))) return;

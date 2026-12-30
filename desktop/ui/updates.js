@@ -45,7 +45,7 @@ const mecodeUpdates = (() => {
     catch {return [];}
   }
   function init() {
-    if (!window.__TAURI__?.core?.invoke) return;
+    if (!window.__TAURI__?.core?.invoke || window.MECODE_PHONE) return;
     if (!initTask) initTask = start();
     return initTask;
   }

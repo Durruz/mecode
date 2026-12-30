@@ -30,7 +30,8 @@ function cloudArea(rect,ratio){
 
 function installCloudPanel(){
   const view=$("cloud-panel"),host=$("cloud-panel-host"),site=$("cloud-panel-site");
-  if(!window.__TAURI__?.core?.invoke)return;
+  // The sites open in a native window on the computer, a phone has nowhere to show it.
+  if(!window.__TAURI__?.core?.invoke||window.MECODE_PHONE)return;
   const ids=Object.keys(cloudAgents),nav=id=>$("nav-"+id);
   const sites={};
   // `open` is the agent on screen. The other one keeps running behind it.

@@ -45,6 +45,8 @@ pub(crate) enum Access {
     Chat,
     ChatGit,
     View,
+    /// Телефон с полным окном Mecode: вход через свой слушатель, см. `phone`.
+    Full,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -157,7 +159,7 @@ impl Devices {
         self.issue(Access::Legacy).await
     }
 
-    async fn issue(&self, access: Access) -> Result<String> {
+    pub(crate) async fn issue(&self, access: Access) -> Result<String> {
         let mut state = self.state.lock().await;
         let now = now();
         state.codes.retain(|_, (expires_at, _)| *expires_at > now);
@@ -168,6 +170,11 @@ impl Devices {
         let code = new_code();
         state.codes.insert(code.clone(), (now + CODE_TTL.as_secs(), access));
         Ok(code)
+    }
+
+    /// Выданные коды больше не действуют: кто-то подбирает их наугад.
+    pub(crate) async fn burn_codes(&self) {
+        self.state.lock().await.codes.clear();
     }
 
     /// Обмен кода на токен сессии. Код одноразовый.

@@ -19,6 +19,7 @@ const setupTools = {
   rust: ["Rustup", setupLinux ? "Rust, Cargo" : tr("Установка Rust и Cargo · для сборки может понадобиться MSVC")],
   go: ["Go", tr("Компилятор и средства разработки Go")],
   java: [setupLinux ? "JDK" : "Java 21 JDK", tr("Eclipse Temurin · приложения JVM")],
+  cloudflared: ["cloudflared", tr("Вход в Mecode с телефона")],
   dotnet: [setupLinux ? ".NET" : ".NET 10 SDK", tr("Приложения на C# и F#")]
 };
 const setupPlugins = [
@@ -111,7 +112,7 @@ function setupUsers() {
 }
 
 function initializeFirstSetup() {
-  if (!window.__TAURI__?.core?.invoke || window.MECODE_OPEN_ROOM) return;
+  if (!window.__TAURI__?.core?.invoke || window.MECODE_OPEN_ROOM || window.MECODE_PHONE) return;
   const resume = sessionStorage.getItem(setupResumeKey);
   sessionStorage.removeItem(setupResumeKey);
   if (localStorage.getItem(setupDoneKey) && !resume) void checkEssentials();

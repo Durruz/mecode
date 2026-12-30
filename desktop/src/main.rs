@@ -66,6 +66,7 @@ mod extensions;
 mod github;
 mod library;
 mod notifications;
+mod phone;
 mod preview;
 mod project_files;
 mod project_links;
@@ -254,6 +255,7 @@ fn main() {
             workspace::workspace_open_app,
             workspace::workspace_reveal_file,
             workspace::workspace_pr_status,
+            phone::phone_status, phone::phone_switch, phone::phone_address, phone::phone_code,
             lan_status, lan_switch, mobile::lan_networks, mobile::lan_prepare, mobile::lan_qr,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,
@@ -348,9 +350,12 @@ fn main() {
                 runs.mobile(&team_hub, id, action, index)
             });
             app.manage(projects::Projects::new(data_dir.join("projects.json")));
-            let (address, keys, lan) =
-                tauri::async_runtime::block_on(mecode_server::serve_desktop(hub.clone(), workspace::mobile_review, teams))?;
+            let (address, keys, lan, phone) =
+                tauri::async_runtime::block_on(mecode_server::serve_desktop(
+                    hub.clone(), workspace::mobile_review, teams, phone::files(app.handle().clone()), phone::commands(app.handle().clone()),
+                ))?;
             app.manage(lan);
+            app.manage(phone);
 
             let initial_room = activation
                 .as_deref()

@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tower_http::cors::CorsLayer;
 
+mod cloudflare;
 mod computer;
 mod devices;
 mod lan;
@@ -27,6 +28,7 @@ mod files;
 mod keys;
 mod mcp_api;
 mod persistent;
+mod phone;
 mod preferences;
 mod previews;
 mod push;
@@ -35,6 +37,7 @@ mod skills;
 
 pub use computer::computer_bridge;
 pub use keys::ApiKeys;
+pub use phone::{Commands, Files, Phone};
 pub use remote::PublicOrigin;
 pub use push::WebPush;
 
@@ -71,6 +74,27 @@ fn router_with_origin(
         .route("/notifications.js", get(notification_worker))
         .route("/mecode.webmanifest", get(web_manifest))
         .route("/mecode.png", get(web_icon))
+        .route("/api/events", get(events))
+        .merge(api_routes());
+    let router = match push {
+        Some(push) => router.merge(push.routes()),
+        None => router,
+    };
+    let router = match &devices {
+        Some(devices) => router.merge(devices::routes(devices.clone())),
+        None => router,
+    };
+    router
+        .layer(middleware::from_fn(move |request, next| {
+            guard(request, next, keys.clone(), remote.clone(), devices.clone())
+        }))
+        .layer(cors)
+        .with_state(hub)
+}
+
+/// Всё, что умеет окно. Кому это доступно, решает охрана на входе: своя у окна и своя у телефона.
+fn api_routes() -> Router<Arc<Hub>> {
+    Router::new()
         .route("/api/health", get(health))
         .route("/api/agents/ready", get(agents_ready))
         .route("/api/search/messages", get(search_messages))
@@ -138,27 +162,12 @@ fn router_with_origin(
         .route("/api/tokens/daily", post(daily_tokens))
         .route("/api/tokens/summary", post(token_summary))
         .route("/api/tokens/expenses", post(token_expenses))
-        .route("/api/events", get(events))
         .merge(preferences::routes())
         .merge(persistent::routes())
         .merge(skills::routes())
         .merge(files::routes())
-        .merge(mcp_api::routes());
-    let router = match push {
-        Some(push) => router.merge(push.routes()),
-        None => router,
-    };
-    let router = router.merge(computer::routes());
-    let router = match &devices {
-        Some(devices) => router.merge(devices::routes(devices.clone())),
-        None => router,
-    };
-    router
-        .layer(middleware::from_fn(move |request, next| {
-            guard(request, next, keys.clone(), remote.clone(), devices.clone())
-        }))
-        .layer(cors)
-        .with_state(hub)
+        .merge(mcp_api::routes())
+        .merge(computer::routes())
 }
 
 /// Запускает сервер на 127.0.0.1:<port>. Возвращает фактический адрес (port 0 = любой свободный).

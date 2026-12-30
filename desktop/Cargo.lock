@@ -2664,6 +2664,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "mecode-core",
+ "miniz_oxide 0.8.9",
  "p256",
  "reqwest",
  "serde",

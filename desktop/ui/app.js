@@ -3801,7 +3801,10 @@ request("/api/settings").then((config) => {
   renderControls();
   setDesktopPreference("allowFast", !config.provider_options?.codex_disable_fast);
   // Инструкции агентам и подписи в окнах Windows ядро пишет само: ему нужен язык окна.
-  if (window.__TAURI__ && (config.language || "ru") !== uiLanguage) return request("/api/settings", "PATCH", {language: uiLanguage});
+  if ((config.language || "ru") === uiLanguage) return;
+  // Телефон берёт язык компьютера, а не меняет его.
+  if (window.MECODE_PHONE) { localStorage.setItem(languageKey, config.language || "ru"); return location.reload(); }
+  if (window.__TAURI__) return request("/api/settings", "PATCH", {language: uiLanguage});
 }).catch(() => {});
 
 async function loadModels() {

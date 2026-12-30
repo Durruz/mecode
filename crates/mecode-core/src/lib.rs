@@ -27,6 +27,7 @@ pub mod research;
 pub mod router;
 pub mod runs;
 pub mod sandbox;
+pub mod secrets;
 pub mod store;
 pub mod tokens;
 pub mod usage_chart;

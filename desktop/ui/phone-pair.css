@@ -1,0 +1,15 @@
+/* Вход с телефона: до привязки видно только это. */
+:root { --page: #faf9f5; --text: #1f1d1a; --muted: #6b655c; --line: #ddd7cb; --accent: #a5412a; --ink: #fff; }
+@media (prefers-color-scheme: dark) { :root { --page: #1d1b19; --text: #f4efe7; --muted: #aaa196; --line: #3d3833; --accent: #e27a58; --ink: #211a16; } }
+* { box-sizing: border-box; }
+body { min-height: 100dvh; margin: 0; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); display: grid; place-items: center; background: var(--page); color: var(--text); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { width: min(360px, 100%); text-align: center; }
+img { border-radius: 16px; }
+h1 { margin: 16px 0 6px; font-size: 27px; line-height: 1.25; }
+p { margin: 0 0 22px; color: var(--muted); text-wrap: balance; }
+form { display: grid; gap: 12px; }
+input { width: 100%; min-height: 58px; border: 1.5px solid var(--line); border-radius: 15px; background: transparent; color: inherit; font: 600 25px/1 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .16em; text-align: center; text-transform: uppercase; }
+input:focus { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); border-color: var(--accent); }
+button { min-height: 54px; border: 0; border-radius: 15px; background: var(--accent); color: var(--ink); font: inherit; font-weight: 650; }
+button:disabled { opacity: .6; }
+#problem { min-height: 3em; margin: 16px 0 0; color: var(--accent); }

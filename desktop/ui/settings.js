@@ -57,7 +57,7 @@ const settingsSections = [
   ["automations", tr("Автоматизации"), tr("Automations расписание запуск промптов"), renderAutomationsSettings],
   ["machines", tr("Компьютеры"), tr("Machines машины компьютер Keep Awake локальная сеть LAN https сервер телефон код привязка Wi-Fi"), renderMachineSettings],
   ["computer", tr("Управление компьютером"), tr("Computer use компьютер мышь клавиатура программы окна разрешения agent-desktop снимок экрана"), (page) => renderComputerSettings(page)],
-  ["remote", tr("Мобильные устройства"), tr("bb connect Mobile подключение мобильный доступ сервер HTTPS телефон"), renderRemoteSettings],
+  ["remote", tr("Телефон"), tr("bb connect Mobile подключение мобильный доступ сервер HTTPS телефон iPhone Android QR Cloudflare мини-приложение"), (page) => renderPhoneSettings(page)],
   ["environment", tr("Переменные окружения"), tr("Environment variables переменные среды"), renderEnvironmentSettings],
   ["updates", tr("Обновления"), tr("Updates версия"), renderUpdatesSettings],
   ["ai-plugins", tr("Плагины для ИИ"), tr("MCP инструменты Context Mode Claude Opus Codex FreeHand"), renderMcpSettings],
@@ -83,6 +83,13 @@ const settingsSections = [
   ["memory", tr("Память"), tr("Memory заметки карта проекта общий контекст библиотека"), (page) => renderWorkspaceScope(page, "memory"), true],
   ["workflows", tr("Рабочие процессы"), tr("Workflows шаблоны"), (page) => renderLibrarySettings(page, "workflow"), true]
 ];
+
+// На телефоне нет того, что меняет сам компьютер: программ, ключей, подключений и плагинов.
+if (window.MECODE_PHONE) {
+  const here = ["general", "providers", "accounts", "ai-services", "appearance", "files", "projects", "automations", "guide", "questions",
+    "notifications", "storage", "concurrency", "instructions", "git", "pull-requests", "usage", "memory", "workflows"];
+  settingsSections.splice(0, settingsSections.length, ...settingsSections.filter(([id]) => here.includes(id)));
+}
 
 const settingsGroups = [
   [tr("Приложение"), ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
@@ -284,6 +291,8 @@ function renderSettingsNavigation() {
 
 async function openSettingsSection(id) {
   const section = settingsSections.find(([key]) => key === id);
+  // На телефоне показаны не все разделы, а ссылка на такой раздел может стоять в любом месте.
+  if (!section) return showError("settings-error", tr("Этот раздел открывается на компьютере."));
   const revision = ++settingsRevision;
   const switchingPage = settingsPage !== id;
   settingsPage = id;
@@ -581,7 +590,9 @@ function renderRemoteSettings(page) {
   address.placeholder = "https://mecode.example.com";
   const open = settingsButton(tr("Открыть сервер"), () => void openMecodeUrl(settingsPreferences.selfHostUrl));
   open.disabled = !settingsPreferences.selfHostUrl;
-  settingsForm(page, [settingsField(tr("Адрес сервера"), address)], tr("Сохранить"), () => {
+  const card = bbCard(tr("Отдельный сервер Mecode"));
+  page.append(card);
+  settingsForm(card.querySelector(".bb-card-body"), [settingsField(tr("Адрес сервера"), address)], tr("Сохранить"), () => {
     const origin = selfHostOrigin(address.value);
     setDesktopPreference("selfHostUrl", origin);
     address.value = origin;

@@ -37,7 +37,7 @@ const preferenceIntro = {
   browser:tr("Ссылки из чата и просмотр страниц рядом с перепиской."),
   machines:tr("Этот компьютер и доступ к чатам с телефона в домашней сети."),
   computer:tr("Агент сам открывает программы, нажимает кнопки и печатает. О каждой программе сначала спрашивает вас."),
-  remote:tr("Укажите HTTPS-адрес своего сервера Mecode. Этот же адрес открывается в браузере телефона. Вход проверяет прокси вашего сервера."),
+  remote:tr("Mecode целиком в браузере телефона, дома и в дороге. Телефон привязывается один раз."),
   "ai-plugins":tr("MCP-серверы — внешние инструменты для ACP-агентов. Для Claude Code (включая Opus), Codex или FreeHand разрешите доступ на карточке сервера и откройте новый чат."),
   "ai-skills":tr("Создайте навык или импортируйте SKILL.md. Чтобы добавить инструкции в сообщение, выберите «Навыки» в чате."),
   extensions:tr("Шаблоны, панели и команды, которые добавляются в окно Mecode."),
@@ -106,6 +106,7 @@ function initPreferenceNavigation() {
 function preferenceShortcuts() {
   const row = node('div', 'prefs-links');
   for (const [id,label,description] of [['first-setup',tr('Мастер настройки'),tr('Программы и GitHub')], ['appearance',tr('Внешний вид'),tr('Дизайн и палитра')], ['experiments','FreeHand',tr('Подключение и MCP')]]) {
+    if (!settingsSections.some(([key]) => key === id)) continue;
     const link = settingsButton('', () => void openSettingsSection(id), 'prefs-link');
     link.append(preferenceIcon(id), node('strong','',label),node('small','',description));row.append(link);
   }
@@ -134,12 +135,12 @@ function renderGuideSettings(page) {
   search.setAttribute('aria-label',tr('Поиск по справке'));
   const list = node('div','help-topics');
   const count = node('span','help-total');count.setAttribute('role','status');
-  const labels = new Map(settingsSections.map(([id,label]) => [id,label]));
+  const labels = new Map(settingsSections.map(([id,label]) => [id,label])), topics = mecodeHelpTopics.filter(([id]) => labels.has(id));
   const head = settingsHeading(tr('Частые вопросы'),count);
   function display() {
     const words = search.value.toLowerCase().replaceAll('ё','е').trim().split(/\s+/);
     list.replaceChildren();
-    for (const [id,title,body] of mecodeHelpTopics) {
+    for (const [id,title,body] of topics) {
       const text = `${title} ${body} ${labels.get(id)}`.toLowerCase().replaceAll('ё','е');
       if (!words.every(word => text.includes(word))) continue;
       const card = node('details','help-topic');
@@ -147,7 +148,7 @@ function renderGuideSettings(page) {
       const main = node('div');main.append(node('p','',body),settingsButton(`${labels.get(id)} →`,()=>void openSettingsSection(id),'help-link'));
       card.append(summary,main);list.append(card);
     }
-    count.textContent = tr`${list.childElementCount} из ${mecodeHelpTopics.length}`;
+    count.textContent = tr`${list.childElementCount} из ${topics.length}`;
     if (!list.childElementCount) list.append(node('p','settings-empty',tr('Ничего не найдено. Попробуйте другое слово.')));
     else if (list.childElementCount === 1) list.firstChild.open = true;
   }

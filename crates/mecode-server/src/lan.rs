@@ -58,7 +58,9 @@ pub async fn serve_desktop(
     hub: Arc<Hub>,
     review: GitReview,
     teams: TeamControl,
-) -> Result<(SocketAddr, ApiKeys, Lan)> {
+    files: Files,
+    commands: Commands,
+) -> Result<(SocketAddr, ApiKeys, Lan, Arc<Phone>)> {
     let path = hub.data_dir().join("lan-https");
     let devices = devices::Devices::open(hub.data_dir())?;
     let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
@@ -71,6 +73,8 @@ pub async fn serve_desktop(
             tracing::error!("local server: {e}");
         }
     });
+    let phone = Phone::new(hub.clone(), devices.clone(), files, commands);
+    phone.restore().await;
     let lan = Lan {
         teams,
         review,
@@ -84,7 +88,7 @@ pub async fn serve_desktop(
     {
         lan.running.lock().await.error = Some(format!("{e:#}"));
     }
-    Ok((addr, keys, lan))
+    Ok((addr, keys, lan, phone))
 }
 
 impl Lan {
