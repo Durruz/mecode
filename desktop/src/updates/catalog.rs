@@ -288,6 +288,15 @@ mod tests {
             .verify(&data)
             .expect("signature and embedded release version");
         assert!(update.verify(&data[..data.len() - 1]).is_err());
+        // Образы для Linux подписаны тем же ключом: проверяем их здесь же, раз выпуск готовится в Windows.
+        for machine in ["x86_64", "aarch64"] {
+            let Some(entry) = raw["platforms"].get(format!("linux-{machine}")) else { continue };
+            let file = format!("Mecode_{CURRENT}_{machine}.AppImage");
+            assert_eq!(entry["url"], json!(file_url(CURRENT, &file)));
+            let mut linux = raw.clone();
+            linux["platforms"][TARGET]["signature"] = entry["signature"].clone();
+            restore(app.handle(), &linux, CURRENT, false).unwrap().verify(&std::fs::read(path.join(&file)).unwrap()).expect(&file);
+        }
         let mut other = raw.clone();
         let next = "99.0.0";
         other["version"] = json!(next);
