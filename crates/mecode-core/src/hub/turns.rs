@@ -491,6 +491,8 @@ impl Hub {
             first_text_ms: None,
             activities: Vec::new(),
             response_seq: None,
+            tokens: None,
+            estimated: false,
         };
         st.run_ids.insert(agent, record.id.clone());
         crate::runs::append(&self.data_dir.join("runs.jsonl"), &record);
@@ -675,6 +677,12 @@ impl Hub {
         if let Some(run) = self.rooms.lock().unwrap().get_mut(room_id)
             .and_then(|st| st.room.pair.as_mut()).filter(|run| run.inflight && run.owner() == Some(agent)) {
             run.spent = run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
+        }
+        if let Some(id) = self.rooms.lock().unwrap().get(room_id).and_then(|st| st.run_ids.get(&agent))
+            && let Some(run) = self.runs.lock().unwrap().iter_mut().find(|run| run.id == *id)
+        {
+            run.tokens = Some(run.tokens.unwrap_or(0).saturating_add(entry.total_input()).saturating_add(entry.total_output()));
+            run.estimated |= !entry.exact;
         }
         self.account_usage(&entry);
         crate::tokens::append_usage(&self.data_dir.join("tokens.jsonl"), &entry);

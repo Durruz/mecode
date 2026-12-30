@@ -98,6 +98,8 @@ fn router_with_origin(
         .route("/api/rooms/{id}/checkpoints/{checkpoint}/preview", get(preview_checkpoint))
         .route("/api/rooms/{id}/branch", post(branch))
         .route("/api/runs/{id}/retry", post(retry_run))
+        .route("/api/runs/{id}/repeat", post(repeat_run))
+        .route("/api/replays", get(replays))
         .route("/api/canvas", get(canvas))
         // В заметках бывает много текста.
         .route("/api/canvas/{board}", put(save_board).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
@@ -543,6 +545,16 @@ async fn save_board(
 /// Повтор сбойного запуска: агент заново обрабатывает те же сообщения.
 async fn retry_run(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::Room> {
     Ok(Json(hub.retry_run(&id)?))
+}
+
+/// «Повторить отсюда» из записи прогона.
+async fn repeat_run(State(hub): State<Arc<Hub>>, Path(id): Path<String>) -> ApiResult<mecode_core::Room> {
+    Ok(Json(hub.repeat_run(&id)?))
+}
+
+/// Записи прогонов доски: кто когда работал, что кому передал и сколько потратил.
+async fn replays(State(hub): State<Arc<Hub>>) -> Json<Vec<mecode_core::hub::Replay>> {
+    Json(hub.replays())
 }
 
 /// Журнал запусков чата: состояние, длительность и причина сбоя каждого хода.

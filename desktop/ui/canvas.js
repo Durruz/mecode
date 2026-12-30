@@ -20,6 +20,7 @@ window.mecodeCanvas = (() => {
     undo: "M8 5 4 9l4 4M4 9h10a5.500 5.500 0 0 1 0 11H9",
     minus: "M5 12h14",
     shrink: "M10 4v6H4M20 10h-6V4M14 20v-6h6M4 14h6v6",
+    replay: "M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5M10.500 9l4.500 3-4.500 3z",
     help: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9.5 9.3a2.6 2.6 0 1 1 3.7 2.7q-1.2.6-1.2 1.8M12 16.8v.1"
   };
   const glyph = name => {
@@ -84,7 +85,7 @@ window.mecodeCanvas = (() => {
   const seat = n => shown.get(n.id) ? {...n, ...shown.get(n.id)} : n;
   const size = () => ({w: root.clientWidth, h: root.clientHeight});
   // То, что лежит поверх холста: щелчки и клавиши внутри к самому холсту не относятся.
-  const layers = ".canvas-bar, .canvas-picked, .canvas-notice, .canvas-empty, .canvas-pill, .composer-popover";
+  const layers = ".replay, .canvas-bar, .canvas-picked, .canvas-notice, .canvas-empty, .canvas-pill, .composer-popover";
   const typing = target => Boolean(target?.closest?.("input, textarea, select, [contenteditable]"));
 
   // ---- Камера ----
@@ -1138,6 +1139,7 @@ window.mecodeCanvas = (() => {
     less, zoomLabel, larger,
     tool("fit", tr("Показать все окна"), fitAll), node("i"),
     tool("arrange", tr("Разложить окна"), event => arrangeMenu(event.currentTarget)), undoButton, node("i"),
+    tool("replay", tr("Запись прогона: кто когда работал и что передал"), () => void openReplay()),
     tool("help", tr("Как работает доска"), () => canvasGuide.open(() => root.focus({preventScroll: true}))));
   empty.append(node("h2", "", tr("Доска чатов")), node("p", "", tr("Положите рядом несколько чатов, заметки и сайт проекта. Проводом передайте ответ одного агента другому.")));
   const starters = node("div");
@@ -1153,6 +1155,19 @@ window.mecodeCanvas = (() => {
       for (const n of board.nodes) Object.assign(n, spots.get(n.id));
     });
     fitAll();
+  }
+
+  // Запись прогона рисует canvas-replay.js, доска только показывает её окна и провода.
+  function openReplay() {
+    if (full) setFull(null);
+    return canvasReplay.open({host: root, toast, pulse,
+      light: keys => { for (const [id, view] of windows) view.el.classList.toggle("is-lit", keys.has(id)); },
+      look: id => { const n = byId(id); if (n) { choose(id); flyTo(n); } },
+      // Окна прогона встают над панелью целиком.
+      frame: (keys, below) => {
+        const list = board.nodes.filter(n => keys.includes(n.id)), {w, h} = size();
+        if (list.length) fly(g.fit(extent(list), {w, h: Math.max(240, h - below)}));
+      }}).catch(error => toast(errorText(error)));
   }
 
   // ---- Мышь ----
@@ -1491,6 +1506,7 @@ window.mecodeCanvas = (() => {
   function close(target) {
     if (!isOpen) return;
     const chosen = byId(active)?.room;
+    canvasReplay.close();
     if (full) setFull(null);
     isOpen = false;
     closeMenu();

@@ -175,9 +175,9 @@ impl Board {
     }
 
     /// Ставит окно участника команды под главный чат и проводит провода. Следующий круг садится в то же окно.
-    /// `false`: главного чата на доске нет или места не осталось.
-    pub fn seat(&mut self, lead: &str, team: &str, seat: Seat, room: &str, title: &str, fix: bool) -> bool {
-        let Some(top) = self.nodes.iter().find(|node| node.room.as_deref() == Some(lead)).cloned() else { return false };
+    /// `None`: главного чата на доске нет или места не осталось. Иначе ID окна.
+    pub fn seat(&mut self, lead: &str, team: &str, seat: Seat, room: &str, title: &str, fix: bool) -> Option<String> {
+        let top = self.nodes.iter().find(|node| node.room.as_deref() == Some(lead)).cloned()?;
         let team: String = team.chars().filter(char::is_ascii_alphanumeric).take(12).collect();
         let own = format!("{MARK}{team}-");
         // Окна прошлой команды этого же чата больше не нужны.
@@ -189,7 +189,7 @@ impl Board {
         if let Some(known) = self.nodes.iter_mut().find(|node| node.id == id) {
             known.room = Some(room.into());
         } else {
-            if self.nodes.len() >= MAX_NODES || self.wires.len() + 10 > MAX_WIRES { return false; }
+            if self.nodes.len() >= MAX_NODES || self.wires.len() + 10 > MAX_WIRES { return None; }
             let (w, h) = MEMBER;
             let middle = top.x + top.w / 2.0;
             let count = match seat { Seat::Worker(_, count) => count, Seat::Reviewer => self.nodes.iter().filter(|node| node.id.starts_with(&own)).count() }.max(1) as f64;
@@ -216,7 +216,7 @@ impl Board {
                 self.lead(&id, &top.id, Role::Task, String::new());
             }
         }
-        true
+        Some(id)
     }
 
     /// Провод команды. Уже проведённый меняет только цвет и подпись.
@@ -417,9 +417,9 @@ mod tests {
         let mut busy = node("n", NodeKind::Note);
         (busy.x, busy.y) = (200.0, 900.0);
         let mut board = board(vec![node("a", NodeKind::Chat), busy], Vec::new());
-        assert!(!board.seat("нет на доске", "run1", Seat::Reviewer, "r", "", false));
-        for i in 0..3 { assert!(board.seat("rooma", "run-1", Seat::Worker(i, 3), &format!("w{i}"), &format!("Часть {i}"), false)); }
-        assert!(board.seat("rooma", "run-1", Seat::Reviewer, "check", "", false));
+        assert!(board.seat("нет на доске", "run1", Seat::Reviewer, "r", "", false).is_none());
+        for i in 0..3 { assert_eq!(board.seat("rooma", "run-1", Seat::Worker(i, 3), &format!("w{i}"), &format!("Часть {i}"), false), Some(format!("team-run1-w{i}"))); }
+        assert!(board.seat("rooma", "run-1", Seat::Reviewer, "check", "", false).is_some());
         board.validate().unwrap();
         let at = |board: &Board, id: &str| board.node(id).map(|n| (n.x, n.y)).unwrap();
         let row: Vec<_> = (0..3).map(|i| at(&board, &format!("team-run1-w{i}"))).collect();
@@ -433,13 +433,13 @@ mod tests {
 
         // Второй круг: та же ветка, новый чат, провод стал зелёным.
         board.nodes.iter_mut().find(|n| n.id == "team-run1-w1").unwrap().x = 5000.0;
-        assert!(board.seat("rooma", "run-1", Seat::Worker(1, 3), "again", "Исправить вход", true));
+        assert!(board.seat("rooma", "run-1", Seat::Worker(1, 3), "again", "Исправить вход", true).is_some());
         assert_eq!((board.nodes.len(), at(&board, "team-run1-w1").0), (6, 5000.0), "окно осталось там, куда его поставил человек");
         assert_eq!(board.node("team-run1-w1").unwrap().room.as_deref(), Some("again"));
         assert_eq!(board.wires.iter().find(|w| w.to == "team-run1-w1").map(|w| (w.role, w.task.as_str())), Some((Some(Role::Fix), "Исправить вход")));
 
         // Новая команда того же чата занимает место прежней.
-        assert!(board.seat("rooma", "run-2", Seat::Worker(0, 1), "fresh", "", false));
+        assert!(board.seat("rooma", "run-2", Seat::Worker(0, 1), "fresh", "", false).is_some());
         board.validate().unwrap();
         assert_eq!(board.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "n", "team-run2-w0"]);
         assert!(board.place("rooma") && board.nodes.len() == 3, "этот чат уже на доске");

@@ -67,8 +67,8 @@ impl Hub {
     }
 
     /// Новый чат с «Подобрать самому» начинает тот агент, у которого есть лимит. Чат с разговором остаётся со своим.
-    pub(super) fn detour_auto(&self, st: &mut RoomState, preferences: &Preferences, targets: &mut Vec<AgentId>, text: &str) {
-        let [agent] = targets[..] else { return };
+    pub(super) fn detour_auto(&self, st: &mut RoomState, preferences: &Preferences, targets: &mut [AgentId], text: &str) {
+        let [agent] = *targets else { return };
         let other = match agent {
             AgentId::Claude => AgentId::Codex,
             AgentId::Codex => AgentId::Claude,

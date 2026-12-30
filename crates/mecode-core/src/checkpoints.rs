@@ -627,6 +627,8 @@ mod tests {
             first_text_ms: None,
             activities: Vec::new(),
             response_seq: None,
+            tokens: None,
+            estimated: false,
         };
         crate::runs::append(&hub.data_dir().join("runs.jsonl"), &run);
     }

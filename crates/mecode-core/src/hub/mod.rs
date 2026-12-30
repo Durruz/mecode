@@ -276,6 +276,8 @@ pub struct Hub {
     code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
     /// Журнал запусков агентов: последние записи по всем чатам.
     runs: Mutex<Vec<crate::runs::RunRecord>>,
+    /// Что чаты передавали друг другу: из этого собирается запись прогона.
+    passes: Mutex<Vec<replay::PassRecord>>,
     /// Доска чатов. Берём после rooms.
     canvas: Mutex<crate::canvas::Canvas>,
     /// Запускает команду. Она живёт в приложении для Windows, ядро её не знает.
@@ -395,6 +397,7 @@ impl Hub {
             code_runs: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
             runs: Mutex::new(runs),
+            passes: Mutex::new(replay::load(data_dir)),
             canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
             team_starter: std::sync::OnceLock::new(),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
@@ -1200,6 +1203,7 @@ mod pair;
 mod persistent;
 pub mod console;
 mod prompts;
+mod replay;
 mod reports;
 mod rooms;
 mod cache;
@@ -1213,6 +1217,7 @@ mod tests;
 
 pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
 pub use handover::{TeamStarter, TeamState};
+pub use replay::Replay;
 pub use prompts::SendOptions;
 
 pub(crate) use prompts::*;

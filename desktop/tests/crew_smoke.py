@@ -90,6 +90,42 @@ def check(w):
     w.shot("board")
     page.evaluate("id=>mecodeCanvas.show(id)", lead)
 
+    # Запись прогона: кто когда работал и что передал. Повторить можно с любого шага.
+    page.keyboard.press("Escape")
+    record = page.locator("#canvas-replay")
+    page.get_by_role("button", name="Запись прогона: кто когда работал и что передал").click()
+    record.wait_for()
+    lanes = record.locator(".replay-name").all_inner_texts()
+    assert lanes == ["Собери корзину", "Сумма", "Скидка", "Проверяющий"], lanes
+    assert record.locator(".replay-bar").count() == 6 and record.get_by_role("button", name="Где сломалось").is_disabled()
+    note, notes = record.locator(".replay-note"), []
+    for _ in range(40):
+        record.get_by_role("button", name="Шаг вперёд").click()
+        notes.append(note.inner_text())
+        if record.locator(".replay-seek").input_value() == "1000":
+            break
+    told = "\n".join(notes)
+    assert "Собери корзину → Сумма" in told and "Напиши a.js" in told and "Собери корзину: проверка вернула работу" in told and "sum of an empty list is NaN" in told and "Проверяющий → Собери корзину" in told, told
+    record.get_by_role("button", name="Шаг назад").click()
+    record.get_by_role("button", name="Скорость ×1").click()
+    record.locator(".replay-seek").evaluate("input=>{input.value=80;input.dispatchEvent(new Event('input'))}")
+    record.get_by_role("button", name="Смотреть", exact=True).click()
+    w.wait("document.querySelector('.canvas-window.is-lit') && Number(document.querySelector('.replay-seek').value)>150")
+    record.get_by_role("button", name="Пауза", exact=True).click()
+    w.shot("replay")
+    record.locator(".replay-lane", has_text="Проверяющий").locator(".replay-bar").click()
+    record.get_by_role("button", name="Повторить отсюда").click()
+    page.locator("dialog.chat-confirm").get_by_role("button", name="Повторить", exact=True).click()
+    record.wait_for(state="detached")
+    w.wait("async()=>true")
+    for _ in range(200):
+        if len([ask for ask in agents.asked() if "MECODE_REVIEW" in ask["prompt"]]) == 2:
+            break
+        page.wait_for_timeout(100)
+    assert len([ask for ask in agents.asked() if ask["who"] == "codex"]) == 3, "исполнителей повтор проверки не трогает"
+    page.evaluate("id=>mecodeCanvas.show(id)", lead)
+    result.get_by_text("Цель достигнута").wait_for()
+
     # Правки переносит человек. Своё задание у каждого чата видно в его окне.
     result.get_by_role("button", name="Перенести в проект", exact=True).click()
     w.wait("id=>rooms.get(id) && [...document.querySelectorAll('.mode-result')].some(card=>card.textContent.includes('Изменения уже в проекте'))", lead)
@@ -97,6 +133,35 @@ def check(w):
     page.reload()
     w.wait("typeof connected !== 'undefined' && connected && document.querySelectorAll('.canvas-window').length===4")
     print("PASS главный собрал команду, проверка вернула её на второй круг, цель подтверждена", flush=True)
+
+    # Обычная цепочка по проводу: второй чат сорвался. Запись открывается на месте поломки, повтор начинает с него.
+    first, second = w.chat("rings")[0], w.chat("camera")[0]
+    page.evaluate("mecodeViews.show('canvas')")
+    for room in (first, second):
+        page.evaluate("async id=>{await request(roomPath(id,'/target'),'PUT',{target:'codex'});mecodeCanvas.show(id)}", room)
+        page.wait_for_timeout(500)
+    page.wait_for_timeout(700)
+    page.evaluate("""async([a,b])=>{const view=await request('/api/canvas'),main=view.boards[0],id=room=>main.nodes.find(node=>node.room===room).id;
+        await request('/api/canvas/main','PUT',{revision:view.revision,nodes:main.nodes,wires:[...main.wires,{from:id(a),to:id(b),wait:true,task:'СБОЙ посмотри кольца'}]})}""", [first, second])
+    page.reload()
+    w.wait("typeof connected !== 'undefined' && connected && document.querySelectorAll('.canvas-window').length===6")
+    page.evaluate("id=>request(roomPath(id,'/messages'),'POST',{text:'Сделай кольца'})", first)
+    w.wait("id=>[...messagesFor(id).values()].some(m=>m.kind==='error')||rooms.get(id).last_activity&&!rooms.get(id).busy.length&&!rooms.get(id).queued.length", second)
+    page.wait_for_timeout(600)
+    page.get_by_role("button", name="Запись прогона: кто когда работал и что передал").click()
+    record.wait_for()
+    assert record.locator(".replay-name").count() == 2 and record.locator(".replay-bar[data-state=failed]").count() == 1
+    assert "сервер не отвечает" in note.inner_text(), note.inner_text()
+    record.get_by_role("button", name="Где сломалось").click()
+    before = len(agents.asked())
+    record.get_by_role("button", name="Повторить отсюда").click()
+    page.locator("dialog.chat-confirm").get_by_role("button", name="Повторить", exact=True).click()
+    for _ in range(100):
+        if len(agents.asked()) > before:
+            break
+        page.wait_for_timeout(100)
+    assert "СБОЙ посмотри кольца" in agents.asked()[-1]["prompt"], agents.asked()[-1]["prompt"]
+    print("PASS запись показывает передачи и поломку, повтор начинает с выбранного шага", flush=True)
 
 
 if __name__ == "__main__":

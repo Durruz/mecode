@@ -186,7 +186,17 @@ impl Hub {
 
     /// Участник команды садится под чат `lead`, если этот чат лежит на доске.
     pub fn seat_member(&self, lead: &str, team: &str, seat: Seat, room: &str, title: &str, fix: bool) -> bool {
-        self.redraw(|canvas| canvas.boards.iter_mut().any(|board| board.seat(lead, team, seat, room, title, fix)))
+        let mut seated = None;
+        self.redraw(|canvas| {
+            seated = canvas.boards.iter_mut().find_map(|board| board.seat(lead, team, seat, room, title, fix));
+            seated.is_some()
+        });
+        let done = seated.is_some();
+        if done && let Some(st) = self.rooms.lock().unwrap().get_mut(room) {
+            st.room.seat = seated;
+            let _ = self.store.save_room(&st.room);
+        }
+        done
     }
 
     /// Чат, который человек попросил показать на доске.
@@ -237,6 +247,11 @@ impl Hub {
     pub(super) fn show_links(&self, st: &mut RoomState, agent: AgentId, links: Option<Links>) {
         let Some(Links(links)) = links else { return };
         let names: Vec<_> = links.iter().map(|linked| linked.name.as_str()).collect();
+        for linked in &links {
+            let wire = &linked.mark.wire;
+            let from = self.canvas.lock().unwrap().board_mut(&wire.board).and_then(|board| board.node(&wire.from)?.room.clone());
+            if let Some(from) = from { self.note_pass(&from, &st.room.id, &linked.text, None); }
+        }
         self.push(st, agent.into(), MessageKind::Activity, format!("По проводам: {}", names.join(", ")));
         self.emit(Event::LinksUsed { room_id: st.room.id.clone(), agent, wires: links.iter().map(|linked| linked.mark.wire.clone()).collect() });
         st.linked.insert(agent, links.into_iter().map(|linked| linked.mark).collect());

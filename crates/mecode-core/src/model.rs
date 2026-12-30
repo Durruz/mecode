@@ -889,6 +889,9 @@ pub struct Room {
     /// Чат одного участника команды: он выполняет одну часть и ни с кем не переписывается.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub team_task: bool,
+    /// Окно доски, в которое сел участник команды. Чаты следующих кругов садятся в то же окно.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
     /// Чат убран из основного списка, но история сохранена.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,

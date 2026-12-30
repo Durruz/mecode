@@ -1,4 +1,5 @@
 use super::*;
+use mecode_core::canvas::Role;
 use mecode_core::{model::Attachment, AgentSettings, Author, MessageKind, Permission, say_format, words::say};
 use serde_json::{json, Value};
 
@@ -485,6 +486,19 @@ impl TeamPlan {
         Ok(idle)
     }
 
+    /// Для записи прогона: кто и что передал участнику, который сейчас начинает.
+    fn tell(&self, hub: &Hub, lead: &str, i: usize, room: &str) {
+        let task = &self.tasks[i];
+        if self.review && i == self.worker_end() {
+            for (_, worker) in self.workers().filter(|(j, task)| !self.workers().any(|(k, other)| k > *j && other.seat == task.seat && self.crew.is_some())) {
+                if !worker.result.room.is_empty() { hub.note_pass(&worker.result.room, room, &worker.result.answer, Some(Role::Read)); }
+            }
+        } else if !(self.leader && i == 0) {
+            let role = if task.plan { Role::Read } else if task.fix || task.round > 1 { Role::Fix } else { Role::Task };
+            hub.note_pass(lead, room, &task.instruction, Some(role));
+        }
+    }
+
     /// Замечания проверяющего достаются тому, чей файл в них назван, иначе первому исполнителю.
     fn fixer(&self, remarks: &str) -> usize {
         let workers = usize::from(self.leader)..self.worker_end();
@@ -495,6 +509,39 @@ impl TeamPlan {
         let worker = &self.tasks[self.fixer(&remarks)];
         TeamTask { role: say("Исправление", "Fixes").into(), instruction: remarks, settings: worker.settings.clone(), fix: true, seat: worker.seat, ..TeamTask::empty(worker.target) }
     }
+}
+
+/// Возвращает запуск к шагу `i`: он и всё после него делается заново. Исполнители одного круга работали вместе, поэтому повторяются вместе.
+fn rewind(run: &mut WorkflowRun, i: usize) -> Result<(), String> {
+    let team = run.team.as_mut().ok_or("Нет команды")?;
+    let (end, first) = (team.worker_end(), usize::from(team.leader));
+    let task = team.tasks.get(i).ok_or("Выберите шаг")?;
+    let planning = task.plan || (team.leader && i == 0);
+    let (round, fix) = (task.round, task.fix);
+    let together = |task: &TeamTask| !task.plan && task.round == round && task.fix == fix;
+    let start = if planning || i >= end { i } else { (first..=i).rev().take_while(|&j| together(&team.tasks[j])).last().unwrap_or(i) };
+    let base = team.tasks[start].result.base.clone();
+    if base.is_empty() { return Err("Этот шаг ещё не начинался".into()); }
+    // Задания следующих кругов и исправления появились из-за прошлой попытки.
+    let stay = if start >= end { end } else if !planning { (start..end).take_while(|&j| together(&team.tasks[j])).last().map_or(end, |j| j + 1) }
+        else if team.crew.is_some() { start + 1 } else { (first..end).find(|&j| team.tasks[j].fix).unwrap_or(end) };
+    team.tasks.drain(stay..end);
+    run.steps.drain(stay..end);
+    for (task, step) in team.tasks.iter_mut().zip(&mut run.steps).skip(start) {
+        task.result = TaskResult::default();
+        (step.status, step.error) = (StepStatus::Queued, None);
+    }
+    for (index, step) in run.steps.iter_mut().enumerate() { step.index = index; }
+    if let Some(crew) = &mut team.crew {
+        crew.restart();
+        crew.round = if start == 0 { 0 } else { round.max(1) };
+    }
+    (team.head, team.approved, team.pause, team.awaiting) = (base, false, false, false);
+    team.fixes = team.tasks.iter().filter(|task| task.fix).count();
+    team.max_turns = team.limit().max(team.turns + 8).min(40);
+    team.note(format!("Повтор с шага {}", start + 1));
+    (run.completed_steps, run.total_steps, run.status, run.error) = (start, team.tasks.len(), WorkflowStatus::Paused, None);
+    Ok(())
 }
 
 /// Сообщение для агентов чата, в котором человек поставил задачу.
@@ -677,8 +724,9 @@ impl WorkflowRuns {
             )
             .map_err(|e| e.to_string())?;
         let team = run.team.as_mut().unwrap();
-        if let (Some(seat), Some(lead)) = (team.board_seat(i), hub.room(&parent).ok().and_then(|room| room.room.parent_id)) {
-            hub.seat_member(&lead, &parent, seat, &child.id, &task.role, task.round > 1);
+        if let Some(lead) = hub.room(&parent).ok().and_then(|room| room.room.parent_id) {
+            if let Some(seat) = team.board_seat(i) { hub.seat_member(&lead, &parent, seat, &child.id, &task.role, task.round > 1); }
+            team.tell(hub, &lead, i, &child.id);
         }
         team.tasks[i].result = TaskResult {
             room: child.id.clone(),
@@ -900,6 +948,9 @@ impl WorkflowRuns {
             team.clarification.clear();
         }
         if reviewing {
+            if let Some(lead) = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id) {
+                hub.note_pass(&team.tasks[i].result.room, &lead, &remarks(answer), Some(Role::Task));
+            }
             match verdict(answer) {
                 None => return Err("Проверяющий не назвал итог. Прочитайте его ответ или нажмите «Продолжить», чтобы проверить ещё раз.".into()),
                 Some(true) => team.approved = true,
@@ -1245,6 +1296,8 @@ impl WorkflowRuns {
                 team.max_turns = team.limit().max(team.turns + 2).min(40);
                 team.note("Замечания отправлены на исправление ещё раз".into());
             }
+            // «Повторить отсюда» из записи прогона. Правки, сделанные позже этого шага, в новую попытку не попадут.
+            "rewind" if !run.status.active() && team.isolated && !team.autopilot => rewind(&mut run, index.ok_or("Выберите шаг")?)?,
             // Человек попросил показать команду на доске: садится главный чат, под ним все, кто уже начал работу.
             "board" if team.crew.is_some() => {
                 let lead = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id).ok_or("Чат задачи не найден")?;
@@ -1607,6 +1660,35 @@ mod tests {
         assert_eq!((p.tasks[1].role.as_str(), p.tasks[2].role.as_str()), ("Корзина и сумма", "C"), "название части видно на карточке");
         // Задача целиком досталась одному: остальным делать нечего.
         assert_eq!(p.assign(r#"[{"step":2,"instruction":"all"}]"#).unwrap(), [2, 3]);
+    }
+
+    #[test]
+    fn a_run_can_be_repeated_from_any_step() {
+        let make = |round: usize, plan: bool, seat: usize, base: &str| TeamTask { role: format!("{round}{seat}"), instruction: "x".into(), plan, round, seat,
+            result: TaskResult { base: base.into(), room: "r".into(), ..Default::default() }, ..TeamTask::empty(AgentId::Codex) };
+        let team = TeamPlan { goal: "цель".into(), isolated: true, parallel: true, leader: true, review: true, max_turns: 8, turns: 8, approved: true, head: "end".into(),
+            crew: Some(crew::Crew { round: 2, rounds: 3, ..Default::default() }),
+            tasks: vec![make(0, false, 0, "b0"), make(1, false, 0, "b0"), make(1, false, 1, "b0"), make(2, true, 0, "b1"), make(2, false, 1, "b1"),
+                TeamTask { target: AgentId::Claude, ..make(0, false, 0, "b2") }], ..Default::default() };
+        let run = || WorkflowRun { id: "a".into(), workflow_id: String::new(), title: String::new(), room_id: "r".into(), workspace: PathBuf::new(), target: AgentId::Codex,
+            status: WorkflowStatus::Completed, completed_steps: 6, total_steps: 6, steps: (0..6).map(|index| WorkflowStepState { index, status: StepStatus::Completed, error: None }).collect(),
+            created_at: 1, updated_at: 1, error: None, team: Some(team.clone()) };
+        let state = |i: usize| {
+            let mut run = run();
+            rewind(&mut run, i).unwrap();
+            let team = run.team.unwrap();
+            assert_eq!((run.steps.len(), run.total_steps, run.status), (team.tasks.len(), team.tasks.len(), WorkflowStatus::Paused));
+            assert!(!team.approved && team.max_turns > team.turns && run.steps[run.completed_steps].status == StepStatus::Queued);
+            (run.completed_steps, team.tasks.len(), team.head, team.crew.unwrap().round)
+        };
+        assert_eq!(state(5), (5, 6, "b2".into(), 1), "повторяет только проверяющий");
+        assert_eq!(state(4), (4, 6, "b1".into(), 2));
+        assert_eq!(state(3), (3, 5, "b1".into(), 2), "главный раздаст исправления заново");
+        assert_eq!(state(2), (1, 4, "b0".into(), 1), "круг повторяется целиком, следующие исчезают");
+        assert_eq!(state(0), (0, 2, "b0".into(), 0), "главный соберёт команду заново");
+        let mut fresh = run();
+        fresh.team.as_mut().unwrap().tasks[4].result.base.clear();
+        assert!(rewind(&mut fresh, 4).is_err() && rewind(&mut fresh, 9).is_err());
     }
 
     #[test]

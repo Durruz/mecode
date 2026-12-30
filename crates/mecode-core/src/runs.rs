@@ -66,6 +66,12 @@ pub struct RunRecord {
     /// Сообщение с ответом агента, если ход завершился успешно.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_seq: Option<u64>,
+    /// Сколько потратил ход. У записей прежних версий числа нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<u64>,
+    /// Провайдер расход не сообщил, число посчитано по тексту.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
 }
 
 impl RunRecord {
@@ -130,6 +136,8 @@ mod tests {
             first_text_ms: None,
             activities: Vec::new(),
             response_seq: None,
+            tokens: None,
+            estimated: false,
         }
     }
 

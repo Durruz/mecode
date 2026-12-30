@@ -1813,6 +1813,8 @@ for raw in sys.stdin:
             first_text_ms: None,
             activities: Vec::new(),
             response_seq: None,
+            tokens: None,
+            estimated: false,
         };
         crate::runs::append(&dir.join("runs.jsonl"), &record);
         let hub = Hub::new(Config::default(), &dir)?;
@@ -1847,6 +1849,8 @@ for raw in sys.stdin:
                 first_text_ms: None,
                 activities: Vec::new(),
                 response_seq: None,
+                tokens: None,
+                estimated: false,
             });
         }
         let hub = Hub::new(Config::default(), &dir)?;
