@@ -65,7 +65,7 @@ window.mecodeCanvas = (() => {
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
   // Чат ещё не отдал соседям итог: отвечает, стоит в очереди, ведёт режим или команду, не взялся за задание с провода. То же считает ядро.
   const unfinished = room => Boolean(room && (room.busy?.length || room.queued?.length || room.persistent?.status === "active"
-    || pairRunning(room) && !room.pair.hold || room.teams?.length || room.handed?.length));
+    || pairRunning(room) && !room.pair.hold || room.teams?.length || room.handed?.length || room.resume));
   // Почему чат молчит: сосед на проводе с ожиданием ещё не закончил.
   function waitText(n) {
     const room = rooms.get(n?.room), queued = Boolean(room?.queued?.length || room?.handed?.length);

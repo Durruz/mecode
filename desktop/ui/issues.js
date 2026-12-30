@@ -80,7 +80,7 @@ function providerIssue(text, author = "") {
   if (/\b401\b|unauthori[sz]ed|unauthenticated|not logged in|login required|sign in|invalid api key|invalid_api_key|expired token|token expired|авторизац|войдите|истёк|api-ключ не найден/.test(t)) {
     return { id: "auth", label: tr("Нужен вход"), hint: tr("Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос.") };
   }
-  if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|hit your limit|insufficient_quota|лимит/.test(t)) {
+  if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit reached|hit your [\w -]*limit|insufficient_quota|лимит/.test(t)) {
     return { id: "limit", label: tr("Лимит исчерпан"), hint: tr("Дождитесь обновления лимита или продолжите с другим агентом.") };
   }
   if (/\b529\b|overloaded|service unavailable|internal server error|bad gateway|gateway timeout|high demand|(?:http|status|error)[\s:]*(?:code[\s:]*)?5\d\d\b/.test(t)) {
@@ -101,9 +101,28 @@ function limitReset(limits, now = Date.now()) {
   return spent.length ? Math.max(...spent.map(w => w.resets_at)) : 0;
 }
 
+// Время, когда чат продолжит сам (`room.resume`): «в 21:10» или «1 янв. в 09:00».
+function resumeTime(at, now = new Date()) {
+  const when = new Date(at), time = clock.format(when);
+  if (when - now < 60000) return tr("через минуту");
+  if (when.toDateString() === now.toDateString()) return tr`в ${time}`;
+  return tr`${new Intl.DateTimeFormat(uiLocale, {day: "numeric", month: "short"}).format(when)} в ${time}`;
+}
+function roomResume(roomId, agent) {
+  const resume = rooms.get(roomId)?.resume;
+  return resume && (!agent || resume.agent === agent) ? resume : null;
+}
+// Ожидание началось или его отменили: карточка говорит уже другое.
+function refreshLimitCards(roomId) {
+  for (const card of document.querySelectorAll('.provider-diagnostic[data-issue="limit"]')) {
+    if (card.source?.roomId === roomId && card.querySelector(".issue-actions")) card.replaceWith(providerDiagnostic(card.source.issue, card.source.text, card.source.message));
+  }
+}
+
 function providerDiagnostic(issue, text, message = null) {
   const card = node("div", "provider-diagnostic");
   card.dataset.issue = issue.id;
+  if (message) card.source = {issue, text, message, roomId: message.room_id || activeId};
   const heading = node("div", "diagnostic-heading");
   heading.append(node("strong", "", issue.label));
   if (issue.code) heading.append(node("span", "diagnostic-code", issue.code));
@@ -120,6 +139,8 @@ function providerDiagnostic(issue, text, message = null) {
   let hint = issue.hint;
   const reset = issue.id === "limit" && message ? limitReset(quotas?.[message.author]) : 0;
   if (reset) hint = tr`Лимит обновится через ${resetText(reset)}. Можно продолжить с другим агентом.`;
+  const waits = issue.id === "limit" && message && !issueIsPast([...(history.get(card.source.roomId)?.values() || [])], message) && roomResume(card.source.roomId, message.author);
+  if (waits) hint = tr`Продолжу сам ${resumeTime(waits.at)}. Делать ничего не нужно.`;
   card.append(heading, node("p", "", hint));
   if (message) appendIssueActions(card, issue, message);
   card.append(details);
@@ -184,6 +205,9 @@ function appendIssueActions(card, issue, message) {
     const alias = providerInfo.get(agent)?.alias || agent;
     return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} Продолжай с того места, на котором остановился.`});
   }];
+  const waits = roomResume(roomId, agent), reset = limitReset(quotas?.[agent]);
+  const wait = on => request(roomPath(roomId, "/resume"), "PUT", {agent, wait: on});
+  const later = waits ? [tr("Не продолжать"), () => wait(false)] : reset && [tr`Продолжить ${resumeTime(reset * 1000)}`, () => wait(true)];
   const other = [...messageAgents].find(id => id !== agent && providerInfo.get(id)?.enabled && !disabledAgentMap[id]);
   const handoff = other && [tr`Продолжить с ${names[other]}`, () => {
     const alias = providerInfo.get(other)?.alias || other;
@@ -197,7 +221,7 @@ function appendIssueActions(card, issue, message) {
     sandbox: [plain || retry],
     missing: issue.agent ? [install || retry] : [connection, retry],
     auth: own ? [signIn, retry] : [connection, retry],
-    limit: [resume, handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], retry],
+    limit: [resume, later, handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], !waits && retry],
     forbidden: [[tr("Выбрать модель"), () => { composerAgent = agent; renderControls(); showComposerPopover("model-toggle"); }], retry],
     network: [retry, proxy],
     offline: [retry, proxy],

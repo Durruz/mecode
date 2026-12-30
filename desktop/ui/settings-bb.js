@@ -126,25 +126,31 @@ async function renderCoreGeneral(page) {
     .then(() => showError("settings-error", null), (error) => showError("settings-error", error));
   target.addEventListener("change", save);
   hops.addEventListener("change", save);
-  const resume = node("input");
-  resume.type = "checkbox";
-  resume.className = "bb-switch";
-  resume.setAttribute("role", "switch");
-  resume.setAttribute("aria-label", tr("Возобновлять прерванные чаты после перезапуска"));
-  resume.checked = Boolean(config.resume_interrupted);
-  resume.addEventListener("change", async () => {
-    try {
-      await saveCoreSettings({ resume_interrupted: resume.checked });
-      showError("settings-error", null);
-    } catch (error) {
-      resume.checked = !resume.checked;
-      showError("settings-error", error);
-    }
-  });
+  const toggle = (key, label) => {
+    const input = node("input");
+    input.type = "checkbox";
+    input.className = "bb-switch";
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-label", label);
+    input.checked = Boolean(config[key]);
+    input.addEventListener("change", async () => {
+      try {
+        await saveCoreSettings({ [key]: input.checked });
+        showError("settings-error", null);
+      } catch (error) {
+        input.checked = !input.checked;
+        showError("settings-error", error);
+      }
+    });
+    return input;
+  };
+  const resume = toggle("resume_interrupted", tr("Возобновлять прерванные чаты после перезапуска"));
+  const afterLimit = toggle("continue_after_limit", tr("Продолжать, когда обновится лимит"));
   page.append(bbCard(tr("Агенты"),
     bbRow(tr("Адресат в новом чате"), tr("Кто получит первое сообщение, если вы не укажете адресата."), target),
     bbRow(tr("Ответы агентов друг другу"), tr("Сколько раз агенты могут ответить друг другу, прежде чем остановиться."), hops),
-    bbRow(tr("Возобновлять прерванные чаты после перезапуска"), tr("Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании."), resume)));
+    bbRow(tr("Возобновлять прерванные чаты после перезапуска"), tr("Если приложение закрыли посреди хода, агент продолжит и узнает, что работа была прервана. Выключено: в чате только появится сообщение о прерывании."), resume),
+    bbRow(tr("Продолжать, когда обновится лимит"), tr("Если у агента кончился лимит, чат подождёт и сам продолжит с того же места. С автопереключением аккаунтов продолжит сразу, если есть свободный."), afterLimit)));
 }
 
 const displayOptions = {

@@ -2612,6 +2612,7 @@ function applyEvent(event) {
     if (!sameWorkspace) {
       void refreshProjectPermissions(event.room.id).catch(() => {});
     }
+    if (previous?.resume?.at !== event.room.resume?.at) refreshLimitCards(event.room.id);
     if (!activeId && !window.mecodeCanvas?.isOpen()) selectRoom(event.room.id);
     else {
       renderRooms();

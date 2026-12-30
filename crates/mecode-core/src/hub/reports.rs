@@ -148,6 +148,7 @@ impl Hub {
             if let Err(error) = self.run_due_automations(started) {
                 tracing::warn!("планировщик расписаний: {error:#}");
             }
+            self.resume_after_limits().await;
         }
     }
 }

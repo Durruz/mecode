@@ -122,19 +122,20 @@ function pilotRunView(room) {
   const run = room.persistent, name = names[run.agent] || run.agent, active = run.status === "active", limit = active ? "" : pilotLimit(run);
   const wait = active && run.retry_at ? Math.max(1, Math.ceil((Date.parse(run.retry_at) - Date.now()) / 1000)) : 0;
   const asks = run.hold && /ответа/.test(run.reason || ""); // i18n: слово ядра
-  const title = wait ? tr("Сбой, агент попробует ещё раз") : active ? tr`${name} идёт к цели` : asks ? tr`${name} ждёт вашего ответа` : run.hold ? tr`${name} ответит вам и продолжит`
+  const later = !active && roomResume(room.id), time = later && resumeTime(later.at);
+  const title = later ? tr`Лимит исчерпан, автопилот продолжит ${time}` : wait ? tr("Сбой, агент попробует ещё раз") : active ? tr`${name} идёт к цели` : asks ? tr`${name} ждёт вашего ответа` : run.hold ? tr`${name} ответит вам и продолжит`
     : limit ? tr("Автопилот дошёл до предела") : tr("Автопилот на паузе");
   const files = pilotFiles(room), spent = Date.parse(run.started_at), step = Math.max(run.rounds, 1);
   const buttons = active || run.hold ? [{id: "pause", label: tr("Пауза"), title: tr("Начатый шаг закончится, следующий не начнётся"), run: () => pilotChange(room, "pause")}]
     : [{id: "go", label: limit || tr("Продолжить"), main: true, run: () => pilotChange(room, limit ? "extend" : "resume")}];
   buttons.push({id: "stop", label: active || run.hold ? tr("Стоп") : tr("Закончить"), run: () => pilotChange(room, "stop")});
   return {
-    key: "pilot-" + run.id, title, state: active && !wait ? "" : "ask", buttons,
+    key: "pilot-" + run.id, title, state: active && !wait || later ? "" : "ask", buttons,
     // На паузе время не идёт: ядро сдвинет начало, когда работа продолжится.
     since: spent, until: active ? 0 : Date.parse(run.paused_at || "") || Date.now(),
     cards: [{key: "goal", agent: "goal", tint: "amber", name: tr("Цель"), text: run.objective.replace(/\s+/g, " "), label: run.objective},
       {key: "agent", agent: run.agent, name, state: active && !wait || run.hold && !asks ? "now" : "warn", badge: {loop: true, text: String(step), title: tr`Шаг ${step} из ${run.max_rounds}`},
-        text: wait ? tr`повтор через ${wait} с` : asks ? tr("ждёт вашего ответа") : active || run.hold ? modeAction(room, run.agent) : pilotPause(run.reason || ""), label: active ? "" : trCore(run.reason || "")},
+        text: later ? tr`продолжит ${time}` : wait ? tr`повтор через ${wait} с` : asks ? tr("ждёт вашего ответа") : active || run.hold ? modeAction(room, run.agent) : pilotPause(run.reason || ""), label: active ? "" : trCore(run.reason || "")},
       {key: "finish", agent: "finish", tint: "plain", name: tr("Финиш"), text: run.queue?.length ? tr`потом ещё ${`${run.queue.length} ${tr.count(run.queue.length, "цель|цели|целей")}`}` : tr("когда цель достигнута"), state: "wait"}],
     wires: [{from: 0, to: 1}, {from: 1, to: 2, wait: true}],
     facts: [tr`Шаг ${step} из ${run.max_rounds}`, files && tr`изменено ${`${files} ${tr.count(files, "файл|файла|файлов")}`}`, modeSpent(run.spent, run.estimated), tr`предел ${pilotTime(run.max_minutes)}`].filter(Boolean).join(" · "),

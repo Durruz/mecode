@@ -770,6 +770,13 @@ pub struct Retention {
     pub delete_archived_after_days: Option<u32>,
 }
 
+/// Кто и когда продолжит работу, прерванную исчерпанным лимитом.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub agent: AgentId,
+    pub at: DateTime<Utc>,
+}
+
 /// Окно лимита подписки (5 часов, 7 дней).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LimitWindow {
@@ -847,6 +854,9 @@ pub struct Room {
     /// Итог последней команды: по проводам доски уходит он.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<crate::chat_mode::Outcome>,
+    /// Лимит исчерпан: чат продолжит сам, когда придёт время.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Resume>,
     /// Задания с проводов: ждут, пока чат освободится и начнёт выбранный режим.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handed: Vec<String>,

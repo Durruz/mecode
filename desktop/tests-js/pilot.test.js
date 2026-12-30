@@ -59,6 +59,9 @@ test("Автопилот: карточка хода называет причи�
   assert.equal(view({...paused, hold: true, reason: "Агент ждёт вашего ответа"}).title, "DeepSeek ждёт вашего ответа");
   assert.match(view({retry_at: new Date(Date.now() + 9500).toISOString()}).cards[1].text, /повтор через (9|10) с/);
   assert.equal(view({queue: ["ещё", "две"]}).cards[2].text, "потом ещё 2 цели");
+  ctx.roomResume = () => ({agent: "acp-deep"});
+  assert.deepEqual([view({...paused, reason: "Лимит исчерпан"}).title, view({...paused, reason: "Лимит исчерпан"}).state], ["Лимит исчерпан, автопилот продолжит в 21:10", ""]);
+  assert.equal(view({}).title, "DeepSeek идёт к цели", "пока агент работает, ожидание ни при чём");
 });
 
 test("Автопилот: файлы считаются с начала работы, чужие и прочитанные не считаются", () => {

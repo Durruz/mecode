@@ -86,6 +86,12 @@ impl Hub {
             self.publish_pair(st);
             return true;
         }
+        // Лимит обновится, и этот же шаг начнётся заново: проверка не сорвана, а ждёт.
+        if status == RunStatus::Failed && st.room.resume.is_some() {
+            run.hold = true;
+            self.publish_pair(st);
+            return true;
+        }
         let name = |agent: AgentId| preferences.acp_profiles.get(agent).map_or_else(|| agent.display().to_string(), |profile| profile.name.clone());
         let (doer, reviewer) = (name(run.doer), name(run.reviewer));
         let next = match status {

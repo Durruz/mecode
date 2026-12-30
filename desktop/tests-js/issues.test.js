@@ -17,7 +17,7 @@ test("Ошибка агента: по тексту понятно, что слу
   const cases = {
     missing: ["не удалось запустить `claude`: установлен ли он и есть ли в PATH?: program not found", "не удалось запустить `codex app-server`", "не удалось запустить `D:\\cli\\claude.exe`: установлен ли он и есть ли в PATH?"],
     auth: ["API Error: 401 OAuth token has expired", "Not logged in · Please run /login", "API-ключ не найден. Добавьте его в настройках агентов."],
-    limit: ["You've hit your limit · resets 3pm", "HTTP 429 Too Many Requests", "You've hit your usage limit."],
+    limit: ["You've hit your limit · resets 3pm", "You've hit your 5-hour limit · resets 9:10pm (Europe/Moscow)", "HTTP 429 Too Many Requests", "You've hit your usage limit."],
     overloaded: ["API Error: 529 Overloaded", "API Error: 500 Internal server error", "Selected model is at capacity: high demand"],
     offline: ["API Error: Connection error.", "getaddrinfo ENOTFOUND api.anthropic.com", "stream disconnected before completion: error sending request for url", "Unable to connect to API (ECONNREFUSED)"],
     network: ["API Error: Request blocked before it reached Anthropic's API (HTTP 403)"],
@@ -103,6 +103,7 @@ test("Лимит исчерпан: первая кнопка продолжае�
     messageAgents: ["claude", "codex"],
     disabledAgentMap: {},
     cliAccounts: {open() {}},
+    quotas: {}, clock: {format: when => when.toISOString().slice(11, 16)},
     roomPath: (roomId, path) => `/api/rooms/${roomId}${path}`,
     request: async (...args) => { sent.push(args); },
   });
@@ -116,6 +117,17 @@ test("Лимит исчерпан: первая кнопка продолжае�
   assert.equal(sent[0][0], "/api/rooms/room-1/messages");
   assert.equal(sent[0][1], "POST");
   assert.equal(sent[0][2].text, "@claude Продолжай с того места, на котором остановился.");
+  // Время обновления известно: можно попросить подождать. Чат уже ждёт: можно отказаться.
+  const again = () => { const next = element("div"); ctx.appendIssueActions(next, {id: "limit"}, {room_id: "room-1", author: "claude", kind: "error", seq: 1}); return next.children[0].children[0].children; };
+  const reset = Math.floor(Date.now() / 1000) + 7200;
+  ctx.quotas.claude = {windows: [{used_percent: 100, resets_at: reset}]};
+  assert.match(again()[1].textContent, /^Продолжить .*в \d\d:\d\d$/);
+  await again()[1].handlers.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), ["/api/rooms/room-1/resume", "PUT", {agent: "claude", wait: true}]);
+  ctx.rooms.get("room-1").resume = {agent: "claude", at: new Date(reset * 1000).toISOString()};
+  assert.equal(again()[1].textContent, "Не продолжать");
+  await again()[1].handlers.click();
+  assert.equal(sent.at(-1)[2].wait, false);
   // В остальных карточках ошибок кнопки «Продолжить» нет.
   for (const issue of [{id: "sandbox"}, {id: "missing"}, {id: "missing", agent: "claude"}, {id: "auth"}, {id: "forbidden"}, {id: "network"}, {id: "offline"}, {id: "other"}]) {
     const other = element("div");

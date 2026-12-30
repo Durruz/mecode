@@ -408,6 +408,27 @@ impl Hub {
         };
         reached.then_some("Достигнут порог аккаунта. Выберите другой аккаунт в разделе «Аккаунты» или измените порог.")
     }
+    /// Когда у аккаунта этого чата обновится исчерпанное окно. `None` — ждать нечего или срок неизвестен.
+    pub(super) fn limit_reset(&self, agent: AgentId, room: &str) -> Option<chrono::DateTime<Utc>> {
+        if !matches!(agent, AgentId::Claude | AgentId::Codex) { return None; }
+        let data = self.accounts.lock().unwrap();
+        let book = data.book(agent);
+        let profile = book.get(book.for_room(room)).ok()?;
+        let mut all = self.limits.lock().unwrap();
+        let limits = if profile.id == book.active { slot(&mut all, agent).as_ref() } else { profile.cached.as_ref() }?;
+        let reserve = |window: &str| if !(book.auto && profile.include) { 0 } else if window == "5h" { profile.hours } else { profile.week };
+        let now = Utc::now().timestamp();
+        limits.windows.iter().filter(|w| 100.0 - w.used_percent - f64::from(reserve(&w.id)) < 1.0)
+            .filter_map(|w| w.resets_at).filter(|at| *at > now).max().and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+    }
+    /// Чат может перейти на другой аккаунт сам.
+    pub(super) fn spare_accounts(&self, agent: AgentId, room: &str) -> bool {
+        if !matches!(agent, AgentId::Claude | AgentId::Codex) { return false; }
+        let data = self.accounts.lock().unwrap();
+        let book = data.book(agent);
+        book.auto && !book.pins.contains_key(room) && book.profiles.iter().any(|p| p.ready && p.include && p.id != book.active
+            && p.margin(p.cached.as_ref()).is_none_or(|left| left > 0.0))
+    }
     pub(super) fn prepare_cli_session(&self, room: &mut Room, agent: AgentId) {
         if !matches!(agent, AgentId::Claude | AgentId::Codex) {
             return;
@@ -773,7 +794,7 @@ impl Hub {
         }
         Ok(())
     }
-    async fn auto_account(&self, agent: AgentId) -> Result<bool> {
+    pub(super) async fn auto_account(&self, agent: AgentId) -> Result<bool> {
         let (revision, ordered, mut candidates) = {
             let data = self.accounts.lock().unwrap();
             let book = data.book(agent);

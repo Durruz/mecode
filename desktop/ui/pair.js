@@ -62,15 +62,16 @@ function pairTurn(run) { return run.stage === "reviewing" ? run.reviewer : run.d
 function pairRunView(room) {
   const run = room.pair, doer = names[run.doer] || run.doer, reviewer = names[run.reviewer] || run.reviewer, now = pairTurn(run);
   const open = (run.findings || []).filter(item => item.state === "open").length;
-  const live = agent => run.hold ? tr("ждёт вашего ответа") : modeAction(room, agent), busy = run.hold ? "warn" : "now";
+  const later = run.hold && roomResume(room.id), time = later && resumeTime(later.at);
+  const live = agent => later ? tr`продолжит ${time}` : run.hold ? tr("ждёт вашего ответа") : modeAction(room, agent), busy = run.hold ? "warn" : "now";
   const stage = {working: 0, reviewing: 1, fixing: 2}[run.stage], again = run.round > 1;
-  const title = run.hold ? tr`${doer} ждёт вашего ответа` : [tr`${doer} делает`, tr`${reviewer} проверяет работу ${doer}`, tr`${doer} исправляет ${pairFindings(open)}`][stage];
+  const title = later ? tr`Лимит исчерпан, проверка продолжится ${time}` : run.hold ? tr`${doer} ждёт вашего ответа` : [tr`${doer} делает`, tr`${reviewer} проверяет работу ${doer}`, tr`${doer} исправляет ${pairFindings(open)}`][stage];
   return {
-    key: "pair-" + run.id, title, state: run.hold ? "ask" : "", since: Date.parse(run.started_at),
+    key: "pair-" + run.id, title, state: run.hold && !later ? "ask" : "", since: Date.parse(run.started_at),
     cards: [
       {key: "doer", agent: run.doer, name: doer, ...(stage === 0 ? {state: busy, text: live(run.doer)} : {state: "done", text: tr("сделал")})},
       {key: "reviewer", agent: run.reviewer, name: reviewer, badge: run.max_rounds > 1 ? {text: `${Math.max(run.round, 1)} / ${run.max_rounds}`, title: tr`Проверка ${Math.max(run.round, 1)} из ${run.max_rounds}`} : null,
-        ...(stage === 0 ? {state: "wait", text: tr("проверит")} : stage === 1 ? {state: "now", text: live(run.reviewer)} : {state: "done", text: open ? pairFindings(open) : tr("проверил")})},
+        ...(stage === 0 ? {state: "wait", text: tr("проверит")} : stage === 1 ? {state: later ? "warn" : "now", text: live(run.reviewer)} : {state: "done", text: open ? pairFindings(open) : tr("проверил")})},
       {key: "fixer", agent: run.doer, name: doer, ...(stage === 2 ? {state: busy, text: live(run.doer)} : again ? {state: "done", text: tr("исправил")} : {state: "wait", text: tr("исправит, если нужно")})}],
     wires: [{from: 0, to: 1, wait: stage === 0}, {from: 1, to: 2, wait: stage < 2 && !again}],
     facts: [tr`Проверка ${Math.max(run.round, 1)} из ${run.max_rounds}`, modeSpent(run.spent)].filter(Boolean).join(" · "),

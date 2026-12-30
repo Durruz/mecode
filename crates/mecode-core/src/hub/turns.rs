@@ -98,6 +98,8 @@ impl Hub {
         self.maybe_title_room(st, &msg);
         self.record_message(st, msg.clone());
         st.hops = 0;
+        // Работа пошла дальше: ждать обновления лимита больше незачем.
+        st.room.resume = None;
         let mut turns = self.turns.lock().unwrap();
         if !Self::unfinished(st, &turns) { turns.halted.remove(room_id); }
         self.hold_persistent(st, &mut turns, &targets);
@@ -241,7 +243,7 @@ impl Hub {
             unfinished
         };
         let cancelled = self.cancel_waiting(room_id);
-        let handed = !std::mem::take(&mut st.room.handed).is_empty();
+        let handed = !std::mem::take(&mut st.room.handed).is_empty() | st.room.resume.take().is_some();
         if cancelled > 0 || handed {
             st.room.queued.clear();
             let _ = self.keep_room(st);
@@ -270,6 +272,10 @@ impl Hub {
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let mut turns = self.turns.lock().unwrap();
         let unfinished = Self::unfinished(st, &turns);
+        if st.room.resume.as_ref().is_some_and(|resume| resume.agent == agent) {
+            st.room.resume = None;
+            let _ = self.keep_room(st);
+        }
         if st.room.persistent.as_ref().is_some_and(|r| r.agent == agent) {
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Агент остановлен пользователем");
         }
@@ -323,9 +329,10 @@ impl Hub {
             || st.room.pair.as_ref().is_some_and(crate::pair::PairRun::working)
     }
 
-    /// Соседям по проводам рано начинать: чат занят, его команда не отдала итог или он сам ещё не взялся за задание.
+    /// Соседям по проводам рано начинать: чат занят, его команда не отдала итог, он сам ещё не взялся за задание
+    /// или ждёт обновления лимита.
     pub(super) fn unfinished(st: &RoomState, turns: &TurnQueue) -> bool {
-        Self::working(st, turns) || !st.room.teams.is_empty() || !st.room.handed.is_empty()
+        Self::working(st, turns) || !st.room.teams.is_empty() || !st.room.handed.is_empty() || st.room.resume.is_some()
     }
 
     /// Соседний чат не закончил ход: снимаем ждущие его ходы и все зависимые дальше по цепочке.
@@ -1400,6 +1407,10 @@ impl Hub {
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
         if let Some(st) = rooms.get_mut(room_id) {
+            let limited = status == crate::runs::RunStatus::Failed
+                && [&outcome.failure, &error_only].into_iter().flatten().any(|text| after_limit::spent(text));
+            // Решаем до разбора хода: режимам нужно знать, что их шаг повторится сам.
+            if limited { self.wait_for_limit(st, agent); } else if status == crate::runs::RunStatus::Ok { st.limit_tries.remove(&agent); }
             if !self.finish_room_turn(st, &mut turns, agent, outcome) {
                 turns.halt(room_id, Some(agent));
             } else if let Some(who) = turns.halted.get_mut(room_id) {
@@ -1410,7 +1421,7 @@ impl Hub {
         // Автопилот повторит шаг сам, команда работает отдельно от чата, а прерванному ходу человек уже отправил замену:
         // соседи их дождутся.
         let goes_on = turns.waiting.iter().any(|(id, next)| id == room_id && *next == agent)
-            || rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty()
+            || rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty() || st.room.resume.is_some()
                 || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying));
         if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !goes_on {
             turns.cut.push(room_id.to_string());
@@ -1470,6 +1481,7 @@ impl Hub {
             return st.room.pair.as_ref().is_some_and(|run| !run.hold && run.stage != crate::pair::PairStage::Stopped);
         }
         self.note_reply(st, agent, status, &said);
+        if st.room.resume.is_some() { self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) }); }
         if cancelled || st.room.workflow || status == crate::runs::RunStatus::Failed {
             if let Err(e) = self.store.save_room(&st.room) {
                 tracing::error!("не удалось сохранить комнату: {e}");

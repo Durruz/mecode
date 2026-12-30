@@ -110,6 +110,7 @@ fn router_with_origin(
         .route("/api/research/message", post(research_message))
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/mode", put(set_mode))
+        .route("/api/rooms/{id}/resume", put(set_resume))
         .route("/api/rooms/{id}/parent", put(set_parent))
         .route("/api/rooms/{id}/agents/{agent}", put(set_agent))
         .route("/api/rooms/{id}/agents/{agent}/stop", post(stop_agent))
@@ -818,6 +819,18 @@ async fn set_target(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(bo
 /// `null` возвращает обычный чат.
 async fn set_mode(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(mode): Json<Option<mecode_core::chat_mode::ChatMode>>) -> ApiResult<serde_json::Value> {
     hub.set_mode(&id, mode)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ResumeUpdate {
+    agent: AgentId,
+    wait: bool,
+}
+
+/// Продолжить, когда обновится лимит. `wait: false` отменяет ожидание.
+async fn set_resume(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<ResumeUpdate>) -> ApiResult<serde_json::Value> {
+    hub.set_resume(&id, body.agent, body.wait)?;
     Ok(Json(json!({ "ok": true })))
 }
 

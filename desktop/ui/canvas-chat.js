@@ -132,6 +132,7 @@ function canvasFace(agent) {
 function canvasState(room, word) {
   // Команда закончила, но без человека её правки в проект не попадут, а соседи по проводам не начнут.
   if (room.teams?.some(team => team.ready)) return {key: "ask", rank: 0, label: tr("Ждут вас"), text: tr("Перенесите правки команды")};
+  if (room.resume) return {key: "wait", rank: 2, label: tr("В работе"), text: tr`Лимит, продолжит ${resumeTime(room.resume.at)}`};
   const run = modeState(room);
   if (run) return run.asks ? {key: "ask", rank: 0, label: tr("Ждут вас"), text: run.title} : {key: "work", rank: 2, label: tr("В работе"), text: run.title};
   const agent = room.busy?.[0];

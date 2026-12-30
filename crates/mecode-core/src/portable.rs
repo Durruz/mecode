@@ -93,6 +93,8 @@ pub struct PortableSettings {
     pub provider_start_retries: u8,
     pub provider_options: crate::model::ProviderOptions,
     pub resume_interrupted: bool,
+    #[serde(default)]
+    pub continue_after_limit: bool,
     pub retention: Retention,
     pub disabled_agents: Vec<AgentId>,
     pub acp_agent: AcpLaunch,
@@ -162,6 +164,7 @@ impl PortableSettings {
                 provider_start_retries: preferences.provider_start_retries,
                 provider_options: preferences.provider_options.clone(),
                 resume_interrupted: preferences.resume_interrupted,
+                continue_after_limit: preferences.continue_after_limit,
                 retention: preferences.retention.clone(),
                 disabled_agents: preferences.disabled_agents.clone(),
                 acp_agent: preferences.acp_agent.clone(),
@@ -297,6 +300,7 @@ impl PortableSettings {
         next.provider_start_retries = self.provider_start_retries;
         next.provider_options = self.provider_options.clone();
         next.resume_interrupted = self.resume_interrupted;
+        next.continue_after_limit = self.continue_after_limit;
         next.retention = self.retention.clone();
         next.disabled_agents = self.disabled_agents.clone();
         next.acp_agent = remap_launch(&self.acp_agent, &options.command_map);
@@ -864,6 +868,7 @@ mod tests {
                 )]),
             },
             resume_interrupted: true,
+            continue_after_limit: true,
             retention: Retention::default(),
             disabled_agents: vec![AgentId::Acp],
             acp_agent: AcpLaunch {

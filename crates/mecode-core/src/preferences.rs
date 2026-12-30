@@ -32,6 +32,9 @@ pub struct Preferences {
     /// После перезапуска продолжать ходы, оборванные закрытием приложения.
     #[serde(default)]
     pub resume_interrupted: bool,
+    /// Продолжать самому, когда обновится исчерпанный лимит.
+    #[serde(default)]
+    pub continue_after_limit: bool,
     #[serde(default)]
     pub retention: Retention,
     /// Отключённые провайдеры: им не уходят сообщения и ходы.
@@ -216,6 +219,7 @@ impl Preferences {
                     provider_options: ProviderOptions::default(),
                     environment: EnvironmentVars::default(),
                     resume_interrupted: false,
+                    continue_after_limit: false,
                     retention: Retention::default(),
                     disabled_agents: Vec::new(),
                     acp_agent: AcpLaunch::default(),
@@ -434,6 +438,7 @@ mod tests {
             provider_options: ProviderOptions::default(),
             environment: EnvironmentVars::default(),
             resume_interrupted: false,
+            continue_after_limit: false,
             retention: Retention::default(),
             disabled_agents: Vec::new(),
             acp_agent: AcpLaunch::default(),

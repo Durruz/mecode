@@ -272,6 +272,7 @@ mod tests {
             provider_options: ProviderOptions::default(),
             environment: EnvironmentVars::default(),
             resume_interrupted: true,
+            continue_after_limit: true,
             retention: Retention::default(),
             disabled_agents: vec![AgentId::Acp],
             acp_agent: AcpLaunch::default(),

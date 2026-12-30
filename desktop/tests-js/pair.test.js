@@ -58,6 +58,9 @@ test("Проверка: карточка показывает, чей сейча
   assert.equal(view("fixing", 1, {findings: [{state: "open"}, {state: "fixed"}]}).title, "Claude исправляет 1 замечание");
   const asks = view("working", 0, {hold: true});
   assert.deepEqual([asks.title, asks.state, asks.cards[0].state], ["Claude ждёт вашего ответа", "ask", "warn"]);
+  ctx.roomResume = () => ({agent: "codex"});
+  const waits = view("reviewing", 1, {hold: true});
+  assert.deepEqual([waits.title, waits.state, waits.cards[1].text], ["Лимит исчерпан, проверка продолжится в 21:10", "", "продолжит в 21:10"], "лимит человека не зовёт");
   assert.equal(ctx.pairRunning({pair: {stage: "fixing"}}), true);
   assert.equal(ctx.pairRunning({pair: {stage: "done"}}) || ctx.pairRunning({}) || ctx.pairRunning(undefined), false);
 });

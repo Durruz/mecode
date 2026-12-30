@@ -240,6 +240,9 @@ impl Hub {
         let mut wait = 0;
         if status == crate::runs::RunStatus::Canceled {
             run.settle(PersistentStatus::Paused, "Ход отменён");
+        } else if status == crate::runs::RunStatus::Failed && st.room.resume.is_some() {
+            // Повтор через секунды снова упёрся бы в лимит: продолжит `after_limit`, когда он обновится.
+            run.settle(PersistentStatus::Paused, after_limit::REASON);
         } else if status == crate::runs::RunStatus::Failed {
             run.consecutive_errors += 1;
             wait = RETRY.get(run.consecutive_errors as usize - 1).copied().unwrap_or(0);

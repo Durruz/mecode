@@ -353,6 +353,7 @@ impl Hub {
             teams: Vec::new(),
             outcome: None,
             handed: Vec::new(),
+            resume: None,
             id: uuid::Uuid::new_v4().simple().to_string()[..12].to_string(),
             title,
             parent_id: None,
@@ -395,7 +396,7 @@ impl Hub {
             run_ids: HashMap::new(),
             retry: HashMap::new(),
             open: HashMap::new(),
-            linked: HashMap::new(),
+            linked: HashMap::new(), limit_tries: HashMap::new(),
         };
         self.rooms.lock().unwrap().insert(room.id.clone(), state);
         self.emit(Event::RoomUpdated { room: Box::new(room.clone()) });
@@ -445,6 +446,7 @@ impl Hub {
             let mut turns = self.turns.lock().unwrap();
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Paused, "Чат отправлен в архив");
             self.stop_pair(st, &mut turns, "Чат отправлен в архив");
+            st.room.resume = None;
             self.claude_live.forget_room(room_id);
         }
         st.room.archived = archived;
