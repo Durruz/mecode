@@ -18,24 +18,27 @@ pub struct TeamPlan {
     /// Материалы с доски, подведённые к чату проводами.
     pub(super) linked: String,
     /// Проверяющий подтвердил результат.
-    approved: bool,
+    pub(super) approved: bool,
     /// Сколько раз замечания проверяющего уже отправлены на исправление.
     fixes: usize,
     awaiting: bool,
     clarification: String,
     parallel: bool,
-    leader: bool,
-    review: bool,
+    pub(super) leader: bool,
+    pub(super) review: bool,
     max_turns: usize,
     max_tokens: u64,
     minutes: u64,
     turns: usize,
     tokens: u64,
     estimated: bool,
-    pause: bool,
+    pub(super) pause: bool,
     applied: bool,
     revision: u64,
     log: Vec<String>,
+    /// Состав подбирает руководитель, работа идёт кругами до цели.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) crew: Option<crew::Crew>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -44,23 +47,40 @@ pub(super) struct TeamTask {
     pub(super) target: AgentId,
     pub(super) instruction: String,
     #[serde(default)]
-    settings: Option<AgentSettings>,
+    pub(super) settings: Option<AgentSettings>,
     #[serde(default)]
-    files: Vec<String>,
+    pub(super) files: Vec<String>,
     /// Шаг добавил Mecode: исправить замечания проверяющего.
     #[serde(default)]
-    fix: bool,
+    pub(super) fix: bool,
+    /// Руководитель раздаёт задания следующего круга.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) plan: bool,
     #[serde(default)]
-    result: TaskResult,
+    pub(super) round: usize,
+    /// Место исполнителя: в следующем круге он же получает исправления.
+    #[serde(default)]
+    pub(super) seat: usize,
+    /// Насколько трудной часть назвал руководитель: по ней подбирается модель.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) level: Option<mecode_core::auto_model::Load>,
+    #[serde(default)]
+    pub(super) result: TaskResult,
+}
+
+impl TeamTask {
+    pub(super) fn empty(target: AgentId) -> Self {
+        Self { role: String::new(), target, instruction: String::new(), settings: None, files: Vec::new(), fix: false, plan: false, round: 0, seat: 0, level: None, result: TaskResult::default() }
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
-struct TaskResult {
-    room: String,
+pub(super) struct TaskResult {
+    pub(super) room: String,
     path: PathBuf,
     base: String,
     end: String,
-    answer: String,
+    pub(super) answer: String,
     changed: Vec<String>,
     stopped: bool,
     started: u64,
@@ -69,7 +89,7 @@ struct TaskResult {
 const MAX_FIXES: usize = 2;
 /// Сколько «Продолжить» ждёт, пока остановленный ход закроет файлы.
 const STOPPING: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
-const MAX_INSTRUCTION: usize = 4000;
+pub(super) const MAX_INSTRUCTION: usize = 4000;
 
 fn needs_clarification(answer: &str) -> bool {
     let text = answer.trim();
@@ -109,7 +129,7 @@ fn without_copy(text: &str, copy: &Path) -> String {
 }
 
 /// Замечания без служебной строки.
-fn remarks(answer: &str) -> String {
+pub(super) fn remarks(answer: &str) -> String {
     let text: Vec<&str> = answer.lines().filter(|line| !line.contains("MECODE_REVIEW:")).collect();
     let text = text.join("\n");
     let text = text.trim();
@@ -127,11 +147,11 @@ struct Assignment {
 }
 
 /// План среди пояснений и разметки: последний подходящий список в ответе.
-fn assignments(answer: &str) -> Option<Vec<Assignment>> {
+pub(super) fn listed<T: serde::de::DeserializeOwned>(answer: &str) -> Option<Vec<T>> {
     let mut rest = 0;
     let mut found = None;
     while let Some(at) = answer[rest..].find('[').map(|at| rest + at) {
-        let mut stream = serde_json::Deserializer::from_str(&answer[at..]).into_iter::<Vec<Assignment>>();
+        let mut stream = serde_json::Deserializer::from_str(&answer[at..]).into_iter::<Vec<T>>();
         match stream.next() {
             Some(Ok(rows)) if !rows.is_empty() => {
                 rest = at + stream.byte_offset();
@@ -141,6 +161,12 @@ fn assignments(answer: &str) -> Option<Vec<Assignment>> {
         }
     }
     found
+}
+
+/// Список нужен, чтобы понять, кого можно запустить одновременно. Непонятный путь просто не считаем.
+pub(super) fn planned_files(files: &[String]) -> Vec<String> {
+    files.iter().map(|file| file.trim().replace('\\', "/").trim_start_matches("./").trim_end_matches('/').to_owned())
+        .filter(|file| path_key(file).is_ok()).take(64).collect()
 }
 
 /// Язык назван условием: на слова «на языке пользователя» Codex угадывает его по часовому поясу.
@@ -164,7 +190,7 @@ fn path_key(path: &str) -> Result<String, String> {
 impl TeamPlan {
     /// Состав, который человек выбрал в чате. Модель и рассуждение каждого берутся из настроек этого чата.
     pub(super) fn chosen(hub: &Hub, room_id: &str, goal: String, mode: Option<&ChatMode>) -> Result<Self, String> {
-        let Some(ChatMode::Team { lead, workers, reviewer, turns, tokens }) = mode else { return Err("Выберите в чате режим «Команда»".into()) };
+        let Some(ChatMode::Team { lead, workers, reviewer, turns, tokens, crew }) = mode else { return Err("Выберите в чате режим «Команда»".into()) };
         let member = |target: AgentId, role: String, reading: bool| {
             let mut settings = hub.agent_settings(room_id, target).map_err(|e| e.to_string())?;
             // Исполнитель работает в копии проекта, поэтому права на правки ему нужны всегда, а большие берутся из чата.
@@ -173,12 +199,18 @@ impl TeamPlan {
                 wide @ (Permission::Auto | Permission::Full) => wide,
                 _ => Permission::Edits,
             };
-            Ok::<_, String>(TeamTask { role, target, instruction: String::new(), settings: Some(settings), files: Vec::new(), fix: false, result: TaskResult::default() })
+            Ok::<_, String>(TeamTask { role, settings: Some(settings), ..TeamTask::empty(target) })
         };
+        let crew = crew.as_ref().map(|choice| {
+            let mut pool = Vec::new();
+            for agent in workers { if agent != reviewer && !pool.contains(agent) { pool.push(*agent); } }
+            crew::Crew::chosen(choice, pool)
+        }).transpose()?;
         let mut tasks = vec![member(*lead, say("Руководитель", "Lead").into(), true)?];
-        for (i, worker) in workers.iter().enumerate() { tasks.push(member(*worker, say_format!("Часть {}", "Part {}", i + 1), false)?); }
+        // Исполнителей для работы до цели назовёт сам руководитель.
+        for (i, worker) in workers.iter().enumerate().filter(|_| crew.is_none()) { tasks.push(member(*worker, say_format!("Часть {}", "Part {}", i + 1), false)?); }
         tasks.push(member(*reviewer, say("Проверяющий", "Reviewer").into(), true)?);
-        Ok(Self { goal, tasks, isolated: true, parallel: true, leader: true, review: true, max_turns: *turns, max_tokens: *tokens, minutes: 30, ..Self::default() })
+        Ok(Self { goal, tasks, isolated: true, parallel: true, leader: true, review: true, max_turns: *turns, max_tokens: *tokens, minutes: 30, crew, ..Self::default() })
     }
 
     /// Правки сделаны в копии проекта и ждут, когда человек их перенесёт.
@@ -199,7 +231,7 @@ impl TeamPlan {
             let files = files.into_iter().collect::<Vec<_>>().join(", ");
             text.push_str(&say_format!("Файлы, перенесённые в проект: {files}\n", "Files moved into the project: {files}\n"));
         }
-        for task in &self.tasks[usize::from(self.leader)..self.worker_end()] {
+        for (_, task) in self.workers() {
             let report: String = task.result.answer.trim().chars().take(3000).collect();
             if !report.is_empty() { text.push_str(&format!("\n{}: {report}\n", task.role)); }
         }
@@ -222,10 +254,16 @@ impl TeamPlan {
             max_turns: self.max_turns,
             max_tokens: self.max_tokens,
             minutes: self.minutes,
+            crew: self.crew.take().map(|mut crew| { crew.restart(); crew }),
             ..Self::default()
         };
+        // Прошлый запуск добавил исполнителей и круги: новый начинает с руководителя и проверяющего.
+        if self.crew.is_some() {
+            let end = self.worker_end();
+            self.tasks.drain(1..end);
+        }
     }
-    fn note(&mut self, text: String) {
+    pub(super) fn note(&mut self, text: String) {
         self.log.push(format!(
             "{} · {text}",
             chrono::Local::now().format("%H:%M:%S")
@@ -239,7 +277,9 @@ impl TeamPlan {
         if self.goal.trim().is_empty() || self.goal.chars().count() > 4000 {
             return Err("Опишите цель команды (до 4000 символов)".into());
         }
-        if !(1..=8).contains(&self.tasks.iter().filter(|task| !task.fix).count()) || self.tasks.len() > 12 {
+        if self.crew.is_some() {
+            if !(self.leader && self.review && self.isolated) || !(2..=64).contains(&self.tasks.len()) { return Err("Команде до цели нужны руководитель, проверяющий и копия проекта".into()); }
+        } else if !(1..=8).contains(&self.tasks.iter().filter(|task| !task.fix).count()) || self.tasks.len() > 12 {
             return Err("В команде должно быть от 1 до 8 шагов".into());
         }
         if self.max_turns > 40 || self.max_tokens > 100_000_000 || self.minutes > 1440 {
@@ -257,7 +297,7 @@ impl TeamPlan {
         if self.parallel && !self.isolated {
             return Err("Параллельная работа требует Git Worktree".into());
         }
-        if self.worker_end() <= usize::from(self.leader) {
+        if self.crew.is_none() && self.worker_end() <= usize::from(self.leader) {
             return Err("Добавьте хотя бы одного исполнителя".into());
         }
         if self.review && (!self.isolated || self.autopilot) {
@@ -266,7 +306,7 @@ impl TeamPlan {
         if self.review {
             let reviewer = &self.tasks[self.worker_end()];
             if !reviewer.files.is_empty() || self.tasks[usize::from(self.leader)..self.worker_end()]
-                .iter().any(|task| task.target == reviewer.target) {
+                .iter().any(|task| !task.plan && task.target == reviewer.target) {
                 return Err("Назначьте на проверку другого агента без файлов для записи".into());
             }
         }
@@ -297,6 +337,7 @@ impl TeamPlan {
             }
             return text;
         }
+        if let Some(crew) = self.crew.as_ref().filter(|_| i == 0 || task.plan) { return self.crew_prompt(crew, i, language()); }
         let mut text = say_format!("Цель команды: {goal}\n\n", "Team goal: {goal}\n\n");
         // Исполнителям всё нужное напишет руководитель.
         if !self.linked.is_empty() && self.read_only_step(i) {
@@ -322,6 +363,7 @@ impl TeamPlan {
             text.push_str(&say_format!("Ответь только списком JSON, без вступления и пояснений:\n[{{\"step\":2,\"title\":\"название части\",\"instruction\":\"задание\",\"files\":[\"src/app.js\"]}}]\ntitle — два-четыре слова о том, что получится. files — что исполнитель создаст или изменит, пути от корня проекта через «/», без масок. {}",
                 "Answer with a JSON list only, no introduction or explanations:\n[{{\"step\":2,\"title\":\"part name\",\"instruction\":\"the task\",\"files\":[\"src/app.js\"]}}]\ntitle is two to four words about the outcome. files is what the worker will create or change, paths from the project root with \"/\", no masks. {}", language()));
         } else if self.review && i == self.worker_end() {
+            if let Some(crew) = &self.crew { text.push_str(&self.crew_facts(crew)); }
             text.push_str(&say_format!("Проверь, что сделала команда. Файлы не меняй. Открой изменённые файлы, сверь их с целью и друг с другом.\n\
                 Замечание — это ошибка, пропуск или части, которые не работают вместе. Вкус и оформление замечаниями не считай.\n\
                 Первая строка ответа — ровно одна из двух:\nMECODE_REVIEW: PASS\nMECODE_REVIEW: CHANGES\n\
@@ -347,7 +389,7 @@ impl TeamPlan {
                     "\nYour files: {}. Change another file only if there is no other way, and name it in the report.\n", task.files.join(", ")));
             }
             let others: Vec<String> = self.tasks.iter().enumerate().take(self.worker_end()).skip(usize::from(self.leader))
-                .filter(|(j, other)| *j != i && !other.fix && !task.fix && !other.instruction.trim().is_empty())
+                .filter(|(j, other)| *j != i && !other.fix && !task.fix && !other.plan && other.round == task.round && !other.instruction.trim().is_empty())
                 .map(|(_, other)| {
                     let what: String = other.instruction.trim().chars().take(400).collect();
                     if other.files.is_empty() { format!("- {what}") } else { format!("- {what} ({})", other.files.join(", ")) }
@@ -367,12 +409,12 @@ impl TeamPlan {
         text
     }
 
-    fn worker_end(&self) -> usize {
+    pub(super) fn worker_end(&self) -> usize {
         self.tasks.len().saturating_sub(usize::from(self.review))
     }
 
-    fn read_only_step(&self, i: usize) -> bool {
-        (self.leader && i == 0) || (self.review && i == self.worker_end())
+    pub(super) fn read_only_step(&self, i: usize) -> bool {
+        (self.leader && i == 0) || (self.review && i == self.worker_end()) || self.tasks[i].plan
     }
 
     fn limit(&self) -> usize {
@@ -382,7 +424,7 @@ impl TeamPlan {
             self.max_turns
         }
     }
-    fn batch(&self, steps: &[WorkflowStepState]) -> Result<Vec<usize>, String> {
+    pub(super) fn batch(&self, steps: &[WorkflowStepState]) -> Result<Vec<usize>, String> {
         let mut batch = vec![];
         let mut paths = Vec::<String>::new();
         for (i, state) in steps.iter().enumerate() {
@@ -424,7 +466,7 @@ impl TeamPlan {
     /// Раздаёт задания. Возвращает номера исполнителей, которым работы не нашлось.
     /// Права, модель и состав команды руководитель не меняет: лишние поля пропускаем.
     fn assign(&mut self, answer: &str) -> Result<Vec<usize>, String> {
-        let mut rows = assignments(answer).ok_or("Руководитель не составил план. Нажмите «Продолжить», и он попробует ещё раз.")?;
+        let mut rows: Vec<Assignment> = listed(answer).ok_or("Руководитель не составил план. Нажмите «Продолжить», и он попробует ещё раз.")?;
         rows.sort_by_key(|row| row.step);
         rows.dedup_by_key(|row| row.step);
         if rows.iter().any(|row| !(2..=self.worker_end()).contains(&row.step) || row.instruction.trim().is_empty()) {
@@ -437,9 +479,7 @@ impl TeamPlan {
             let title: String = row.title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
             if !title.is_empty() { task.role = title; }
             if task.files.is_empty() {
-                // Список нужен, чтобы понять, кого можно запустить одновременно. Непонятный путь просто не считаем.
-                task.files = row.files.iter().map(|file| file.trim().replace('\\', "/").trim_start_matches("./").trim_end_matches('/').to_owned())
-                    .filter(|file| path_key(file).is_ok()).take(64).collect();
+                task.files = planned_files(&row.files);
             }
         }
         Ok(idle)
@@ -453,8 +493,7 @@ impl TeamPlan {
 
     fn fix_task(&self, remarks: String) -> TeamTask {
         let worker = &self.tasks[self.fixer(&remarks)];
-        TeamTask { role: say("Исправление", "Fixes").into(), target: worker.target, instruction: remarks,
-            settings: worker.settings.clone(), files: Vec::new(), fix: true, result: TaskResult::default() }
+        TeamTask { role: say("Исправление", "Fixes").into(), instruction: remarks, settings: worker.settings.clone(), fix: true, seat: worker.seat, ..TeamTask::empty(worker.target) }
     }
 }
 
@@ -558,7 +597,7 @@ impl WorkflowRuns {
             }
             let mut prompt = team.steps()?[i].text.clone();
             // План руководителя уже разложен по заданиям, повторять его не нужно.
-            let told = |j: usize| run.steps[j].status == StepStatus::Completed && !team.tasks[j].result.answer.is_empty() && !(team.leader && j == 0);
+            let told = |j: usize| run.steps[j].status == StepStatus::Completed && !team.tasks[j].result.answer.is_empty() && !(team.leader && j == 0) && !team.tasks[j].plan;
             let mut reports = (0..team.tasks.len()).filter(|&j| told(j)).count();
             let mut left = if budget == 0 { usize::MAX } else { budget };
             for (j, prior) in team.tasks.iter().enumerate() {
@@ -626,16 +665,21 @@ impl WorkflowRuns {
         {
             return Ok(None);
         }
+        let review_of_crew = run.team.as_ref().is_some_and(|team| team.crew.is_some() && i == team.worker_end());
         let child = hub
             .create_team_task(
                 &parent,
-                &format!("{} · {}", i + 1, task.role),
+                // На доске окна подписаны делом. Номер шага там только мешал бы: с каждым кругом он растёт.
+                &if task.level.is_some() || review_of_crew { task.role.clone() } else { format!("{} · {}", i + 1, task.role) },
                 dir.clone(),
                 task.target,
                 settings,
             )
             .map_err(|e| e.to_string())?;
         let team = run.team.as_mut().unwrap();
+        if let (Some(seat), Some(lead)) = (team.board_seat(i), hub.room(&parent).ok().and_then(|room| room.room.parent_id)) {
+            hub.seat_member(&lead, &parent, seat, &child.id, &task.role, task.round > 1);
+        }
         team.tasks[i].result = TaskResult {
             room: child.id.clone(),
             path: dir,
@@ -671,7 +715,7 @@ impl WorkflowRuns {
     }
 
     pub(super) async fn execute_team(
-        &self,
+        self: &Arc<Self>,
         hub: &Arc<Hub>,
         active: &ActiveRun,
     ) -> Result<(), String> {
@@ -684,6 +728,7 @@ impl WorkflowRuns {
             }
         };
         loop {
+            if self.check_goal(active).await? { continue; }
             let (batch, revision) = {
                 let mut run = active.lock().unwrap();
                 if !run.status.active() {
@@ -858,6 +903,17 @@ impl WorkflowRuns {
             match verdict(answer) {
                 None => return Err("Проверяющий не назвал итог. Прочитайте его ответ или нажмите «Продолжить», чтобы проверить ещё раз.".into()),
                 Some(true) => team.approved = true,
+                Some(false) if team.crew.is_some() => {
+                    let found = say_format!("Замечания проверяющего:\n{}", "The reviewer's findings:\n{}", remarks(answer));
+                    if team.next_round(found) {
+                        run.steps[i].status = StepStatus::Queued;
+                        crew::grow(run, 0);
+                        return Ok(false);
+                    }
+                    team.approved = false;
+                    team.note("Круги кончились, цель не достигнута.".into());
+                    return Ok(true);
+                }
                 Some(false) if team.fixes < MAX_FIXES && !remarks(answer).is_empty() => {
                     let fix = team.fix_task(remarks(answer));
                     team.fixes += 1;
@@ -878,6 +934,20 @@ impl WorkflowRuns {
             }
         }
         team.note(format!("{role}: шаг завершён"));
+        if team.crew.is_some() && (i == 0 || team.tasks[i].plan) {
+            let source = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id).unwrap_or_else(|| run.room_id.clone());
+            let tasks = team.crew_tasks(hub, &source, answer, i)?;
+            let count = tasks.len();
+            team.tasks.splice(i + 1..i + 1, tasks);
+            if i == 0 {
+                if let Some(crew) = &mut team.crew { crew.round = 1; }
+                // Состав и задания первого круга утверждает человек. Дальше команда идёт к той же цели в тех же пределах.
+                team.pause = true;
+                team.note("Руководитель собрал команду. Проверьте план и нажмите «Начать работу».".into());
+            }
+            crew::grow(run, count - 1);
+            return Ok(true);
+        }
         if team.leader && i == 0 {
             let idle = team.assign(answer)?;
             for &spare in idle.iter().rev() {
@@ -1010,7 +1080,7 @@ impl WorkflowRuns {
         let mut guard = item.lock().unwrap();
         let mut run = guard.clone();
         let team = run.team.as_mut().ok_or("Нет команды")?;
-        if team.applied && action != "revert" {
+        if team.applied && !["revert", "board"].contains(&action) {
             return Err("Результат уже применён".into());
         }
         if let Some(rev) = payload["revision"].as_u64() {
@@ -1149,6 +1219,17 @@ impl WorkflowRuns {
                 tell_source(hub, &run.room_id, say_format!("Пользователь убрал из проекта правки команды: {files}", "The user removed the team's changes from the project: {files}"));
             }
             // Замечания остались, человек просит исправить их ещё раз.
+            "again" if run.status == WorkflowStatus::Completed && team.crew.is_some() && !team.approved => {
+                let at = team.worker_end();
+                let found = remarks(&team.tasks[at].result.answer);
+                if let Some(crew) = &mut team.crew { crew.rounds = crew.round + 1; }
+                if found.is_empty() || team.tasks.len() > 56 || !team.next_round(found) { return Err("Исправлять нечего".into()); }
+                team.max_turns = team.limit().max(team.turns + 6).min(40);
+                run.steps[at].status = StepStatus::Queued;
+                run.completed_steps -= 1;
+                run.status = WorkflowStatus::Paused;
+                crew::grow(&mut run, 0);
+            }
             "again" if run.status == WorkflowStatus::Completed && team.review && !team.approved => {
                 let at = team.worker_end();
                 let found = remarks(&team.tasks[at].result.answer);
@@ -1164,9 +1245,17 @@ impl WorkflowRuns {
                 team.max_turns = team.limit().max(team.turns + 2).min(40);
                 team.note("Замечания отправлены на исправление ещё раз".into());
             }
+            // Человек попросил показать команду на доске: садится главный чат, под ним все, кто уже начал работу.
+            "board" if team.crew.is_some() => {
+                let lead = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id).ok_or("Чат задачи не найден")?;
+                if !hub.place_chat(&lead) { return Err("На доске не осталось места".into()); }
+                for (i, task) in team.tasks.iter().enumerate().filter(|(_, task)| !task.result.room.is_empty()) {
+                    if let Some(seat) = team.board_seat(i) { hub.seat_member(&lead, &run.room_id, seat, &task.result.room, &task.role, task.round > 1); }
+                }
+            }
             _ => return Err("Действие сейчас недоступно".into()),
         }
-        team.steps()?;
+        run.team.as_ref().ok_or("Нет команды")?.steps()?;
         run.updated_at = unix_time();
         self.save(&run)?;
         *guard = run.clone();

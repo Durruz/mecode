@@ -86,10 +86,39 @@ pub struct Wire {
     pub to_side: Option<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bends: Vec<Bend>,
+    /// Провод провела команда: что по нему идёт. От этого зависит цвет линии. Пусто — провод человека.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
     /// Что агент уже получил по этому проводу. Отметки ведёт ядро, окно их не присылает.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<AgentId, String>,
 }
+
+/// Что несёт провод команды.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Задача и ответ.
+    Task,
+    /// Проверяющий читает чужую работу.
+    Read,
+    /// Исправление после проверки.
+    Fix,
+}
+
+/// Место участника команды под чатом, из которого её запустили.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// Номер исполнителя с нуля и сколько их всего.
+    Worker(usize, usize),
+    Reviewer,
+}
+
+/// Окно участника и воздух вокруг него.
+const MEMBER: (f64, f64) = (400.0, 460.0);
+const SIDE_GAP: f64 = 48.0;
+const DROP: f64 = 150.0;
+const MARK: &str = "team-";
 
 /// Сторона окна, к которой подведён провод.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +172,70 @@ impl Default for Canvas {
 impl Board {
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|node| node.id == id)
+    }
+
+    /// Ставит окно участника команды под главный чат и проводит провода. Следующий круг садится в то же окно.
+    /// `false`: главного чата на доске нет или места не осталось.
+    pub fn seat(&mut self, lead: &str, team: &str, seat: Seat, room: &str, title: &str, fix: bool) -> bool {
+        let Some(top) = self.nodes.iter().find(|node| node.room.as_deref() == Some(lead)).cloned() else { return false };
+        let team: String = team.chars().filter(char::is_ascii_alphanumeric).take(12).collect();
+        let own = format!("{MARK}{team}-");
+        // Окна прошлой команды этого же чата больше не нужны.
+        let old: HashSet<String> = self.wires.iter().filter(|wire| wire.role.is_some() && wire.from == top.id && !wire.to.starts_with(&own)).map(|wire| wire.to.clone()).collect();
+        let stale: HashSet<String> = old.iter().filter_map(|id| id.rsplit_once('-')).map(|(team, _)| format!("{team}-")).collect();
+        self.nodes.retain(|node| !stale.iter().any(|prefix| node.id.starts_with(prefix.as_str())));
+        self.wires.retain(|wire| !stale.iter().any(|prefix| wire.from.starts_with(prefix.as_str()) || wire.to.starts_with(prefix.as_str())));
+        let id = own.clone() + &match seat { Seat::Worker(i, _) => format!("w{i}"), Seat::Reviewer => "check".into() };
+        if let Some(known) = self.nodes.iter_mut().find(|node| node.id == id) {
+            known.room = Some(room.into());
+        } else {
+            if self.nodes.len() >= MAX_NODES || self.wires.len() + 10 > MAX_WIRES { return false; }
+            let (w, h) = MEMBER;
+            let middle = top.x + top.w / 2.0;
+            let count = match seat { Seat::Worker(_, count) => count, Seat::Reviewer => self.nodes.iter().filter(|node| node.id.starts_with(&own)).count() }.max(1) as f64;
+            let wide = count * w + (count - 1.0) * SIDE_GAP;
+            // Ряд исполнителей и проверяющий под ним занимают место вместе, поэтому чужие окна обходят целиком.
+            let mut y = self.nodes.iter().filter(|node| node.id.starts_with(&own) && !node.id.ends_with("-check")).map(|node| node.y).fold(f64::NAN, f64::min);
+            if y.is_nan() {
+                y = top.y + top.h + DROP;
+                while let Some(bottom) = self.nodes.iter().filter(|node| node.id != top.id && node.x < middle + wide / 2.0 && node.x + node.w > middle - wide / 2.0
+                    && node.y < y + 2.0 * h + DROP && node.y + node.h > y).map(|node| node.y + node.h).reduce(f64::max) { y = bottom + DROP; }
+            }
+            let (x, y) = match seat {
+                Seat::Worker(i, _) => (middle - wide / 2.0 + i as f64 * (w + SIDE_GAP), y),
+                Seat::Reviewer => (middle - w / 2.0, self.nodes.iter().filter(|node| node.id.starts_with(&own)).map(|node| node.y + node.h).fold(y, f64::max) + DROP),
+            };
+            self.nodes.push(Node { id: id.clone(), kind: NodeKind::Chat, x: x.round(), y: y.round(), w, h, room: Some(room.into()), text: String::new(), url: String::new(), color: None });
+        }
+        let title: String = title.chars().take(MAX_TASK_CHARS).collect();
+        match seat {
+            Seat::Worker(..) => self.lead(&top.id, &id, if fix { Role::Fix } else { Role::Task }, title),
+            Seat::Reviewer => {
+                let workers: Vec<String> = self.nodes.iter().filter(|node| node.id.starts_with(&own) && node.id != id).map(|node| node.id.clone()).collect();
+                for worker in workers { self.lead(&worker, &id, Role::Read, String::new()); }
+                self.lead(&id, &top.id, Role::Task, String::new());
+            }
+        }
+        true
+    }
+
+    /// Провод команды. Уже проведённый меняет только цвет и подпись.
+    fn lead(&mut self, from: &str, to: &str, role: Role, task: String) {
+        match self.wires.iter_mut().find(|wire| wire.from == from && wire.to == to) {
+            Some(known) => (known.role, known.task) = (Some(role), task),
+            None => self.wires.push(Wire { from: from.into(), to: to.into(), wait: false, task, from_side: None, to_side: None, bends: Vec::new(), role: Some(role), seen: BTreeMap::new() }),
+        }
+    }
+
+    /// Ставит чат на свободное место справа от всего, что уже лежит на доске.
+    pub fn place(&mut self, room: &str) -> bool {
+        if self.nodes.iter().any(|node| node.room.as_deref() == Some(room)) { return true; }
+        if self.nodes.len() >= MAX_NODES { return false; }
+        let right = self.nodes.iter().map(|node| node.x + node.w).reduce(f64::max);
+        let top = self.nodes.iter().map(|node| node.y).reduce(f64::min).unwrap_or(0.0);
+        let id = uuid::Uuid::new_v4().to_string()[..13].to_owned();
+        self.nodes.push(Node { id, kind: NodeKind::Chat, x: right.map_or(0.0, |x| x + 700.0), y: top, w: 480.0, h: 600.0, room: Some(room.into()), text: String::new(), url: String::new(), color: None });
+        true
     }
 
     /// Убирает окна удалённых чатов и провода, у которых не осталось конца.
@@ -269,7 +362,7 @@ mod tests {
     }
 
     fn wire(from: &str, to: &str) -> Wire {
-        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), from_side: None, to_side: None, bends: Vec::new(), seen: BTreeMap::new() }
+        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), from_side: None, to_side: None, bends: Vec::new(), role: None, seen: BTreeMap::new() }
     }
 
     fn waiting(from: &str, to: &str) -> Wire {
@@ -317,6 +410,41 @@ mod tests {
         assert!(serde_json::from_str::<Edge>("\"middle\"").is_err());
         // Обычный провод в файле выглядит как раньше: прежняя версия его прочтёт.
         assert_eq!(serde_json::to_value(wire("a", "b")).unwrap(), serde_json::json!({"from": "a", "to": "b", "wait": false}));
+    }
+
+    #[test]
+    fn team_sits_under_the_lead_and_the_next_round_keeps_its_windows() {
+        let mut busy = node("n", NodeKind::Note);
+        (busy.x, busy.y) = (200.0, 900.0);
+        let mut board = board(vec![node("a", NodeKind::Chat), busy], Vec::new());
+        assert!(!board.seat("нет на доске", "run1", Seat::Reviewer, "r", "", false));
+        for i in 0..3 { assert!(board.seat("rooma", "run-1", Seat::Worker(i, 3), &format!("w{i}"), &format!("Часть {i}"), false)); }
+        assert!(board.seat("rooma", "run-1", Seat::Reviewer, "check", "", false));
+        board.validate().unwrap();
+        let at = |board: &Board, id: &str| board.node(id).map(|n| (n.x, n.y)).unwrap();
+        let row: Vec<_> = (0..3).map(|i| at(&board, &format!("team-run1-w{i}"))).collect();
+        assert_eq!(row[0].1, row[2].1, "исполнители в одном ряду");
+        assert_eq!(row[1].0 + MEMBER.0 / 2.0, 210.0, "ряд стоит по центру под главным");
+        assert!(row[0].1 >= 900.0 + 560.0, "чужая заметка не закрыта");
+        assert!(at(&board, "team-run1-check").1 >= row[0].1 + MEMBER.1, "проверка ниже исполнителей");
+        let roles = |board: &Board| board.wires.iter().map(|w| (w.from.clone(), w.to.clone(), w.role.unwrap())).collect::<Vec<_>>();
+        assert_eq!(roles(&board).iter().filter(|(_, to, role)| to == "team-run1-check" && *role == Role::Read).count(), 3);
+        assert!(roles(&board).contains(&("team-run1-check".into(), "a".into(), Role::Task)), "итог возвращается главному");
+
+        // Второй круг: та же ветка, новый чат, провод стал зелёным.
+        board.nodes.iter_mut().find(|n| n.id == "team-run1-w1").unwrap().x = 5000.0;
+        assert!(board.seat("rooma", "run-1", Seat::Worker(1, 3), "again", "Исправить вход", true));
+        assert_eq!((board.nodes.len(), at(&board, "team-run1-w1").0), (6, 5000.0), "окно осталось там, куда его поставил человек");
+        assert_eq!(board.node("team-run1-w1").unwrap().room.as_deref(), Some("again"));
+        assert_eq!(board.wires.iter().find(|w| w.to == "team-run1-w1").map(|w| (w.role, w.task.as_str())), Some((Some(Role::Fix), "Исправить вход")));
+
+        // Новая команда того же чата занимает место прежней.
+        assert!(board.seat("rooma", "run-2", Seat::Worker(0, 1), "fresh", "", false));
+        board.validate().unwrap();
+        assert_eq!(board.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "n", "team-run2-w0"]);
+        assert!(board.place("rooma") && board.nodes.len() == 3, "этот чат уже на доске");
+        assert!(board.place("other"));
+        board.validate().unwrap();
     }
 
     #[test]

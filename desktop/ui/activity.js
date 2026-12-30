@@ -195,7 +195,7 @@ function shortCommand(command) {
 // Что сделано между двумя репликами, одной строкой: «Изменил 8 файлов, создал 2 файла, выполнено 2 команды», плюс строки и картинки.
 const pictureFile=/\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 function stepsSummary(texts) {
-  const changed=new Map(), created=new Map(), deleted=new Map(), read=new Map(), pictures=new Map(), skills=new Set();
+  const changed=new Map(), created=new Map(), deleted=new Map(), read=new Map(), pictures=new Map(), skills=new Set(), linked=new Set();
   const count={command:0,search:0,agent:0,tool:0,other:0};
   let added=0, removed=0, thoughts=0;
   const key=path=>path.trim().replace(/\\/g,"/").toLowerCase();
@@ -216,9 +216,10 @@ function stepsSummary(texts) {
         else if (!created.has(id)) changed.set(id,name);
       }
     } else if (info.kind==="skill") skills.add(info.detail);
+    else if (info.kind==="linked") linked.add(info.detail);
     else if (info.kind==="think") thoughts++;
     else if (info.kind in count) count[info.kind]++;
-    else if (!["progress","plan","changes","linked"].includes(info.kind)) count.other++;
+    else if (!["progress","plan","changes"].includes(info.kind)) count.other++;
   }
   // Файл, который потом правили, ещё раз среди прочитанных не называем.
   for (const id of [...changed.keys(),...created.keys()]) read.delete(id);
@@ -233,8 +234,10 @@ function stepsSummary(texts) {
     count.tool&&tr`вызвал ${`${count.tool} ${tr.count(count.tool,"инструмент|инструмента|инструментов")}`}`,
     count.other&&`${count.other} ${tr.count(count.other,"действие|действия|действий")}`
   ].filter(Boolean);
-  const text=parts.join(", ")||(thoughts?tr("Размышление"):"");
-  return {text:text.charAt(0).toLocaleUpperCase(uiLocale)+text.slice(1),added,removed,pictures:[...pictures.values()]};
+  const text=parts.join(", ")||(thoughts&&!linked.size?tr("Размышление"):"");
+  // Что агент получил по проводам доски, видно и в свёрнутой строке.
+  const board=linked.size?tr`С доски: ${[...linked].join(", ")}`:"";
+  return {text:[board,text.charAt(0).toLocaleUpperCase(uiLocale)+text.slice(1)].filter(Boolean).join(" · "),added,removed,pictures:[...pictures.values()]};
 }
 
 // Safe compact context for the live card; raw tool detail stays in the recent list.

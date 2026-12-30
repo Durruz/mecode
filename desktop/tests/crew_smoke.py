@@ -1,0 +1,103 @@
+"""«Команда до цели» на доске: главный сам подбирает исполнителей, проверка командой, второй круг и окна под его чатом.
+
+Агенты подставные. Проверка — настоящая команда: она не проходит, пока в a.js нет слова fixed.
+"""
+import sys
+
+import modes_fixture
+
+
+def check(w):
+    page, agents = w.page, w.agents
+    lead, project = w.chat("shop")
+    (project / "check.py").write_text("import sys\ntext = open('a.js').read()\nprint('checked', text.strip())\nsys.exit(0 if 'fixed' in text else 'sum of an empty list is NaN')\n", encoding="utf8")
+    page.keyboard.press("Alt+4")
+    page.locator(".canvas-guide").get_by_role("button", name="Понятно").click()
+    page.evaluate("id=>mecodeCanvas.show(id)", lead)
+
+    def board():
+        return page.evaluate("async()=>(await request('/api/canvas')).boards[0]")
+
+    node = w.wait("async id=>(await request('/api/canvas')).boards[0].nodes.find(node=>node.room===id)?.id", lead)
+    win = page.locator(f'.canvas-window[data-id="{node}"]')
+    win.locator(".chat-mode-button").click()
+    page.locator("#chat-mode-menu [data-mode=team]").click()
+
+    # На доске состав сразу подбирает главный. Чем проверяется цель, говорит человек.
+    cards = lambda place: win.locator(f"{place} .mode-card").evaluate_all("cards=>cards.map(card=>card.querySelector('strong').textContent+' '+card.querySelector('small').textContent)")
+    assert win.locator(".mode-limit[data-key=workers]").input_value() == "crew"
+    win.locator(".crew-field input[data-key=check]").fill(f'"{sys.executable}" -I check.py')
+    win.locator(".crew-field input[data-key=done_when]").fill("сумма пустого списка равна нулю")
+    win.locator("[data-part=split-draft]").click()
+    w.wait("id=>rooms.get(id).mode?.crew?.done_when==='сумма пустого списка равна нулю' && !savingModes.size", lead)
+    setup = cards(".mode-setup")
+    assert [setup[0], setup[1].split()[0], setup[2].split()[0], setup[3]] == ["Claude главный", "Исполнители", "Проверка", "Claude подтверждает цель"], setup
+    w.shot("setup")
+    # Состав можно назвать и самому: тогда это обычная команда.
+    win.locator(".mode-limit[data-key=workers]").select_option("2")
+    w.wait("id=>document.querySelectorAll('.canvas-window .mode-setup .mode-card').length===4 && !document.querySelector('.crew-field')", lead)
+    win.locator(".mode-limit[data-key=workers]").select_option("crew")
+    assert win.locator(".crew-field input[data-key=check]").input_value() == "", "поля начинаются заново"
+    win.locator(".crew-field input[data-key=check]").fill(f'"{sys.executable}" -I check.py')
+    win.locator(".crew-field input[data-key=done_when]").fill("сумма пустого списка равна нулю")
+    draft = win.locator("[data-part=split-draft]")
+    draft.click()
+    w.wait("id=>rooms.get(id).mode?.crew?.done_when && !savingModes.size", lead)
+
+    # План: кто, что и насколько трудно. До согласия человека никто не начинает и окон на доске нет.
+    draft.fill("Собери корзину")
+    draft.press("Enter")
+    title = lambda text: win.locator(".mode-run h3", has_text=text).wait_for()
+    title("План готов, проверьте задания")
+    plan = win.locator(".mode-plan").inner_text()
+    assert all(part in plan for part in ("Сумма", "простая", "Скидка", "обычная", "a.js")), plan
+    assert len(board()["nodes"]) == 1 and not [ask for ask in agents.asked() if ask["who"] == "codex"]
+    ask = next(ask for ask in agents.asked() if ask["who"] == "claude")
+    assert "сумма пустого списка равна нулю" in ask["prompt"] and "check.py" in ask["prompt"] and "одно из: codex" in ask["prompt"], ask["prompt"]
+    w.shot("plan")
+    win.get_by_role("button", name="Начать работу", exact=True).click()
+
+    # Круг первый: проверка не прошла, главный раздаёт исправление той же ветке. Круг второй: цель подтверждена.
+    w.wait("async()=>(await request('/api/canvas')).boards[0].nodes.length>=3", seconds=30)
+    w.shot("work")
+    # Окна появились сами, и доска показала команду целиком. Издалека вместо чатов видны карточки.
+    w.wait("document.querySelector('.canvas-zoom').textContent!=='100 %' && document.querySelectorAll('.canvas-window').length>=3")
+    page.wait_for_timeout(400)
+    page.evaluate("id=>mecodeCanvas.show(id)", lead)
+    result = win.locator(".mode-result")
+    result.wait_for(timeout=30000)
+    text = result.inner_text()
+    assert "Цель достигнута" in text and "2 круга" in text, text
+    asked = agents.asked()
+    second = next(ask["prompt"] for ask in asked if "Круг 2 из 3" in ask["prompt"])
+    assert "sum of an empty list is NaN" in second and "1: Сумма (codex)" in second, second
+    assert len([ask for ask in asked if ask["who"] == "codex"]) == 3, "исправляет одна ветка"
+    review = [ask["prompt"] for ask in asked if "MECODE_REVIEW" in ask["prompt"]]
+    assert len(review) == 1 and "checked fixed" in review[0], "другая модель смотрит только то, что прошло проверку"
+
+    shown = board()
+    team = [n for n in shown["nodes"] if n["id"].startswith("team-")]
+    roles = {(wire["from"].split("-")[-1], wire["to"].split("-")[-1]): wire["role"] for wire in shown["wires"]}
+    lead_id = node.split("-")[-1]
+    assert len(team) == 3, shown
+    assert roles == {(lead_id, "w0"): "fix", (lead_id, "w1"): "task", ("w0", "check"): "read", ("w1", "check"): "read", ("check", lead_id): "task"}, roles
+    page.get_by_role("button", name="Показать все окна").click()
+    page.wait_for_timeout(500)
+    w.wait("document.querySelectorAll('.canvas-wire[data-role=fix]').length===1 && document.querySelectorAll('.canvas-window').length===4")
+    names = page.locator(".canvas-window .cw-card strong").all_inner_texts()
+    assert sorted(names) == ["Проверяющий", "Скидка", "Собери корзину", "Сумма"], names
+    assert "MECODE" not in page.locator("#canvas-view").inner_text()
+    w.shot("board")
+    page.evaluate("id=>mecodeCanvas.show(id)", lead)
+
+    # Правки переносит человек. Своё задание у каждого чата видно в его окне.
+    result.get_by_role("button", name="Перенести в проект", exact=True).click()
+    w.wait("id=>rooms.get(id) && [...document.querySelectorAll('.mode-result')].some(card=>card.textContent.includes('Изменения уже в проекте'))", lead)
+    assert (project / "a.js").read_text("utf8").strip() == "fixed" and (project / "b.js").read_text("utf8").strip() == "draft"
+    page.reload()
+    w.wait("typeof connected !== 'undefined' && connected && document.querySelectorAll('.canvas-window').length===4")
+    print("PASS главный собрал команду, проверка вернула её на второй круг, цель подтверждена", flush=True)
+
+
+if __name__ == "__main__":
+    modes_fixture.run(check)

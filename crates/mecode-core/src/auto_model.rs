@@ -34,6 +34,11 @@ impl Load {
         }
     }
 
+    /// Уровень, который назвал руководитель команды. Он стоит на месте рассуждений рядом с `AUTO`.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Simple, Self::Usual, Self::Hard].into_iter().find(|load| load.name() == name)
+    }
+
     pub fn lower(self) -> Self {
         if self == Self::Hard { Self::Usual } else { Self::Simple }
     }

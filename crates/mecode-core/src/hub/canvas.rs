@@ -6,7 +6,7 @@
 //! работает или стоит в очереди. С заданием на таком проводе чат на конце начинает сам, когда сосед ответил.
 
 use super::*;
-use crate::canvas::{Board, Node, NodeKind, Wire};
+use crate::canvas::{Board, MAIN, Node, NodeKind, Seat, Wire};
 use crate::runs::RunStatus;
 
 const LINK_CHARS: usize = 6_000;
@@ -103,7 +103,8 @@ fn last_word(history: &cache::History) -> Option<LastWord> {
     let body = message.text.split("\n```mecode-").next().unwrap_or_default();
     let body = if body.starts_with("```mecode-") { "" } else { body };
     let asks = agent && message.kind == MessageKind::Chat && (question.is_some() || body.trim_end().ends_with('?'));
-    let text = question.unwrap_or_else(|| body.to_owned());
+    // Строка с итогом сверки нужна только Mecode.
+    let text = question.unwrap_or_else(|| body.lines().filter(|line| !line.contains("MECODE_REVIEW:")).collect::<Vec<_>>().join("\n"));
     Some(LastWord { author: message.author, kind: message.kind, ts: message.ts, text: agents::clip(&text, WORD_CHARS), asks })
 }
 
@@ -159,6 +160,40 @@ impl Hub {
         let mut turns = self.turns.lock().unwrap();
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(revision)
+    }
+
+    /// Правка доски, которую делает само ядро. Окно узнаёт о ней по событию и берёт новое, не теряя того, что двигает человек.
+    fn redraw(&self, edit: impl FnOnce(&mut crate::canvas::Canvas) -> bool) -> bool {
+        let revision = {
+            let mut current = self.canvas.lock().unwrap();
+            let mut next = current.clone();
+            if !edit(&mut next) || next == *current { return false; }
+            if let Err(error) = next.boards.iter().try_for_each(Board::validate) {
+                tracing::warn!("окна команды не встали на доску: {error}");
+                return false;
+            }
+            next.revision += 1;
+            if let Err(error) = next.save(&self.data_dir) {
+                tracing::warn!("доска не сохранена: {error}");
+                return false;
+            }
+            *current = next;
+            current.revision
+        };
+        self.emit(Event::CanvasChanged { revision });
+        true
+    }
+
+    /// Участник команды садится под чат `lead`, если этот чат лежит на доске.
+    pub fn seat_member(&self, lead: &str, team: &str, seat: Seat, room: &str, title: &str, fix: bool) -> bool {
+        self.redraw(|canvas| canvas.boards.iter_mut().any(|board| board.seat(lead, team, seat, room, title, fix)))
+    }
+
+    /// Чат, который человек попросил показать на доске.
+    pub fn place_chat(&self, room: &str) -> bool {
+        let seated = |board: &Board| board.nodes.iter().any(|node| node.room.as_deref() == Some(room));
+        if self.canvas.lock().unwrap().boards.iter().any(seated) { return true; }
+        self.redraw(|canvas| canvas.board_mut(MAIN).is_some_and(|board| board.place(room)))
     }
 
     /// Для каждого чата — чаты, окончания хода которых он ждёт по проводам с ожиданием.

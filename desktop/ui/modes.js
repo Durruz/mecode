@@ -106,7 +106,7 @@ function modeTint(agent) {
   const at = messageAgents.filter(id => !["claude", "codex", "acp"].includes(id)).indexOf(agent);
   return at < 0 ? "plain" : modeTints[at % modeTints.length];
 }
-const modeGlyphs = {goal: "M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 8.5h7M8.5 12h4", finish: "M6.5 21V4.5m0 .5h11l-2.5 4 2.5 4h-11"};
+const modeGlyphs = {check: "M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 14.500h4", crew: "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M3.500 19a5.500 5.500 0 0 1 11 0M16 5.300a3 3 0 0 1 0 5.400M17.500 14a5.500 5.500 0 0 1 3 5", goal: "M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 8.5h7M8.5 12h4", finish: "M6.5 21V4.5m0 .5h11l-2.5 4 2.5 4h-11"};
 function modeSvg(tag, values) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [key, value] of Object.entries(values)) el.setAttribute(key, value);

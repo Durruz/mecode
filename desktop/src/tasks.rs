@@ -124,6 +124,11 @@ pub struct PrepareResult {
 }
 
 fn run_prepare(workspace: &std::path::Path, command: &str, limit: Duration) -> Result<PrepareResult, String> {
+    run_watched(workspace, command, limit, false, &|| false)
+}
+
+/// `tail` хранит конец длинного вывода, а не начало: итог тестов стоит последним. `stopped` прерывает команду вместе с тем, что она запустила.
+pub(crate) fn run_watched(workspace: &std::path::Path, command: &str, limit: Duration, tail: bool, stopped: &dyn Fn() -> bool) -> Result<PrepareResult, String> {
     let (mut child, tree) = ProcessTree::spawn(shell_command(command)
         .current_dir(workspace)
         .stdin(Stdio::null())
@@ -152,7 +157,11 @@ fn run_prepare(workspace: &std::path::Path, command: &str, limit: Duration) -> R
         std::thread::spawn(move || {
             read_lines(reader, |line| {
                 if let Ok(mut text) = output.lock() {
-                    if text.len() < 32_000 {
+                    if tail && text.len() > 48_000 {
+                        let cut = text.ceil_char_boundary(24_000);
+                        text.drain(..cut);
+                    }
+                    if tail || text.len() < 32_000 {
                         text.push_str(&format!("[{prefix}] {line}\n"));
                     }
                 }
@@ -167,8 +176,8 @@ fn run_prepare(workspace: &std::path::Path, command: &str, limit: Duration) -> R
                 tree.release();
                 break Some(status);
             }
-            Ok(None) if started.elapsed() > limit => {
-                timed_out = true;
+            Ok(None) if started.elapsed() > limit || stopped() => {
+                timed_out = started.elapsed() > limit;
                 tree.kill();
                 let _ = child.kill();
                 let _ = child.wait();

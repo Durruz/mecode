@@ -413,6 +413,7 @@ async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Sen
     tauri::async_runtime::spawn_blocking(work).await.map_err(|error| error.to_string())?
 }
 
+mod crew;
 pub mod team;
 mod team_git;
 pub use team::TeamPlan;

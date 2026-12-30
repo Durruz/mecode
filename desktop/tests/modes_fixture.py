@@ -62,6 +62,14 @@ def think(prompt, write):
         done = say(f"Сделано: записан step-{step}.txt.", f"Done: step-{step}.txt is written.")
         if step < 3: return done
         return done + '\n```mecode-persistent\n' + json.dumps({"run_id": run, "status": "done", "summary": say("Три файла на месте, все перечитал.", "All three files are in place, I reread them.")}, ensure_ascii=False) + '\n```'
+    if re.search("Ты главный|You are the lead", prompt):
+        # Команда до цели: сначала состав и задания, в следующих кругах исправление тому, чья часть не прошла проверку.
+        if re.search("Круг \\d+ из|Round \\d+ of", prompt):
+            rows = [{"step": 1, "title": say("Сумма", "Total"), "instruction": say("ИСПРАВЬ сумму для пустого списка.", "REPAIR the total of an empty list."), "files": ["a.js"]}]
+        else:
+            rows = [{"agent": "codex", "level": "simple", "title": say("Сумма", "Total"), "instruction": say("Напиши a.js с функцией суммы.", "Write a.js with the sum function."), "files": ["a.js"]},
+                {"agent": "codex", "level": "usual", "title": say("Скидка", "Discount"), "instruction": say("Напиши b.js со скидкой.", "Write b.js with the discount."), "files": ["b.js"]}]
+        return "```json\n" + json.dumps(rows, ensure_ascii=False) + "\n```"
     if re.search("Раздели работу между исполнителями|Split the work between the workers", prompt):
         parts = [say("Напиши a.js с функцией суммы.", "Write a.js with the sum function."), say("Напиши b.js со скидкой.", "Write b.js with the discount.")]
         titles = [say("Сумма", "Total"), say("Скидка", "Discount")]
@@ -76,7 +84,7 @@ def think(prompt, write):
         return say("Скидка на пустую корзину исправлена.", "The discount for an empty cart is fixed.")
     mine = re.search(r"(?:Твои файлы|Your files): ([\w./-]*\w)", prompt)
     if mine:
-        write(mine.group(1), "draft\n")
+        write(mine.group(1), "fixed\n" if re.search("ИСПРАВЬ|REPAIR", prompt) else "draft\n")
         return say(f"Готов {mine.group(1)}, проверил запуском.", f"{mine.group(1)} is ready, I ran it.")
     if re.search("СПРОСИ|ASK", last) and not re.search("Синий|Blue", last):
         return say("Нужно решение.", "I need a decision.") + '\n```mecode-question\n' + json.dumps({"question": say("Какой цвет?", "Which colour?"), "options": [say("Синий", "Blue"), say("Белый", "White")]}, ensure_ascii=False) + '\n```'

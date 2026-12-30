@@ -195,6 +195,8 @@ test('Строка между репликами называет сделанн
   const sum=(...texts)=>JSON.parse(JSON.stringify(fixture().stepsSummary(texts)));
   assert.equal(sum('Размышление').text,'Размышление');
   assert.equal(sum('Размышление','$ cargo test → 0').text,'Выполнена 1 команда','размышления рядом с делом не считаем');
+  assert.equal(sum('По проводам: чат «Камера»').text,'С доски: чат «Камера»','полученное с доски видно и в свёрнутой строке');
+  assert.equal(sum('По проводам: чат «Камера»','$ ls → 0').text,'С доски: чат «Камера» · Выполнена 1 команда');
   assert.equal(sum(...Array(9).fill('Bash: rg total'),'Skill: dataviz').text,'Выполнено 9 команд, открыл навык dataviz');
   const work=sum('Read: D:/w/tokens.rs','Edit: D:/w/tokens.rs\n+4 −3','Edit: D:\\w\\tokens.rs\n+1 −0','Write: D:/w/new.rs\n+12','Write: D:/w/other.rs\n+3','Read: D:/w/hover.png','Grep: total');
   assert.equal(work.text,'Изменил tokens.rs, создал 2 файла, прочитал hover.png, сделал 1 поиск','один файл в разных видах пути — один файл');

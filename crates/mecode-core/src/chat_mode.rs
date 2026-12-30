@@ -19,6 +19,9 @@ pub enum ChatMode {
         turns: usize,
         #[serde(default)]
         tokens: u64,
+        /// Состав подбирает руководитель, работа идёт кругами до цели. Тогда `workers` — кого он может позвать.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crew: Option<CrewChoice>,
     },
     /// «Автопилот».
     Autopilot {
@@ -31,6 +34,19 @@ pub enum ChatMode {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         queue: Vec<String>,
     },
+}
+
+/// Команда до цели: сколько кругов и чем проверяется цель.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CrewChoice {
+    pub rounds: u8,
+    /// Команда, которую Mecode запускает сам после каждого круга.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub check: String,
+    /// Условие словами: по нему судит проверяющий.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub done_when: String,
 }
 
 /// Команда, которую человек запустил из чата. Пока она не отдала итог, чат занят и для соседей на доске.

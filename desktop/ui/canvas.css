@@ -277,6 +277,11 @@
 .canvas-wires { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-wires path { fill: none; stroke-linecap: round; }
 .canvas-wire[data-color] { --wire: var(--tint); }
+/* Провода команды: синий несёт задачу и ответ, красный читает, зелёный исправляет. */
+.canvas-wire[data-role=task] { --wire: light-dark(#3f63d8, #6f90f5); }
+.canvas-wire[data-role=read] { --wire: light-dark(#cf4038, #ee6b62); }
+.canvas-wire[data-role=fix] { --wire: light-dark(#1f9a5b, #55c786); }
+.canvas-wire[data-role] .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); }
 .cwire-hit { stroke: transparent; stroke-width: calc(18px / var(--zoom, 1)); pointer-events: stroke; cursor: pointer; }
 .cwire-glow { stroke: var(--wire); stroke-width: calc(8px / var(--zoom, 1)); opacity: .13; }
 .cwire-line { stroke: var(--wire); stroke-width: calc(1.8px / var(--zoom, 1)); opacity: .85; }

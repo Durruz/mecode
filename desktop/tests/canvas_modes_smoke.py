@@ -163,6 +163,8 @@ def check(w):
 
     # «Команда»: сосед ждёт, пока правки не окажутся в проекте.
     pick(a, "team")
+    # На доске состав по умолчанию подбирает главный (crew_smoke.py), здесь его называет человек.
+    a.locator(".mode-limit[data-key=workers]").select_option("2")
     assert len(setup(a)) == 4, setup(a)
     w.shot("team-setup")
     before = len(agents.asked())

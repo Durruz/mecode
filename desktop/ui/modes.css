@@ -275,3 +275,11 @@ button.mode-file:hover { border-color: var(--line-strong); color: var(--text); }
 .team-launch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); }
 .team-launch > div { flex: 1 1 200px; }
 .team-launch small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+/* Команда до цели: чем проверяется цель и насколько трудна часть */
+.crew-goal { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 12px; flex: 1 1 100%; }
+.crew-field { display: grid; gap: 4px; min-width: 0; font-size: 12.5px; }
+.crew-field input { width: 100%; min-width: 0; min-height: 34px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--text); font: inherit; font-size: 13px; }
+.crew-field input[data-key=check] { font-family: var(--mono); font-size: 12.5px; }
+.crew-field input:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); }
+.crew-level { margin-left: 8px; padding: 1px 8px; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 400; }

@@ -111,7 +111,7 @@ function canvasWord(message) {
   const agent = !["user", "system"].includes(message.author);
   // Просьбы агентам пропускаем, из итогов режимов берём слова без данных карточки.
   const service = message.author === "system" && (message.kind === "pair" || message.kind === "persistent");
-  const body = !service ? text : /^<mecode_/.test(text) ? "" : text.replace(/\s*```mecode-[^]*$/, "");
+  const body = !service ? text.replace(/^.*MECODE_REVIEW:.*$\n?/gm, "") : /^<mecode_/.test(text) ? "" : text.replace(/\s*```mecode-[^]*$/, "");
   return {author: message.author, kind: message.kind, ts: message.ts, text: (question || body).trim().slice(0, 400),
     asks: agent && message.kind === "chat" && Boolean(question || /\?\s*$/.test(text))};
 }

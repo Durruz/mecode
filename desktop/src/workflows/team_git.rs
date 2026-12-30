@@ -338,6 +338,12 @@ pub(super) fn discard(copy: &Path, root: &Path) {
     if inside() != Some(true) {
         return;
     }
+    // Пакеты проекта в копии — ссылка (`crew::borrow`). Сначала убираем её, иначе удаление могло бы зайти в сам проект.
+    for entry in std::fs::read_dir(copy).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink()) && std::fs::remove_dir(entry.path()).is_err() && std::fs::remove_file(entry.path()).is_err() {
+            return;
+        }
+    }
     // Чья это копия, знает она сама. Команду даём из хозяина: папку, в которой стоит процесс, Windows не удалит.
     let owner = Repo::copy(copy).value(None, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(|dir| Repo::copy(Path::new(&dir)));
     let removed = owner.as_ref().is_ok_and(|repo| repo.git(None, &["worktree", "remove", "--force", "--", &copy.to_string_lossy()], None).is_ok());

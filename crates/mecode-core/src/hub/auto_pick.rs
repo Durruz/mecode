@@ -15,6 +15,8 @@ pub(super) struct Wish {
     files: usize,
     plan: bool,
     goal: bool,
+    /// Уровень уже назвал руководитель команды.
+    known: Option<Load>,
 }
 
 fn effort_name(effort: &str) -> &str {
@@ -55,6 +57,7 @@ impl Hub {
             files: source.iter().map(|m| m.attachments.len()).sum(),
             plan,
             goal: st.room.persistent.as_ref().is_some_and(|run| run.active() && run.agent == agent),
+            known: Load::named(&settings.effort),
         })
     }
 
@@ -98,7 +101,8 @@ impl Hub {
         };
         let rows = self.preferences.lock().unwrap().auto_models.get(agent).clone();
         let task = auto_model::Task { text: &wish.text, files: wish.files, plan: wish.plan, goal: wish.goal };
-        let (mut load, mut why) = match task.obvious() {
+        let known = wish.known.map(|load| (load, "уровень назвал руководитель команды"));
+        let (mut load, mut why) = match known.or_else(|| task.obvious()) {
             Some((load, why)) => (load, why.to_owned()),
             None => match self.rate(room_id, spec, cfg, &rows, &catalog, &wish.text, token).await {
                 Ok((load, judge)) => (load, format!("задачу оценила {judge}")),

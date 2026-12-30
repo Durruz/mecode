@@ -54,7 +54,9 @@ window.mecodeCanvas = (() => {
   root.append(world, marquee, empty, picked, bar, notice, problem);
   document.getElementById("chat-panes").after(root);
 
-  let board = {nodes: [], wires: []}, revision = 0, words = {}, loaded = false, isOpen = false;
+  // Окна команды ставит ядро (Board::seat в canvas.rs), в их ID стоит номер запуска.
+  const ofTeam = id => String(id).startsWith("team-");
+  let board = {nodes: [], wires: []}, revision = 0, settled = "", words = {}, loaded = false, isOpen = false;
   let camera = readCamera(), hasCamera = Boolean(camera);
   camera ||= {x: 0, y: 0, zoom: 1};
   let active = null, chosenWire = null, linking = null, labels = [], shown = new Map(), tasksZoom = 0;
@@ -208,7 +210,8 @@ window.mecodeCanvas = (() => {
     const main = view.boards.find(b => b.id === "main");
     revision = view.revision;
     words = view.words;
-    board = {nodes: main.nodes, wires: main.wires.map(w => ({from: w.from, to: w.to, wait: Boolean(w.wait), task: w.task || "", ...shapeOf(w)}))};
+    board = {nodes: main.nodes, wires: main.wires.map(wireOf)};
+    settled = outline(view);
     // Правка, которую окно не успело отправить перед закрытием.
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem(unsavedKey)); } catch { /* запись испорчена, остаётся доска из ядра */ }
@@ -227,6 +230,42 @@ window.mecodeCanvas = (() => {
     loaded = true;
     return !revision && !board.nodes.length;
   }
+  const wireOf = w => ({from: w.from, to: w.to, wait: Boolean(w.wait), task: w.task || "", ...(w.role && {role: w.role}), ...shapeOf(w)});
+  // Доска без окон команды: по ней видно, менял ли её кто-то, кроме ядра.
+  const outline = view => { const {nodes, wires} = view.boards.find(b => b.id === "main"); return JSON.stringify([nodes.filter(n => !ofTeam(n.id)), wires.filter(w => !w.role).map(wireOf)]); };
+  /** Ядро поставило окна команды. Берём их, а то, что человек двигает прямо сейчас, остаётся как у него. */
+  async function adopt(view) {
+    view ||= await request("/api/canvas").catch(() => null);
+    if (!view || view.revision <= revision) return false;
+    const main = view.boards.find(b => b.id === "main"), fresh = new Map(main.nodes.map(n => [n.id, n])), known = new Set(board.nodes.map(n => n.id));
+    const joined = main.nodes.filter(n => ofTeam(n.id) && !known.has(n.id));
+    const shapes = new Map(board.wires.filter(w => w.role).map(w => [wireKey(w), shapeOf(w)])), busy = dirty || saving || gesture;
+    for (const n of board.nodes) if (ofTeam(n.id) && fresh.has(n.id) && n.room !== fresh.get(n.id).room) {
+      // Начался новый круг: в том же окне теперь другой чат.
+      n.room = fresh.get(n.id).room;
+      const window = windows.get(n.id);
+      if (window) lull(window);
+    }
+    board.nodes = [...board.nodes.filter(n => !ofTeam(n.id) || fresh.has(n.id)), ...main.nodes.filter(n => !known.has(n.id) && (ofTeam(n.id) || !busy))];
+    board.wires = [...board.wires.filter(w => !w.role), ...main.wires.filter(w => w.role).map(w => ({...wireOf(w), ...shapes.get(wireKey(w))}))];
+    words = {...view.words, ...words};
+    revision = view.revision;
+    settled = outline(view);
+    if (dirty) save();
+    sync();
+    // Команда появилась под чатом: доска отъезжает, чтобы её было видно целиком. Дальше она отъезжает, только пока человек не сдвинул её сам.
+    if (joined.length && isOpen) {
+      clearTimeout(meetTimer);
+      meetTimer = setTimeout(() => {
+        const team = joined[0].id.replace(/[^-]+$/, ""), wire = board.wires.find(w => w.role && w.to.startsWith(team) && !ofTeam(w.from)), top = wire && byId(wire.from);
+        const still = met?.team !== team || ["x", "y", "zoom"].every(key => camera[key] === met.camera[key]);
+        if (top?.id !== active || !still || gesture || full || document.activeElement?.value) return;
+        void api.showTeam(top.room).then(camera => { met = {team, camera}; });
+      }, 700);
+    }
+    return true;
+  }
+  let meetTimer = 0, met = null;
   async function learnWords() {
     const view = await request("/api/canvas").catch(() => null);
     if (!view) return;
@@ -246,9 +285,15 @@ window.mecodeCanvas = (() => {
     try {
       ({revision} = await request("/api/canvas/main", "PUT", {revision, nodes: board.nodes, wires: board.wires}));
       say(problem, "");
+      settled = outline({boards: [{id: "main", nodes: board.nodes, wires: board.wires}]});
       if (board.nodes.some(n => n.kind === "chat" && !words[n.room] && rooms.get(n.room)?.last_activity)) void learnWords();
     } catch (error) {
-      if (error.message.includes("в другом окне")) { // i18n: слова ядра
+      const view = error.message.includes("в другом окне") && await request("/api/canvas").catch(() => null); // i18n: слова ядра
+      if (view && outline(view) === settled) {
+        // Доску поменяло само ядро: добавляем его окна и сохраняем правку человека ещё раз.
+        dirty = true;
+        await adopt(view);
+      } else if (view) {
         await load().then(sync, () => {});
         toast(tr("Доску изменили в другом окне. Показана свежая версия."));
       } else {
@@ -386,8 +431,8 @@ window.mecodeCanvas = (() => {
     el.style.height = h + "px";
     el.style.zIndex = board.nodes.indexOf(n) + 1;
   }
-  // У чатов команды ходы назначает сценарий, а архивные человек уже убрал с глаз.
-  const placeable = room => Boolean(room) && !room.workflow && !room.archived;
+  // У служебных чатов ходы назначает сценарий, а архивные человек уже убрал с глаз. Участников команды ставит сюда ядро.
+  const placeable = room => Boolean(room) && (!room.workflow || room.team_task) && !room.archived;
   const titleOf = room => !room?.title || room.title === "Новый чат" ? tr("Новый чат") : room.title; // i18n: слова ядра
   const nameOf = n => n.kind === "chat" ? titleOf(rooms.get(n.room))
     : n.kind === "note" ? (n.text || "").trim().split("\n")[0].slice(0, 80) || tr("Заметка")
@@ -602,7 +647,9 @@ window.mecodeCanvas = (() => {
           return dot;
         }));
       }
-      group.task = w.wait ? canvasPlain(w.task) : "";
+      group.task = w.wait || w.role ? canvasPlain(w.task) : "";
+      if (w.role) group.dataset.role = w.role;
+      else delete group.dataset.role;
       group.middle = shape.middle;
       if (from.color) group.dataset.color = from.color;
       else delete group.dataset.color;
@@ -636,10 +683,13 @@ window.mecodeCanvas = (() => {
     const own = () => board.wires.find(w => wireKey(w) === key), wire = own();
     const what = () => from.kind === "note" ? tr`Заметка уйдёт в «${labelOf(to)}» со следующим запросом`
       : from.kind === "site" ? tr`Адрес сайта уйдёт в «${labelOf(to)}» со следующим запросом`
+      : own()?.role === "read" ? tr`«${labelOf(to)}» проверяет работу «${labelOf(from)}»`
+      : own()?.role && !ofTeam(to.id) ? tr`Итог проверки возвращается в «${labelOf(to)}»`
+      : own()?.role ? own().role === "fix" ? tr`«${labelOf(to)}» исправляет то, что нашла проверка` : tr`«${labelOf(to)}» получил задачу из «${labelOf(from)}»`
       : own()?.wait && own().task?.trim() ? tr`Когда «${labelOf(from)}» ответит, «${labelOf(to)}» начнёт сам с этим заданием`
       : tr`Последний ответ из «${labelOf(from)}» уйдёт в «${labelOf(to)}» со следующим запросом`;
     const parts = [node("span", "", what())];
-    if (from.kind === "chat" && wire) {
+    if (from.kind === "chat" && wire && !wire.role) {
       const label = node("label", "canvas-pill-wait"), box = node("input");
       box.type = "checkbox";
       box.checked = Boolean(wire.wait);
@@ -857,8 +907,8 @@ window.mecodeCanvas = (() => {
   const newSite = near => enter(add("site", {url: ""}, near));
   /** Возвращает false, если такому чату на доске не место: его открывают в диалоге. */
   function show(roomId, near) {
-    if (!placeable(rooms.get(roomId))) return false;
     const known = byRoom(roomId);
+    if (!placeable(rooms.get(roomId)) || !known && rooms.get(roomId).workflow) return false;
     // Чат открыт во весь холст: щелчок в списке меняет его на другой, а не возвращает на доску.
     const whole = Boolean(full), n = known || add("chat", {room: roomId}, near);
     if (!n) return true;
@@ -1481,6 +1531,7 @@ window.mecodeCanvas = (() => {
   function receive(event) {
     const id = event.room_id || event.room?.id;
     if (event.type === "links_used") return pulse(event.wires);
+    if (event.type === "canvas_changed") return void (loaded && event.revision > revision && adopt());
     if (event.type === "room_deleted" || (event.type === "room_updated" && event.room.archived)) return void queueMicrotask(() => forget(id));
     if (event.type === "message" && ["chat", "error", "pair", "persistent"].includes(event.message.kind)) {
       const word = canvasWord(event.message);
@@ -1512,6 +1563,21 @@ window.mecodeCanvas = (() => {
 
   const api = {
     open, close, forget, receive, sees, blank, show, newChat, current,
+    holds: id => Boolean(id && byRoom(id)),
+    /** Показывает целиком чат главного и всех, кто сел под ним. */
+    async showTeam(roomId) {
+      if (!loaded) await load();
+      else await adopt();
+      const top = byRoom(roomId);
+      if (!isOpen || !top) return;
+      sync();
+      const team = new Set(board.wires.filter(w => w.role && w.from === top.id).map(w => w.to));
+      for (const w of board.wires) if (w.role && team.has(w.from)) team.add(w.to);
+      choose(top.id);
+      const near = g.fit(extent([top, ...board.nodes.filter(n => team.has(n.id))]), size());
+      fly(near);
+      return near;
+    },
     waits: id => waitText(byRoom(id)),
     isOpen: () => isOpen,
     rooms: () => isOpen ? board.nodes.filter(n => n.kind === "chat").map(n => n.room) : [],
