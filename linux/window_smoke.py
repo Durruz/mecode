@@ -1,9 +1,9 @@
 """The window on Linux the way a person uses it: a chat with the stand-in Claude, the board and dictation.
 
-WebKitWebDriver of the distribution presses the buttons. The microphone is a PulseAudio source that plays a
+WebKitWebDriver presses the buttons; it comes from the build host together with the engine. The microphone is a PulseAudio source that plays a
 recording. Run inside an isolated D-Bus session and Xvfb; screenshots go to dist/window.
 """
-import base64
+import gzip
 import hashlib
 import json
 import os
@@ -56,6 +56,8 @@ class Window:
                 return json.loads(reply.read())["value"]
         except urllib.error.HTTPError as error:
             raise AssertionError(f"{path}: {error.read().decode(errors='replace')[:1500]}") from None
+        except TimeoutError:
+            raise AssertionError(f"{path}: no answer in {timeout} s, {str(body)[:300]}") from None
 
     def run(self, code, *args):
         """Runs the body of an async function in the page."""
@@ -73,12 +75,14 @@ class Window:
             time.sleep(every)
         raise AssertionError(f"not in {seconds} s: {expression}\n" + self.run("return document.body.innerText.slice(-1500)"))
 
-    def picture(self, name):
-        time.sleep(0.6)
-        (SHOTS / f"{name}.png").write_bytes(base64.b64decode(self.send("GET", self.session + "/screenshot")))
-
     def close(self):
         self.send("DELETE", self.session)
+
+
+def picture(name):
+    """The whole screen as a person sees it. The picture of the driver never comes without a graphics card."""
+    time.sleep(0.6)
+    subprocess.run(["import", "-window", "root", str(SHOTS / f"{name}.png")], check=False, timeout=30)
 
 
 def microphone(home):
@@ -119,7 +123,11 @@ def main():
             try:
                 # Without a window manager no window has the keyboard, and the question about the microphone needs a key.
                 started.append(subprocess.Popen(["openbox"], stdout=log, stderr=log))
-                started.append(subprocess.Popen([shutil.which("WebKitWebDriver"), f"--port={port}"], stdout=log, stderr=log))
+                # The driver and the engine speak a private language: one of another version finds no commands.
+                driver = ROOT / "dist/driver/WebKitWebDriver"
+                if driver.is_file():
+                    driver.chmod(0o755)
+                started.append(subprocess.Popen([str(driver if driver.is_file() else shutil.which("WebKitWebDriver")), f"--port={port}"], stdout=log, stderr=log))
                 for _ in range(50):
                     with socket.socket() as probe:
                         if probe.connect_ex(("127.0.0.1", port)) == 0:
@@ -127,7 +135,7 @@ def main():
                     time.sleep(0.1)
                 check(Window(port, image, ["--appimage-extract-and-run", "--data-dir", str(home / "profile")]), project, recording)
             except BaseException:
-                subprocess.run(["import", "-window", "root", str(SHOTS / "failure.png")], check=False)
+                picture("failure")
                 log.flush()
                 print("--- output of the window\n" + (SHOTS / "log.txt").read_text(errors="replace")[-6000:], flush=True)
                 raise
@@ -135,6 +143,44 @@ def main():
                 for process in reversed(started):
                     process.terminate()
                 subprocess.run(["pulseaudio", "--kill"], check=False)
+
+
+def phone(window):
+    """The phone page through the real Cloudflare: the program is downloaded, the address answers, the code lets in."""
+    window.run("await settingInvoke('phone_install')")
+    window.run("await settingInvoke('phone_switch',{on:true})")
+    state = window.wait("settingInvoke('phone_status').then(s=>['on','failed'].includes(s.stage)&&s)", 90, 1)
+    if state["stage"] == "failed":
+        # Cloudflare limits how many addresses one network gets, and all the machines of GitHub share theirs.
+        return print("NOTE no address from Cloudflare:", state["error"], flush=True)
+    address = state["url"]
+
+    def ask(path, body=None, cookie=""):
+        request = urllib.request.Request(address + path, data=body and json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "Origin": address, "Cookie": cookie, "User-Agent": "Mozilla/5.0"})
+        return urllib.request.urlopen(request, timeout=30)
+
+    for attempt in range(30):
+        try:
+            page = ask("/").read()
+            break
+        except urllib.error.URLError as error:  # a new name takes a while to appear in DNS
+            if attempt == 29:
+                raise AssertionError(f"{address}: {error}") from None
+            time.sleep(3)
+    page = (gzip.decompress(page) if page[:2] == b"\x1f\x8b" else page).decode()
+    assert "phone-pair.js" in page, page[:500]
+    try:
+        ask("/api/rooms")
+        raise AssertionError("a stranger sees the chats")
+    except urllib.error.HTTPError as error:
+        assert error.code == 401, error.code
+    code = window.run("return (await settingInvoke('phone_code')).code")
+    cookie = ask("/api/devices/pair", {"code": code, "name": "Phone"}).headers["Set-Cookie"].split(";")[0]
+    rooms = json.loads(ask("/api/rooms", cookie=cookie).read())
+    assert rooms, "the phone does not see the chats"
+    window.run("await settingInvoke('phone_switch',{on:false})")
+    print("PASS a phone signs in through Cloudflare", flush=True)
 
 
 def check(window, project, recording):
@@ -152,14 +198,14 @@ def check(window, project, recording):
     window.run("const d=$('draft');d.value='Hello from Linux';d.dispatchEvent(new Event('input',{bubbles:true}));$('send').click()")
     window.wait("[...messagesFor(activeId).values()].some(m=>m.author==='claude'&&m.text.includes('Linux answers'))")
     window.wait("$('feed').innerText.includes('Linux answers')")
-    window.picture("chat")
+    picture("chat")
     print("PASS the window shows the answer of the agent", flush=True)
 
     window.run("await mecodeCanvas.open()")
     window.run("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Got it')?.click()")
     window.run("mecodeCanvas.show(args[0])", window.run("return [...rooms.keys()][0]"))
     window.wait("document.querySelector('.canvas-window .cw-body')")
-    window.picture("board")
+    picture("board")
     window.run("mecodeCanvas.close()")
     print("PASS the board opens the chat", flush=True)
 
@@ -170,17 +216,18 @@ def check(window, project, recording):
     window.run("$('voice-input').click()")
     # GTK asks once per window: Alt+Y is «Yes».
     time.sleep(1.5)
-    subprocess.run(["import", "-window", "root", str(SHOTS / "question.png")], check=False)
+    picture("question")
     subprocess.run(["xdotool", "key", "alt+y"], check=True)
     window.wait("(()=>{const e=$('inline-error');if(e&&!e.hidden&&e.textContent)throw Error(e.textContent);return $('voice-input').getAttribute('aria-pressed')==='true'})()", 20)
     subprocess.run(["paplay", "--device=voice", str(recording)], check=True)
-    window.picture("voice")
+    picture("voice")
     spoken = time.monotonic()
     window.run("$('voice-input').click()")
     text = window.wait("(()=>{const e=$('inline-error');if(e&&!e.hidden&&e.textContent)throw Error(e.textContent);return $('draft').value})()", 220, 0.5)
-    window.picture("dictated")
+    picture("dictated")
     assert "country" in text.lower(), text
     print(f"PASS dictation in {time.monotonic() - spoken:.0f} s: {text}", flush=True)
+    phone(window)
     window.close()
     system = next(line.split("=", 1)[1].strip().strip('"') for line in open("/etc/os-release") if line.startswith("PRETTY_NAME"))
     print(f"the window works on {system} {platform.machine()}, {engine}, {time.monotonic() - begun:.0f} s")

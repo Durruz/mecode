@@ -84,11 +84,6 @@ const TOOLS: &[Tool] = &[
         binary: "javac.exe",
     },
     Tool {
-        key: "cloudflared",
-        package: "Cloudflare.cloudflared",
-        binary: "cloudflared.exe",
-    },
-    Tool {
         key: "dotnet",
         package: "Microsoft.DotNet.SDK.10",
         binary: "dotnet.exe",

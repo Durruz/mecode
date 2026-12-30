@@ -40,6 +40,18 @@ jobs:
           name: mecode-linux-${{ matrix.machine }}
           path: dist/linux/
           if-no-files-found: error
+      - name: The driver of the same engine for the check of the window
+        run: |
+          sudo apt-get install -y -qq webkit2gtk-driver patchelf
+          mkdir -p dist/driver
+          cp /usr/bin/WebKitWebDriver dist/driver/
+          ldd dist/driver/WebKitWebDriver | awk '$3 ~ /^\// && $1 !~ /^(libc|libm|libglib|libgobject|libgio|libgmodule|libstdc|libgcc)/ {print $3}' | xargs -I{} cp {} dist/driver/
+          patchelf --force-rpath --set-rpath '$ORIGIN' dist/driver/WebKitWebDriver
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: driver-${{ matrix.machine }}
+          path: dist/driver/
+          if-no-files-found: error
   tests:
     name: Tests
     runs-on: ubuntu-22.04
@@ -92,6 +104,10 @@ jobs:
         with:
           name: mecode-linux-${{ matrix.machine }}
           path: dist/linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: driver-${{ matrix.machine }}
+          path: dist/driver
       - name: Install what a desktop system already has
         run: |
           if command -v apt-get >/dev/null; then
@@ -108,9 +124,9 @@ jobs:
         run: |
           if command -v apt-get >/dev/null; then
             sudo=$(command -v sudo || true)
-            $sudo apt-get install -y -qq webkit2gtk-driver openbox imagemagick pulseaudio pulseaudio-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio > /dev/null
+            $sudo apt-get install -y -qq openbox imagemagick pulseaudio pulseaudio-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio > /dev/null
           else
-            dnf install -y -q --allowerasing /usr/bin/WebKitWebDriver openbox ImageMagick pulseaudio pulseaudio-utils gstreamer1-plugins-base gstreamer1-plugins-good > /dev/null
+            dnf install -y -q --allowerasing openbox ImageMagick pulseaudio pulseaudio-utils gstreamer1-plugins-base gstreamer1-plugins-good > /dev/null
           fi
       - name: Chat, board and dictation in the window
         if: ${{ !cancelled() }}

@@ -464,7 +464,9 @@ window.mecodeCanvas = (() => {
       put(view.agent, target === "all" ? tr("Все агенты") : names[target] || tr("Агент"));
       put(view.cardTitle, name);
       put(view.cardText, stateText);
-      put(view.cardWords, !waiting && state.step || canvasPlain(word?.text));
+      // Слова самого Mecode приходят из ядра по-русски, слова агента остаются как есть.
+      const said = canvasPlain(word?.text);
+      put(view.cardWords, !waiting && state.step || (word?.author === "system" ? trCore(said.replace(/\.$/, "")) : said));
       if (view.face.dataset.agent !== agent) {
         view.face.dataset.agent = agent;
         view.face.replaceChildren(agent === "all" ? glyph("chat") : canvasFace(agent), node("span", "", agent === "all" ? tr("Все агенты") : names[agent] || tr("Агент")));

@@ -16,11 +16,11 @@ Open **Settings** at the bottom of the left panel. **Ctrl+F** starts the search,
 | Keyboard | Shortcuts for history, panels, the message field and terminal, with a check for conflicts |
 | Notifications | When to notify, permissions and a test notification |
 | Updates | Updating Mecode, history, other versions, background checks and separate updates for Windows tools |
-| Mecode help | 12 answers with search and direct links to settings |
+| Mecode help | Common questions with search and direct links to settings |
 | Model connections | Local models and cloud APIs: OpenAI Chat Completions and Anthropic Messages |
-| Accounts | Separate Codex and Claude Code subscription profiles, manual switching and the remaining quota |
+| Accounts | Separate Codex and Claude Code subscription profiles, bars with the remaining quota, manual and automatic switching, going on after the limit resets |
 | Agents | Claude Code profiles with their own API and models. The key is stored in Windows Credential Manager |
-| Providers | Whether the CLI is installed, turning providers on and off, model, reasoning and access for new chats |
+| Providers | Whether the CLI is installed, turning providers on and off, model, reasoning and access for new chats. **Choosing a model** sets what to take for simple, usual and hard tasks when **Choose for me** is selected |
 | AI services | Automatic titles for new chats |
 | Codex provider | Memory, subagents, fast mode and context optimization |
 | Claude Code provider | Memory, available features and the context threshold (600K tokens by default). **Quick replies** keep Claude Code open for 5 minutes after an answer |
@@ -42,7 +42,8 @@ Open **Settings** at the bottom of the left panel. **Ctrl+F** starts the search,
 | Environment variables | Variables for all projects and for single folders. Values are hidden in the interface but saved in the local config, so keep backups private |
 | Browser | Rewriting localhost links and opening pages in the chat panel or system browser |
 | Computers | Local HTTPS server, network, QR code, browser permissions, diagnostics and keeping the computer awake |
-| Mobile devices | Address of an external HTTPS server. To connect over Wi-Fi to this PC use **Computers** |
+| Phone | The same window in a phone browser, at home and over mobile internet: address, QR code, connected phones, your own domain. Below it is the address of a separate Mecode server. [How to connect](PHONE.md) |
+| Computer control | The agent-desktop program, mouse and keyboard, programs allowed without asking. [What is always off limits](USER-GUIDE.md#computer-control) |
 | Parallel work | How many agents can work at the same time. The rest wait in the queue |
 | Storage and cleanup | When to archive chats and when to delete archived ones. Turn deletion off to keep the history forever |
 | Experimental features | [Microsoft FreeHand](../FREEHAND.md) (RU): check, sign-in, models and turning the agent on. Shortcut: `Ctrl+Alt+9` |
@@ -63,13 +64,17 @@ Click the version number at the bottom of the chat panel or in the settings head
 Open **Settings → Accounts** or press **Ctrl+Shift+U**. To switch quickly, click the profile name in the limits card. Codex and Claude Code accounts are managed separately.
 
 1. Choose a provider, click **Add account**, give it a name and finish the CLI sign-in in your browser. Mecode does not limit the number of profiles. **Main** uses the CLI's standard sign-in.
-2. To switch manually, click a profile. The shared choice applies to all chats without a pinned account. For one chat use the **For chat** field. Running and queued tasks must finish first.
+2. To switch manually, click a profile. The shared choice applies to all chats without a pinned account. For one chat use the **Account of this chat** field. Running and queued tasks must finish first.
 3. Open **Thresholds** for an account. **Keep 20% and 10%** keeps that much in reserve for 5 hours and for the week. You can enter other values from 0 to 100. Other profiles start with both thresholds at 0%. To leave an account out of automatic selection, clear its checkbox.
 4. Turn on **Auto-switching** for the provider. It is off by default. In this example, when 20% of the 5-hour limit **or** 10% of the weekly limit is left, Mecode pauses new messages from this account and checks the others.
 
-**Priority** sets whether accounts are tried by list order or by remainder. In the second case Mecode starts with the largest known reserve above the thresholds. Only fresh, confirmed limits count. If no profile fits, the check repeats in two minutes. For Claude Code, checking limits sends a short Haiku request that uses part of the quota.
+**Who to choose first** sets whether accounts are tried by list order or by remainder. In the second case Mecode starts with the largest known reserve above the thresholds. Only fresh, confirmed limits count. If no profile fits, the check repeats in two minutes. For Claude Code, checking limits sends a short Haiku request that uses part of the quota.
 
-Thresholds are checked after the CLI reports its data, so a request that has already started can use part of the reserve. Switching accounts keeps the Mecode chat and draft, and the new profile starts its own CLI session. Unfinished requests are not repeated automatically. Extra profiles keep their data in `cli-accounts` inside the Mecode folder. Do not publish it.
+Thresholds are checked after the CLI reports its data, so a request that has already started can use part of the reserve. Switching accounts keeps the Mecode chat and draft. The new profile starts its own CLI session, so Mecode gives the agent the task, the plan, the list of changed files and the last messages, and it goes on from the same place.
+
+**Continue when the limit resets** helps when no other account is free. The chat shows when it will go on, waits and takes up the work itself. You can cancel the wait in the **Limit reached** card. Mecode must stay open.
+
+Extra profiles keep their data in `cli-accounts` inside the Mecode folder. Do not publish it.
 
 When you add a Codex profile or change the system sign-in, Mecode opens your default browser and copies the sign-in link. Until you finish, **Open in browser** and **Copy link** stay available in the accounts section.
 

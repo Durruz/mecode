@@ -47,12 +47,18 @@ pub struct Cloudflare {
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-fn find() -> Option<PathBuf> {
+/// Сначала программа, которую поставил Mecode, потом установленная в системе.
+fn find(own: &std::path::Path) -> Option<PathBuf> {
     let name = if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" };
+    #[cfg(unix)]
+    let ready = |file: &PathBuf| std::os::unix::fs::PermissionsExt::mode(&match file.metadata() { Ok(meta) if meta.is_file() => meta.permissions(), _ => return false }) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let ready = |file: &PathBuf| file.is_file();
     let fixed = [("ProgramFiles(x86)", "cloudflared"), ("ProgramFiles", "cloudflared"), ("LOCALAPPDATA", "Microsoft/WinGet/Links")]
         .into_iter().filter_map(|(root, folder)| Some(PathBuf::from(std::env::var_os(root)?).join(folder)));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    fixed.chain(std::env::split_paths(&path)).filter(|folder| folder.is_absolute()).map(|folder| folder.join(name)).find(|file| file.is_file())
+    std::iter::once(own.to_owned()).chain(fixed).chain(std::env::split_paths(&path)).filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name)).find(ready)
 }
 
 impl Cloudflare {
@@ -125,7 +131,7 @@ impl Cloudflare {
 
     /// Возвращает, через сколько секунд повторить.
     async fn attempt(&self, port: u16, tell: &(impl Fn(Option<&str>) + Send + Sync)) -> u64 {
-        let Some(program) = self.program.clone().or_else(find) else {
+        let Some(program) = self.program.clone().or_else(|| find(&self.data)) else {
             self.set("missing", None);
             return 4;
         };
@@ -234,6 +240,8 @@ mod tests {
         assert_eq!(run().await.unwrap(), 10);
         assert!(cloudflare.status()["error"].as_str().unwrap().contains("Unable to establish"));
         cloudflare.forget();
+        std::fs::write(dir.join("cloudflared.exe"), "").unwrap();
+        assert_eq!(find(&dir), Some(dir.join("cloudflared.exe")), "программа, которую поставил Mecode");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -255,7 +255,7 @@ fn main() {
             workspace::workspace_open_app,
             workspace::workspace_reveal_file,
             workspace::workspace_pr_status,
-            phone::phone_status, phone::phone_switch, phone::phone_address, phone::phone_code,
+            phone::phone_status, phone::phone_install, phone::phone_switch, phone::phone_address, phone::phone_code,
             lan_status, lan_switch, mobile::lan_networks, mobile::lan_prepare, mobile::lan_qr,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,

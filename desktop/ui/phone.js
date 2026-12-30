@@ -1,7 +1,7 @@
 "use strict";
 // Настройки → Телефон: то же окно Mecode в браузере телефона. Вход, адрес и список команд держит приложение (phone.rs).
 const phoneStages = {
-  starting: tr("Получаем адрес. Обычно это несколько секунд."), missing: tr("Нужна бесплатная программа cloudflared: она соединяет телефон с этим компьютером."),
+  starting: tr("Получаем адрес. Обычно это несколько секунд."), missing: tr("Нужна бесплатная программа cloudflared: она соединяет телефон с этим компьютером. Mecode скачает её со страницы Cloudflare на GitHub, это около 50 МБ."),
   failed: tr("Адрес не получен. Mecode пробует снова."), on: tr("Готово, можно подключать телефон.")
 };
 
@@ -39,7 +39,7 @@ async function renderPhoneSettings(page) {
   }));
   const install = settingsButton(tr("Установить cloudflared"), () => attempt(install, async () => {
     install.textContent = tr("Устанавливаем…");
-    try { await settingInvoke("setup_tool", {key: "cloudflared", upgrade: false}); }
+    try { await settingInvoke("phone_install"); }
     finally { install.textContent = tr("Установить cloudflared"); }
   }), "bb-button");
   const connect = settingsButton(tr("Подключить телефон"), () => attempt(connect, async () => {
@@ -92,7 +92,7 @@ async function renderPhoneSettings(page) {
     status.hidden = !state.on;
     const [title, note] = status.querySelectorAll("strong, small").length > 1 ? status.querySelectorAll("strong, small") : [status.querySelector("strong"), status.firstElementChild.appendChild(node("small"))];
     writeText(title, state.stage === "on" ? state.url : state.stage === "missing" ? tr("Нет программы cloudflared") : tr("Соединяемся"));
-    writeText(note, [phoneStages[state.stage], state.error && trCore(state.error)].filter(Boolean).join(" "));
+    writeText(note, state.loading == null ? [phoneStages[state.stage], state.error && trCore(state.error)].filter(Boolean).join(" ") : tr`Скачано ${state.loading} %`);
     install.remove();
     connect.remove();
     if (state.stage === "missing") status.append(install);

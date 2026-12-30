@@ -72,7 +72,7 @@ function changesCard(message) {
   function paint() {
     const undone=Boolean(rooms.get(roomId)?.undone?.includes(message.seq));
     card.classList.toggle("is-undone",undone);
-    undo.textContent=undone?tr("Вернуть"):tr("Отменить");
+    undo.textContent=undone?tr("Вернуть"):tr("Отменить¦правки");
     undo.title=undone?tr("Вернуть правки этого ответа"):tr("Вернуть файлы как было до этого ответа");
   }
   card.paint=paint;

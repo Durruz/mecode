@@ -2,12 +2,42 @@
 //!
 //! Список команд короткий и явный. Терминал, установка программ, ключи, плагины с кодом и окна Windows остаются за
 //! компьютером: телефон можно потерять, а у агентов на этом компьютере бывают права администратора.
+use crate::fetch::{client, download, Asset};
 use crate::*;
 use mecode_server::{Commands, Files, Phone};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
+
+/// Программа туннеля: один файл со страницы выпусков Cloudflare, лицензия Apache 2.0. Сумма взята оттуда же.
+#[cfg(all(windows, target_arch = "x86_64"))]
+const CLOUDFLARED: Option<Asset> = Some(Asset {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe",
+    file: "cloudflared.exe",
+    bytes: 56_006_800,
+    sha256: "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264",
+});
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const CLOUDFLARED: Option<Asset> = Some(Asset {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64",
+    file: "cloudflared",
+    bytes: 40_733_367,
+    sha256: "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2",
+});
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const CLOUDFLARED: Option<Asset> = Some(Asset {
+    url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-arm64",
+    file: "cloudflared",
+    bytes: 38_129_246,
+    sha256: "4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947",
+});
+#[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
+const CLOUDFLARED: Option<Asset> = None;
+
+/// Сколько байт программы уже скачано. Ноль — сейчас ничего не скачивается.
+static LOADED: AtomicU64 = AtomicU64::new(0);
 
 pub fn files(app: AppHandle) -> Files {
     Arc::new(move |path| {
@@ -121,7 +151,27 @@ const ELSEWHERE: &str = "Это действие доступно на комп�
 
 #[tauri::command]
 pub fn phone_status(phone: State<'_, Arc<Phone>>) -> Value {
-    phone.status()
+    let mut status = phone.status();
+    if let (Some(asset), done @ 1..) = (CLOUDFLARED, LOADED.load(Ordering::Relaxed)) { status["loading"] = json!(done * 100 / asset.bytes); }
+    status
+}
+
+/// Программу ставит человек кнопкой. Она ложится в папку Mecode, поэтому прав администратора не нужно.
+#[tauri::command]
+pub async fn phone_install(hub: State<'_, Arc<Hub>>) -> Result<(), String> {
+    let asset = CLOUDFLARED.ok_or("Для этой системы программы cloudflared нет. Установите её сами")?;
+    if LOADED.swap(1, Ordering::SeqCst) > 0 { return Err("Загрузка уже идёт".into()); }
+    let folder = hub.data_dir().join("phone");
+    let done = async {
+        std::fs::create_dir_all(&folder).map_err(|e| format!("Не удалось создать папку. {e}"))?;
+        download(&client()?, &folder, &asset, &AtomicBool::new(false), |done| LOADED.store(done.max(1), Ordering::Relaxed)).await
+    }.await;
+    LOADED.store(0, Ordering::SeqCst);
+    let program = done?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+    let _ = program;
+    Ok(())
 }
 
 #[tauri::command]

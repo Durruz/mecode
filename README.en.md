@@ -1,12 +1,12 @@
-# Mecode: AI coding agents on Windows
+# Mecode: AI coding agents on Windows and Linux
 
 [Русский](README.md) · **English** · [Website](https://durruz.github.io/mecode/en/)
 
-Linux preview builds include an x86_64 AppImage and a standalone browser server. See the [Linux build and launch instructions](docs/LINUX.md).
-
-**Chat with agents, project files, Git and a terminal in one Windows window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
+**Chat with agents, project files, Git and a terminal in one window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
 <a href="https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.15.1 for Windows x64"></a>
+
+**Linux:** [x86_64](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x86_64.AppImage) · [ARM](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_aarch64.AppImage) · [how to start it](docs/LINUX.md) (in Russian)
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
@@ -34,12 +34,26 @@ Wires also pass notes and site addresses. To ask everyone at once, select the ca
 
 [Everything you can do on the canvas](docs/en/USER-GUIDE.md#chat-canvas)
 
+**Run recording** shows who worked when, what was passed on and where it broke. You can repeat the work from any step.
+
+![A run recording on the canvas: tracks of the participants and what they passed on](docs/screenshots/replay-en.png)
+
+## Mecode on a phone
+
+The phone opens the same window as the computer, canvas included. It works at home and over mobile internet: turn on **Settings → Phone** and point the camera at the QR code. [Connecting and security](docs/en/PHONE.md)
+
+<img src="docs/screenshots/phone-en.png" width="480" alt="Mecode on a phone: a chat with Claude and the canvas with chats">
+
+## An agent at the computer
+
+An agent can work in programs for you: open a window, read it, press a button, type text. Mecode asks about every new program. Banks, passwords, administrator windows and the command line are always off limits. [How to turn it on](docs/en/USER-GUIDE.md#computer-control)
+
 ## Three ways to work
 
 Choose a mode in the list above the message field. You see who does what and can change any agent.
 
 - **With review.** One agent does the task, another reviews it, the first one fixes the findings. No copying answers by hand.
-- **Team.** A lead splits a big task into parts, workers do them at the same time in copies of the project, a reviewer checks everything together. You approve the plan and decide when the changes move to the project.
+- **Team.** A lead splits a big task into parts, workers do them at the same time in copies of the project, a reviewer checks everything together. You approve the plan and decide when the changes move to the project. The lead can also choose the workers: then the team works in rounds until a check confirms the goal.
 - **Autopilot.** Write a goal, for example “All tests pass”. The agent works towards it step by step until it gets there or reaches the time or step limit.
 
 ![A team at work: Claude split the task, Codex and DeepSeek are doing their parts](docs/screenshots/team-en.png)

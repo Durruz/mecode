@@ -34,6 +34,11 @@ interface Room {
   mode?: ChatMode;                              // выбранный режим, нет — обычный чат
   teams?: { run: string; ready?: true }[];      // запущенные отсюда команды без итога; ready — правки ждут переноса в проект
   handed?: string[];                            // задания с проводов доски: ждут, пока чат освободится
+  undone?: number[];                            // ответы, правки которых человек отменил: seq карточки изменений
+  auto?: Partial<Record<AgentId, AutoPick>>;    // модель, которую подобрал Mecode, и ступень выше
+  resume?: { agent: AgentId; at: string };      // лимит кончился: когда чат продолжит сам
+  seat?: string;                                // окно доски, в которое сел участник команды
+  computer?: true;                              // агентам этого чата разрешено управлять программами
   agents: Partial<Record<AgentId, AgentSettings>>;
   context: Partial<Record<AgentId, ContextUsage>>;
   sessions: Partial<Record<AgentId, string>>;  // служебное
@@ -41,7 +46,8 @@ interface Room {
 }
 type ChatMode =
   | { kind: "pair"; doer: AgentId; reviewer: AgentId; max_rounds: number }
-  | { kind: "team"; lead: AgentId; workers: AgentId[]; reviewer: AgentId; turns: number; tokens?: number }
+  | { kind: "team"; lead: AgentId; workers: AgentId[]; reviewer: AgentId; turns: number; tokens?: number;
+      crew?: { rounds: number; check?: string; done_when?: string } }  // команда до цели: workers — кого может позвать главный
   | { kind: "autopilot"; agent: AgentId; minutes: number; steps: number; tokens?: number; queue?: string[] };
 interface RoomView extends Room { busy: AgentId[]; queued: AgentId[] }
 type Permission = "read" | "edits" | "auto" | "full";
@@ -143,6 +149,17 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
 | GET | `/api/canvas` | — | `{revision, boards: Board[], words}` — доска чатов. `words` содержит последние слова чатов на доске: `{author, kind, ts, text, asks}`, где `asks` означает, что агент ждёт ответа |
 | PUT | `/api/canvas/{board}` | `{revision, nodes: Node[], wires: Wire[]}` | `{revision}`. Сейчас доска одна, её ID — `main`. Если `revision` устарела, правка отклоняется: перечитайте доску. Провода с `wait` не могут образовывать круг. Форму линии задают `from_side`, `to_side` (`top`, `right`, `bottom`, `left`) и `bends` (до 24 изгибов `{at, x, y}`): без них провод ведёт окно. Окна удалённых чатов и провода без концов ядро убирает само |
+| POST | `/api/runs/{id}/repeat` | — | `Room` — повтор с шага записи: чат получает то же сообщение ещё раз и отвечает заново, дальше работа идёт по проводам |
+| GET | `/api/replays` | — | До 20 записей прогонов: `{id, title, lanes, turns, passes, tokens, estimated, seconds, broken?}`. `lanes` — окна, `turns` — кто когда работал (`x` и `end` от 0 до 1 — место на ленте), `passes` — что кому передано, `broken` — номер хода, на котором сломалось |
+| POST | `/api/canvas/arrange` | `{kind: "grid" \| "row" \| "groups", boxes: {id, x, y, w, h, group?, title?, rank?}[], wires?: [string, string][], aspect?}` | `{spots: Record<string, {x, y}>, labels: {text, count, x, y}[]}` — новые места окон. Доску не меняет |
+| PUT | `/api/rooms/{id}/resume` | `{agent, wait: boolean}` | `{ok}` — продолжить самому, когда обновится лимит. `wait: false` отменяет ожидание |
+| POST | `/api/rooms/{id}/agents/{agent}/raise` | `{accept: boolean}` | `Room` — взять модель на ступень выше и решить заново или отказаться. Доступно, когда выбрано «Подобрать самому» |
+| GET | `/api/rooms/{id}/changes/{seq}?path=…&part=…` | — | `{diff}` — разница одного файла с карточки изменений. `part` — номер репозитория, если в папке их несколько |
+| PUT | `/api/rooms/{id}/changes/{seq}` | `{undo: boolean}` | `{ok}` — отменить правки ответа или вернуть их. Если файлы с тех пор изменились, ядро отказывает |
+| GET | `/api/computer` | — | `{ready, version, codex, holder?, ask?}` — установлен ли agent-desktop, кто управляет компьютером и о чём спрашивает |
+| POST | `/api/computer/answer` | `{id, answer: "yes" \| "always" \| "no"}` | То же состояние. Ответ на вопрос о программе |
+| POST | `/api/computer/stop` | — | То же состояние. Останавливает агента, который управляет компьютером |
+| PUT | `/api/rooms/{id}/computer` | `{on: boolean}` | `{ok}` — разрешить агентам чата управлять программами |
 | POST | `/api/rooms/{id}/pair` | `{task, doer, reviewer, max_rounds?: 1–3, attachments?: string[]}` | `PairRun` — «Сделать и проверить». `doer` выполняет задачу, `reviewer` (`claude` или `codex`) проверяет в режиме `read`, `doer` исправляет. По умолчанию не больше двух проверок. Состояние лежит в `Room.pair`, итог приходит сообщением `kind: "pair"` с блоком `mecode-pair` |
 | GET | `/api/agents/ready` | — | `{claude: {version, signed_in}, codex: {…}}`. `version: null` — программа не найдена, `signed_in: null` — CLI не сообщил о входе. Запускает оба CLI |
 | POST | `/api/rooms/{id}/code` | `{program, ops, limits?}` | `CodeRunRecord` — итог вызова Code Mode: `status, output, error, sandboxed, subqueries, truncated, duration_ms`. Программа до 20 000 символов, операции из `list_files, read_file, search, count_lines`, лимиты — тайм-аут, размер результата и число подзапросов. Запуск без изоляции ОС через API не выдаётся |
@@ -160,7 +177,7 @@ interface Limits { plan: string | null; account: string | null;
 | GET | `/api/mcp/servers` | — | `McpServerView[]` — реестр MCP-серверов целиком, включая отключённые (`disabled: true`). Поля — `id, name, command, args, env, disabled?` |
 | PUT | `/api/mcp/servers/{id}` | `{name, command, args, env, disabled?}` | `McpServerView[]` после сохранения. ID — латинские буквы и цифры, до 64 символов |
 | DELETE | `/api/mcp/servers/{id}` | — | `McpServerView[]` после удаления |
-| GET | `/api/devices` | — | `{devices: {id, name, created_at, last_seen_at, revoked}[]}` — привязанные устройства |
+| GET | `/api/devices` | — | `{devices: {id, name, created_at, last_seen_at, revoked, access}[]}` — привязанные устройства. `access: "full"` — телефон с полным окном |
 | POST | `/api/devices/pairing-codes` | — | `{code, ttl_sec}` — одноразовый код привязки. Действует 5 минут, не более 8 активных одновременно |
 | POST | `/api/devices/pair` | `{code, name?}` | `{id, name, token}` и `Set-Cookie: mecode_device=…` на год. Код одноразовый; на сервере хранится только SHA-256 токена |
 | DELETE | `/api/devices/{id}` | — | `{ok}` — отзыв доступа: сессия устройства перестаёт действовать немедленно |
@@ -168,6 +185,10 @@ interface Limits { plan: string | null; account: string | null;
 Ошибки операций ядра возвращаются как HTTP 400 с JSON `{error: string}`. У файлового маршрута ответы 403 и 404 текстовые. Поля `Preferences` и их значения по умолчанию описаны в [структуре настроек ядра](../crates/mecode-core/src/preferences.rs).
 
 Доступ через HTTPS-прокси: данные и команды требуют входа владельца (заголовок `X-Mecode-Authenticated`, который выставляет прокси) или cookie привязанного устройства. Без входа отдаются только оболочка интерфейса (`/`, `/notifications.js`, `/mecode.webmanifest`, `/mecode.png`) и обмен кодом привязки (`/api/devices/pair`); данные комнат ими недоступны. Устройство не управляет списком устройств: выдача кодов и отзыв — только владелец.
+
+**Вход с телефона** ([PHONE.md](PHONE.md)) — отдельный слушатель `127.0.0.1:8460`, к нему ведёт туннель Cloudflare. Он отдаёт файлы окна и тот же API, но пускает только с cookie `__Host-mecode_phone` и с адреса, который сейчас действует. Заголовкам прокси он не верит. Закрыты `/api/devices`, `/api/mcp`, `/api/settings/environment` и `/api/computer/mcp`. Команды окна идут через `POST /api/app/command {cmd, args}`: разрешён короткий список из `desktop/src/phone.rs`, остальные отвечают «Это действие доступно на компьютере».
+
+`POST /api/computer/mcp` — вход для агентов по MCP. Ключ API там не нужен: у каждого хода свой ключ, и он открывает только инструменты управления компьютером.
 
 Именованные профили ACP хранятся в `acp_profiles` с версией схемы `1`. При создании клиент генерирует UUID и отправляет PATCH в `/api/settings`.
 
@@ -237,8 +258,12 @@ interface Limits { plan: string | null; account: string | null;
 { type: "limits",       agent: AgentId, limits: Limits }
 { type: "links_used",   room_id: string, agent: AgentId, wires: { board: string, from: string, to: string }[] } // агент получил содержимое связанных окон доски
 { type: "memory_used",  room_id: string, agent: AgentId, note_ids: string[], notes: string[], folders: number, instructions: boolean }
+{ type: "canvas_changed", revision: number } // доску изменило ядро: команда поставила на неё свои окна
+{ type: "computer", state: { ready, version, codex, holder?, ask? } } // кто управляет компьютером и о чём спрашивает
 { type: "resync" }   // клиент отстал — перечитать комнаты/сообщения через REST
 ```
+
+У сообщения-ошибки в событии и в истории есть поле `issue: { id, agent? }`: разбор причины (`limit`, `auth`, `offline`, `overloaded`, `missing` и другие). На диск он не пишется.
 
 По умолчанию каждое событие `delta` содержит весь накопленный текст. Заменяйте им предыдущий черновик. Убирайте черновик при получении `message` с видом `chat` или `error` от того же автора либо `agent_status` с `busy: false`.
 

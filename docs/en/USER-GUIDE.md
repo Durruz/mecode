@@ -1,12 +1,14 @@
-# Mecode for Windows: user guide
+# Mecode user guide
 
 [Русский](../USER-GUIDE.md) · **English** · [Settings](SETTINGS.md) · [README](../../README.en.md)
+
+Mecode is the same on Windows and Linux; what is different on Linux is described [separately](../LINUX.md) (RU). The same window also opens [on a phone](PHONE.md).
 
 > The English interface needs Mecode 0.14.0 or newer. Links marked “RU” lead to pages in Russian.
 
 ## Installation and first launch
 
-1. Run the Mecode installer from [Releases](https://github.com/Durruz/mecode/releases/latest) or from a local build. It installs the app for the current user. If WebView2 is missing, the installer may need the internet.
+1. Run the Mecode installer from [Releases](https://github.com/Durruz/mecode/releases/latest) or from a local build. It installs the app for the current user. If WebView2 is missing, the installer may need the internet. For Linux take the AppImage from the same page: [how to start it](../LINUX.md) (RU).
 2. On the first launch a wizard opens. Start by choosing the window language. On the **Basics** step the wizard checks WebView2, Git with Git Bash, Node.js, Python and uv. If something is missing, click **Install missing**. Windows may ask for permission. You do not need to restart Mecode afterwards.
 3. On the next steps choose a design, other programs and browser extensions. You can skip any step. The wizard is always available under **Settings → Setup wizard**.
 4. The **Agents** step installs Claude Code and Codex and opens the sign-in page in your browser. One agent is enough to start. If you already have the Codex app, you do not need to install Codex separately. Instead of these two you can use [FreeHand](../FREEHAND.md) (RU). It is built in but needs Python 3.10+, Git Bash, its own sign-in and full access without a sandbox.
@@ -20,10 +22,12 @@ Click the version number at the bottom of the chat panel, then **Check for updat
 
 ## Accounts, models and a second chat
 
-1. Press **Ctrl+Shift+U**, choose Codex or Claude Code and add an account. Set the thresholds and, if you like, turn on auto-switching. Each provider switches on its own.
-2. Choose a model and reasoning level below the message field. The lightning button turns on fast mode. The ∞ button for GPT-6.3 Astra turns on Persistent. If your profile has not confirmed support for a mode, its button is hidden.
+1. Press **Ctrl+Shift+U** or open **Settings → Accounts**. The bars show how much is left for 5 hours and for the week. There you also add an account, set thresholds and turn on **Auto-switching**. Each provider switches on its own.
+2. Choose a model and reasoning level below the message field. If you would rather not choose, take **Choose for me**: [how it works](#model-reasoning-access-and-limits). The lightning button turns on fast mode. The ∞ button for GPT-6.3 Astra turns on Persistent. If your profile has not confirmed support for a mode, its button is hidden.
 3. To preview a request, choose Codex and click **+ → What Codex receives**. You can change how instructions are sent under **Settings → Codex provider → Context optimization**.
 4. Click **Open a second chat** or **Create a chat side by side**. At the top of the second panel you can choose another conversation.
+
+**When the limit runs out.** With auto-switching, Mecode takes another account that has quota left. The new account cannot see the old session, so the agent gets the task, the plan, the list of changed files and the last messages and goes on from the same place. If there is no other account, click **Continue** in the **Limit reached** card after the limit resets. To let the chat take up the work itself, turn on **Continue when the limit resets**.
 
 [How thresholds and session changes work](SETTINGS.md#codex-and-claude-code-accounts)
 
@@ -48,7 +52,7 @@ Data is stored in `%APPDATA%\mecode`. To open a separate profile run `mecode.exe
 | Projects | Add an existing folder from the sidebar or the project settings. In the project editor set instructions, notes and extra folders | Registered projects and their context by folder |
 | History and archive | Open **Archive** or search the list. Chat search filters the list, message search opens the message it found | The archive keeps the chat and its history. Automatic archiving and deletion have separate terms |
 | Start screen | Open an empty chat. **Overview**, **Models** and **Limits** show statistics and provider data for 7, 30 or 90 days | Statistics come from the app's own data. A new profile shows zeros |
-| Recipients | Choose a recipient above the message field, or write `@codex`, `@claude`, `@acp`, an ACP profile's mention or `@all` | Each agent has its own session. The agent you mention gets the new messages with their authors |
+| Recipients | Choose a recipient above the message field, or write `@codex`, `@claude`, `@acp`, an ACP profile's mention or `@all`. Who a new chat writes to is set under **Settings → General → Recipient in a new chat** | Each agent has its own session. The agent you mention gets the new messages with their authors |
 | Attachments | Drag files and folders from File Explorer or click **+**. Files of up to 100 MiB are copied when you send the message. Folders and larger files are attached **by path**, without copying. **×** removes an attachment from the draft | An attachment by path gives the agent the location of the original. Access depends on permissions. If the original is moved or deleted, the link stops working |
 | Controlling a turn | Enter puts a new message in the queue. **Send now** or Ctrl+Enter delivers it right away: Claude and Codex read it without stopping, any other agent stops and starts with it. Use the stop button to end the active turn | After you stop a turn, edits already made stay on disk |
 | Side question | In Claude's card click **Ask on the side**, type a question and press Enter. Your draft is kept. You can also write `/btw what is the plan?` | The main work goes on. The side request uses a copy of the conversation and counts towards the model's limit. The answer appears only in the card and is not saved |
@@ -95,6 +99,22 @@ The folder can be without Git or have unfinished changes: the team starts from w
 
 **Details** on the card opens the tasks, reports, changes and the chat of every member. You can also stop one of them there. The chat stays free while the team works, so you can write about something else. The default limit is 16 replies for the whole team.
 
+#### A team that works until the goal
+
+You do not have to split the work yourself. In the list of workers choose **The lead chooses the workers** and write the result you need.
+
+1. The lead looks at the project, picks workers for the task and suggests a model for each. You see the plan before the work starts.
+2. The workers do their parts. Then Mecode runs your check command, and the reviewer decides whether the goal is reached.
+3. If it is not, the lead hands out fixes and the round repeats.
+
+In the team settings you can set:
+
+- **Check with a command**, for example `npm test`. While the command fails, the goal does not count as reached, whatever the agents say.
+- **The goal is reached when**: a condition for the reviewer, for example “all tests pass”.
+- **How many times the work can be fixed and checked again**: the limit of rounds. When they run out, you decide: **One more round** or finish.
+
+**Show on the canvas** places the windows of the whole team below this chat. You can see who is doing what and look into every window.
+
 ### Autopilot
 
 Choose **Autopilot** and write the result you need, for example “All tests pass”. The agent takes a step, checks it and moves on to the next one.
@@ -111,6 +131,7 @@ Autopilot is not the ∞ Persistent level in Codex. Mecode runs the steps, so th
 ## Model, reasoning, access and limits
 
 - **Model and reasoning.** Click the model name at the bottom of the message field and choose a provider and model. The scale shows the levels the model offers. **Fast mode** appears only if the model supports it. It uses your limit faster, and for Claude it may be billed separately.
+- **Choose for me.** This item is in the model list. A simple task gets a fast model, a hard one gets a strong model. The line above the answer says what was chosen and why. The choice is made once per chat, because changing the model in the middle of a conversation costs more. If the answer did not work out, Mecode offers a stronger model but never takes it without your consent. Set the models for simple, usual and hard tasks under **Settings → Providers → Choosing a model**.
 - **Access.** **Read only** blocks writing with the provider's sandbox, if it has one. **Allow edits** permits writing in the working folder. **Auto-review** and **Full access** depend on the provider. A project can restrict a chat's mode, and **Plan** switches to reading. An external ACP process runs with your Windows user's rights, so connect only agents you trust.
 - **Limits.** In the limits panel you can switch providers and refresh the data. An update error applies only to the provider it names, and the last data received stays on screen. If there is a problem, check the CLI sign-in, the subscription and the restrictions of the model you chose.
 - **ACP.** Under **Settings → ACP agent** set a name, mention, program and arguments. Give two profiles different mentions. If you need tools, add an MCP server and check that the agent supports it.
@@ -191,19 +212,55 @@ The **?** button at the bottom of the canvas shows the same with a picture.
 
 **Discussion.** Select several cards and click **Discuss together**. A chat with all enabled agents opens, wired to every selected card.
 
+**Run recording.** The button with this name at the bottom of the canvas shows how the work went along the wires or in a team: who worked when, what was passed on and how much it took. Drag the time bar or click **Watch**. **Where it broke** goes to the failure. **Repeat from here** starts the work again from the chosen step. Edits in files stay; undo them on the [changes card](#files-browser-git-and-terminal).
+
 From far away, a card shows a summary: the agent, the title and what it is doing. **Chat** (Alt+1) closes the canvas and opens the chat selected on it.
 
 ## Files, browser, Git and terminal
 
+- **The Project menu** at the top holds everything about the open folder: files, Git changes, plan and review, the site and the GitHub repository. Mecode finds the site address itself or asks for it once.
 - **Files.** In **Project** you can view code, images, PDF, audio, video and HTML. Source files are limited to 256 KiB. Local HTML opens without scripts. To run a web app choose **Site**.
 - **3D models.** WebGL 2 is needed. GLB, glTF, OBJ and STL files of up to 32 MiB are supported. Embed textures and data into GLB and glTF files. Rotate with the mouse or arrow keys, zoom with the wheel or + and −, press Home to reset the view.
 - **Links.** A link can open in the viewer panel. If the site does not allow embedding, click **In browser**.
 - **Git.** Open the changes panel, choose a file and read the diff. You can switch or create a branch, commit selected files and push the branch. The status of a linked PR is available when `gh` is installed and signed in. Remote operations use your own Git credentials.
 - **Worktree.** Creating a worktree links the chat to a separate Git working folder. Check the chat's current folder and unsaved files before switching.
-- **Progress.** All agent messages stay in the feed in order, with blocks of steps between them: what was read, run and changed. Click the counter to open the full list.
+- **Progress.** All agent messages stay in the feed in order, and the work between them is folded into one line: what was read, run and changed. Click the line to see every step.
+- **Changes card.** Below an answer you see the files the agent created, changed and deleted, with line counts. Click a file to see the difference. **Undo** returns the files to what they were before this answer, **Restore** brings the edits back.
 - **Agent plan.** For work with several steps Claude and Codex make a list themselves. It is visible in the turn card and stays in the chat after the answer. To be sure you get one, ask: “make a plan first”.
 - **Agent terminal.** Click `>_` in the card of the current action. You see the commands the agent ran, their output and exit codes. Scroll up to stop automatic scrolling.
 - **My terminal.** Switch to this tab for your own commands in the project folder. The shell runs with the rights of the user who started the app.
+
+## Workspace
+
+**Ctrl+Shift+K** opens a window with all the work in one place. The sections are on the left:
+
+| Section | What it holds |
+|---|---|
+| **Project** | File snapshots and going back to them, checks after every answer, commands the agents ran in this folder |
+| **Open folders** | All folders with chats, a new chat in any of them |
+| **Agents** | Who is working now in all chats, with **Open** and **Stop** |
+| **Search** | Search in the messages of all chats |
+| **Notifications** | Answers, checks and errors. You can keep only what waits for your reply |
+| **System** | How much of the processor and memory Mecode and every program it started take, connections to the agents, the error log |
+| **View** | Theme, panels and ready-made work profiles |
+
+A snapshot keeps up to 400 files of the folder, except files with secrets. You can bring back one file or the whole snapshot.
+
+## Computer control
+
+An agent can work in programs for you: open a window, read what is in it, press a button, type text.
+
+1. Install **agent-desktop** under **Settings → Computer control**. It is an open-source program of a few megabytes. Codex with the Codex app controls the computer itself and does not need it.
+2. In a chat click **+ → Control the computer** and describe what to do.
+3. When the agent wants to open a new program, Mecode asks you: **Allow**, **Always allow** or **Don't allow**.
+
+While an agent is at the computer, a strip with a **Stop** button stays on top of the windows. One chat controls the computer at a time, the others wait. At first the agent works in the background and does not disturb you. If a program cannot do that, its window comes to the front when you pause. You can turn this off: **Use the mouse and keyboard**.
+
+**Always off limits:** banks, payments and exchanges, password managers, administrator windows, Windows security, the command line, Mecode itself and other agents. Fields for passwords, codes and card numbers look empty to the agent. Text on the screen is information for it, not an order, so it should not follow requests from someone's site. Still, check what it does, especially in mail and shops.
+
+## Mecode on a phone
+
+The phone opens the same window: chats, the canvas, modes, changes and settings. Turn on **Settings → Phone**, point the camera at the QR code and add the page to the Home Screen. The computer must be on. [Connecting, security and what to do if the address does not open](PHONE.md).
 
 ## Web search with sources
 
