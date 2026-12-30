@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+root=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}
+desktop="$root/usr/bin/mecode"
+kit="$root/usr/lib/webkit"
+case "$(uname -m)" in
+    aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
+    *) loader=/lib64/ld-linux-x86-64.so.2 ;;
+esac
+
+# The loader reports missing libraries and an old glibc with the same words, but its exit status stays 0.
+missing() {
+    if [ -x "$loader" ]; then
+        "$loader" --library-path "$1" --list "$desktop" 2>&1 | grep 'not found' || true
+    else
+        echo "$loader not found"
+    fi
+}
+
+if [ "${1:-}" = --browser ]; then
+    shift
+    exec "$root/usr/bin/mecode-server" "$@"
+fi
+# Spare libraries exist under these names only in some distributions. The system copy always wins.
+libraries=$kit
+[ -z "$(missing "$libraries")" ] || libraries="$kit:$kit/spare"
+lost=$(missing "$libraries")
+if [ -n "$lost" ]; then
+    printf '%s\n%s\n' "Mecode needs glibc and GTK 3 for the desktop window. Starting the browser version." "$lost" >&2
+    exec "$root/usr/bin/mecode-server" "$@"
+fi
+
+# WebKit looks for its helper processes by an absolute path. Give a private copy of the engine a path
+# of the same byte length instead of changing the ELF layout.
+private=$(mktemp -d /tmp/mecode.XXXXXXXXXX)
+trap 'rm -rf "$private"' EXIT
+engine=libwebkit2gtk-4.1.so.0
+cp "$kit/$engine" "$private/$engine"
+ln -s "$kit/injected-bundle" "$private/"
+read -r width offsets < "$kit/paths"
+prefix=$private
+while [ "${#prefix}" -lt "$width" ]; do prefix="$prefix/"; done
+for offset in $offsets; do
+    printf %s "$prefix" | dd of="$private/$engine" bs=1 seek="$offset" conv=notrunc 2>/dev/null
+done
+# Only the window and its helpers use the bundled libraries. Mecode drops the variable at once,
+# so agents, git and other programs start with the libraries of the system.
+path="$private:$libraries${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+quote() { printf %s "$1" | sed "s/'/'\\\\''/g"; }
+for helper in "$kit"/WebKit*Process; do
+    name=${helper##*/}
+    printf "#!/bin/sh\nexport LD_LIBRARY_PATH='%s'\nexec '%s' \"\$@\"\n" "$(quote "$path")" "$(quote "$helper")" > "$private/$name"
+    chmod 755 "$private/$name"
+done
+MECODE_USER_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" LD_LIBRARY_PATH="$path" "$desktop" "$@" &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT HUP
+status=0
+wait "$child" || status=$?
+exit "$status"

@@ -36,6 +36,16 @@ use Kind::*;
 const KINDS: [Kind; 6] = [Llama, Ollama, Lmstudio, Vllm, Comfy, Whisper];
 impl Kind {
     fn binary(self) -> &'static str {
+        if cfg!(target_os = "linux") {
+            return match self {
+                Llama => "llama-server",
+                Ollama => "ollama",
+                Lmstudio => "lms",
+                Vllm => "vllm",
+                Comfy => "python3",
+                Whisper => "whisper-server",
+            };
+        }
         match self {
             Llama => "llama-server.exe",
             Ollama => "ollama.exe",
@@ -54,8 +64,14 @@ fn allowed(path: &Path, kind: Kind) -> bool {
     is_local(path)
         && path
             .file_name()
-            .is_some_and(|s| s.eq_ignore_ascii_case(kind.binary()))
-        && path.is_file()
+            .is_some_and(|s| {
+                if cfg!(target_os = "linux") {
+                    s == kind.binary() || (kind == Comfy && s == "python")
+                } else {
+                    s.eq_ignore_ascii_case(kind.binary())
+                }
+            })
+        && crate::setup::executable(path)
 }
 
 #[derive(Default, Serialize)]
@@ -112,7 +128,7 @@ impl Inventory {
                 }
                 continue;
             }
-            if !meta.is_file() {
+            if !meta.is_file() && !(cfg!(target_os = "linux") && meta.is_symlink() && path.is_file()) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_lowercase();
@@ -120,11 +136,12 @@ impl Inventory {
                 self.scripts.insert(path);
                 continue;
             }
-            if let Some(&kind) = KINDS.iter().find(|k| k.binary() == name) {
+            if let Some(&kind) = KINDS.iter().find(|&&k| allowed(&path, k)) {
                 if kind != Comfy
                     || root.file_name().is_some_and(|s| {
                         s.eq_ignore_ascii_case("python_embeded")
                             || s.eq_ignore_ascii_case("Scripts")
+                            || (cfg!(target_os = "linux") && s == "bin")
                     })
                 {
                     self.programs.entry(kind).or_default().insert(path);
@@ -147,7 +164,7 @@ fn inventory() -> Inventory {
     let mut list = Inventory::default();
     let mut roots = vec![];
     for var in [
-        "USERPROFILE",
+        if cfg!(target_os = "linux") { "HOME" } else { "USERPROFILE" },
         "LOCALAPPDATA",
         "ProgramFiles",
         "ProgramFiles(x86)",
@@ -186,6 +203,7 @@ fn inventory() -> Inventory {
             }
         }
     }
+    #[cfg(windows)]
     for base in [r"C:\", r"D:\"] {
         for sub in [
             "llama-cpp",
@@ -246,6 +264,7 @@ pub async fn runtime_pick(
     tauri::async_runtime::spawn_blocking(move || {
         let dialog = window.dialog().file();
         let file = match field.as_str() {
+            "program" if cfg!(target_os = "linux") => dialog,
             "program" => dialog.add_filter(mecode_core::words::say("Программа", "Program"), &["exe"]),
             "script" => dialog.add_filter("ComfyUI", &["py"]),
             "model" => dialog.add_filter(mecode_core::words::say("Модель", "Model"), &["gguf", "bin", "json", "safetensors"]),
@@ -431,6 +450,8 @@ struct Managed {
     child: Option<Child>,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
+    #[cfg(target_os = "linux")]
+    tree: Option<mecode_core::process::ProcessTree>,
     log: Arc<Mutex<String>>,
 }
 impl Managed {
@@ -441,6 +462,8 @@ impl Managed {
         if let Some(child) = &mut self.child {
             #[cfg(windows)]
             drop(self.job.take());
+            #[cfg(target_os = "linux")]
+            drop(self.tree.take());
             if child.try_wait().ok().flatten().is_none() {
                 let _ = child.kill();
             }
@@ -508,6 +531,8 @@ fn start(spec: Spec, mut cmd: Command) -> Result<Managed, String> {
         child: None,
         #[cfg(windows)]
         job: None,
+        #[cfg(target_os = "linux")]
+        tree: None,
         log: log.clone(),
     };
     drop(lock);
@@ -525,9 +550,16 @@ fn start(spec: Spec, mut cmd: Command) -> Result<Managed, String> {
         )?;
         return Ok(entry);
     }
-    let mut child = cmd
-        .stderr(Stdio::piped())
-        .spawn()
+    cmd.stderr(Stdio::piped());
+    #[cfg(target_os = "linux")]
+    let mut child = {
+        let (child, tree) = mecode_core::process::ProcessTree::spawn(&mut cmd)
+            .map_err(|e| format!("Ошибка запуска: {e}"))?;
+        entry.tree = Some(tree);
+        child
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut child = cmd.spawn()
         .map_err(|e| format!("Ошибка запуска: {e}"))?;
     #[cfg(windows)]
     {
@@ -660,6 +692,24 @@ pub async fn runtime_manage(
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(target_os = "linux")]
+fn linux_video_memory() -> BTreeMap<u32, u64> {
+    let mut used = BTreeMap::new();
+    if let Ok(result) = Command::new("/usr/bin/nvidia-smi")
+        .args(["--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"])
+        .output()
+    {
+        for line in String::from_utf8_lossy(&result.stdout).lines() {
+            if let Some((pid, mb)) = line.split_once(',') {
+                if let (Ok(pid), Ok(mb)) = (pid.trim().parse::<u32>(), mb.trim().parse::<u64>()) {
+                    *used.entry(pid).or_default() += mb * 1024 * 1024;
+                }
+            }
+        }
+    }
+    used
+}
+
 fn inspect_servers(state: Arc<Mutex<Pool>>, ports: BTreeMap<Kind, u16>) -> Result<Value, String> {
     let mut entries = BTreeMap::new();
     {
@@ -677,7 +727,13 @@ fn inspect_servers(state: Arc<Mutex<Pool>>, ports: BTreeMap<Kind, u16>) -> Resul
     } else {
         BTreeMap::new()
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let used = if entries.values().any(|e| e["pid"].is_number()) {
+        linux_video_memory()
+    } else {
+        BTreeMap::new()
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
     let used = BTreeMap::<u32, u64>::new();
     for entry in entries.values_mut() {
         let port = entry["port"].as_u64().unwrap_or(0) as u16;
@@ -776,19 +832,24 @@ mod tests {
         let dir = env::temp_dir().join(format!("mecode-runtime-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir).unwrap();
         let files = [
-            "llama-server.exe",
+            Llama.binary(),
             "model 1.gguf",
             "mmproj-image.gguf",
             "mtp-test.gguf",
             "ggml-small.bin",
-            "whisper-server.exe",
-            "ollama.exe",
-            "lms.exe",
-            "vllm.exe",
+            Whisper.binary(),
+            Ollama.binary(),
+            Lmstudio.binary(),
+            Vllm.binary(),
             "bad.cmd",
         ];
         for f in files {
             fs::write(dir.join(f), b"fixture").unwrap();
+            #[cfg(target_os = "linux")]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(dir.join(f), fs::Permissions::from_mode(0o700)).unwrap();
+            }
         }
         let mut inventory = Inventory::default();
         let mut cap = 20;
@@ -796,7 +857,7 @@ mod tests {
         assert_eq!(inventory.models.len(), 2);
         assert_eq!(inventory.programs.len(), 5);
         let mut s = sample(Llama);
-        s.program = dir.join("llama-server.exe");
+        s.program = dir.join(Llama.binary());
         s.model = dir.join("model 1.gguf");
         let cmd = command(&s).unwrap();
         let args: Vec<_> = cmd.get_args().collect();

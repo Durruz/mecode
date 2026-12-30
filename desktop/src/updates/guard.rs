@@ -43,7 +43,16 @@ pub(super) fn disk_space(dir: &Path, required: u64) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(super) fn disk_space(dir: &Path, required: u64) -> Result<(), String> {
+    let stat = nix::sys::statvfs::statvfs(dir).map_err(|e| e.to_string())?;
+    if stat.blocks_available().saturating_mul(stat.fragment_size()) < required {
+        return Err("Недостаточно места для обновления. Освободите место и повторите.".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn disk_space(_: &Path, _: u64) -> Result<(), String> {
     Err("Обновление доступно в Windows x64".into())
 }
@@ -92,7 +101,21 @@ fn one_instance() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn one_instance() -> Result<(), String> {
+    let processes = fs::read_dir("/proc").map_err(|e| e.to_string())?;
+    for p in processes.flatten() {
+        let Ok(pid) = p.file_name().to_string_lossy().parse::<u32>() else { continue };
+        if pid != std::process::id() && fs::read_link(p.path().join("exe"))
+            .is_ok_and(|exe| exe.file_name().is_some_and(|name| name == "mecode"))
+        {
+            return Err("Закройте другие экземпляры Mecode перед обновлением".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn one_instance() -> Result<(), String> {
     Err("Требуется Windows x64".into())
 }

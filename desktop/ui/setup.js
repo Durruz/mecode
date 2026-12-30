@@ -1,33 +1,37 @@
 "use strict";
 
+const setupLinux = globalThis.MECODE_OS === "linux";
+const setupPathHint = () => tr("Установите недостающие программы через менеджер пакетов Linux. Если изменился PATH, перезапустите Mecode.");
+
 // Package IDs and the commands that change Windows are restricted in setup.rs.
 const setupTools = {
   claude: ["Claude Code", tr("Агент Anthropic · работает с подпиской Claude")],
   codex: ["Codex", tr("Агент OpenAI · работает с подпиской ChatGPT")],
-  git: ["Git", tr("Версии файлов, git clone и Git Bash для FreeHand")],
+  git: ["Git", setupLinux ? tr("Версии файлов и git clone") : tr("Версии файлов, git clone и Git Bash для FreeHand")],
   gh: ["GitHub CLI", tr("Скачивание репозиториев и релизов из терминала")],
   pwsh: ["PowerShell 7", tr("Современная оболочка Windows · запуск командой pwsh")],
   terminal: ["Windows Terminal", tr("Внешний терминал с вкладками и профилями")],
   rg: ["ripgrep", tr("Быстрый поиск по проекту · rg")],
   zip: ["7-Zip", tr("Упаковка и распаковка архивов")],
   uv: ["uv", tr("Пакеты Python и запуск Browser Use через uvx")],
-  python: ["Python 3.12", tr("Скрипты, анализ данных, FreeHand")],
+  python: [setupLinux ? "Python 3" : "Python 3.12", tr("Скрипты, анализ данных, FreeHand")],
   node: ["Node.js LTS", tr("JavaScript, npm и npx для Agent Browser")],
-  rust: ["Rustup", tr("Установка Rust и Cargo · для сборки может понадобиться MSVC")],
+  rust: ["Rustup", setupLinux ? "Rust, Cargo" : tr("Установка Rust и Cargo · для сборки может понадобиться MSVC")],
   go: ["Go", tr("Компилятор и средства разработки Go")],
-  java: ["Java 21 JDK", tr("Eclipse Temurin · приложения JVM")],
-  dotnet: [".NET 10 SDK", tr("Приложения на C# и F#")]
+  java: [setupLinux ? "JDK" : "Java 21 JDK", tr("Eclipse Temurin · приложения JVM")],
+  dotnet: [setupLinux ? ".NET" : ".NET 10 SDK", tr("Приложения на C# и F#")]
 };
 const setupPlugins = [
   { id: "mecodeBrowserUse", name: "Browser Use", dep: "uv", desc: tr("Управление браузером через Python. Для облака может потребоваться ключ и оплата."), command: "uvx", args: ["--from", "browser-use==1.0.12", "browser-use", "--mcp"] },
-  { id: "mecodeAgentBrowser", name: "Agent Browser", dep: "node", desc: tr("Автоматизация браузера от Vercel. Для отдельного Chrome: npx --yes agent-browser@0.45.0 install."), command: "cmd.exe", args: ["/d", "/c", "npx.cmd", "--yes", "agent-browser@0.45.0", "mcp"] }
+  { id: "mecodeAgentBrowser", name: "Agent Browser", dep: "node", desc: tr("Автоматизация браузера от Vercel. Для отдельного Chrome: npx --yes agent-browser@0.45.0 install."),
+    command: setupLinux ? "npx" : "cmd.exe", args: [...(setupLinux ? [] : ["/d", "/c", "npx.cmd"]), "--yes", "agent-browser@0.45.0", "mcp"] }
 ];
 // Без этих программ часть функций не работает. Наличие и версии проверяет setup/essentials.rs.
 const setupEssentials = {
-  webview2: ["WebView2", tr("Окно Mecode, браузер проекта, Claude Duet и Dot"), "https://developer.microsoft.com/microsoft-edge/webview2/"],
-  git: [tr("Git и Git Bash"), tr("Изменения файлов, команда агентов, FreeHand"), "https://git-scm.com/downloads/win"],
+  ...setupLinux ? {} : {webview2: ["WebView2", tr("Окно Mecode, браузер проекта, Claude Duet и Dot"), "https://developer.microsoft.com/microsoft-edge/webview2/"]},
+  git: [setupLinux ? "Git" : tr("Git и Git Bash"), tr("Изменения файлов, команда агентов, FreeHand"), setupLinux ? "https://git-scm.com/downloads/linux" : "https://git-scm.com/downloads/win"],
   node: ["Node.js", tr("Context Mode, Agent Browser и другие плагины для ИИ"), "https://nodejs.org/en/download"],
-  python: ["Python", tr("FreeHand и Code Mode"), "https://www.python.org/downloads/windows/"],
+  python: ["Python", tr("FreeHand и Code Mode"), setupLinux ? "https://www.python.org/downloads/" : "https://www.python.org/downloads/windows/"],
   uv: ["uv", tr("Browser Use и плагины на Python"), "https://docs.astral.sh/uv/getting-started/installation/"]
 };
 const setupDoneKey = "mecode.setup.completed";
@@ -62,7 +66,7 @@ async function checkSetupPrograms() {
   let found = null, problem = "";
   try { found = await settingInvoke("setup_essentials", {chosen:setupSaved(setupChosenKey)}); }
   catch (e) { problem = errorText(e); }
-  if (round === setupPrograms.round) updateSetupPrograms({checking:false, problem, winget:!!found?.winget, items:found?.items || null});
+  if (round === setupPrograms.round) updateSetupPrograms({checking:false, problem, winget:!!found?.winget, npm:!!found?.npm, packages:found?.packages||{}, items:found?.items || null});
 }
 // WinGet отвечает секунды, а на плохой сети до двух минут, поэтому новые версии приходят после проверки.
 async function searchSetupUpdates() {
@@ -131,10 +135,10 @@ async function checkEssentials() {
 }
 function renderSetupSettings(page) {
   page.append(bbCard(tr("Первоначальная настройка"),
-    bbRow(tr("Мастер Mecode"), tr("Агенты, дизайн, языки, GitHub, программы Windows и MCP для браузера."), settingsButton(tr("Открыть"), () => openSetupWizard(), "bb-button")),
+    bbRow(tr("Мастер Mecode"), setupLinux ? tr("Агенты, дизайн, языки, GitHub и MCP для браузера.") : tr("Агенты, дизайн, языки, GitHub, программы Windows и MCP для браузера."), settingsButton(tr("Открыть"), () => openSetupWizard(), "bb-button")),
     bbRow(tr("Агенты"), tr("Claude Code и Codex: установка и вход в аккаунт."), settingsButton(tr("Проверить"), () => openSetupWizard("agents", {only:true}), "bb-button")),
-    bbRow(tr("Обязательные программы"), tr("WebView2, Git Bash, Node.js, Python и uv. Установка и обновление одной кнопкой."), settingsButton(tr("Проверить"), () => openSetupWizard("check", {only:true}), "bb-button")),
-    bbRow(tr("Другие программы"), tr("Узнать версии и выбрать обновления через WinGet."), settingsButton(tr("Проверить"), () => openSetupWizard("tools"), "bb-button"))));
+    bbRow(tr("Обязательные программы"), setupLinux ? "Git, Node.js, Python 3, uv" : tr("WebView2, Git Bash, Node.js, Python и uv. Установка и обновление одной кнопкой."), settingsButton(tr("Проверить"), () => openSetupWizard("check", {only:true}), "bb-button")),
+    bbRow(tr("Другие программы"), setupLinux ? tr("Проверить программы в PATH.") : tr("Узнать версии и выбрать обновления через WinGet."), settingsButton(tr("Проверить"), () => openSetupWizard("tools"), "bb-button"))));
 }
 function setupCheckbox(title, description, state, selected, disabled, change) {
   const label = node("label", "setup-choice");
@@ -289,6 +293,12 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
       : newer ? `${item.version || tr("Установлено")} → ${newer}` : item.version || tr("Установлено");
     row.append(node("i", "setup-mark"), text, node("span", "setup-tag", label));
     if (item && !setupPrograms.installing && (item.error || !setupPrograms.winget && item.state !== "ready")) row.append(action(tr("Скачать"), () => openMecodeUrl(link)));
+    if (setupLinux && item && item.state !== "ready" && !setupPrograms.installing && setupPrograms.packages?.[key]) {
+      row.append(action(tr("Установить"), async () => {
+        const pkg = setupPrograms.packages[key] + (key === "node" ? " + npm" : "");
+        if (await confirmChatAction(tr("Установка в Linux"), tr`Установить через системный менеджер пакетов: ${pkg}? Система запросит права администратора.`, tr("Установить"))) await install([item]);
+      }));
+    }
     return row;
   }
   function essentials() {
@@ -299,6 +309,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
       : checking ? tr("Проверяем программы, которые нужны Mecode…")
       : !items ? tr`Не удалось проверить программы. ${problem}`
       : !missing.length ? tr`Все нужные программы на месте. ${searching ? tr("Ищем обновления…") : newer.length ? tr("Для части из них есть новые версии.") : searched && !searchProblem ? tr("Обновлений нет.") : ""}`.trim()
+      : setupLinux ? setupPathHint()
       : winget ? tr("Без этих программ часть функций не работает. Mecode скачает их из каталога WinGet и поставит сам. Windows может попросить разрешение.")
       : tr("Без этих программ часть функций не работает. Для установки одной кнопкой нужен WinGet: поставьте App Installer или скачайте программы сами.")));
     const list = node("div", "setup-list");
@@ -306,7 +317,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
     body.append(list);
     const tools = node("div", "setup-controls");
     if (!checking && !installing) {
-      if (missing.length && !winget) tools.append(action(tr("Скачать App Installer"), () => openMecodeUrl("https://aka.ms/getwinget")));
+      if (missing.length && !winget && !setupLinux) tools.append(action(tr("Скачать App Installer"), () => openMecodeUrl("https://aka.ms/getwinget")));
       if (newer.length) tools.append(missing.length ? action(tr`Только недостающее · ${missing.length}`, () => install(missing)) : action(tr`Обновить · ${newer.length}`, () => install(newer)));
       if (missing.length || newer.length || !items || searchProblem) tools.append(action(tr("Проверить заново"), checkSetupPrograms));
     }
@@ -333,6 +344,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
       tools.append(action(tr("Проверить заново"), checkAgents));
       body.append(tools);
     }
+    if (states.includes("missing") && setupLinux && setupPrograms.npm) body.append(sub(tr("Агенты устанавливаются через npm в ~/.local без прав администратора.")));
     if (states.includes("missing") && setupPrograms.winget) body.append(sub(tr("Начиная установку, вы принимаете лицензию программы и условия каталога WinGet.")));
   }
   function agentRow(id) {
@@ -355,7 +367,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
       if (!dialog.open) setupNotice(failed, [cliNames[id]]);
     });
     if (agentSetup.work.size) return row;
-    if (state === "missing") row.append(setupPrograms.winget ? work(tr("Установить"), () => installAgent(id)) : action(tr("Скачать"), () => openMecodeUrl(setupAgentLinks[id])));
+    if (state === "missing") row.append((setupPrograms.winget || setupPrograms.npm) ? work(tr("Установить"), () => installAgent(id)) : action(tr("Скачать"), () => openMecodeUrl(setupAgentLinks[id])));
     if (state === "signed-out") row.append(work(tr("Войти"), () => signInAgent(id)));
     return row;
   }
@@ -370,7 +382,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
     loading = true; scanError = "";
     try {
       inventory = await settingInvoke("setup_inventory");
-      for (const key of picked) if (!inventory.winget || !tool(key) || (tool(key).installed && !tool(key).update)) picked.delete(key);
+      for (const key of picked) if (!tool(key) || !(tool(key).installable ?? inventory.winget) || (tool(key).installed && !tool(key).update)) picked.delete(key);
     } catch (e) { scanError = errorText(e); }
     finally { loading = false; if (dialog.open && !busy && at("tools")) render(); }
   }
@@ -396,37 +408,37 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
       b.append(designPreview(key), node("strong", "", name), node("small", "", label));
       grid.append(b);
     }
-    body.append(grid, sub(tr("Далее Mecode сверит программы Windows с каталогом WinGet. Ничего не установится без подтверждения. Вернуться сюда: Настройки → Мастер настройки.")));
+    body.append(grid, sub(setupLinux ? tr("Далее Mecode проверит программы в PATH.") : tr("Далее Mecode сверит программы Windows с каталогом WinGet. Ничего не установится без подтверждения. Вернуться сюда: Настройки → Мастер настройки.")));
   }
   function programs() {
     if (!loading && !inventory && !scanError) void scan();
     if (loading) {
-      body.append(sub(tr("Проверяем установленные программы и доступные обновления WinGet…")));
+      body.append(sub(setupLinux ? tr("Проверяем программы, которые нужны Mecode…") : tr("Проверяем установленные программы и доступные обновления WinGet…")));
       return;
     }
     const refresh = action(tr("Проверить заново"), () => { inventory = null; scanError = ""; render(); });
     if (!inventory) { body.append(sub(scanError), refresh); return; }
-    if (!inventory.winget) body.append(sub(tr("WinGet не найден. После установки App Installer перезапустите Mecode.")), action(tr("Скачать App Installer"), () => openMecodeUrl("https://aka.ms/getwinget")));
+    if (!inventory.winget && !setupLinux) body.append(sub(tr("WinGet не найден. После установки App Installer перезапустите Mecode.")), action(tr("Скачать App Installer"), () => openMecodeUrl("https://aka.ms/getwinget")));
     if (inventory.error) body.append(sub(tr`${trCore(inventory.error)} Пока показаны только программы из PATH.`));
     const available = inventory.tools.filter(t => t.update);
     const tools = node("div", "setup-controls");
     const mark = keys => {
-      for (const key of keys) { const t=tool(key); if (inventory.winget && t && (!t.installed || t.update)) picked.add(key); }
+      for (const key of keys) { const t=tool(key); if (t && (t.installable ?? inventory.winget) && (!t.installed || t.update)) picked.add(key); }
       render();
     };
-    if (inventory.winget) {
+    if (inventory.winget || inventory.tools.some(t=>t.installable)) {
       tools.append(action(tr("Для GitHub"), () => mark(["git","gh"])), action(tr("Для FreeHand"), () => mark(["python","git"])));
       if (available.length) tools.append(action(tr`Выбрать обновления · ${available.length}`, () => mark(available.map(t=>t.key))));
     }
     tools.append(refresh);
-    body.append(tools, sub(tr("Отметьте только нужное. Версии из PATH без данных WinGet не обновляются автоматически.")));
+    body.append(tools, sub(setupLinux ? setupPathHint() : tr("Отметьте только нужное. Версии из PATH без данных WinGet не обновляются автоматически.")));
     for (const [label,keys] of [[tr("Агенты"),["claude","codex"]],[tr("Языки и среды"),["python","node","rust","go","java","dotnet"]],[tr("GitHub и терминал"),["git","gh","uv","pwsh","terminal","rg","zip"]]]) {
       body.append(node("h3", "", label));
       const list = node("div", "setup-list");
       for (const key of keys) {
         const t = tool(key); if (!t) continue;
-        const status = t.update ? `${t.version} → ${t.update}` : t.installed ? (t.version || tr("Установлено")) : tr("Установить");
-        const item = setupCheckbox(...setupTools[key], status, picked.has(key), !inventory.winget || (t.installed && !t.update), checked => {toggle(picked, key, checked); summary();});
+        const status = t.update ? `${t.version} → ${t.update}` : t.installed ? (t.version || tr("Установлено")) : setupLinux ? tr("Не установлено") : tr("Установить");
+        const item = setupCheckbox(...setupTools[key], status, picked.has(key), !(t.installable ?? inventory.winget) || (t.installed && !t.update), checked => {toggle(picked, key, checked); summary();});
         item.title = t.package; item.dataset.tool = key;
         if (t.update) item.dataset.update = "true";
         list.append(item);
@@ -455,7 +467,7 @@ function openSetupWizard(start = "language", {only = false, checked = false} = {
     body.append(sub(tr`Оформление: ${workDesigns[design][0]}${designModes[design] ? "" : look === "light" ? tr(", светлый вид") : tr(", тёмный вид")}`));
     for (const t of selected()) body.append(node("p", "setup-plan", `${t.update ? tr("Обновить") : tr("Установить")} · ${setupTools[t.key][0]} — ${t.package}${t.update ? ` → ${t.update}` : ""}`));
     for (const p of selectedPlugins()) body.append(node("p", "setup-plan", tr`Подключить MCP · ${p.name} — ${p.command} ${p.args.join(" ")}`));
-    if (selected().length) body.append(sub(tr("Подтверждая установку, вы соглашаетесь с условиями источника WinGet и лицензиями выбранных пакетов. Windows может запросить права администратора.")));
+    if (selected().length) body.append(sub(setupLinux ? tr("Агенты устанавливаются через npm в ~/.local. Для системных пакетов нужны права администратора. Вместе с Node.js устанавливается npm.") : tr("Подтверждая установку, вы соглашаетесь с условиями источника WinGet и лицензиями выбранных пакетов. Windows может запросить права администратора.")));
     if (plugins.size) body.append(sub(tr("Выбранные MCP будут доступны совместимым ACP-агентам в новых сессиях. Управление: Настройки → Плагины для ИИ.")));
     if (!plugins.size && !selected().length) body.append(sub(tr("Никакие программы и расширения устанавливаться не будут.")));
     const missing = setupMissing(setupPrograms.items).filter(item => item.state === "missing" || item.state === "old");
@@ -536,7 +548,7 @@ function githubTerminalCommand(source, method) {
     case "git": return `git clone https://github.com/${repo}.git`;
     case "gh": return `gh repo clone ${repo}`;
     case "release": return `gh release download --repo ${repo} --dir ./${name}-release`;
-    case "zip": return `Invoke-WebRequest -UseBasicParsing -Uri 'https://api.github.com/repos/${repo}/zipball' -OutFile './${name}-${Date.now()}.zip'`;
+    case "zip": return setupLinux ? `curl -fL --proto '=https' --proto-redir '=https' 'https://api.github.com/repos/${repo}/zipball' -o './${name}-${Date.now()}.zip'` : `Invoke-WebRequest -UseBasicParsing -Uri 'https://api.github.com/repos/${repo}/zipball' -OutFile './${name}-${Date.now()}.zip'`;
     default: return "";
   }
 }

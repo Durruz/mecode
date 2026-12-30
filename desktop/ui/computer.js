@@ -116,7 +116,7 @@ async function renderComputerSettings(page) {
     : act(install, tr("Скачиваем…"), () => settingInvoke("computer_install")));
   page.append(bbCard(tr("Программа agent-desktop"),
     bbRow(state.ready ? tr`Установлена · версия ${state.version}` : tr("Не установлена"),
-      state.ready ? tr("Включите в чате: «+» → «Управлять компьютером».") : tr`Читает окна и нажимает кнопки по просьбе агента. Открытый код, лицензия Apache 2.0, около 2 МБ с GitHub. Mecode проверит контрольную сумму файла. Версия ${state.version}.`, install),
+      state.ready ? tr("Включите в чате: «+» → «Управлять компьютером».") : tr`Читает окна и нажимает кнопки по просьбе агента. Открытый код, лицензия Apache 2.0, несколько мегабайт с GitHub. Mecode проверит контрольную сумму файла. Версия ${state.version}.`, install),
     bbRow("Codex", state.codex ? tr("У Codex своё управление из приложения Codex. Mecode показывает его вопросы и кнопку «Стоп».")
       : tr("Приложения Codex с включённым управлением здесь нет, поэтому Codex работает через ту же программу."), null)));
 

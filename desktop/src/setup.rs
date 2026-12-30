@@ -101,11 +101,63 @@ struct Entry {
     key: &'static str,
     package: &'static str,
     installed: bool,
+    installable: bool,
     version: Option<String>,
     update: Option<String>,
 }
 
+impl Tool {
+    fn program(&self) -> &'static str {
+        if cfg!(target_os = "linux") {
+            match self.key {
+                "python" => "python3",
+                _ => self.binary.trim_end_matches(".exe"),
+            }
+        } else {
+            self.binary
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn linux_path() {
+    // AppRun gives the window its own WebKit libraries. The loader has already read the variable:
+    // agents, git and other programs must start with the libraries of the system.
+    if let Some(before) = std::env::var_os("MECODE_USER_LIBRARY_PATH") {
+        std::env::remove_var("MECODE_USER_LIBRARY_PATH");
+        if before.is_empty() { std::env::remove_var("LD_LIBRARY_PATH") } else { std::env::set_var("LD_LIBRARY_PATH", before) }
+    }
+    // Run once before starting Tauri or any threads. Keep PATH precedence and case.
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) else { return };
+    let mut dirs: Vec<_> = std::env::var_os("PATH").iter().flat_map(std::env::split_paths).collect();
+    for suffix in [".local/bin", ".cargo/bin", ".npm-global/bin", ".volta/bin", ".bun/bin", ".lmstudio/bin", "bin"] {
+        let path = home.join(suffix);
+        if (suffix == ".local/bin" || path.is_dir()) && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
+    if !dirs.is_empty() {
+        if let Ok(path) = std::env::join_paths(dirs) {
+            std::env::set_var("PATH", path);
+        }
+    }
+}
+
+pub(crate) fn executable(path: &std::path::Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    path.is_file()
+}
+
+#[cfg(target_os = "linux")]
+mod linux;
+
 fn manager() -> Option<PathBuf> {
+    if !cfg!(windows) { return None; }
     let path =
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
     path.exists().then_some(path)
@@ -113,7 +165,10 @@ fn manager() -> Option<PathBuf> {
 
 fn detected(tool: &Tool) -> bool {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| {
-        let file = p.join(tool.binary);
+        let file = p.join(tool.program());
+        if cfg!(target_os = "linux") {
+            return p.is_absolute() && executable(&file);
+        }
         p.is_absolute()
             && file.is_file()
             && (tool.key != "dotnet" || p.join("sdk").is_dir())
@@ -201,13 +256,19 @@ pub async fn setup_inventory() -> Result<Inventory, String> {
         let data = path.map_or_else(|| Ok(String::new()), |path| catalogue(path, Duration::from_secs(40)));
         let tools = TOOLS
             .iter()
+            .filter(|t| !cfg!(target_os = "linux") || !matches!(t.key, "terminal" | "pwsh"))
             .map(|t| {
                 let found = data.as_ref().ok().and_then(|s| version_for(s, t.package));
                 let installed = found.is_some() || detected(t);
                 let (version, update) = found.map(|(v, u)| (Some(v), u)).unwrap_or_default();
+                #[cfg(target_os = "linux")]
+                let (package, installable) = linux::plan(t.key).map(|p| (p.package, true)).unwrap_or((t.program(), false));
+                #[cfg(not(target_os = "linux"))]
+                let (package, installable) = (t.package, winget);
                 Entry {
                     key: t.key,
-                    package: t.package,
+                    package,
+                    installable,
                     installed,
                     version,
                     update,
@@ -229,6 +290,7 @@ pub mod essentials;
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 /// Runs one fixed WinGet command. The exit code is a WinGet HRESULT.
+#[cfg(not(target_os = "linux"))]
 fn winget(args: &[&str]) -> Result<u32, String> {
     let path = manager().ok_or("Не найден WinGet. Установите App Installer.")?;
     if INSTALLING.swap(true, Ordering::AcqRel) {
@@ -254,11 +316,16 @@ fn winget(args: &[&str]) -> Result<u32, String> {
 
 #[tauri::command]
 pub async fn setup_tool(key: String, upgrade: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let _ = upgrade;
     let tool = TOOLS
         .iter()
         .find(|t| t.key == key)
         .ok_or("Неизвестный инструмент")?;
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        let code = linux::install(tool.key)?;
+        #[cfg(not(target_os = "linux"))]
         let code = if upgrade {
             winget(&["upgrade", "--id", tool.package])?
         } else {

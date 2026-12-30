@@ -8,10 +8,10 @@ const vm = require('node:vm');
 const code = fs.readFileSync(path.join(__dirname, '../ui/setup.js'), 'utf8');
 
 /** Логика обязательных программ без окна: ответы Windows и WinGet задаёт сам тест. */
-function setup({answers = {}, saved = {}, wizard = null} = {}) {
+function setup({answers = {}, saved = {}, wizard = null, os = "windows"} = {}) {
   const store = new Map(Object.entries(saved)), notices = [], calls = [], opened = [];
   const ctx = vm.createContext({
-    window:{}, console, performance, setTimeout, Event:class { constructor(type) { this.type = type; } },
+    window:{}, MECODE_OS:os, console, performance, setTimeout, Event:class { constructor(type) { this.type = type; } },
     localStorage:{getItem:(key) => store.get(key) ?? null, setItem:(key, value) => { store.set(key, String(value)); }},
     document:{dispatchEvent() {}, addEventListener() {}, removeEventListener() {}, querySelector:(query) => query.startsWith('#setup-wizard') ? wizard : null},
     rooms:new Map(), terminalSessions:new Map(), pushNotice:(item) => notices.push(item),
@@ -28,6 +28,16 @@ function setup({answers = {}, saved = {}, wizard = null} = {}) {
 }
 const item = (key, state = 'ready', version = '30.0.1') => ({key, state, version, minimum:''});
 const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test('Linux проверяет системные программы и запускает Agent Browser через npx', () => {
+  const {run} = setup({os:'linux'});
+  const essentials = plain(run('setupEssentials'));
+  assert.deepEqual(Object.keys(essentials), ['git', 'node', 'python', 'uv']);
+  assert.doesNotMatch(JSON.stringify(essentials), /windows|downloads\/win|WebView2/i);
+  assert.deepEqual(plain(run('[setupPlugins[1].command, ...setupPlugins[1].args]')),
+    ['npx', '--yes', 'agent-browser@0.45.0', 'mcp']);
+  assert.equal(setup().run('setupPlugins[1].command'), 'cmd.exe');
+});
 
 test('Обновлением считается только версия новее той, что запускает Mecode', () => {
   const {run} = setup();

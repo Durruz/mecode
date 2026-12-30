@@ -521,7 +521,7 @@ fn locate_command(binary: &str) -> Option<PathBuf> {
     std::env::split_paths(&path)
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(&binary))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| crate::setup::executable(candidate))
 }
 
 fn run_command(binary: &str, root: &Path, args: &[&str]) -> Result<Vec<u8>, CommandError> {
@@ -1093,14 +1093,16 @@ pub fn workspace_machine() -> MachineInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         logical_cpus: thread::available_parallelism().ok().map(usize::from),
-        keep_awake_supported: cfg!(windows),
+        keep_awake_supported: cfg!(windows)
+            || (cfg!(target_os = "linux") && Path::new("/run/systemd/seats").is_dir()),
         keep_awake: awake::enabled(),
     }
 }
 
 #[tauri::command]
-pub fn workspace_set_keep_awake(enabled: bool) -> Result<bool, String> {
-    awake::set_enabled(enabled)
+pub async fn workspace_set_keep_awake(enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || awake::set_enabled(enabled))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[cfg(windows)]
@@ -1173,7 +1175,42 @@ mod awake {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod awake {
+    use gio::{glib::variant::ToVariant, prelude::*};
+    use std::{os::fd::{FromRawFd, OwnedFd}, sync::Mutex};
+
+    // logind releases the inhibitor when the last descriptor closes, including on exit.
+    static INHIBITOR: Mutex<Option<OwnedFd>> = Mutex::new(None);
+    const FAILED: &str = "Система не разрешила запретить переход в сон.";
+
+    pub fn enabled() -> bool {
+        INHIBITOR.lock().is_ok_and(|lock| lock.is_some())
+    }
+
+    pub fn set_enabled(on: bool) -> Result<bool, String> {
+        let mut lock = INHIBITOR.lock().map_err(|_| FAILED)?;
+        if !on {
+            *lock = None;
+        } else if lock.is_none() {
+            let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE)
+                .map_err(|_| FAILED)?;
+            let args = ("sleep:idle", "Mecode", "Keep project sessions running", "block").to_variant();
+            let (_, fds) = bus.call_with_unix_fd_list_sync(
+                Some("org.freedesktop.login1"), "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager", "Inhibit", Some(&args), None,
+                gio::DBusCallFlags::NONE, 3000, gio::UnixFDList::NONE, gio::Cancellable::NONE,
+            ).map_err(|_| FAILED)?;
+            if fds.length() != 1 { return Err(FAILED.into()); }
+            let fd = fds.get(0).map_err(|_| FAILED)?;
+            // SAFETY: g_unix_fd_list_get returns a new descriptor owned by the caller.
+            *lock = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+        Ok(lock.is_some())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod awake {
     pub fn enabled() -> bool {
         false

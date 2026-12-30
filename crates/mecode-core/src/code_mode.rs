@@ -5,7 +5,7 @@
 //! Job Object (уничтожение дерева процессов, лимит памяти). Read-доступ выдаётся только
 //! на папку проекта, каталог вызова и каталог интерпретатора. Белый список операций в
 //! `code_mode_harness.py` остаётся вторым слоем: он ограничивает сами операции чтения.
-//! Без изоляции (например, Linux) запуск требует явного `CodeRun::allow_unsandboxed`.
+//! Без изоляции запуск требует явного `CodeRun::allow_unsandboxed`.
 //!
 //! Постоянными остаются запись вызова в журнале и ограниченный результат; промежуточные
 //! переменные живут до конца вызова. Тайм-аут и отмена завершают дерево процессов вызова.
@@ -132,8 +132,7 @@ pub fn check_program(program: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Есть ли у запуска надёжная изоляция на уровне ОС: AppContainer и Job Object на Windows.
-/// На остальных платформах изоляции нет, и запуск требует явного подтверждения.
+/// Изоляция средствами AppContainer на Windows или bubblewrap на Linux.
 pub fn os_isolation_available() -> bool {
     super::sandbox::available()
 }
@@ -189,18 +188,15 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
         return output;
     }
     let harness_path = scratch.join("harness.py");
-    let _ = std::fs::write(&harness_path, HARNESS);
-    let task = serde_json::json!({
-        "program": run.program,
-        "ops": run.ops,
-        "workspace": run.workspace,
-        "max_subqueries": limits.max_subqueries,
-    });
-    let task_json = task.to_string();
+    if let Err(e) = std::fs::write(&harness_path, HARNESS) {
+        let _ = std::fs::remove_dir_all(&scratch);
+        output.error = Some(e.to_string());
+        return output;
+    }
 
     // Изоляция на уровне ОС: AppContainer без возможностей и Job Object на Windows.
     let mut proc: Option<Proc> = None;
-    if super::sandbox::available()
+    if isolation.is_ok()
         && let Some(interpreter) = sandbox_interpreter() {
             let spec = super::sandbox::SandboxSpec {
                 workspace: run.workspace.clone(),
@@ -223,6 +219,12 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
                 }
             }
         }
+    if proc.is_none() && !run.allow_unsandboxed {
+        output.status = CodeStatus::Disabled;
+        output.error = Some("Не удалось запустить изолированный Python для Code Mode".into());
+        let _ = std::fs::remove_dir_all(&scratch);
+        return output;
+    }
     if proc.is_none() {
         for python in python_candidates() {
             let mut cmd = tokio::process::Command::new(&python);
@@ -255,6 +257,18 @@ pub async fn run_code(run: CodeRun, limits: CodeLimits, cancel: CancellationToke
         return output;
     };
     output.sandboxed = matches!(proc, Proc::Sandbox(_));
+
+    let workspace = if cfg!(target_os = "linux") && output.sandboxed {
+        Path::new("/project")
+    } else {
+        run.workspace.as_path()
+    };
+    let task_json = serde_json::json!({
+        "program": run.program,
+        "ops": run.ops,
+        "workspace": workspace,
+        "max_subqueries": limits.max_subqueries,
+    }).to_string();
 
     let (stdin, stdout, stderr) = match &mut proc {
         Proc::Sandbox(child) => (
@@ -425,6 +439,12 @@ fn as_writer<W: tokio::io::AsyncWrite + Send + Unpin + 'static>(stream: W) -> Bo
 }
 
 /// Путь к настоящему интерпретатору для песочницы: venv-обёртку контейнер открыть не сможет.
+#[cfg(target_os = "linux")]
+fn sandbox_interpreter() -> Option<PathBuf> {
+    Some("/usr/bin/python3".into())
+}
+
+#[cfg(not(target_os = "linux"))]
 fn sandbox_interpreter() -> Option<std::path::PathBuf> {
     for candidate in python_candidates() {
         let Ok(out) = crate::process::quiet(&mut std::process::Command::new(&candidate))

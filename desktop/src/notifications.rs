@@ -28,6 +28,34 @@ pub fn set_app_user_model_id(identifier: &str) {
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(identifier.as_ptr())) };
 }
 
+// Reuse the desktop IPC name. Linux notifications do not launch a Windows protocol handler.
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub async fn show_windows_notification(title: String, body: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || linux_notify(&title, &body))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "linux")]
+fn linux_notify(title: &str, body: &str) -> Result<bool, String> {
+    use gio::glib::{markup_escape_text, variant::ToVariant, Variant};
+    use std::collections::HashMap;
+    const FAILED: &str = "Служба уведомлений Linux недоступна.";
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(|_| FAILED)?;
+    let clean = |value: &str, max| value.chars().filter(|ch| !ch.is_control()).take(max).collect::<String>();
+    let args = (
+        "Mecode", 0u32, "mecode", clean(title, 120), markup_escape_text(&clean(body, 240)).as_str(),
+        Vec::<String>::new(), HashMap::<String, Variant>::new(), -1i32,
+    ).to_variant();
+    bus.call_sync(
+        Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications", "Notify", Some(&args), None,
+        gio::DBusCallFlags::NONE, 3000, gio::Cancellable::NONE,
+    ).map_err(|_| FAILED)?;
+    Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
 #[tauri::command]
 pub fn show_windows_notification(
     app: tauri::AppHandle,

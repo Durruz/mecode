@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mecode
+Comment=Work with AI agents on local projects
+Comment[ru]=Работа с ИИ-агентами в локальных проектах
+Icon=mecode
+Exec=mecode
+Terminal=false
+Categories=Development;
+StartupWMClass=mecode

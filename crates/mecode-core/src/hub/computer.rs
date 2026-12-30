@@ -248,7 +248,7 @@ impl Hub {
             self.note_computer(room_id, agent, say("Управление компьютером не установлено. Откройте «Настройки» → «Компьютер».", "Computer control is not installed. Open Settings → Computer.").into());
             return None;
         }
-        let program = std::env::current_exe().ok()?;
+        let program = bridge_program()?;
         let pictures = computer::sees(&spec.settings.model);
         let mut desk = self.computer.lock().unwrap();
         let address = desk.address?;
@@ -435,6 +435,13 @@ impl Hub {
             _ => Err("There is no such tool.".into()),
         }
     }
+}
+
+/// Программа-посредник. Окно Linux без библиотек WebKit не запустится, а сервер рядом с ним самодостаточен.
+fn bridge_program() -> Option<PathBuf> {
+    let own = std::env::current_exe().ok()?;
+    let server = own.with_file_name("mecode-server");
+    Some(if cfg!(target_os = "linux") && server.is_file() { server } else { own })
 }
 
 const CODEX_RULES: &str = "The person has turned on computer control in this chat: you may use your Computer Use plugin when the task needs it. \
@@ -824,9 +831,29 @@ async fn installed_programs() -> Vec<Installed> {
     list
 }
 
+/// Меню программ Linux: файлы `.desktop`. Открывается программа по имени такого файла.
 #[cfg(not(windows))]
 async fn start_menu() -> Vec<Installed> {
-    Vec::new()
+    let home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")));
+    let shared = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share:/var/lib/flatpak/exports/share".into());
+    let folders = home.into_iter().chain(shared.split(':').map(PathBuf::from)).map(|folder| folder.join("applications"));
+    let mut list = Vec::new();
+    for entry in folders.filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "desktop") { continue; }
+        let (Some(id), Ok(text)) = (path.file_stem().and_then(|stem| stem.to_str()), std::fs::read_to_string(&path)) else { continue };
+        list.extend(menu_names(&text).into_iter().map(|name| (name, id.to_owned())));
+    }
+    list
+}
+
+/// Названия программы на языке системы и общее. Служебные записи в меню не показываются.
+#[cfg(any(not(windows), test))]
+fn menu_names(entry: &str) -> Vec<String> {
+    let entry = entry.split("\n[").next().unwrap_or(entry);
+    if entry.lines().any(|line| line.trim() == "NoDisplay=true" || line.trim() == "Hidden=true") { return Vec::new(); }
+    ["Name=", "Name[ru]="].iter().filter_map(|key| entry.lines().find_map(|line| line.strip_prefix(key))).map(|name| name.trim().to_owned()).collect()
 }
 
 #[cfg(test)]
@@ -999,6 +1026,13 @@ mod tests {
         let (ok, text) = bench.call("type", json!({ "element": number, "text": "123" })).await;
         assert!(!ok && text.starts_with("Only the person"), "{text}");
         assert!(!bench.commands().iter().any(|call| ["type", "set-value"].contains(&call["args"][0].as_str().unwrap())));
+    }
+
+    #[test]
+    fn linux_menu_entries_give_both_names() {
+        let entry = "[Desktop Entry]\nName=Files\nName[ru]=Файлы\nExec=nautilus\n[Desktop Action new]\nName=New Window\n";
+        assert_eq!(menu_names(entry), ["Files", "Файлы"]);
+        assert!(menu_names("[Desktop Entry]\nName=Helper\nNoDisplay=true\n").is_empty());
     }
 
     #[cfg(windows)]

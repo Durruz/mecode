@@ -186,9 +186,11 @@ pub(crate) fn elevated(pid: u32) -> bool {
     }
 }
 
+/// Процесс принадлежит root.
 #[cfg(not(windows))]
-pub(crate) fn elevated(_: u32) -> bool {
-    false
+pub(crate) fn elevated(pid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|process| process.uid() == 0)
 }
 
 /// Сколько миллисекунд человек не трогает мышь и клавиатуру.

@@ -19,7 +19,21 @@ const DRIVER: Option<Asset> = Some(Asset {
     bytes: 2_068_172,
     sha256: "6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d",
 });
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const DRIVER: Option<Asset> = Some(Asset {
+    url: "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-x86_64-unknown-linux-gnu.tar.gz",
+    file: "agent-desktop.tar.gz",
+    bytes: 4_732_321,
+    sha256: "c23fe4e4bcc59dc3775482a623c73c7984c62b2f8dd0ffdec0a92e6bebff6605",
+});
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const DRIVER: Option<Asset> = Some(Asset {
+    url: "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-aarch64-unknown-linux-gnu.tar.gz",
+    file: "agent-desktop.tar.gz",
+    bytes: 4_570_503,
+    sha256: "f249f9fe0ed4018eca51803b10d59a97daf9187c18c86d6b7d395b39f7dadc06",
+});
+#[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
 const DRIVER: Option<Asset> = None;
 
 fn main_only(window: &tauri::WebviewWindow) -> Result<(), String> {

@@ -2331,6 +2331,7 @@ for raw in sys.stdin:
         Ok(())
     }
 
+    #[cfg(windows)]
     const PLANNING_SERVER: &str = r#"
 import json, os, sys, time
 HERE = os.path.dirname(sys.argv[0])

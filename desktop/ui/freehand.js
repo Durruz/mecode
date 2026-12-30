@@ -107,7 +107,8 @@ async function renderFreehandSettings(page) {
   const profiles = Object.entries(config.acp_profiles?.entries || {}).filter(([, p]) => p.launch.bin === freehandProfile && !p.freehand_source);
   const header = node("section", "fh-header");
   const info = node("div", "fh-info");
-  const version = node("small", "fh-subtle", tr("Windows · Python 3.10+ и Git Bash"));
+  const linux = globalThis.MECODE_OS === "linux";
+  const version = node("small", "fh-subtle", linux ? "Linux · Python 3.10+ · Bash" : tr("Windows · Python 3.10+ и Git Bash"));
   info.append(node("strong", "", "Microsoft FreeHand"), version);
   const connection = node("span", "fh-badge");
   const refresh = settingsButton(tr("Обновить"), () => inspect(false), "bb-button");
@@ -180,7 +181,7 @@ async function renderFreehandSettings(page) {
     let info;
     try {
       info = await settingInvoke("freehand_setup", { login: signIn });
-      version.textContent = `v${info.version} · Windows · Git Bash`;
+      version.textContent = `v${info.version} · ${linux ? "Linux · Bash" : "Windows · Git Bash"}`;
       const ready = info.chat_url || info.chatgpt || info.api_key;
       connection.classList.toggle("connected", ready);
       connection.textContent = info.chat_url ? tr("Свой API") : info.chatgpt ? tr("ChatGPT подключён") : info.api_key ? "OpenAI API" : tr("Нет входа");

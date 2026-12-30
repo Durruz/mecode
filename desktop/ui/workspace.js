@@ -3,8 +3,8 @@
 const workspaceApps = {
   vs_code: ["VS Code", "app-vs-code"],
   default: [tr("Приложение по умолчанию"), "app-default"],
-  explorer: [tr("Проводник"), "app-explorer"],
-  powershell: ["PowerShell", "app-powershell"]
+  explorer: [globalThis.MECODE_OS === "linux" ? tr("Файловый менеджер") : tr("Проводник"), "app-explorer"],
+  powershell: [globalThis.MECODE_OS === "linux" ? tr("Внешний терминал") : "PowerShell", "app-powershell"]
 };
 const basesByRoom = new Map();
 const worktreesInProgress = new Set();

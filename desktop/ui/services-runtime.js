@@ -1,12 +1,13 @@
 "use strict";
 
+const runtimeLinux=globalThis.MECODE_OS==="linux";
 const runtimeDefinitions={
-  llama:["llama.cpp",8080,"llama-server.exe",tr("Выберите файл GGUF. Для работы на CPU укажите 0 слоёв GPU. Размер контекста влияет на расход памяти.")],
-  ollama:["Ollama",11434,"ollama.exe",tr("После запуска перейдите к подключению и выберите установленную модель. Ollama загружает её по первому запросу.")],
-  lmstudio:["LM Studio",1234,"lms.exe",tr("Управление через lms. Выберите модель в LM Studio. Сервер LM Studio продолжит работу после выхода из Mecode, если вы не остановите его здесь.")],
-  vllm:["vLLM",8000,"vllm.exe",tr("Для локального vllm.exe укажите config.json из папки модели или GGUF. Сервер в WSL запустите в Linux и подключите через localhost.")],
-  comfy:["ComfyUI",8188,"python.exe",tr("Укажите Python из установки ComfyUI и файл ComfyUI\\main.py. Используйте доверенные расширения. Модель выбирается во вкладке «Изображения».")],
-  whisper:["whisper.cpp",8085,"whisper-server.exe",tr("Выберите модель ggml-*.bin. Для русского языка нужна мультиязычная модель. Для диктовки нажмите «К подключению».")]
+  llama:["llama.cpp",8080,runtimeLinux?"llama-server":"llama-server.exe",tr("Выберите файл GGUF. Для работы на CPU укажите 0 слоёв GPU. Размер контекста влияет на расход памяти.")],
+  ollama:["Ollama",11434,runtimeLinux?"ollama":"ollama.exe",tr("После запуска перейдите к подключению и выберите установленную модель. Ollama загружает её по первому запросу.")],
+  lmstudio:["LM Studio",1234,runtimeLinux?"lms":"lms.exe",tr("Управление через lms. Выберите модель в LM Studio. Сервер LM Studio продолжит работу после выхода из Mecode, если вы не остановите его здесь.")],
+  vllm:["vLLM",8000,runtimeLinux?"vllm":"vllm.exe",runtimeLinux?tr("Укажите config.json из папки модели или файл GGUF."):tr("Для локального vllm.exe укажите config.json из папки модели или GGUF. Сервер в WSL запустите в Linux и подключите через localhost.")],
+  comfy:["ComfyUI",8188,runtimeLinux?"python3":"python.exe",runtimeLinux?tr("Выберите .venv/bin/python из установки ComfyUI и файл ComfyUI/main.py."):tr("Укажите Python из установки ComfyUI и файл ComfyUI\\main.py. Используйте доверенные расширения. Модель выбирается во вкладке «Изображения».")],
+  whisper:["whisper.cpp",8085,runtimeLinux?"whisper-server":"whisper-server.exe",tr("Выберите модель ggml-*.bin. Для русского языка нужна мультиязычная модель. Для диктовки нажмите «К подключению».")]
 };
 function runtimeSize(bytes){
   if(typeof bytes!=="number"||!Number.isFinite(bytes))return tr("нет данных");

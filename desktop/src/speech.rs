@@ -25,7 +25,23 @@ const ENGINE: Asset = Asset {
     sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
 };
 const ENGINE_DIR: &str = "whisper-b5907";
-const CLI: &str = "whisper-cli.exe";
+const CLI: &str = if cfg!(target_os = "linux") { "whisper-cli" } else { "whisper-cli.exe" };
+
+fn engine_path(root: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(bundled) = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join(CLI))) {
+            if crate::setup::executable(&bundled) { return bundled; }
+        }
+        if let Some(found) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| dir.is_absolute()).map(|dir| dir.join(CLI))
+            .find(|path| crate::setup::executable(path))
+        {
+            return found;
+        }
+    }
+    root.join(ENGINE_DIR).join(CLI)
+}
 const MODELS: [(&str, Asset); 2] = [
     ("small", Asset {
         url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
@@ -98,10 +114,10 @@ impl Speech {
         fs::metadata(self.root.join(asset.file)).is_ok_and(|m| m.is_file() && m.len() == asset.bytes)
     }
     fn engine(&self) -> PathBuf {
-        self.root.join(ENGINE_DIR).join(CLI)
+        engine_path(&self.root)
     }
     fn status(&self) -> Value {
-        let engine = self.engine().is_file();
+        let engine = crate::setup::executable(&self.engine());
         let models: Vec<_> = MODELS
             .iter()
             .map(|(id, asset)| json!({
@@ -112,7 +128,7 @@ impl Speech {
             }))
             .collect();
         let job = self.shared.job.lock().ok().and_then(|job| job.clone());
-        json!({"models":models,"job":job,"engine_bytes":if engine {0} else {ENGINE.bytes}})
+        json!({"models":models,"job":job,"engine_bytes":if engine || cfg!(target_os = "linux") {0} else {ENGINE.bytes}})
     }
 }
 
@@ -158,7 +174,10 @@ pub async fn speech_install(
 ) -> Result<(), String> {
     main_only(&window)?;
     let asset = self::model(&model)?;
-    let need_engine = !speech.engine().is_file();
+    let need_engine = !crate::setup::executable(&speech.engine());
+    if cfg!(target_os = "linux") && need_engine {
+        return Err("Для диктовки установите whisper-cli из whisper.cpp или запустите Mecode из AppImage.".into());
+    }
     let need_model = !speech.has(asset);
     let base = if need_engine { ENGINE.bytes } else { 0 };
     let shared = speech.shared.clone();
@@ -239,7 +258,7 @@ fn recognize(root: &Path, asset: &Asset, language: &str, wav: &[u8], stop: &Atom
     let dir = tempfile::Builder::new().prefix("record-").tempdir_in(root).map_err(fail)?;
     fs::write(dir.path().join("speech.wav"), wav).map_err(fail)?;
     let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 3).clamp(2, 8));
-    let mut child = hidden(&mut Command::new(root.join(ENGINE_DIR).join(CLI)))
+    let mut child = hidden(&mut Command::new(engine_path(root)))
         .current_dir(dir.path())
         .args(["-m", &format!("../{}", asset.file), "-f", "speech.wav", "-l", language])
         .args(["-t", &threads.to_string(), "-ac", &audio_window(wav).to_string(), "-nt", "-np", "-sns"])
@@ -501,13 +520,13 @@ pub async fn speech_transcribe(
         return Err("Ожидалась запись WAV".into());
     }
     if !audible(&wav) {
-        return Err("В записи тишина. Проверьте, какой микрофон выбран в Windows.".into());
+        return Err("В записи тишина. Проверьте, какой микрофон выбран в системе.".into());
     }
     if model == "openai" {
         return cloud_transcribe(wav, &language).await;
     }
     let asset = self::model(&model)?;
-    if !speech.engine().is_file() || !speech.has(asset) {
+    if !crate::setup::executable(&speech.engine()) || !speech.has(asset) {
         return Err("Скачайте модель распознавания".into());
     }
     let shared = speech.shared.clone();
@@ -623,9 +642,9 @@ mod tests {
         let speech = Speech::new(dir.path().into());
         let status = speech.status();
         assert_eq!(status["models"][0]["installed"], false);
-        assert_eq!(status["engine_bytes"], ENGINE.bytes);
+        assert_eq!(status["engine_bytes"], if cfg!(target_os = "linux") { 0 } else { ENGINE.bytes });
         fs::create_dir(dir.path().join(ENGINE_DIR)).unwrap();
-        fs::write(speech.engine(), b"").unwrap();
+        fs::write(dir.path().join(ENGINE_DIR).join(CLI), b"").unwrap();
         fs::write(dir.path().join(MODELS[0].1.file), b"short").unwrap();
         assert_eq!(speech.status()["models"][0]["installed"], false);
         assert_eq!(speech.status()["engine_bytes"], 0);

@@ -5,7 +5,15 @@ use std::time::Duration;
 
 const REPO: &str = "https://github.com/Durruz/mecode/releases";
 const CATALOG: &str = "https://api.github.com/repos/Durruz/mecode/releases?per_page=100";
-const TARGET: &str = "windows-x86_64";
+/// Имя сборки Linux, как его печатает `uname -m`.
+const MACHINE: &str = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+const TARGET: &str = if cfg!(not(target_os = "linux")) {
+    "windows-x86_64"
+} else if cfg!(target_arch = "aarch64") {
+    "linux-aarch64"
+} else {
+    "linux-x86_64"
+};
 pub(super) const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
@@ -27,7 +35,11 @@ pub(super) fn version(text: &str) -> Result<Version, String> {
 }
 
 fn package(v: &str) -> String {
-    format!("Mecode_{v}_x64-setup.exe")
+    if cfg!(target_os = "linux") {
+        format!("Mecode_{v}_{MACHINE}.AppImage")
+    } else {
+        format!("Mecode_{v}_x64-setup.exe")
+    }
 }
 
 fn file_url(v: &str, name: &str) -> String {
@@ -121,6 +133,7 @@ fn parse_catalog(data: &Value) -> Result<Vec<Release>, String> {
         };
         let name = package(tag);
         let bytes = size(&name);
+        if cfg!(target_os = "linux") && bytes == 0 { continue; }
         let preview = row["prerelease"] != false || !v.pre.is_empty();
         releases.push((
             v,
@@ -158,7 +171,7 @@ pub(super) async fn list() -> Result<Vec<Release>, String> {
 }
 
 // Only the fixed, versioned asset may be fetched. Discard all other manifest
-// fields before handing the Windows entry to Tauri (including other targets).
+// fields before handing the selected entry to Tauri (including other targets).
 pub(super) fn manifest(data: &Value, v: &str) -> Result<Value, String> {
     version(v)?;
     let target = &data["platforms"][TARGET];
@@ -166,7 +179,7 @@ pub(super) fn manifest(data: &Value, v: &str) -> Result<Value, String> {
     let signature = target["signature"].as_str().unwrap_or_default();
     if data["version"] != v || target["url"] != expected || !(48..=4096).contains(&signature.len())
     {
-        return Err("Ошибочные данные обновления Windows. Установка отменена.".into());
+        return Err("Ошибочные данные обновления. Установка отменена.".into());
     }
     Ok(json!({"version":v, "platforms":{(TARGET):{"signature":signature,"url":expected}}}))
 }
@@ -221,16 +234,26 @@ mod tests {
             {"tag_name":"v0.9.19","draft":false,"prerelease":false,"assets":[]},
             {"tag_name":"v0.10.2","draft":true,"assets":[]},
             {"tag_name":"v0.10.1","draft":false,"prerelease":false,"assets":[
-                {"name":"Mecode_0.10.1_x64-setup.exe","size":400,"state":"uploaded"},
-                {"name":"Mecode_0.10.1_x64-setup.exe.sig","size":400,"state":"uploaded"},
+                {"name":package("0.10.1"),"size":400,"state":"uploaded"},
+                {"name":format!("{}.sig", package("0.10.1")),"size":400,"state":"uploaded"},
                 {"name":"latest.json","size":500,"state":"uploaded"}]},
             {"tag_name":"v0.11.0-beta.1","draft":false,"prerelease":true,"assets":[]},
             {"tag_name":"v../../test","draft":false,"assets":[]}
         ]);
         let list = parse_catalog(&data).unwrap();
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(list.len(), 1);
+            assert!(list[0].signed);
+            assert_eq!(list[0].version, "0.10.1");
+            assert_eq!(package("0.10.1"), format!("Mecode_0.10.1_{MACHINE}.AppImage"));
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
         assert_eq!(list.len(), 3);
         assert!(list[0].preview && list[1].signed && !list[2].signed);
         assert_eq!(list[1].version, "0.10.1");
+        }
         assert!(compatible(
             &version("0.10.3").unwrap(),
             &version("0.10.1").unwrap()

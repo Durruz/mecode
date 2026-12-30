@@ -1368,7 +1368,10 @@ function canAttachFiles(id) {
 
 // HTML5 отдаёт File без абсолютного пути. WebView2 возвращает путь только для
 // объектов, переданных пользователем через Проводник или диалог выбора файлов.
-function selectedFilePaths(files) {
+function selectedFilePaths(files, paste = false) {
+  if (globalThis.MECODE_OS === "linux") {
+    return settingInvoke("linux_file_paths", { names: files.map(file => file.name), paste });
+  }
   const bridge = window.chrome?.webview;
   if (!bridge?.postMessageWithAdditionalObjects) {
     return Promise.reject(new Error(tr("Для локальных ссылок нужен актуальный WebView2 в Mecode для Windows.")));
@@ -1417,7 +1420,7 @@ function appendDraftItems(id, files) {
   renderControls();
 }
 
-async function addDraftFiles(id, files, folders = new Set()) {
+async function addDraftFiles(id, files, folders = new Set(), paste = false) {
   if (!canAttachFiles(id)) return;
   if (activeId === id) showError("inline-error", null);
   const links = files.filter((file) => file.size > fileLimit || folders.has(file));
@@ -1425,7 +1428,7 @@ async function addDraftFiles(id, files, folders = new Set()) {
   resolvingFiles.set(id, (resolvingFiles.get(id) || 0) + 1);
   renderControls();
   try {
-    const paths = await selectedFilePaths(links);
+    const paths = await selectedFilePaths(links, paste);
     const items = new Map(links.map((file, i) => [file,
       localDraftItem(paths[i], folders.has(file) ? "folder" : "file", file.size)]));
     appendDraftItems(id, files.map((file) => items.get(file) || file));
@@ -1527,7 +1530,7 @@ function handleDraftPaste(event, id = activeId) {
     added.push(file.name === wanted ? file : new File([file], wanted, { type: file.type }));
   }
   if (longText) added.push(new File([text], "paste.txt", { type: "text/plain" }));
-  void addDraftFiles(id, added);
+  void addDraftFiles(id, added, new Set(), true);
 }
 
 

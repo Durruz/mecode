@@ -2,11 +2,15 @@
 //! place of the chat. claude.ai refuses to load in a frame, so each agent gets a native child window
 //! laid over the chat area. These pages get no Mecode commands: Tauri rejects calls from remote
 //! origins, and the capability file covers the main window only.
+#[cfg(windows)]
 use mecode_core::Hub;
+#[cfg(windows)]
 use std::sync::Arc;
+use tauri::{Manager, Url};
+#[cfg(windows)]
 use tauri::{
     webview::{NewWindowResponse, PageLoadEvent},
-    Manager, State, Url, WebviewUrl, WebviewWindowBuilder,
+    State, WebviewUrl, WebviewWindowBuilder,
 };
 
 const AGENTS: [(&str, &str, &str); 2] = [
@@ -14,6 +18,7 @@ const AGENTS: [(&str, &str, &str); 2] = [
     ("duet", "Claude Duet", "https://claude.ai/duet"),
 ];
 /// Sites that take part in signing in. Their pop-ups have to stay connected to the agent's window.
+#[cfg(any(windows, target_os = "linux", test))]
 const SIGN_IN: [&str; 9] = [
     "chatgpt.com",
     "openai.com",
@@ -30,9 +35,11 @@ fn agent(id: &str) -> Result<(&'static str, Url), String> {
     let (_, name, url) = AGENTS.iter().find(|a| a.0 == id).ok_or("Неизвестный облачный агент")?;
     Ok((name, url.parse().expect("fixed address")))
 }
+#[cfg(any(windows, target_os = "linux", test))]
 fn navigable(url: &Url) -> bool {
     matches!(url.scheme(), "https" | "blob") || url.as_str() == "about:blank"
 }
+#[cfg(any(windows, target_os = "linux", test))]
 fn stays_inside(url: &Url) -> bool {
     url.as_str() == "about:blank"
         || url.scheme() == "https"
@@ -41,6 +48,7 @@ fn stays_inside(url: &Url) -> bool {
             })
 }
 /// The page can lead anywhere during sign-in, so the title always names the site being shown.
+#[cfg(any(windows, target_os = "linux", test))]
 fn title(name: &str, url: &Url) -> String {
     match url.host_str() {
         Some(host) => format!("{name} · {host} — Mecode"),
@@ -69,6 +77,7 @@ pub fn cloud_agent_browser(window: tauri::WebviewWindow, id: String) -> Result<(
     crate::settings::settings_open_url(agent(&id)?.1.as_str())
 }
 
+#[cfg(windows)]
 fn site_window<'a>(
     app: &'a tauri::AppHandle,
     label: &str,
@@ -103,18 +112,17 @@ fn site_window<'a>(
 }
 
 /// Only the agent's own site may notify, not the sign-in pages shown in the same window.
+#[cfg(windows)]
 async fn allow_notifications(opened: &tauri::WebviewWindow, url: &Url) -> Result<(), String> {
-    #[cfg(windows)]
     crate::settings::set_notification_permission(opened, url, true)
         .await
         .map_err(|e| format!("Агент открыт, но уведомления не включились: {e}"))?;
-    #[cfg(not(windows))]
-    let _ = (opened, url);
     Ok(())
 }
 
 /// Part of the main window in physical pixels.
 #[derive(Clone, Copy, serde::Deserialize)]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub struct Area {
     x: i32,
     y: i32,
@@ -195,7 +203,32 @@ pub async fn cloud_agent_embed(
     allow_notifications(&view, &url).await.map(|_| None)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn cloud_agent_embed(
+    window: tauri::WebviewWindow,
+    hub: tauri::State<'_, std::sync::Arc<mecode_core::Hub>>,
+    default_profile: tauri::State<'_, crate::notifications::DefaultProfile>,
+    id: Option<String>,
+    area: Option<Area>,
+    focus: bool,
+    reload: bool,
+) -> Result<Option<String>, String> {
+    if window.label() != "main" { return Err("Только для главного окна".into()); }
+    let dir = crate::local_root(window.app_handle(), &hub, default_profile.0)?.join("cloud-agents");
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let main = window.clone();
+    window.with_webview(move |platform| {
+        let _ = send.send(linux::place(platform.inner(), main, dir, id, area, focus, reload));
+    }).map_err(|e| e.to_string())?;
+    receive.await.map_err(|e| e.to_string())?
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 #[tauri::command]
 pub async fn cloud_agent_embed(
     id: Option<String>,

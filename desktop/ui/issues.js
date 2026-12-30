@@ -181,7 +181,7 @@ function appendIssueActions(card, issue, message) {
     card.querySelector("strong").textContent = tr`${cliNames[agent]} установлен`;
     card.querySelector("p").textContent = tr("Осталось войти в аккаунт. После входа Mecode повторит запрос.");
     offer([signIn]);
-  }, tr("Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение.")];
+  }, globalThis.MECODE_OS==="linux"?tr("Агенты устанавливаются через npm в ~/.local без прав администратора."):tr("Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение.")];
   const resume = [tr("Продолжить"), () => {
     const alias = providerInfo.get(agent)?.alias || agent;
     return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} Продолжай с того места, на котором остановился.`});

@@ -1306,12 +1306,14 @@ async function renderStorageSettings(page) {
 }
 
 async function renderNotificationSettings(page) {
-  const supported = typeof Notification !== "undefined";
+  const linux = globalThis.MECODE_OS === "linux";
+  const supported = linux || typeof Notification !== "undefined";
   const webview2 = Boolean(window.__TAURI__) && /Windows/.test(navigator.userAgent);
   const status = node("p", "settings-note");
   const describe = () => {
     status.textContent = !supported
       ? tr("Это окно не поддерживает системные уведомления.")
+      : linux ? tr("Уведомления показывает системная служба Linux.")
       : Notification.permission === "granted" ? tr("Разрешение на уведомления получено.")
         : webview2 ? tr("Выберите уровень уведомлений, чтобы включить их для Mecode.")
           : Notification.permission === "denied" ? tr("Уведомления запрещены для этого окна. Разрешите их в настройках системы.")
@@ -1332,10 +1334,10 @@ async function renderNotificationSettings(page) {
     try {
       if (webview2) {
         await settingInvoke("settings_notification_permission", { enabled: level !== "off" });
-      } else if (level !== "off" && Notification.permission === "default") {
+      } else if (!linux && level !== "off" && Notification.permission === "default") {
         await Notification.requestPermission();
       }
-      if (level !== "off" && Notification.permission !== "granted") {
+      if (!linux && level !== "off" && Notification.permission !== "granted") {
         throw new Error(tr("Не удалось получить разрешение на уведомления."));
       }
       if (level !== "off") setDesktopPreference("notifyLevel", level);
@@ -1348,12 +1350,17 @@ async function renderNotificationSettings(page) {
     }
   });
   const test = settingsButton(tr("Проверить"), async () => {
-    if (!supported || Notification.permission !== "granted") {
+    if (!supported || (!linux && Notification.permission !== "granted")) {
       describe();
       return;
     }
     try {
       const body = tr("Уведомления работают.");
+      if (linux) {
+        await settingInvoke("show_windows_notification", { title: "Mecode", body });
+        status.textContent = tr("Тестовое уведомление отправлено.");
+        return;
+      }
       if (webview2 && await settingInvoke("show_windows_notification", { title: "Mecode", body })) {
         status.textContent = tr("Тестовое уведомление отправлено в Windows.");
         return;
