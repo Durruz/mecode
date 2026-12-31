@@ -61,8 +61,19 @@ function teamResize(count, id = mainPlace.id) {
   keepModeChoice(id, "team", {...choice, workers});
 }
 
+// Команда, начатая из этого чата, ещё не закончила: работает, стоит на паузе, ждёт согласия с планом или переноса правок.
+function teamBusy(room) {
+  if (!room || room.workflow) return false;
+  // Запуски приходят отдельно от чатов. Пока список не загружен, о команде помнит сам чат: так режим верен и сразу после перезапуска.
+  return teamCopying.has(room.id) || Boolean(room.teams?.length) || teamRunsFor(room).some(run => isActiveWorkflow(run) || run.status === "paused");
+}
+
 modes.team = {
   choice: teamChoice,
+  holds: teamBusy,
+  // Команда работает в своих чатах. Получатель, модель и ответы этого чата остаются обычными.
+  apart: true,
+  hint: room => teamRunsFor(room).some(run => isActiveWorkflow(run)) ? tr("Команда работает отдельно. Здесь можно писать агенту как обычно") : tr("Команда ждёт вас. Здесь можно писать агенту как обычно"),
   reason: () => !window.__TAURI__?.core?.invoke ? tr("Работает в приложении Mecode для Windows") : teamChoice() ? "" : tr("Нужны два агента. Подключите ещё одного"),
   setup(room, id) {
     const choice = teamChoice(id), {lead, workers, reviewer, turns, tokens, crew} = choice, last = workers.length + 1;
@@ -438,12 +449,14 @@ function teamResultView(run) {
     return task.fix ? {state, text: teamFirstLine(task.instruction), note: state === "done" ? tr`${reviewer} нашёл при сверке, ${who} исправил` : tr`${reviewer} нашёл при сверке`}
       : {state, text: task.role, note: [who, changed.slice(0, 4).join(", ") || (state === "done" ? tr("без правок") : trCore(run.steps[i]?.error || "") || tr("не закончено"))].join(" · ")};
   });
-  const title = t.applied ? tr("Изменения уже в проекте") : t.crew && done ? left ? tr("Круги кончились, а цель не достигнута") : tr("Цель достигнута") : left ? tr("Команда закончила, но замечания остались") : done ? files.length || !t.isolated ? tr("Команда закончила") : tr("Команда закончила, файлы не изменились")
+  const title = t.applied ? tr("Изменения уже в проекте") : t.dismissed ? tr("Правки команды не перенесены") : t.crew && done ? left ? tr("Круги кончились, а цель не достигнута") : tr("Цель достигнута") : left ? tr("Команда закончила, но замечания остались") : done ? files.length || !t.isolated ? tr("Команда закончила") : tr("Команда закончила, файлы не изменились")
     : run.status === "failed" ? tr("Команда остановилась") : tr("Команда остановлена");
   const actions = [];
   if (!done) actions.push({id: "go", label: tr("Продолжить"), main: true, run: () => teamResume(run)});
   if (left && !t.applied) actions.push({id: "again", label: t.crew ? tr("Ещё один круг") : tr("Исправить ещё раз"), main: true, run: async () => { await teamChange(run, "again"); await teamResume(run); }});
   if (t.isolated && files.length && !t.applied) actions.push({id: "apply", label: done && !left ? tr("Перенести в проект") : tr("Перенести как есть"), main: !actions.length, run: () => teamApply(run)});
+  // Пока решения нет, чат остаётся в «Команде», а соседи на доске ждут. Отказ тоже решение.
+  if (done && t.isolated && files.length && !t.applied && !t.dismissed) actions.push({id: "dismiss", label: tr("Не переносить"), title: tr("Проект останется как есть. Перенести правки можно будет и позже"), run: () => teamChange(run, "dismiss")});
   if (t.isolated && files.length) actions.push({id: "changes", label: tr("Посмотреть изменения"), run: () => openTeamChanges(run.id)});
   if (t.applied) actions.push({id: "revert", label: tr("Вернуть как было"), title: tr("Убрать из проекта правки команды"), run: () => teamChange(run, "revert")});
   actions.push({id: "more", label: tr("Подробнее"), run: () => openTeamRun(run.id)});

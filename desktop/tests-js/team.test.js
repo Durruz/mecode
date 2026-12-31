@@ -51,7 +51,7 @@ test("Команда · законченный запуск прежней ве�
   ctx.workflowRunsByRoom.set("team", run);
   ctx.rooms.set("team", {id: "team", workflow: true, parent_id: "r1"});
   const [view] = get("modes").team.runs(ctx.rooms.get("team"));
-  assert.deepEqual([view.title, plain(view.buttons.map(button => button.label))], ["Команда закончила", ["Перенести в проект", "Посмотреть изменения", "Подробнее"]]);
+  assert.deepEqual([view.title, plain(view.buttons.map(button => button.label))], ["Команда закончила", ["Перенести в проект", "Не переносить", "Посмотреть изменения", "Подробнее"]]);
   assert.equal(get("modes").team.runs(ctx.rooms.get("r1")).length, 0, "в чате с задачей итог стоит в ленте");
 });
 
@@ -68,9 +68,9 @@ test("Команда · итог не выдаёт остановленную и
   const {ctx} = modesContext();
   const view = run => { const got = ctx.teamResultView(run); return [got.state, got.title, plain(got.actions.map(action => action.label))]; };
   const done = (team = {}) => files(teamRun(DONE, {approved: true, ...team}, {status: "completed"}), [["a.js"], ["b.js"]]);
-  assert.deepEqual(view(done()), ["ok", "Команда закончила", ["Перенести в проект", "Посмотреть изменения", "Подробнее"]]);
+  assert.deepEqual(view(done()), ["ok", "Команда закончила", ["Перенести в проект", "Не переносить", "Посмотреть изменения", "Подробнее"]]);
   assert.deepEqual(view(done({applied: true})), ["ok", "Изменения уже в проекте", ["Посмотреть изменения", "Вернуть как было", "Подробнее"]]);
-  assert.deepEqual(view(done({approved: false})), ["open", "Команда закончила, но замечания остались", ["Исправить ещё раз", "Перенести как есть", "Посмотреть изменения", "Подробнее"]]);
+  assert.deepEqual(view(done({approved: false})), ["open", "Команда закончила, но замечания остались", ["Исправить ещё раз", "Перенести как есть", "Не переносить", "Посмотреть изменения", "Подробнее"]]);
   assert.deepEqual(view(teamRun(DONE, {approved: true}, {status: "completed"})), ["open", "Команда закончила, файлы не изменились", ["Подробнее"]]);
   const failed = files(teamRun(["completed", "completed", "failed", "queued"], {}, {status: "failed", error: "Сервер не отвечает"}), [["a.js"], []]);
   failed.steps[2].error = "Сервер не отвечает";
@@ -115,4 +115,27 @@ test('Команда · мобильный режим просмотра не о
   await controls({id:'run'},'stop',1);
   assert.equal(calls.length,0);
   new vm.Script('(async()=>{'+js+'})()');
+});
+
+test("Команда · пока она не закончила, чат показывает «Команда» и режим не меняется", () => {
+  const {ctx, get} = modesContext(), room = ctx.rooms.get("r1"), {team} = get("modes");
+  const shown = (states, more, run) => { ctx.workflowRunsByRoom.set("team", {...teamRun(states, more, run), room_id: "r1"}); return ctx.shownMode(room); };
+  assert.equal(ctx.shownMode(room), "");
+  assert.equal(shown(["running", "queued", "queued", "queued"]), "team");
+  assert.equal(shown(PLANNED, {}, {status: "paused"}), "team", "план ждёт согласия");
+  assert.equal(ctx.modeLauncher("r1"), null, "сообщение человека уходит агенту, а не начинает новую команду");
+  assert.equal(shown(DONE, {approved: true}, {status: "completed"}), "");
+  assert.equal(shown(["completed", "failed", "canceled", "queued"], {}, {status: "failed"}), "", "команда остановилась");
+  // Список запусков после перезапуска приходит не сразу, а чат помнит команду сам. Правки ждут решения: режим держится.
+  ctx.workflowRunsByRoom.clear();
+  room.teams = [{run: "run", ready: true}];
+  assert.equal(ctx.shownMode(room), "team");
+  assert.ok(team.apart, "получатель и модель чата остаются на виду");
+  room.teams = [];
+  assert.equal(ctx.shownMode(room), "");
+  const ready = files(teamRun(DONE, {approved: true}, {status: "completed"}), [["a.js"], []]);
+  assert.ok(plain(ctx.teamResultView(ready).actions.map(item => item.id)).includes("dismiss"));
+  ready.team.dismissed = true;
+  const {title, actions} = ctx.teamResultView(ready);
+  assert.deepEqual([title, plain(actions.map(item => item.id))], ["Правки команды не перенесены", ["apply", "changes", "more"]]);
 });

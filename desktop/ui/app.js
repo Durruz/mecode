@@ -1072,7 +1072,7 @@ async function notifyTurnFinished(roomId, agent, last) {
   const room = rooms.get(roomId), result = ["pair", "persistent"].includes(last?.kind);
   // Пока работает режим, важны только его итог и вопрос человеку. О команде сообщает её запуск.
   if (room?.team_task) return scheduleInboxScan();
-  if (last && !result && Object.values(modes).some(mode => mode.holds?.(room)) && !splitAgentQuestion(last.text).question) return;
+  if (last && !result && Object.values(modes).some(mode => !mode.apart && mode.holds?.(room)) && !splitAgentQuestion(last.text).question) return;
   if (last && !rooms.get(roomId)?.workflow) noteTurn(roomId,agent,last);
   if (rooms.get(roomId)?.workflow) scheduleInboxScan();
   const level = settingsPreferences.notifyLevel;

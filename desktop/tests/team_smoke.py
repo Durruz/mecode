@@ -27,7 +27,11 @@ def check(w):
     w.send("Сделай корзину: сумма и скидка")
     w.title("Claude делит задачу")
     assert w.cards() == ["Claude now", "Codex wait", "DeepSeek wait", "Claude wait"], w.cards()
-    assert page.locator("#chat-mode-label").inner_text() == "Все", "дальше чат обычный"
+    # Пока команда не закончила, сверху «Команда» и сменить режим нельзя. Получатель и модель чата остаются: писать ему можно.
+    mode = page.locator("#chat-mode")
+    held = lambda: (mode.inner_text(), mode.is_disabled(), page.locator("#chat-mode-menu [aria-checked=true]").get_attribute("data-mode"))
+    assert held() == ("Команда", True, "team"), held()
+    assert page.locator(".composer .targets").is_visible() and page.locator("#mode-setup").is_hidden()
     agents.hold()
     w.title("План готов, проверьте задания")
     plan = run.locator(".mode-plan")
@@ -45,6 +49,7 @@ def check(w):
     beside = page.locator("#split-mode-run")
     beside.get_by_role("button", name="Начать работу").wait_for()
     assert "и проверкой" in beside.inner_text()
+    assert page.locator("#split-mode").inner_text() == "Команда" and page.locator("#split-mode").is_disabled(), "и во втором чате"
     w.shot("beside")
     page.evaluate("splitChat.close()")
     page.keyboard.press("Alt+4")
@@ -53,9 +58,12 @@ def check(w):
     window = page.locator(".canvas-window", has=page.locator(".mode-plan"))
     window.wait_for()
     assert window.get_attribute("data-state") == "ask", window.get_attribute("data-state")
+    assert window.locator("[data-part=split-mode]").inner_text() == "Команда", "и на доске"
     w.shot("board")
     page.evaluate("id=>selectRoom(id)", room)
+    page.reload()
     w.title("План готов, проверьте задания")
+    assert held() == ("Команда", True, "team"), "после перезапуска окна тоже"
 
     # Оба работают одновременно, в проекте пока пусто.
     agents.hold("codex", "api")
@@ -88,6 +96,7 @@ def check(w):
     assert {ask["mode"] for ask in asked if ask["who"] == "claude"} == {"dontAsk"}, "руководитель и проверяющий только читают"
     assert all(str(project) not in ask["cwd"] for ask in asked if ask["who"] == "codex"), "исполнитель работает в копии"
     w.clean()
+    assert held()[0] == "Команда", "правки ждут решения"
     w.shot("result")
     w.narrow(".mode-result, .mode-list, .mode-files, .composer-routing")
 
@@ -102,6 +111,7 @@ def check(w):
     w.wait("[...document.querySelectorAll('#feed .mode-result h3')].some(title=>title.textContent==='Изменения уже в проекте')")
     assert (project / "a.js").read_text("utf-8").strip() == "draft" and (project / "b.js").read_text("utf-8").strip() == "fixed"
     assert page.locator("#feed .mode-divider", has_text="Правки команды перенесены в проект").count() == 1
+    w.wait("$('chat-mode-label').textContent==='Все' && !$('chat-mode').disabled")
     w.press("Вернуть как было", "#feed .mode-result")
     w.wait("[...document.querySelectorAll('#feed .mode-result h3')].some(title=>title.textContent==='Команда закончила')")
     assert not list(project.glob("*.js"))

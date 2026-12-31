@@ -282,7 +282,7 @@ function renderModes(place) {
   renderReturnOffer(place);
   renderComputerAsk(place);
   const room = rooms.get(place.id), mode = room || place === mainPlace ? shownMode(room) : "";
-  const holding = Object.values(modes).some(item => item.holds?.(room)), choosing = composerPanel === "mode-role" && composerPlace === place;
+  const held = Object.values(modes).find(item => item.holds?.(room)), holding = Boolean(held), choosing = composerPanel === "mode-role" && composerPlace === place;
   if (place === mainPlace) for (const option of $("chat-mode-menu").querySelectorAll("[data-mode]")) {
     const item = modes[option.dataset.mode];
     if (!item) continue;
@@ -291,7 +291,7 @@ function renderModes(place) {
     option.setAttribute("aria-disabled", String(Boolean(reason)));
     writeText(option.querySelector("small"), reason || modeTexts[option.dataset.mode]);
   }
-  place.form.classList.toggle("has-mode", Boolean(mode));
+  place.form.classList.toggle("has-mode", Boolean(mode) && !held?.apart);
   const box = place.modeSetup, view = mode && !holding ? modes[mode].setup(room, place.id) : null;
   box.hidden = !view;
   if (!view) {

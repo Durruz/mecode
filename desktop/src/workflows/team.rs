@@ -35,6 +35,9 @@ pub struct TeamPlan {
     estimated: bool,
     pub(super) pause: bool,
     applied: bool,
+    /// Человек решил не переносить правки: ждать его больше нечего.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    dismissed: bool,
     revision: u64,
     log: Vec<String>,
     /// Состав подбирает руководитель, работа идёт кругами до цели.
@@ -216,7 +219,7 @@ impl TeamPlan {
 
     /// Правки сделаны в копии проекта и ждут, когда человек их перенесёт.
     fn unapplied(&self) -> bool {
-        self.isolated && !self.applied && self.tasks.iter().any(|task| !task.result.changed.is_empty())
+        self.isolated && !self.applied && !self.dismissed && self.tasks.iter().any(|task| !task.result.changed.is_empty())
     }
 
     /// Что получит сосед по проводу доски: задача, итог сверки, файлы и отчёты исполнителей.
@@ -230,7 +233,8 @@ impl TeamPlan {
         let files: std::collections::BTreeSet<&str> = self.tasks.iter().flat_map(|task| task.result.changed.iter().map(String::as_str)).collect();
         if !files.is_empty() {
             let files = files.into_iter().collect::<Vec<_>>().join(", ");
-            text.push_str(&say_format!("Файлы, перенесённые в проект: {files}\n", "Files moved into the project: {files}\n"));
+            text.push_str(&if self.dismissed { say_format!("Правки в проект не перенесены, так решил пользователь: {files}\n", "The user decided not to move these changes into the project: {files}\n") }
+                else { say_format!("Файлы, перенесённые в проект: {files}\n", "Files moved into the project: {files}\n") });
         }
         for (_, task) in self.workers() {
             let report: String = task.result.answer.trim().chars().take(3000).collect();
@@ -536,7 +540,7 @@ fn rewind(run: &mut WorkflowRun, i: usize) -> Result<(), String> {
         crew.restart();
         crew.round = if start == 0 { 0 } else { round.max(1) };
     }
-    (team.head, team.approved, team.pause, team.awaiting) = (base, false, false, false);
+    (team.head, team.approved, team.pause, team.awaiting, team.dismissed) = (base, false, false, false, false);
     team.fixes = team.tasks.iter().filter(|task| task.fix).count();
     team.max_turns = team.limit().max(team.turns + 8).min(40);
     team.note(format!("Повтор с шага {}", start + 1));
@@ -1253,13 +1257,17 @@ impl WorkflowRuns {
                 let _writer = self.project_writer(&run.workspace)?;
                 let repo = team_git::Repo::saved(&run.workspace, &team.store);
                 repo.apply(&team.base, &team.head)?;
-                team.applied = true;
+                (team.applied, team.dismissed) = (true, false);
                 team.note("Изменения перенесены в проект".into());
                 // Агенты чата, из которого запустили команду, иначе не узнают о новых файлах.
                 let files = repo.files(&team.base, &team.head).unwrap_or_default().join(", ");
                 tell_source(hub, &run.room_id, say_format!(
                     "Команда агентов выполнила задачу пользователя: {}\nВ проект перенесены файлы: {files}",
                     "A team of agents completed the user's task: {}\nFiles moved into the project: {files}", team.goal.trim()));
+            }
+            "dismiss" if run.status == WorkflowStatus::Completed && team.unapplied() => {
+                team.dismissed = true;
+                team.note("Правки решено не переносить".into());
             }
             "revert" if team.applied => {
                 let _writer = self.project_writer(&run.workspace)?;
