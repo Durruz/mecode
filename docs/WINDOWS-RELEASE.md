@@ -28,7 +28,7 @@ npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles n
 
 ## Проверка окна
 
-`python desktop/tests/run_windows.py` запускает все сценарии на собранной программе: по четыре сразу, на отдельном рабочем столе, поэтому окна не мешают работать. Нужны Python с `playwright==1.56.0`, Rust и WebView2. Журналы лежат в `target/window-tests`. Те же сценарии выполняет GitHub после каждой отправки в ветку `release/*`, шаг **Window scenarios**.
+`python desktop/tests/run_windows.py` запускает все сценарии на собранной программе: по четыре сразу, на отдельном рабочем столе, поэтому окна не мешают работать. Нужны Python с `playwright==1.56.0`, Rust и WebView2, а сценарию `phone` ещё и Chromium: `python -m playwright install --no-shell chromium`. Журналы лежат в `target/window-tests`. Те же сценарии выполняет GitHub после каждой отправки в ветку `release/*`, шаг **Window scenarios**.
 
 Проверка с локальной моделью запускается командой `python desktop/tests/run_windows.py runtime`. В `MECODE_TEST_LLAMA` укажите полный путь к llama-server.exe, в `MECODE_TEST_GGUF` — путь к файлу модели GGUF. Число слоёв на видеокарте задаёт `MECODE_TEST_GPU_LAYERS` (по умолчанию 24). Сценарий использует временный профиль и свободный локальный порт.
 

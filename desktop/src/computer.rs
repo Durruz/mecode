@@ -196,7 +196,9 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::write(source.join("agent-desktop.exe"), "программа").unwrap();
         let archive = root.join("agent-desktop.tar.gz");
-        assert!(Command::new("tar").current_dir(dir.path()).args(["-czf", "данные/agent-desktop.tar.gz", "agent"]).status().unwrap().success());
+        // Архив собираем под латинским именем: на английской Windows tar не открывает русский путь из командной строки.
+        assert!(Command::new("tar").current_dir(dir.path()).args(["-czf", "agent-desktop.tar.gz", "agent"]).status().unwrap().success());
+        fs::rename(dir.path().join("agent-desktop.tar.gz"), &archive).unwrap();
         let program = root.join("agent-desktop-1.4.1").join("agent-desktop.exe");
         unpack(&root, &archive, &program).unwrap();
         assert_eq!(fs::read_to_string(&program).unwrap(), "программа");
