@@ -122,12 +122,15 @@ function renderWorkspaceReview(container, roomId) {
   // Раньше эта вкладка держала замечания к файлам у себя. Переносим их к остальным.
   async function adoptDrafts() {
     const old = [...workspaceReviewNotes.keys()].filter(key => key?.startsWith(notePrefix) && key !== notePrefix);
+    let moved = false;
     for (const key of old) {
       const text = workspaceReviewNotes.get(key)?.trim();
-      if (text) await saveNote("file:" + key.slice(notePrefix.length), text);
+      // Не перенеслось — остаётся на прежнем месте, вкладка из-за него не ломается.
+      try { if (text) await saveNote("file:" + key.slice(notePrefix.length), text); } catch { continue; }
       workspaceReviewNotes.delete(key);
+      moved = true;
     }
-    return old.length > 0;
+    return moved;
   }
   function saveNote(target, text, extra = {}) {
     return settingInvoke("run_review_note", {roomId, runId: runId(), note: {id: crypto.randomUUID(), target, text: text.slice(0, 4000), plan_version: context?.planVersion || "",

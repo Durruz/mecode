@@ -108,7 +108,8 @@ impl ReviewRecord {
             if note.id.is_empty() || note.id.len() > 100 {
                 return Err("Недопустимый ID замечания".into());
             }
-            if note.target.len() > 300 || note.text.trim().is_empty() || note.text.len() > MAX_TEXT
+            // Предел в символах, а не в байтах: русская буква занимает два.
+            if note.target.chars().count() > 300 || note.text.trim().is_empty() || note.text.chars().count() > MAX_TEXT
             {
                 return Err("Замечание пустое или слишком длинное".into());
             }
@@ -314,7 +315,8 @@ mod tests {
         std::fs::write(&store.path, r#"{"format":"mecode.run-reviews","version":1,"rooms":{"room-a\u001frun-1":{"room_id":"room-a","run_id":"run-1","decision":"changes_requested",
             "plan_version":"p","diff_version":"d","updated_at":"2026-12-30T10:00:00Z","notes":[{"id":"old","target":"file:src/a.rs:14","text":"Проверь границу","plan_version":"p","diff_version":"d","created_at":"2026-12-30T10:00:00Z"}]}}}"#).unwrap();
         put_note(&store, "room-a", "run-2", note("new", "file:src/b.rs", "Лишний файл")).unwrap();
-        put_note(&store, "room-b", "run-9", note("other", "overall", "Чужой чат")).unwrap();
+        put_note(&store, "room-b", "run-9", note("other", "overall", &"я".repeat(MAX_TEXT))).unwrap();
+        assert!(put_note(&store, "room-b", "run-9", note("long", "overall", &"я".repeat(MAX_TEXT + 1))).is_err());
         let again = ReviewStore::new(store.path.clone());
         let ids = |file: &File| notes_of(file, "room-a").iter().map(|note| note.id.clone()).collect::<Vec<_>>();
         let file = again.read().unwrap();
