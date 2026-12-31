@@ -1,0 +1,159 @@
+.chat-panes {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container: chats / inline-size;
+  /* Размер колонке задаёт окно, а не её содержимое: набор текста не раскладывает заново боковые панели. */
+  contain: size;
+}
+.chat-panes > .conversation { flex: 1 1 0; }
+.projects-open :is(#split-chat,[data-part="split-chat"]) { display: none; }
+:is(#split-chat,[data-part="split-chat"]) { border-inline-start: 1px solid var(--line-strong); }
+.chat-panes.is-split .conversation .conversation-header {
+  min-height: 56px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.chat-panes.is-split .conversation:focus-within .conversation-header {
+  border-bottom-color: var(--accent);
+}
+.chat-panes.is-split #room-title { margin: 0; }
+.chat-panes.is-split .participants { display: none; }
+.chat-panes.is-split .composer-note:has(#queue-status:empty) { display: none; }
+.chat-panes.is-split .feed, .chat-panes.is-split .composer-area { padding-inline: 16px; }
+/* --snow-room — место под сугроб из holiday.css. */
+.chat-panes.is-split .composer-area { max-height: calc(55% + var(--snow-room, 0px)); overflow-y: auto; }
+.chat-panes.is-split .composer-area:has(.aside-card) { max-height: calc(75% + var(--snow-room, 0px)); }
+.chat-panes.is-split .aside-card { max-height: min(240px, 28dvh); }
+.chat-panes.is-split .composer-area:has(.composer-popover:not([hidden]), .mention-list:not([hidden]), details[open]) {
+  overflow: visible;
+}
+:is(#split-chat,[data-part="split-chat"]) select {
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--body);
+  background: transparent;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+:is(#split-chat,[data-part="split-chat"]) select:enabled:hover { background: var(--hover); border-color: var(--line-strong); }
+:is(#split-chat,[data-part="split-chat"]) select:disabled { color: var(--muted); cursor: default; }
+:is(#split-chat,[data-part="split-chat"]) option { background: var(--panel); color: var(--text); }
+:is(#split-chat,[data-part="split-chat"]) :is(#split-room,[data-part="split-room"]) { flex: 1; font-size: 16px; font-weight: 600; color: var(--text); }
+:is(#split-chat,[data-part="split-chat"]) :is(#split-target,[data-part="split-target"]) { max-width: 65%; background: var(--selected); color: var(--text); }
+:is(#split-workspace,[data-part="split-workspace"]) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+:is(#split-form,[data-part="split-form"]) .composer-footer { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+/* Модель слева, доступ справа у кнопки отправки: так же стоит главное поле ввода. */
+:is(#split-model,[data-part="split-model"]) { flex: 0 1 auto; height: 32px; font-size: 13px; }
+:is(#split-model,[data-part="split-model"]) .model-level { flex: none; white-space: nowrap; }
+/* Место уступает имя модели: доступ и уровень рассуждений должны читаться целиком. */
+:is(#split-permission,[data-part="split-permission"]) { flex: 0 .01 auto; margin-left: auto; }
+:is(#split-send,[data-part="split-send"]) { margin-left: auto; }
+:is(#split-permission,[data-part="split-permission"]):not([hidden]) ~ :is(#split-send,[data-part="split-send"]) { margin-left: 0; }
+:is(#split-files,[data-part="split-files"]) { margin-block: 6px; }
+:is(#split-error,[data-part="split-error"]) { overflow-wrap: anywhere; }
+@container chats (max-width: 740px) {
+  .chat-panes.is-split > .conversation { min-width: min(360px, 94%); }
+  .chat-panes.is-split .conversation .conversation-header,
+  .chat-panes.is-split .feed, .chat-panes.is-split .composer-area { padding-inline: 10px; }
+}
+.chat-panes.is-split { overflow-x: auto; scroll-snap-type: x proximity; }
+.chat-panes.is-split > .conversation { scroll-snap-align: start; }
+
+/* Когда боковые панели сужают рабочую область, обе ленты остаются в поле зрения. */
+@media (min-height: 760px) {
+  .chat-panes.is-split { flex-wrap: wrap; }
+  /* Без явной высоты flex-строка растёт вместе с историей обоих чатов. */
+  .chat-panes.is-split > .conversation { height: 100%; }
+  @container chats (max-width: 719px) {
+    .chat-panes.is-split > .conversation { flex: 0 0 100%; height: 50%; min-width: 0; }
+    .chat-panes.is-split :is(#split-chat,[data-part="split-chat"]) { border-inline-start: 0; border-top: 1px solid var(--line-strong); }
+    .chat-panes.is-split .conversation .conversation-header { min-height: 42px; padding-block: 4px; }
+    .chat-panes.is-split .composer-area { padding-block: 4px 8px; }
+    .chat-panes.is-split .composer { padding: 8px 10px; }
+    .chat-panes.is-split .composer .composer-routing { padding-bottom: 4px; }
+    .chat-panes.is-split .composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) { min-height: 44px; height: 44px; padding-block: 9px; }
+  }
+}
+
+.chat-panes { position:relative; }
+.chat-panes.is-split { display:grid; grid-template-columns:minmax(0,var(--chat-ratio)) minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.chat-panes.is-split:is([data-count="3"],[data-count="4"]) { grid-template-rows:repeat(2,minmax(0,1fr)); }
+.chat-panes.is-split > .conversation { grid-area:auto; }
+.chat-panes.is-split[data-count="3"] > .pane-leading { grid-row:1/3; }
+.chat-panes.is-split.stacked[data-count="2"] { grid-template-columns:100%; grid-template-rows:var(--chat-ratio) minmax(0,1fr); }
+#chat-panes.is-split > .conversation { min-height:0; height:100%; min-width:0; border-top:1px solid var(--line); }
+#chat-panes.is-split .conversation-header { min-width:0; padding:4px 8px; min-height:40px; }
+#chat-panes.is-split .header-actions { gap:2px; }
+#chat-panes .pane-action { width:28px; min-width:28px; height:28px; min-height:28px; padding:0; color:var(--muted); border-color:transparent; }
+#chat-panes .pane-action:hover { color:var(--text); background:var(--hover); }
+.chat-panes:not(.is-split) .pane-grip,.chat-panes.solo > :not(.maximized),.chat-panes.solo .pane-grip { display:none!important; }
+#chat-panes.solo > .maximized { grid-area:1/1/-1/-1; }
+.pane-grip { cursor:grab; }
+
+.split-recipient, .split-model-field { display:contents; }
+:root[data-design=orbit] [data-part=split-workspace] { order:-1; }
+:root[data-design=orbit] .split-recipient {
+  display:flex; align-items:center; gap:4px; max-width:65%; min-width:0; margin-inline-start:auto;
+}
+:root[data-design=orbit] .split-recipient [data-part=split-target] { max-width:100%; min-width:0; }
+:root[data-design=orbit] .split-model-field {
+  display:flex; align-items:center; gap:4px; min-width:0; flex:1 1 0;
+}
+:root[data-design=orbit] .split-model-field:has(> .model-control[hidden]) { display:none; }
+:root[data-design=orbit] [data-part=split-permission] { flex:0 1 auto; max-width:35%; margin-left:auto; }
+:root[data-design=orbit] [data-part=split-send] { margin-left:0; }
+@media (min-width:651px) and (max-width:940px) {
+  .shell.split-navigation { --sidebar-width:0px; }
+  .shell.split-navigation .sidebar {
+    position:fixed; z-index:2; inset:var(--topbar-live,var(--topbar-height)) auto var(--status-height) 0;
+    width:min(var(--sidebar-user,244px),90vw); box-shadow:8px 0 28px #0006;
+  }
+  .shell.split-navigation .panel-resizer-sidebar { display:none; }
+}
+.pane-divider { position:absolute; z-index:5; left:var(--chat-ratio); top:0; bottom:0; width:7px; transform:translateX(-50%); touch-action:none; cursor:col-resize; }
+.pane-divider:is(:hover,:focus-visible,:active) { background:var(--accent); opacity:.65; }
+.chat-panes.stacked[data-count="2"] .pane-divider { left:0; top:var(--chat-ratio); right:0; height:7px; width:auto; transform:translateY(-50%); cursor:row-resize; }
+@container chats (max-width:719px) {
+  #chat-panes.is-split:not(.stacked)[data-count="2"] > .conversation { min-width:0; }
+}
+@media (max-height:740px) {
+  .chat-panes.is-split:is([data-count="3"],[data-count="4"]) { grid-template-rows:repeat(2,minmax(300px,1fr)); overflow:auto; }
+}
+
+/* Панель в половину высоты окна: три, четыре или два чата друг над другом. Кнопки поля ввода остаются в одной строке,
+   в невысоком окне само поле ниже. Для окна до 720 точек у главного чата есть свои правила в workspace.css. */
+@media (max-height: 1040px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > main.conversation:not([data-count="3"] > .pane-leading) {
+    @container (min-width: 340px) {
+      & #composer .composer-routing { flex-wrap: nowrap; column-gap: 4px; }
+      /* Место сначала получают агенты, название папки занимает остаток. */
+      & #change-workspace { flex: 1 1 28px; min-width: 28px; max-width: max-content; overflow: hidden; }
+      & #composer .targets { flex: 0 1 auto; min-width: 0; margin-left: auto; }
+      & .composer-footer { flex-wrap: nowrap; gap: 4px; }
+      & .composer-tools { flex: 1 1 36%; gap: 2px; }
+      & .message-actions { min-width: 0; max-width: 62%; gap: 1px; }
+    }
+  }
+}
+@media (max-height: 800px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > .conversation:not([data-count="3"] > .pane-leading) [data-part="split-draft"] { min-height: 44px; height: 44px; }
+}
+@media (min-height: 721px) and (max-height: 800px) {
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > main.conversation:not([data-count="3"] > .pane-leading) {
+    & .composer-area { padding-block: 4px 8px; }
+    & #composer { padding: 7px 10px; }
+    & #composer .composer-routing { padding-bottom: 4px; }
+    & #draft { min-height: 44px; height: 44px; }
+    /* Подсказка в одну строку: вторая обрывалась бы посередине. */
+    & #draft:placeholder-shown { white-space: nowrap; overflow: hidden; }
+  }
+}

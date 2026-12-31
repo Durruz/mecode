@@ -1,0 +1,52 @@
+/* 0.11. All widgets use the existing light/dark theme tokens. */
+:root[data-tint=violet]{--ms-ink:#baaaff;--ms-light:#5736ad}
+:root[data-tint=mint]{--ms-ink:#80e1bd;--ms-light:#106546}
+:root[data-tint=blue]{--ms-ink:#91ccff;--ms-light:#1959a0}
+:root[data-tint=rose]{--ms-ink:#ffacbf;--ms-light:#932952}
+:root[data-mode][data-design][data-tint]:not([data-tint=native]){
+  --accent:var(--ms-ink);--accent-ink:#161627;
+  --selected:color-mix(in srgb,var(--accent) 15%,var(--panel));
+  --selected-border:color-mix(in srgb,var(--accent) 50%,var(--panel));
+  --accent-hover:color-mix(in srgb,var(--accent) 86%,var(--text))
+}
+:root[data-mode=light][data-design][data-tint]:not([data-tint=native]){--accent:var(--ms-light);--accent-ink:white}
+.ms-tabs button {cursor:pointer;color:var(--body);background:transparent;font:inherit;border:0;min-width:0}
+.ms-tab-title {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ms-tabs button:hover {background:var(--hover);color:var(--text)}
+.ms-tabs[hidden],.projects-open .ms-tabs {display:none}
+:root[data-studio=yes] #sidebar .room-row .room-name {letter-spacing:-.01em}
+:root[data-studio=yes] #sidebar .sidebar-search {border-radius:8px}
+.ms-tabs {display:flex;align-items:center;gap:4px;overflow:auto hidden;scrollbar-width:none;min-width:0;padding:5px 12px;border-bottom:1px solid var(--line);flex:none;min-height:38px}
+.ms-tab {display:flex;align-items:center;flex:none;max-width:215px;min-width:0;border-radius:7px;border:1px solid transparent}
+.ms-tab:has([aria-current]) {background:var(--selected);border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
+.ms-tabs button {font-size:12px;border-radius:6px;min-height:26px}
+.ms-tabs .ms-tab-title {padding:4px 8px;max-width:174px}
+.ms-tab-title svg {vertical-align:-3.5px;margin-right:6px;color:var(--accent)}
+.ms-tab-title[aria-current=page]{color:var(--accent);font-weight:620}
+.ms-tabs .ms-tab-close {padding:0 6px;flex:none;font-size:16px;min-width:25px;color:var(--muted)}
+.ms-tabs button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px}
+/* Профили работы */
+.ms-presets {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;padding:14px 16px}
+.ms-presets+.desk-text {padding:0 16px 14px}
+.ms-presets+.desk-text:empty {display:none}
+.ms-preset {display:grid;align-content:start;gap:2px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--raised);color:var(--muted);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.ms-preset strong {margin-bottom:3px;color:var(--text);font-size:13.5px;font-weight:600}
+.ms-preset[aria-pressed=true] {border-color:var(--accent);background:var(--selected)}
+@media(hover:hover){.ms-preset:not([aria-pressed=true]):hover {background:var(--hover)}}
+:root[data-tight=yes] .activity-details summary {line-height:1.42;padding-block:4px}
+@media(prefers-reduced-motion:no-preference){
+ .ms-tab {transition:background-color .14s ease-out}
+}
+@media(min-width:1200px){
+  :root[data-swap=yes] .shell:not(.effective-sidebar-drawer):not(.effective-inspector-drawer) {
+    grid-template-columns:var(--inspector-width) minmax(min(var(--chat-min),100%),1fr) var(--sidebar-width);
+    & #inspector {grid-column:1;border-left:none;border-right:1px solid var(--line)}
+    & #sidebar {grid-column:3;border-right:none;border-left:1px solid var(--line)}
+    & .panel-resizer-sidebar {left:auto;right:calc(var(--sidebar-width) - 3px)}
+    & .panel-resizer-inspector {right:auto;left:calc(var(--inspector-width) - 3px)}
+  }
+}
+@media(max-width:720px){
+  .ms-tabs {padding-inline:7px}
+  .ms-tabs .ms-tab-title {max-width:124px}
+}

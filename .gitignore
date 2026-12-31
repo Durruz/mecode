@@ -1,0 +1,21 @@
+target/
+gen/
+node_modules/
+*.log
+.env
+.env.*
+target-new/
+connect-corti.ps1
+
+# Local builds, agent output and provider configuration
+/dist/
+/outputs/
+/.tmp_check/
+/.ccode/
+cli-accounts/
+/NUL
+/configure-neurly.ps1
+/harness-desktop-before-neurly.yml
+/neurly_models.json
+
+__pycache__/

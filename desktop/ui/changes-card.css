@@ -1,0 +1,36 @@
+/* Карточка изменений под ответом (changes-card.js) и счётчики строк в свёрнутой строке действий. */
+:root { --change-plus: light-dark(#1a7f3c, #4cc76e); --change-minus: light-dark(#c03530, #f08a84); }
+.change-counts { display: inline-flex; gap: 6px; flex: none; font-size: .95em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.change-counts:empty { display: none; }
+.change-plus { color: var(--change-plus); }
+.change-minus { color: var(--change-minus); }
+
+.changes-card { margin: 14px 0 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 13px; overflow: clip; }
+.changes-card > header { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 14px; border-bottom: 1px solid var(--line); }
+.changes-card > header strong { font-weight: 550; color: var(--text); }
+.change-undo { margin-left: auto; min-height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; }
+.change-undo:hover:enabled { background: var(--hover); color: var(--text); }
+.change-list { padding: 5px; }
+.change-row { display: grid; grid-template-columns: 15px auto minmax(0, 1fr) auto 38px; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; }
+.change-row > svg { color: var(--muted); }
+.change-row:hover, .change-row[aria-expanded=true] { background: var(--hover); }
+.change-row:focus-visible, .change-undo:focus-visible, .change-more:focus-visible { outline-offset: -2px; }
+.change-name { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-name.is-deleted { text-decoration: line-through; color: var(--muted); }
+.change-row small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.change-row .change-counts { opacity: 0; font-size: 12px; }
+.change-row:is(:hover, :focus-visible, [aria-expanded=true]) .change-counts { opacity: 1; }
+.change-bar { display: flex; justify-content: flex-end; gap: 1px; }
+.change-bar i { height: 3px; border-radius: 2px; background: var(--change-plus); }
+.change-bar .is-removed { background: var(--change-minus); }
+.change-more { min-height: 30px; padding: 0 9px 0 33px; border: 0; background: transparent; color: var(--muted); font: inherit; }
+.change-more:hover { color: var(--text); }
+.change-rest { margin: 4px 0 6px 33px; color: var(--muted); }
+.change-diff { max-height: 340px; margin: 3px 0 8px; padding: 8px 0; overflow: auto; border-radius: 8px; background: var(--page); color: var(--body); font: 12px/1.55 var(--mono, Consolas, monospace); white-space: pre; }
+.change-diff span { display: block; min-width: max-content; padding: 0 12px; }
+.change-diff .is-added { background: color-mix(in srgb, var(--change-plus) 15%, transparent); }
+.change-diff .is-removed { background: color-mix(in srgb, var(--change-minus) 15%, transparent); }
+.change-diff .is-place { color: var(--muted); }
+.changes-card > .inline-error { margin: 0; padding: 4px 14px 11px; }
+.changes-card.is-undone :is(.change-list, header strong, header .change-counts) { opacity: .5; }
+.canvas-window .changes-card small { display: none; }

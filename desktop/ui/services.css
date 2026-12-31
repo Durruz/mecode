@@ -1,0 +1,85 @@
+.services {--danger:light-dark(#a52230,#ff9a9f);container:service-shell / inline-size;overflow:auto;display:block;font-size:13px}
+.services header,.services main {width:min(100%,958px);margin:auto;padding:20px 30px}
+.services header {padding-bottom:0}
+.services .brand,.services .row,.services nav,.services nav button,.services .endpoint {display:flex;align-items:center;gap:12px}
+.services .brand {margin-bottom:18px}
+.services svg {width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.services h1,.services h2 {margin:0;font-size:19px;font-weight:600;letter-spacing:-.3px}
+.services h2 {font-size:17px}
+.services p {margin:0;font-size:13px;color:var(--muted);line-height:1.55;overflow-wrap:anywhere}
+.services nav {padding:4px;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.services nav button {flex:1;justify-content:center;gap:9px;font-size:14px;font-weight:500;min-height:38px;color:var(--muted);background:transparent;border-color:transparent}
+.services nav button[aria-pressed=true] {background:var(--selected);color:var(--text);border-color:var(--selected-border)}
+.services nav button[aria-pressed=true] svg {color:var(--accent)}
+@container service-shell (max-width:440px) {
+  .services nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .services nav button {min-height:36px}
+  #servers .runtime-head {flex-wrap:wrap;align-items:flex-start}
+  #servers #runtime-list {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #servers #runtime-library input {width:100%;max-width:none}
+}
+.services main>section,.services #models,.services fieldset,.services .recording,.services .output,.services form {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.services .top {display:grid;gap:4px}
+.services .studio {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.services .studio fieldset,.services .recording,.services .output,.services .endpoint {border:1px solid var(--line);border-radius:14px;min-width:0;margin:0;padding:16px;background:var(--panel)}
+.services label {display:grid;gap:6px;min-width:0;color:var(--body)}
+.services input,.services select,.services textarea,.services button {background:var(--raised);border:1px solid var(--line-strong);color:var(--text);border-radius:8px;padding:8px 12px;font:inherit;min-width:0}
+.services input:not([type=checkbox]),.services textarea,.services select {width:100%;background:var(--page)}
+.services textarea {resize:vertical;line-height:1.45}
+.services button:enabled:hover {border-color:var(--accent);background:var(--hover)}
+.services button:disabled {opacity:.55}
+.services button.primary {background:var(--accent);color:var(--accent-ink);font-weight:600;border-color:transparent}
+.services button.primary:enabled:hover {background:var(--accent-hover)}
+.services .endpoint,.services .row {align-items:end;flex-wrap:wrap}
+.services .endpoint label,.services .row label {flex:1 1 150px}
+.services .pair {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.services .output {grid-template-rows:1fr auto}
+.services .canvas {position:relative;display:grid;place-items:center;min-height:240px;background:var(--page);border:1px dashed var(--line-strong);border-radius:10px;text-align:center;overflow:hidden}
+.services .canvas svg {width:32px;height:32px;margin-bottom:8px;color:var(--accent);stroke-width:1.2}
+.services #preview {position:absolute;width:100%;height:100%;object-fit:contain}
+.services [role=status] {color:var(--accent)}
+.services [role=alert],.services .failed,.services #mic.active {color:var(--danger)}
+.services [role=alert]:empty,.services [role=status]:empty {display:none}
+.services audio {width:100%;height:42px}
+.services dialog {border:1px solid var(--line-strong);border-radius:15px;background:var(--raised);color:var(--text);max-width:415px;padding:22px}
+.services dialog p {white-space:pre-line}
+.services dialog::backdrop {background:#0009}
+#servers .runtime-head,#servers .runtime-controls,#servers .runtime-file,.runtime-path {display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+#servers .runtime-controls {flex-wrap:wrap;justify-content:flex-start}
+#runtime-link {margin-left:auto}
+#servers .runtime-layout {display:grid;grid-template-columns:198px minmax(0,1fr);gap:14px;align-items:start}
+#servers .runtime-card,#runtime-library {padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;display:grid;gap:13px;grid-template-columns:minmax(0,1fr)}
+#runtime-list,#runtime-paths {display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
+#runtime-list button {display:grid;gap:5px;text-align:left;background:var(--panel);border-color:var(--line);border-radius:11px;padding:12px}
+#runtime-list strong {font-size:14px;font-weight:600}
+#runtime-list small {font-size:12px;color:var(--muted)}
+#runtime-list small::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--muted);margin-right:7px}
+#runtime-list button[data-up=yes] small::before {background:#62c09b}
+#runtime-list button[aria-pressed=true] {border-color:var(--accent);background:var(--selected)}
+#runtime-live {color:var(--accent-hover);font-size:12px}
+#runtime-options {grid-template-columns:repeat(auto-fit,minmax(98px,1fr));border:0;gap:8px;margin:0;padding:0;min-width:0}
+#runtime-options label {font-size:12px}
+.runtime-path label {flex:1}
+.runtime-path button {align-self:end}
+#runtime-servers input,#runtime-paths input {text-overflow:ellipsis}
+#runtime-failure pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+#runtime-gpu:empty,#runtime-footprint:empty {display:none}
+#runtime-gpu {display:grid;gap:6px}
+#runtime-gpu>div {display:flex;gap:10px;align-items:center;background:var(--raised);border-radius:10px;padding:11px 15px}
+#runtime-gpu progress {accent-color:var(--accent);min-width:46px;flex:1;height:9px}
+#runtime-gpu span,#runtime-footprint {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#runtime-library input {max-width:215px}
+#runtime-files {max-height:300px;overflow:auto}
+#servers .runtime-file {padding:10px 0;border-top:1px solid var(--line)}
+#servers .runtime-file>div {min-width:0;overflow-wrap:anywhere}
+#servers .runtime-file>button {flex:none}
+#servers .runtime-file p {font-size:12px}
+@media(max-width:740px){
+ #servers .runtime-layout{grid-template-columns:minmax(0,1fr)}
+ #runtime-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #runtime-list button{padding:9px}
+ .services nav svg{display:none}
+ .services .studio{grid-template-columns:minmax(0,1fr)}
+ .services header,.services main{padding-inline:16px}
+ .services nav button{gap:4px;padding-inline:5px}
+}

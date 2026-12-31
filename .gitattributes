@@ -1,0 +1,13 @@
+# Языки проекта на GitHub: считается код самого Mecode, без чужого кода, проверок и превью.
+desktop/freehand/** linguist-vendored
+desktop/ui/vendor/** linguist-vendored
+desktop/tests/** linguist-vendored
+desktop/tests-js/** linguist-vendored
+design-preview/** linguist-documentation
+examples/** linguist-documentation
+
+# Скрипты Linux с концами строк Windows не запускаются.
+build-linux.sh text eol=lf
+linux/*.sh text eol=lf
+linux/AppRun text eol=lf
+linux/*.desktop text eol=lf

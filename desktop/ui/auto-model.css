@@ -1,0 +1,30 @@
+/* «Подобрать самому»: строка над ответом, предложение над полем ввода, пункт в списке моделей и таблица в настройках. */
+.auto-pick { display: flex; align-items: center; gap: 9px; margin: 2px 0 10px; color: var(--muted); font-size: 13px; }
+:is(.auto-pick, .auto-offer, .auto-option) > svg { flex: none; color: var(--accent); }
+.auto-pick p, .auto-offer p { flex: 0 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.auto-pick strong { color: var(--body); font-weight: 550; }
+.auto-change, .auto-take { flex: none; min-height: 28px; padding: 2px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.auto-change:hover:enabled { background: var(--hover); }
+:is(.auto-change, .auto-take):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.auto-offer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 8px; padding: 9px 10px 9px 14px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: 13px; background: var(--raised); color: var(--body); font-size: 13.5px; }
+.auto-offer p { flex: 1 1 240px; }
+.auto-offer strong { color: var(--text); font-weight: 600; }
+.auto-take { min-height: 32px; padding-inline: 13px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.auto-take:hover:enabled { background: var(--accent-hover); }
+.auto-take:disabled, .auto-change:disabled { opacity: .55; cursor: default; }
+
+.composer .model-row .auto-option { align-items: center; padding-block: 8px; }
+.composer .auto-option > span:nth-child(2) { display: grid; gap: 1px; min-width: 0; white-space: normal; }
+.auto-option strong { font-weight: 550; }
+.auto-option small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+
+.auto-note { margin: 0; padding: 12px var(--prefs-x, 16px); color: var(--muted); font-size: 13px; line-height: 1.5; }
+.auto-table { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 220px) minmax(0, 190px); align-items: center; gap: 8px 12px; padding: 14px var(--prefs-x, 16px); border-top: 1px solid var(--prefs-line, var(--line)); }
+.auto-table > strong { grid-column: 1 / -1; font-size: 13.5px; font-weight: 600; }
+.auto-table > span { color: var(--body); font-size: 13px; }
+#settings-dialog #settings-content .auto-table .bb-select { width: 100%; min-width: 0; max-width: none; }
+@media (max-width: 640px) {
+  .auto-table { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .auto-table > :is(strong, span) { grid-column: 1 / -1; }
+}

@@ -1,0 +1,139 @@
+name: Linux
+on:
+  push:
+    branches: [feature/linux, 'release/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build · ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported glibc decides where the window starts later.
+        include:
+          - { machine: x86_64, os: ubuntu-22.04 }
+          - { machine: aarch64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev musl-tools squashfs-tools cmake bubblewrap python3
+          rustup toolchain install stable --profile minimal
+          rustup target add ${{ matrix.machine }}-unknown-linux-musl
+      # The package first: the start on other systems does not wait for the tests.
+      - run: sh build-linux.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mecode-linux-${{ matrix.machine }}
+          path: dist/linux/
+          if-no-files-found: error
+      - name: The driver of the same engine for the check of the window
+        run: |
+          sudo apt-get install -y -qq webkit2gtk-driver patchelf
+          mkdir -p dist/driver
+          cp /usr/bin/WebKitWebDriver dist/driver/
+          # Only what other systems lack: each has its own version of ICU. An old copy of a common library would break the driver.
+          ldd dist/driver/WebKitWebDriver | awk '$1 ~ /^lib(icu|atomic)/ {print $3}' | xargs -I{} cp {} dist/driver/
+          patchelf --force-rpath --set-rpath '$ORIGIN' dist/driver/WebKitWebDriver
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: driver-${{ matrix.machine }}
+          path: dist/driver/
+          if-no-files-found: error
+  tests:
+    name: Tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev bubblewrap python3
+          rustup toolchain install stable --profile minimal
+      - name: Core and server
+        run: cargo +stable test -q --workspace --locked --no-fail-fast -- --skip claude --skip anthropic
+      - name: Isolation of Code Mode
+        if: always()
+        run: cargo +stable test -q --locked -p mecode-core --lib linux_isolation -- --ignored
+      - name: Desktop
+        if: always()
+        run: cargo +stable test -q --locked --manifest-path desktop/Cargo.toml --no-fail-fast -- --skip claude --skip anthropic
+      - name: Interface
+        if: always()
+        run: node --test --test-reporter=dot desktop/tests-js/setup.test.js desktop/tests-js/linux.test.js
+  start:
+    name: Start · ${{ matrix.name }}
+    needs: build
+    # One system that fails says nothing about the others.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu 22.04, machine: x86_64, os: ubuntu-22.04 }
+          - { name: Ubuntu 24.04, machine: x86_64, os: ubuntu-24.04 }
+          - { name: Ubuntu 24.04 ARM, machine: aarch64, os: ubuntu-24.04-arm }
+          - { name: Debian 12, machine: x86_64, os: ubuntu-24.04, image: 'debian:12' }
+          - { name: Fedora, machine: x86_64, os: ubuntu-24.04, image: 'fedora:latest' }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mecode-linux-${{ matrix.machine }}
+          path: dist/linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: driver-${{ matrix.machine }}
+          path: dist/driver
+      - name: Install what a desktop system already has
+        run: |
+          if command -v apt-get >/dev/null; then
+            sudo=$(command -v sudo || true)
+            $sudo apt-get update -qq
+            $sudo apt-get install -y -qq libgtk-3-0 libgl1 libegl1 libgbm1 bubblewrap xdg-dbus-proxy xvfb xauth xdotool dbus-x11 procps python3 ca-certificates > /dev/null
+          else
+            dnf install -y -q gtk3 mesa-libGL mesa-libEGL mesa-libgbm bubblewrap xdg-dbus-proxy xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-x11 dbus-daemon procps-ng python3 > /dev/null
+          fi
+      - run: dbus-run-session -- xvfb-run -a sh linux/smoke.sh
+      # Only after the start: the packages for the check must not hide a library the program lacks.
+      - name: Install what the check of the window needs
+        if: ${{ !cancelled() }}
+        run: |
+          if command -v apt-get >/dev/null; then
+            sudo=$(command -v sudo || true)
+            $sudo apt-get install -y -qq libsoup-3.0-0 openbox imagemagick pulseaudio pulseaudio-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio > /dev/null
+          else
+            dnf install -y -q --allowerasing libsoup3 openbox ImageMagick pulseaudio pulseaudio-utils gstreamer1-plugins-base gstreamer1-plugins-good > /dev/null
+          fi
+      - name: Chat, board and dictation in the window
+        if: ${{ !cancelled() }}
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' python3 linux/window_smoke.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: window ${{ matrix.name }}
+          path: dist/window/

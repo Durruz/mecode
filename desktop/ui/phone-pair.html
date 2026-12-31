@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Mecode</title>
+  <link rel="manifest" href="phone.webmanifest">
+  <link rel="apple-touch-icon" href="mecode-mark.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Mecode">
+  <link rel="stylesheet" href="phone-pair.css">
+  <script src="i18n.js" defer></script>
+  <script src="phone-pair.js" defer></script>
+</head>
+<body>
+  <main>
+    <img src="mecode-mark.png" alt="" width="64" height="64">
+    <h1 id="title">Mecode</h1>
+    <p id="hint"></p>
+    <form id="form">
+      <input id="code" name="code" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" required>
+      <button id="go"></button>
+    </form>
+    <p id="problem" role="alert"></p>
+  </main>
+</body>
+</html>

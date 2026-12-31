@@ -1,0 +1,495 @@
+/* Окно настроек. Один набор деталей на все разделы: карточка, строка, поле, кнопка, список, вкладки, метка, пустое место.
+   Новому разделу хватает bbCard, bbRow, settingsForm и settings-list: своих отступов, рамок и кнопок он не заводит.
+   Цвета берёт у выбранного дизайна. На панели справа эти правила не действуют. */
+#settings-dialog {
+  container: preferences / inline-size;
+  --prefs-line: var(--line);
+  --prefs-fill: var(--raised);
+  --prefs-field: var(--page);
+  --prefs-tint: color-mix(in srgb, var(--accent) 11%, var(--panel));
+  --prefs-sub: color-mix(in srgb, var(--text) 22%, var(--muted));
+  --prefs-ok: light-dark(#23744f, #6fcf9f);
+  --prefs-x: 18px;
+  --prefs-card: 14px;
+  --prefs-round: 10px;
+  --prefs-mini: 9px;
+  --prefs-pill: 99px;
+  --prefs-control: 260px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+:root[data-design=terminal] #settings-dialog { --prefs-card: 2px; --prefs-round: 2px; --prefs-mini: 2px; --prefs-pill: 2px; }
+#settings-dialog [hidden] { display: none !important; }
+dialog.settings-dialog { inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--page); }
+
+/* ---- Разделы слева, страница справа ---- */
+#settings-dialog .settings-layout { display: grid; grid-template-columns: clamp(247px, 23vw, 298px) minmax(0, 1fr); height: 100%; }
+#settings-dialog .settings-sidebar { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 14px; min-height: 0; padding: 18px 10px 0 14px; border-right: 1px solid var(--prefs-line); overflow: hidden; background: var(--panel); }
+#settings-dialog .settings-header { display: grid; gap: 16px; padding: 0 6px 0 3px; }
+.prefs-brand { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.prefs-brand img { border-radius: 8px; }
+.prefs-brand h2 { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -.3px; }
+#prefs-version, #prefs-help { flex: none; min-height: 0; padding: 3px 9px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-mini); background: var(--prefs-fill); color: var(--prefs-sub); font-size: 12px; line-height: 1.6; }
+#prefs-version { margin-left: auto; }
+#prefs-version:hover, #prefs-help:hover { border-color: var(--line-strong); background: var(--hover); color: var(--text); }
+.settings-search-field { position: relative; }
+.settings-search-field::before { content: ""; position: absolute; color: var(--muted); pointer-events: none; }
+#settings-dialog #settings-search { width: 100%; height: 38px; padding-inline: 34px 10px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); background: var(--prefs-field); color: var(--text); font-size: 13px; }
+#settings-dialog #settings-search:focus { border-color: var(--line-strong); outline: 0; }
+#settings-dialog #settings-search::placeholder { color: var(--muted); opacity: 1; }
+#prefs-jump { display: none; }
+#settings-dialog #settings-nav { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-height: 0; padding: 3px 5px 16px 0; overflow: auto; scroll-padding-block: 20px; }
+#settings-dialog .settings-nav-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+#settings-dialog .settings-nav-group + .settings-nav-group { padding-top: 13px; border-top: 1px solid var(--prefs-line); }
+#settings-dialog .settings-nav-label { margin: 0 11px 5px; color: var(--muted); font-size: 12px; font-weight: 600; }
+#settings-dialog .settings-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin: 0; padding: 7px 10px; border: 1px solid transparent; border-radius: var(--prefs-mini); background: transparent; color: var(--body); font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1.36; text-align: left; white-space: normal; transition: background 100ms, border-color 100ms; }
+#settings-dialog .settings-nav-item svg { flex: none; color: var(--prefs-sub); }
+#settings-dialog .settings-nav-label + .settings-nav-item { scroll-margin-top: 44px; }
+#settings-dialog .settings-nav-item:hover { background: var(--hover); }
+#settings-dialog .settings-nav-item:focus-visible { outline-offset: -2px; }
+#settings-dialog .settings-nav-item[aria-current=page] { background: var(--selected); color: var(--accent); font-weight: 600; }
+#settings-dialog .settings-nav-item[aria-current=page] svg { color: var(--accent); }
+#settings-dialog #settings-nav > .settings-empty { margin: 4px 11px; color: var(--muted); font-size: 13px; }
+
+#settings-dialog #settings-close { position: absolute; z-index: 1; top: 18px; right: 20px; width: 32px; height: 32px; border: 1px solid transparent; border-radius: var(--prefs-mini); background: transparent; color: var(--prefs-sub); }
+#settings-dialog #settings-close:hover { background: var(--hover); color: var(--text); }
+#settings-dialog .settings-main { container: prefpane / inline-size; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+/* «Справка» стоит на одной линии с крестиком окна, поэтому верхний отступ страницы такой же, как у него. */
+#settings-dialog .settings-page { max-width: 970px; margin-inline: auto; padding: 18px clamp(22px, 5cqw, 60px) 50px; }
+#settings-dialog .settings-page-header { margin-bottom: 22px; }
+.prefs-trail { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; margin-bottom: 10px; }
+#settings-dialog #settings-page-group { margin: 0; color: var(--accent); font-size: 12.5px; font-weight: 600; }
+#settings-dialog #settings-page-group:empty { visibility: hidden; }
+#settings-dialog #settings-page-title { margin: 0; font-family: inherit; font-size: clamp(23px, 3.8cqw, 30px); font-weight: 650; line-height: 1.22; letter-spacing: -.5px; overflow-wrap: anywhere; }
+#settings-dialog #settings-page-title:focus { outline: 0; }
+#settings-dialog #settings-page-description { max-width: 830px; margin: 7px 0 0; color: var(--prefs-sub); font-size: 13.5px; line-height: 1.55; text-wrap: pretty; }
+#settings-dialog #settings-error { margin: 14px 0 0; }
+#settings-dialog .pref-busy { margin: 0; color: var(--prefs-sub); font-size: 13px; }
+
+#settings-dialog :is(#settings-nav, .settings-main) { scrollbar-width: auto; scrollbar-color: auto; }
+#settings-dialog ::-webkit-scrollbar { width: 7px; height: 7px; background: transparent; }
+#settings-dialog ::-webkit-scrollbar-button { display: none; }
+#settings-dialog ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 10px; background: color-mix(in srgb, var(--muted) 55%, transparent); background-clip: padding-box; }
+
+/* ---- Порядок на странице: расстояния задаёт сетка, поэтому соседние блоки не слипаются ---- */
+#settings-content > div,
+#settings-content :is(.workspace-page-body, .lan-panel, .market-content, .market-view, .ui-appearance-page, .ui-config-editor, .ca-page, .ca-rows, .bb-card, .prefs-stack):not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+#settings-dialog #settings-content .bb-card { gap: 10px; margin-bottom: 0; }
+/* Над подзаголовком воздуха больше, чем между карточками. Первый блок страницы стоит сразу под шапкой, даже внутри обёртки. */
+#settings-dialog #settings-content :is(.bb-card:has(> .bb-card-title), .settings-heading, .cx-heading) { margin-top: 12px; }
+#settings-dialog #settings-content > div > :is(:first-child, :first-child > :first-child) { margin-top: 0; }
+#settings-content .settings-heading, #settings-content .cx-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-bottom: -4px; }
+#settings-content :is(.workspace-page-body, .market-content, .market-view, .cx-list, .cx-editor, .bb-card-body, .settings-status, .settings-note, .review-feedback, .market-tools, p):empty { display: none; }
+#settings-content :is(.workspace-page-body, .prefs-stack, .ca-page, .market-view) > :is(button, .bb-button), #settings-content > div > :is(button, .bb-button), #settings-content .bb-card > button { justify-self: start; }
+#settings-dialog #settings-content :is(h4, .bb-card-title) { margin-bottom: 0; color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.5; }
+#settings-dialog #settings-content h4 { margin-top: 0; }
+#settings-dialog #settings-content :is(p, .settings-note, .review-feedback, .settings-hint) { margin: 0; color: var(--prefs-sub); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#settings-dialog #settings-content p.inline-error { color: var(--danger, #dc7766); }
+#settings-dialog #settings-content :is(.settings-code, code) { font: 350 12px/1.55 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+
+/* ---- Карточка и строка ---- */
+#settings-dialog :is(.bb-card-body, .settings-fields, .help-topics) { min-width: 0; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .bb-card-body > * + *:not([hidden]) { border-top: 1px solid var(--prefs-line); }
+#settings-dialog .bb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; min-width: 0; min-height: 60px; padding: 13px var(--prefs-x); border-color: var(--prefs-line); }
+#settings-dialog .bb-row + .bb-row { border-top: 1px solid var(--prefs-line); }
+#settings-dialog .bb-row-text { display: grid; flex: 1 1 200px; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+#settings-dialog .bb-row-text strong { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.45; }
+#settings-dialog .bb-row-text small { color: var(--prefs-sub); font-size: 12.5px; line-height: 1.5; }
+#settings-dialog .bb-row > :is(select, input:not([type=checkbox]), textarea, .claude-api-model-control, .pref-model-controls) { flex: 0 0 var(--prefs-control); width: var(--prefs-control); max-width: 100%; }
+#settings-dialog .bb-row > :is(button, .bb-switch, .pref-badge, .settings-row) { flex: 0 0 auto; }
+#settings-dialog .bb-row > code { flex: 0 1 auto; max-width: 70%; color: var(--body); text-align: right; }
+#settings-dialog .bb-card-body > :is(p, .settings-row, .settings-note, .settings-status) { margin: 0; padding: 13px var(--prefs-x); }
+#settings-dialog .bb-card-body > small:is(.settings-note, .settings-status) { display: block; }
+#settings-dialog .bb-provider { display: flex; flex: 1 1 220px; align-items: center; gap: 12px; min-width: 0; }
+#settings-dialog .provider-choice { flex-wrap: wrap; }
+#settings-dialog .provider-choice .bb-shortcut-actions { flex-wrap: wrap; margin-left: auto; }
+/* Значок в цветной плитке: провайдер, архив, проект, быстрая ссылка. */
+#settings-dialog :is(.bb-provider .provider-icon, .cfg-transfer > svg, .ui-file-title svg, .prefs-link svg, .project-card > summary svg:first-child) { box-sizing: border-box; flex: none; width: 34px; height: 34px; padding: 8px; border-radius: var(--prefs-round); background: var(--prefs-tint); color: var(--accent); }
+#settings-dialog .bb-provider .provider-icon { display: grid; place-items: center; }
+
+/* ---- Кнопка, поле, список выбора ---- */
+#settings-dialog #settings-content :is(.bb-button, .icon-button, .plugin-action, .ca-button) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: auto; min-width: 0; max-width: 100%; height: auto; min-height: 34px; margin: 0; padding: 6px 14px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); background: var(--prefs-fill); color: var(--text); font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: normal; text-align: center; white-space: normal; overflow-wrap: break-word; }
+#settings-dialog #settings-content :is(.bb-button, .icon-button, .plugin-action, .ca-button):hover:enabled { border-color: var(--line-strong); background: var(--hover); }
+#settings-dialog #settings-content :is(button, select, input, textarea):disabled { opacity: .55; cursor: default; }
+#settings-dialog #settings-content :is(.send, .pref-main-action, .cfg-primary, .ui-config-save, .ca-primary):not([hidden]) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: auto; height: auto; min-height: 34px; margin: 0; padding: 6px 16px; border: 1px solid transparent; border-radius: var(--prefs-round); background: var(--accent); color: var(--accent-ink); font-family: inherit; font-size: 13px; font-weight: 600; line-height: 1.4; }
+#settings-dialog #settings-content :is(.send, .pref-main-action, .cfg-primary, .ui-config-save, .ca-primary):hover:enabled { border-color: transparent; background: var(--accent-hover); }
+#settings-dialog #settings-content :is(.cx-delete, .ca-remove, .is-danger):enabled { color: var(--danger, #f28882); }
+#settings-dialog #settings-content :is(.cx-delete, .ca-remove, .is-danger):hover:enabled { border-color: currentColor; background: color-mix(in srgb, currentColor 10%, transparent); }
+#settings-dialog #settings-content button :is(.glyph, svg):not(.settings-item *) { flex: none; }
+#settings-dialog #settings-content :is(select, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), textarea) { box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 34px; padding: 6px 11px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); background: var(--prefs-field); color: var(--text); font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.45; }
+#settings-dialog #settings-content select { background-color: var(--prefs-fill); text-overflow: ellipsis; }
+#settings-dialog #settings-content :is(input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file]), textarea) { border-color: color-mix(in srgb, var(--line-strong) 65%, var(--prefs-line)); }
+#settings-dialog #settings-content :is(input, textarea)::placeholder { color: color-mix(in srgb, var(--muted) 82%, transparent); opacity: 1; }
+#settings-dialog #settings-content .settings-fields > label > textarea { min-height: 132px; }
+#settings-dialog #settings-content textarea { display: block; min-height: 76px; line-height: 1.55; resize: vertical; }
+#settings-dialog #settings-content :is(textarea, pre).editor-source { min-height: 300px; font: 350 13px/1.6 var(--mono); }
+/* Рамка поля и обводка фокуса — одна линия, а не две. */
+#settings-dialog #settings-content :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), textarea):focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }
+#settings-dialog #settings-content :is(button, select, summary, a, input[type=checkbox]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#settings-dialog #settings-content :is(.bb-check, .settings-check input, .cx-forget input) { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+#settings-dialog .bb-switch { width: 38px; height: 22px; margin: 0; border: 0; border-radius: 30px; background: var(--line-strong); }
+#settings-dialog .bb-switch::after { width: 16px; height: 16px; background: var(--text); }
+#settings-dialog .bb-switch:checked { background: var(--accent); }
+#settings-dialog .bb-switch:checked::after { background: var(--accent-ink); }
+
+/* ---- Форма: поля сверху вниз, кнопка слева, рядом с ней ответ «Сохранено» ---- */
+#settings-dialog .settings-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 16px var(--prefs-x); --prefs-control: 340px; }
+#settings-dialog .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#settings-dialog .settings-actions > .settings-status { flex: 1 1 140px; margin-left: 4px; }
+#settings-dialog .settings-fields > label:not(.settings-check, [hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; color: var(--body); font-size: 13px; }
+#settings-dialog .settings-fields > label > :is(input:not([type=checkbox]), select, textarea) { width: 100%; }
+/* Строки «подпись слева, поле справа» внутри формы: разделены линией, отступ сбоку даёт сама форма. */
+#settings-dialog .settings-fields .bb-row { min-height: 0; padding: 0 0 14px; border-bottom: 1px solid var(--prefs-line); }
+#settings-dialog .settings-fields .bb-row + .bb-row { border-top: 0; }
+#settings-dialog .settings-fields .bb-card { margin: 0; }
+#settings-dialog .settings-fields .bb-card-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; border: 0; border-radius: 0; background: transparent; }
+#settings-dialog .settings-main label.settings-check, #settings-dialog .settings-check { display: flex; align-items: center; gap: 9px; color: var(--body); font-size: 13px; }
+#settings-dialog .settings-status { min-width: 0; color: var(--prefs-ok); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+#settings-dialog .settings-status:empty { display: none; }
+#settings-dialog #settings-content .pref-bytes { color: var(--prefs-sub); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#settings-dialog #settings-content .pref-bytes.error { color: var(--danger, #dc7766); }
+#settings-dialog .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+
+/* ---- Список: одна карточка, внутри строки ---- */
+#settings-dialog #settings-content ul.settings-list { min-width: 0; margin: 0; padding: 0; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); list-style: none; overflow: clip; }
+#settings-dialog #settings-content ul.settings-list > li { min-width: 0; margin: 0; padding: 12px var(--prefs-x); border: 0; border-radius: 0; background: transparent; color: var(--body); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+#settings-dialog #settings-content ul.settings-list > li:not([hidden]) ~ li:not([hidden]) { border-top: 1px solid var(--prefs-line); }
+#settings-dialog #settings-content ul.settings-list ol li { padding: 0; border: 0; font-size: 12.5px; }
+/* Список, в котором пока ничего нет, выглядит как любое другое пустое место. */
+#settings-dialog #settings-content ul.settings-list:has(> li.settings-empty:only-child) { border: 1px dashed color-mix(in srgb, var(--line-strong) 75%, transparent); background: transparent; }
+#settings-dialog #settings-content ul.settings-list > li > strong { color: var(--text); font-size: 13.5px; font-weight: 600; }
+#settings-dialog #settings-content ul.settings-list > li > * + :is(p, .settings-row, ol) { margin-top: 6px; }
+#settings-dialog #settings-content ul.settings-list > li:has(> .settings-item) { padding: 0; }
+#settings-dialog #settings-content .settings-item { display: flex; align-items: center; justify-content: flex-start; gap: 11px; width: 100%; min-height: 42px; margin: 0; padding: 9px var(--prefs-x); border: 0; border-radius: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#settings-dialog #settings-content .settings-item:hover:enabled { background: var(--hover); }
+#settings-dialog #settings-content .settings-item:focus-visible { outline-offset: -2px; }
+#settings-dialog #settings-content .settings-item svg { flex: none; color: var(--prefs-sub); }
+#settings-dialog #settings-content .settings-item .change-kind { margin-left: auto; color: var(--prefs-sub); font-size: 12.5px; }
+#settings-dialog #settings-content div.settings-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+#settings-dialog #settings-content .review-tool { flex: none; width: 30px; min-width: 0; height: 30px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--prefs-sub); }
+#settings-dialog #settings-content .review-tool:hover { background: var(--hover); color: var(--text); }
+/* Название слева, состояние справа: переменные среды, записи библиотеки. */
+#settings-dialog #settings-content .pref-pair { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+#settings-dialog #settings-content .pref-pair > :first-child { flex: 1 1 180px; min-width: 0; }
+/* Запись библиотеки: название открывает её для правки, действия справа. */
+#settings-dialog #settings-content .library-title { flex: 1 1 170px; min-width: 0; min-height: 34px; padding: 6px 0; border: 0; background: transparent; color: var(--text); font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.45; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+#settings-dialog #settings-content .library-title:hover { color: var(--accent); }
+#settings-dialog #settings-content li > .settings-row > select { flex: none; width: auto; }
+
+/* ---- Пусто, метка, вкладки, подсказка ---- */
+#settings-dialog #settings-content :is(p, div).settings-empty { padding: 15px var(--prefs-x); border: 1px dashed color-mix(in srgb, var(--line-strong) 75%, transparent); border-radius: var(--prefs-card); }
+#settings-dialog #settings-content li.settings-empty { color: var(--prefs-sub); }
+#settings-dialog #settings-content li.settings-empty:has(button) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+#settings-dialog #settings-content :is(.pref-badge, .bb-badge, .fh-badge, .fh-count, .help-total, .cx-state, .ca-state, .ui-file-state, .market-tags span) { flex: none; width: fit-content; padding: 2px 10px; border: 0; border-radius: var(--prefs-pill); background: var(--hover); color: var(--body); font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.6; font-variant-numeric: tabular-nums; }
+#settings-dialog #settings-content :is(.fh-badge.connected, .cx-state.enabled, .ui-file-state.saved, .bb-badge, .pref-badge.is-on) { background: color-mix(in srgb, var(--prefs-ok) 17%, transparent); color: var(--text); }
+#settings-dialog #settings-content :is(.ca-tabs, .market-tabs, .stats-tabs) { display: flex; flex-wrap: wrap; justify-self: start; gap: 2px; width: fit-content; max-width: 100%; margin: 0; padding: 3px; border: 1px solid var(--prefs-line); border-radius: calc(var(--prefs-round) + 2px); background: var(--panel); }
+#settings-dialog #settings-content :is(.ca-tabs, .market-tabs, .stats-tabs) > button { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 30px; margin: 0; padding: 4px 14px; white-space: nowrap; border: 0; border-radius: calc(var(--prefs-round) - 2px); background: transparent; color: var(--prefs-sub); font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; }
+#settings-dialog #settings-content :is(.ca-tabs, .market-tabs, .stats-tabs) > button:hover { background: var(--hover); color: var(--text); }
+#settings-dialog #settings-content :is(.ca-tabs, .market-tabs, .stats-tabs) > button:is([aria-pressed=true], .active) { background: var(--selected); color: var(--text); font-weight: 500; }
+#settings-dialog #settings-content .library-controls > input { flex: 1 1 240px; }
+#settings-dialog #settings-content .file-filter { width: 100%; }
+
+/* ---- Быстрые ссылки на странице «Основные» ---- */
+#settings-dialog .prefs-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#settings-dialog .prefs-link { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1px 12px; padding: 13px 14px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); color: var(--text); text-align: left; white-space: normal; overflow-wrap: anywhere; }
+#settings-dialog .prefs-link:hover { border-color: var(--line-strong); background: var(--hover); }
+#settings-dialog .prefs-link svg { grid-row: span 2; }
+.prefs-link strong { font-family: inherit; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+.prefs-link small { color: var(--prefs-sub); font-size: 12.5px; }
+
+/* ---- Внешний вид: карточки дизайнов меряются по ширине страницы, а не окна ---- */
+#settings-dialog .design-options { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+#settings-dialog .design-choice { display: grid; grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: center; align-items: start; gap: 3px 13px; padding: 9px; border-radius: 11px; overflow-wrap: anywhere; cursor: pointer; }
+:root[data-design=terminal] #settings-dialog .design-choice { border-radius: 2px; }
+#settings-dialog .design-choice .design-preview { grid-column: 1; grid-row: 1 / span 2; align-self: center; width: 100%; height: 64px; pointer-events: none; }
+#settings-dialog .design-choice :is(strong, small) { grid-column: 2; min-width: 0; }
+#settings-dialog #settings-content .design-hint { font-family: inherit; }
+#settings-dialog .design-choice strong { font-family: inherit; line-height: 1.25; }
+#settings-dialog .design-choice small { color: var(--prefs-sub); font-family: inherit; line-height: 1.35; }
+#settings-dialog .design-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- Клавиатура ---- */
+#settings-dialog .bb-keyrow { min-height: 0; padding-block: 10px; }
+#settings-dialog .bb-defaults { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: var(--prefs-sub); font-size: 12px; }
+#settings-dialog kbd { padding: 1px 7px; border: 1px solid var(--prefs-line); border-radius: 6px; background: var(--prefs-fill); color: var(--text); font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.5; }
+#settings-dialog .bb-key-controls { display: flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-right: -6px; }
+#settings-dialog #settings-content .bb-keybox { min-width: 132px; min-height: 34px; padding: 6px 14px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); background: var(--prefs-fill); color: var(--text); font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; text-align: center; }
+#settings-dialog #settings-content .bb-keybox:is(:hover, :focus-visible) { border-color: var(--accent); }
+#settings-dialog .bb-key-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--prefs-sub); }
+#settings-dialog .bb-key-icon:hover:enabled { background: var(--hover); color: var(--text); }
+#settings-dialog #settings-content .bb-key-icon:disabled { opacity: .3; }
+
+/* ---- Справка ---- */
+#settings-dialog #settings-content .help-search { width: 100%; min-height: 40px; padding-inline: 14px; }
+#settings-dialog .help-topics { overflow: clip; }
+.help-topic + .help-topic { border-top: 1px solid var(--prefs-line); }
+#settings-dialog #settings-content .help-topics > .settings-empty { border: 0; }
+.help-topic summary { display: flex; align-items: center; gap: 12px; padding: 13px var(--prefs-x); color: var(--text); font-size: 13.5px; font-weight: 500; list-style: none; cursor: pointer; }
+.help-topic summary:hover { background: var(--hover); }
+.help-topic summary:focus-visible { outline-offset: -2px !important; }
+.help-topic svg { flex: none; color: var(--prefs-sub); }
+.help-topic summary svg:last-child { margin-left: auto; color: var(--muted); }
+.help-topic[open] summary svg:last-child { transform: rotate(180deg); }
+.help-topic > div { display: grid; justify-items: start; gap: 10px; padding: 0 34px 16px 46px; }
+#settings-dialog .help-link { display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 600; }
+#settings-dialog .help-link svg { color: inherit; }
+#settings-dialog .help-link:hover { text-decoration: underline; }
+
+/* ---- Обновления: те же строки, что в меню версии, но во всю карточку ---- */
+#settings-dialog .update-settings { width: 100%; font-family: inherit; max-width: none; padding: 0; }
+#settings-dialog .update-settings > * + *:not(progress) { border-top: 1px solid var(--prefs-line); }
+#settings-dialog .update-settings :is(h4, p) { margin: 0; padding: 13px var(--prefs-x); }
+#settings-dialog #settings-content .update-settings h4 { margin: 0; }
+#settings-dialog .update-settings hr { display: none; }
+#settings-dialog .update-settings .update-row { gap: 12px; min-height: 46px; padding: 10px var(--prefs-x); border-radius: 0; font-family: inherit; font-size: 13.5px; font-weight: 400; line-height: 1.4; }
+#settings-dialog .update-settings .update-row:last-child { border-radius: 0 0 calc(var(--prefs-card) - 1px) calc(var(--prefs-card) - 1px); }
+#settings-dialog .update-settings .update-row small { color: var(--prefs-sub); font-size: 12.5px; font-weight: 400; }
+#settings-dialog .update-settings progress { width: calc(100% - var(--prefs-x) * 2); margin: 4px var(--prefs-x) 14px; }
+
+/* ---- Проекты ---- */
+#settings-dialog #settings-content .project-card { display: block; min-width: 0; margin: 0; padding: 0; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .project-card > summary { display: flex; align-items: center; gap: 12px; padding: 13px var(--prefs-x); color: var(--text); list-style: none; cursor: pointer; }
+#settings-dialog .project-card > summary > svg:last-child { flex: none; color: var(--muted); }
+#settings-dialog .project-card[open] > summary > svg:last-child { transform: rotate(180deg); }
+#settings-dialog .project-heading { display: grid; flex: 1; gap: 2px; min-width: 0; font-size: 14px; font-weight: 400; }
+#settings-dialog .project-heading strong { font-weight: 600; }
+#settings-dialog .project-heading small { color: var(--prefs-sub); font-size: 12.5px; font-weight: 400; }
+#settings-dialog #settings-content .project-card > small.settings-code { display: block; padding: 0 var(--prefs-x); color: var(--prefs-sub); }
+#settings-dialog .project-card > :is(.settings-row, .project-rooms) { margin: 12px var(--prefs-x); }
+#settings-dialog .project-rooms > summary { padding: 4px 0 8px; color: var(--prefs-sub); font-size: 13px; cursor: pointer; }
+#settings-dialog #settings-content .project-manage .bb-input { flex: 1 1 200px; }
+#settings-dialog .project-links svg { color: var(--prefs-sub); }
+#settings-dialog .project-card > .project-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 0; padding: 15px var(--prefs-x); border-top: 1px solid var(--prefs-line); }
+#settings-dialog .project-section h5 { margin: 0; color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+#settings-dialog .project-section > small { margin-top: -6px; color: var(--prefs-sub); font-size: 12.5px; line-height: 1.5; }
+#settings-dialog #settings-content .project-section > button { justify-self: start; }
+#settings-dialog #settings-content .project-section > :is(input.bb-input, textarea) { width: 100%; }
+#settings-dialog .project-section .bb-row { min-height: 0; padding: 10px 0; }
+#settings-dialog .project-section .bb-row + .bb-row { margin-top: -10px; }
+#settings-dialog .project-section > .settings-hint:empty { display: none; }
+#settings-dialog #settings-content .project-section ul.settings-list { border-radius: 11px; background: var(--prefs-field); }
+#settings-dialog #settings-content .project-section ul.settings-list > li { padding: 8px 12px; }
+#settings-dialog .project-section .settings-link { font-size: 13px; }
+#settings-dialog .project-section label.settings-hint { display: flex; align-items: flex-start; gap: 9px; }
+#settings-dialog .project-section label.settings-hint .bb-check { margin-top: 2px; }
+
+/* ---- Автоматизации: записи карточками, под ними форма ---- */
+#settings-dialog .auto-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 14px var(--prefs-x); border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .auto-name { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+#settings-dialog .auto-name strong { color: var(--text); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+#settings-dialog .auto-card > small { color: var(--prefs-sub); font-size: 12.5px; }
+#settings-dialog .auto-card > .settings-row { margin-top: 8px; }
+#settings-dialog .settings-days { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+
+/* ---- Рабочая папка, Git, переменные ---- */
+#settings-dialog #settings-content .pref-scope small { font: 350 12px/1.5 var(--mono); user-select: text; }
+#settings-dialog #settings-content :is(.workspace-page-body, .project-card) pre { max-height: 58vh; margin: 0; padding: 14px; border: 1px solid var(--prefs-line); border-radius: 11px; background: var(--panel); font: 350 12.5px/1.6 var(--mono); overflow: auto; user-select: text; }
+#settings-dialog .bb-row:has(.bb-env-form) { flex-wrap: wrap; }
+#settings-dialog .bb-env-form { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 8px; min-width: 0; }
+#settings-dialog .bb-env-form input { flex: 1 1 160px; }
+
+/* ---- Модели: выбор из каталога и ввод ID руками ---- */
+#settings-content [data-pane=providers], #settings-content > [data-pane=providers] { --prefs-control: 340px; }
+#settings-dialog .pref-model-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; }
+#settings-dialog #settings-content .pref-model-controls select { width: 100%; }
+#settings-dialog .pref-model-entry { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+#settings-dialog .claude-api-model-control { display: grid; gap: 7px; min-width: 0; }
+#settings-dialog #settings-content .claude-api-model-control :is(input:not([type=checkbox]), select) { width: 100%; }
+#settings-dialog .claude-api-model-list legend { float: left; padding: 0; color: var(--body); font-size: 13px; }
+#settings-dialog .claude-api-model-list { display: grid; gap: 7px; min-width: 0; max-height: 15rem; margin: 0; padding: 10px 12px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); overflow: auto; }
+
+/* ---- Лимиты ---- */
+#settings-dialog .prefs-quotas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+#settings-dialog :is(.prefs-quotas .quota-card, .settings-usage) { min-width: 0; margin: 0; padding: 14px var(--prefs-x) 16px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .prefs-quotas .ca-current { margin: 0 0 8px; padding: 0; color: var(--prefs-sub); font-weight: 400; }
+#settings-dialog .prefs-quotas .ca-current:hover { background: transparent; color: var(--text); }
+#settings-dialog .prefs-quotas .quota-heading { margin: 0 0 6px; font: inherit; }
+#settings-dialog .prefs-quotas :is(.quota-window, .quota-window span, .quota-usage-row, .quota-usage-row span) { font-family: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#settings-dialog .prefs-quotas small { font-size: 12.5px; line-height: 1.5; }
+#settings-dialog .prefs-quotas .quota-account { font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.4; }
+#settings-dialog .prefs-quotas .quota-plan { border-radius: var(--prefs-pill); background: var(--hover); font-family: inherit; font-size: 12px; font-weight: 400; line-height: 1.6; }
+#settings-dialog .prefs-quotas :is(.empty-panel, .quota-last) { margin: 9px 0 0; padding: 0; color: var(--prefs-sub); font-size: 12.5px; text-align: left; }
+
+/* ---- Подключения моделей ---- */
+#settings-dialog #settings-content .cx-line { gap: 8px 12px; }
+#settings-dialog #settings-content .cx-list { gap: 10px; }
+#settings-dialog #settings-content .cx-actions { justify-content: flex-start; gap: 8px; margin-left: 0; }
+#settings-dialog #settings-content :is(.cx-saved, .cx-card) { padding: 14px var(--prefs-x); border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog #settings-content .cx-info { display: grid; gap: 3px; }
+#settings-dialog #settings-content .cx-info strong { font-size: 13.5px; font-weight: 600; }
+#settings-dialog #settings-content .cx-note { font-size: 12.5px; line-height: 1.55; }
+#settings-dialog #settings-content .cx-fields { gap: 13px; margin-top: 14px; }
+#settings-dialog #settings-content .cx-fields .bb-input { width: 100%; min-height: 36px; }
+#settings-dialog #settings-content .cx-pair { gap: 13px 12px; }
+#settings-dialog #settings-content .cx-forget { gap: 9px; }
+#settings-dialog #settings-content .cx-generation > * + * { margin-top: 12px; }
+#settings-dialog #settings-content .cx-catalog button { justify-content: flex-start; min-height: 32px; padding: 5px 11px; text-align: left; }
+#settings-dialog #settings-content .cx-status { color: var(--prefs-ok); font-size: 12.5px; }
+#settings-dialog #settings-content .cx-status.failed { color: var(--danger, #dc7766); }
+#settings-dialog #settings-content :is(.cx-presets, .cx-ports, .cx-catalog) button[aria-pressed=true] { border-color: var(--accent); background: var(--prefs-tint); color: var(--text); }
+
+/* ---- FreeHand ---- */
+#settings-dialog :is(.fh-header, .fh-profile) { margin: 0; border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .fh-header { padding: 15px var(--prefs-x); }
+#settings-dialog .fh-picker { padding: 16px var(--prefs-x); }
+#settings-dialog .fh-footer { padding: 14px var(--prefs-x); border-color: var(--prefs-line); }
+#settings-dialog .fh-info strong { font-size: 15px; font-weight: 600; }
+#settings-dialog #settings-content .fh-search { width: 100%; }
+#settings-dialog .fh-option { border-color: var(--prefs-line); border-radius: var(--prefs-round); font-weight: 400; }
+#settings-dialog .fh-option strong { font-weight: 400; }
+#settings-dialog .fh-option[aria-pressed=true] { border-color: var(--accent); background: var(--prefs-tint); }
+#settings-dialog .fh-notice { margin: 0; padding: 12px var(--prefs-x); border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--prefs-line)); border-radius: var(--prefs-card); background: color-mix(in srgb, var(--warning) 7%, transparent); color: var(--body); font-size: 12.5px; }
+
+/* ---- Локальная сеть ---- */
+#settings-dialog .lan-config:not([hidden]) > .bb-row:first-child { border-top: 0; }
+#settings-dialog .lan-url strong { color: var(--accent); font: 600 16px/1.5 var(--mono); user-select: text; }
+#settings-dialog .lan-cert { padding: 13px var(--prefs-x); color: var(--prefs-sub); font-size: 13px; }
+.lan-cert summary, .lan-qr summary { cursor: pointer; }
+.lan-cert code { display: block; margin-top: 8px; }
+#settings-dialog .lan-panel .bb-card-body { overflow: clip; }
+#settings-dialog #settings-content .lan-panel :is(.lan-help, .lan-code) { margin: 0; padding: 12px var(--prefs-x); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+#settings-dialog #settings-content .lan-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--prefs-tint); }
+.lan-code strong { color: var(--accent); font: 650 23px/1.4 var(--mono); letter-spacing: 3px; user-select: text; }
+.lan-qr { padding: 10px 18px; }
+#settings-dialog .lan-qr-canvas { display: block; width: min(230px, 100%); height: auto; margin: 12px auto; border: 0; border-radius: 8px; image-rendering: pixelated; }
+
+/* ---- Конфиги: у каждого действия свои кнопки и свой ответ ---- */
+.configs-map-list { display: grid; gap: 7px; margin: 5px 0 10px; }
+.configs-map-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(180px, 1.4fr); align-items: center; gap: 8px; }
+.configs-warnings { color: var(--warning); }
+#settings-dialog .settings-status small { display: block; margin-top: 4px; }
+#settings-dialog .settings-status .bb-button { margin-left: 8px; }
+#settings-dialog .cfg-last { color: var(--prefs-sub); font-size: 12.5px; line-height: 1.5; }
+.cfg-actions, .cfg-restore { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cfg-actions { flex: 0 0 auto; max-width: 100%; }
+#settings-dialog #settings-content .cfg-note { padding: 12px var(--prefs-x); font-size: 12.5px; }
+.cfg-diagnostics { padding: 0 var(--prefs-x); font-size: 13px; }
+.cfg-diagnostics summary { display: flex; align-items: center; gap: 11px; padding: 13px 0; color: var(--text); list-style: none; cursor: pointer; }
+.cfg-diagnostics summary strong { font-weight: 600; }
+.cfg-diagnostics summary svg { color: var(--prefs-sub); }
+.cfg-diagnostics[open] { padding-bottom: 15px; }
+.cfg-diagnostics[open] summary svg:last-child { transform: rotate(180deg); }
+.cfg-server { display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--prefs-sub); font-size: 12.5px; }
+.cfg-server::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--prefs-ok); }
+.cfg-server.cfg-offline::before { background: var(--warning); }
+.cfg-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 0 0 16px; border: 1px solid var(--prefs-line); border-radius: 11px; background: var(--prefs-line); overflow: hidden; }
+.cfg-metrics > div { padding: 10px 13px; background: var(--prefs-field); }
+.cfg-metrics dt { color: var(--prefs-sub); font-size: 12px; }
+.cfg-metrics dd { margin: 3px 0 0; color: var(--text); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#settings-dialog #settings-content .cfg-path { display: block; margin-top: 6px; color: var(--body); }
+#settings-dialog #settings-content .cfg-diagnostics .cfg-note { padding: 9px 0 12px; }
+#settings-dialog .cfg-restore { padding: 13px var(--prefs-x); }
+#settings-dialog #settings-content .cfg-restore select { flex: 1 1 200px; width: 0; }
+#settings-dialog .configs-page .bb-card-body > :is(.configs-scan, .configs-preview, .project-omissions, .bb-check-row, .bb-button) { margin: 0; padding: 13px var(--prefs-x); font-size: 13px; }
+#settings-dialog .configs-page .bb-card-body > .bb-button { margin: 13px var(--prefs-x); padding: 6px 16px; }
+#settings-dialog .configs-page :is(.configs-scan, .configs-preview):empty { display: none; }
+#settings-dialog .configs-page .cfg-error { color: var(--warning); }
+#settings-dialog .configs-page .cfg-options { display: grid; padding: 7px 8px; }
+#settings-dialog .configs-page .bb-check-row { display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 8px; color: var(--body); font-size: 13px; line-height: 1.5; cursor: pointer; }
+#settings-dialog .configs-page .bb-check-row:hover { background: var(--hover); }
+#settings-dialog .configs-page .bb-check-row[hidden] { display: none; }
+#settings-dialog .configs-page .configs-meta { display: grid; gap: 5px; margin: 0 0 10px; padding: 12px; border: 1px solid var(--prefs-line); border-radius: 11px; background: var(--prefs-field); }
+#settings-dialog .configs-page .configs-preview :is(small, .settings-note) { color: var(--prefs-sub); font-size: 12.5px; line-height: 1.55; }
+#settings-dialog .configs-page .configs-map-row { min-width: 0; }
+#settings-dialog #settings-content .configs-map-row input { width: 100%; }
+#settings-dialog .configs-page .configs-scan ul { margin: 0; }
+
+/* ---- Оформление и панели: файл, свои кнопки и сохранение стоят отдельно ---- */
+#settings-dialog .ui-file-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 15px var(--prefs-x); }
+#settings-dialog .ui-file-body > * { border: 0 !important; padding: 0 !important; }
+.ui-file-title, .ui-buttons-heading, .ui-config-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ui-file-title { color: var(--text); font-size: 14px; }
+#settings-dialog #settings-content .ui-file-state { margin-left: auto; }
+#settings-dialog #settings-content .ui-config-path { display: block; margin: 0; color: var(--body); word-break: normal; }
+#settings-dialog .ui-config-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.ui-buttons-heading { justify-content: space-between; padding: 14px var(--prefs-x); }
+.ui-buttons-heading .bb-row-text { flex: 1 1 235px; }
+#settings-dialog .ui-buttons-list:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0; padding: 14px var(--prefs-x); }
+#settings-dialog .ui-button-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; padding: 14px; border: 1px solid var(--prefs-line); border-radius: 11px; background: color-mix(in srgb, var(--page) 52%, transparent); }
+.ui-button-field { display: grid; gap: 6px; min-width: 0; color: var(--prefs-sub); font-size: 12.5px; }
+.ui-field-wide { grid-column: 1 / -1; }
+#settings-dialog .ui-button-row > .bb-button { justify-self: end; }
+#settings-dialog #settings-content .ui-button-field :is(input, textarea, select) { width: 100%; }
+#settings-dialog .ui-config-footer { justify-content: space-between; padding: 14px var(--prefs-x); border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog .ui-config-recovery { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 14px var(--prefs-x); border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--prefs-line)); border-radius: var(--prefs-card); }
+#settings-dialog .ui-config-recovery p { width: 100%; }
+
+/* ---- Страница сужается: смотрим на её ширину, а не на ширину монитора ---- */
+@container prefpane (max-width: 1080px) { .prefs-trail { padding-right: 14px; } }
+@container prefpane (max-width: 820px) {
+  .ui-config-footer .ui-config-actions { width: 100%; }
+  .ui-config-footer .bb-button { flex: 1 1 155px; }
+}
+@container prefpane (max-width: 760px) {
+  #settings-dialog .design-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #settings-dialog .bb-row:has(.cfg-actions) { flex-wrap: wrap; }
+  .cfg-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container prefpane (max-width: 670px) {
+  #settings-dialog .settings-page { --prefs-x: 14px; padding: 16px 16px 32px; }
+  .prefs-trail { padding-right: 48px; }
+  /* Поле под подписью и во всю ширину. Переключатель и короткая кнопка остаются справа. */
+  #settings-dialog .bb-row:has(> :is(select, input:not([type=checkbox]), textarea, .pref-model-controls, .claude-api-model-control, .bb-env-form, .cfg-actions)) { flex-wrap: wrap; }
+  #settings-dialog .bb-row:has(> :is(select, input:not([type=checkbox]), textarea, .pref-model-controls, .claude-api-model-control)) > .bb-row-text { flex-basis: 100%; }
+  #settings-dialog .bb-row > :is(select, input:not([type=checkbox]), textarea, .pref-model-controls, .claude-api-model-control) { flex: 1 1 100%; width: 100%; }
+  #settings-dialog .cfg-actions { width: 100%; }
+  .cfg-actions > .bb-button { flex: 1 1 120px; }
+  #settings-dialog .ui-button-row, #settings-dialog .configs-map-row { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .prefs-links { gap: 8px; }
+  #settings-dialog .prefs-link { grid-template-columns: minmax(0, 1fr); padding: 11px; }
+  #settings-dialog .prefs-link small { display: none; }
+  .help-topic > div { padding: 0 16px 14px; }
+}
+@container prefpane (max-width: 475px) {
+  #settings-dialog .design-options { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .prefs-links { grid-template-columns: minmax(0, 1fr); }
+  #settings-dialog .prefs-link { grid-template-columns: auto minmax(0, 1fr); padding: 8px 10px; }
+  #settings-dialog .prefs-link svg { grid-row: auto; }
+  #settings-dialog .bb-row:has(> :is(.bb-button, .icon-button, .bb-key-controls)) { flex-wrap: wrap; }
+  .ui-config-footer .bb-button { flex-basis: 100%; }
+  .cfg-server { gap: 0; font-size: 0; }
+}
+@container preferences (max-width: 780px) {
+  #settings-dialog .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  #settings-dialog .settings-sidebar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; gap: 10px; padding: 11px 16px; border-right: 0; border-bottom: 1px solid var(--prefs-line); }
+  #settings-dialog .settings-header { display: contents; }
+  .prefs-brand { grid-column: 1 / -1; min-height: 34px; padding-right: 47px; }
+  #settings-dialog #settings-close { top: 12px; right: 16px; }
+  #settings-dialog #settings-nav { display: none; }
+  #prefs-jump { display: inline-flex; align-items: center; width: 100%; height: 38px; min-width: 0; padding: 5px 9px; border: 1px solid var(--prefs-line); border-radius: var(--prefs-round); background: var(--prefs-fill); color: var(--text); font-size: 13px; }
+  #settings-dialog .prefs-trail { padding: 0; }
+}
+/* При большом масштабе поиск и выбор раздела стоят друг под другом. */
+@container preferences (max-width: 340px) {
+  #settings-dialog .settings-sidebar { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px 12px; }
+  #settings-dialog .prefs-brand { min-height: 28px; }
+  #settings-dialog #settings-search, #settings-dialog #prefs-jump { height: 32px; }
+  #settings-dialog #settings-close { top: 7px; right: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { #settings-dialog .settings-nav-item { transition: none; } }
+
+/* ---- Шрифт и плотность: действуют во всей программе ---- */
+:root[data-ui-font=system] { font-family: system-ui, sans-serif !important; }
+:root[data-ui-font=verdana] { font-family: Verdana, sans-serif !important; }
+:root[data-ui-font=arial] { font-family: Arial, sans-serif !important; }
+:root[data-density=compact] { --pref-space: 6px; --chat-space: 6px; }
+:root[data-density=roomy] { --pref-space: 16px; --chat-space: 18px; }
+:root[data-density]:not([data-density=normal]) #settings-dialog :is(.settings-nav-item, .bb-card-body > .bb-row) { min-height: 0; padding-block: var(--pref-space); }
+:root[data-density]:not([data-density=normal]) .conversation .message.chat { margin-block: var(--chat-space); }
+:root[data-density]:not([data-density=normal]) #sidebar .room-list:not(.compact-history) .room-button { padding-block: var(--pref-space); }
+
+/* Телефон: QR и код рядом, на узком окне друг под другом. */
+.phone-pairing { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 18px var(--prefs-x, 16px); border-top: 1px solid var(--prefs-line, var(--line)); }
+.phone-pairing[hidden] { display: none; }
+#settings-dialog .phone-qr { width: 232px; max-width: 100%; height: auto; border-radius: 12px; image-rendering: pixelated; }
+.phone-pairing > div { display: grid; flex: 1 1 220px; gap: 7px; min-width: 0; }
+.phone-pairing small { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.phone-link{overflow-wrap:anywhere;user-select:all}
+.phone-fault{margin:0;padding:0 18px 14px;color:var(--danger)}
+.phone-code { justify-self: start; color: var(--accent); font: 650 25px/1.3 var(--mono); letter-spacing: 3px; user-select: text; }
+.phone-address { display: flex; flex: 1 1 300px; gap: 8px; }
+.phone-address.is-end { justify-content: flex-end; }
+#settings-dialog #settings-content .phone-address .bb-input { flex: 1; width: auto; min-width: 0; max-width: none; }

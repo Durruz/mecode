@@ -1,0 +1,492 @@
+/* Доска чатов (canvas.js). Цвета берёт у выбранного дизайна, своих здесь только семь меток окон. */
+.shell[data-canvas] #chat-panes { display: none; }
+.canvas-view {
+  --grid: color-mix(in srgb, var(--text) 6%, transparent);
+  --sheet: color-mix(in oklab, var(--page) 88%, black);
+  --lift: 0 1px 2px #0003, 0 14px 34px -14px #0009;
+  position: relative;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  container: canvas / inline-size;
+  /* clip, а не hidden: иначе фокус на окне за краем прокрутил бы холст мимо камеры. */
+  overflow: clip;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  background: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px), var(--sheet);
+  background-size: 40px 40px;
+  cursor: grab;
+}
+:root[data-mode=light] .canvas-view {
+  --grid: color-mix(in srgb, var(--text) 7%, transparent);
+  --sheet: color-mix(in oklab, var(--page) 95%, black);
+  --lift: 0 1px 2px #0001, 0 16px 34px -20px #0004;
+}
+.canvas-view [hidden] { display: none !important; }
+.canvas-view.is-panning, .canvas-view.is-panning * { cursor: grabbing !important; }
+.canvas-view.can-pan .canvas-window { pointer-events: none; }
+.canvas-view:is(.is-linking, .is-wiring), .canvas-view:is(.is-linking, .is-wiring) * { cursor: crosshair !important; }
+.canvas-view.is-drop { box-shadow: inset 0 0 0 2px var(--accent); }
+.canvas-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
+.canvas-view.is-moving .canvas-world { will-change: transform; }
+
+/* Метки окон */
+.canvas-view, .canvas-menu {
+  & [data-color=red] { --tint: oklch(.64 .19 25); }
+  & [data-color=amber] { --tint: oklch(.78 .14 82); }
+  & [data-color=green] { --tint: oklch(.68 .14 152); }
+  & [data-color=teal] { --tint: oklch(.7 .1 205); }
+  & [data-color=blue] { --tint: oklch(.65 .15 256); }
+  & [data-color=violet] { --tint: oklch(.63 .17 300); }
+  & [data-color=pink] { --tint: oklch(.68 .18 350); }
+}
+
+/* Окно */
+.canvas-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  container: canvas-window / size;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  color: var(--body);
+  background: var(--page);
+  box-shadow: var(--lift);
+  outline: none;
+  cursor: default;
+  user-select: text;
+  &[data-color] {
+    border-color: color-mix(in oklab, var(--tint) 45%, var(--line-strong));
+    background: linear-gradient(168deg, color-mix(in oklab, var(--tint) 30%, var(--page)), color-mix(in oklab, var(--tint) 9%, var(--page)) 68%);
+  }
+  &:is(.is-selected, .is-active, .is-target) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), var(--lift); }
+  &.is-target { box-shadow: 0 0 0 3px var(--accent), var(--lift); }
+  &:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent), var(--lift); }
+}
+.canvas-view.is-panning .canvas-window, .canvas-view.is-dragging .canvas-window { pointer-events: none; }
+.cw-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: 13px 13px 0 0;
+  cursor: grab;
+  user-select: none;
+  & > svg { flex: none; color: var(--muted); }
+}
+.cw-title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.cw-agent, .cw-head [data-part=split-target] { margin-right: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.cw-head select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(45%, 240px);
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  &:hover:enabled { background: var(--hover); color: var(--text); }
+  &:focus-visible { outline: 2px solid var(--accent); }
+  & option { background: var(--panel); color: var(--text); }
+}
+/* Режим стоит рядом с получателем. Место им уступает название чата: обрезанное слово «Команда» не прочесть. */
+.cw-head [data-part=split-target]:has(+ .chat-mode-picker) { flex: none; max-width: 38%; margin-right: 0; }
+.cw-head .chat-mode-picker { flex: none; max-width: 46%; margin-right: auto; }
+.cw-head .chat-mode-button { gap: 6px; max-width: 100%; padding: 4px 7px; color: var(--muted); font-size: 12.5px; white-space: nowrap; & > span:first-child { overflow: hidden; text-overflow: ellipsis; } }
+.canvas-window[data-kind=note] .cw-title { margin-right: auto; }
+.canvas-view .cw-tool { flex: none; width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.canvas-view .cw-tool:hover { background: var(--hover); color: var(--text); }
+.cw-state { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .55; }
+[data-state=work] > .cw-head .cw-state { background: var(--accent); opacity: 1; }
+[data-state=fresh] > .cw-head .cw-state { background: oklch(.72 .15 152); opacity: 1; }
+[data-state=ask] > .cw-head .cw-state { background: var(--warning); opacity: 1; }
+[data-state=error] > .cw-head .cw-state { background: #e35b49; opacity: 1; }
+[data-state=wait] > .cw-head .cw-state { background: var(--warning); opacity: 1; }
+.cw-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0 0 13px 13px; overflow: hidden; }
+
+/* Чат внутри окна: та же панель, только плотнее. */
+.canvas-window .conversation {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  & .conversation-header, & .composer-routing { display: none; }
+  & .feed { padding: 14px 14px 10px; }
+  & .live-drafts { padding-block: 0; }
+  & .live-drafts:empty { display: none; }
+  & .message { margin-bottom: 16px; }
+  & .composer-area { flex: none; max-height: 62%; padding: 6px 10px 10px; overflow: visible; }
+  /* В Clay лента уходит под поле ввода плавно. Здесь над полем стоит строка агента, затемнять её нельзя. */
+  & .composer-area::before { display: none; }
+  & .composer { padding: 7px 9px; border-radius: 13px; }
+  & [data-part=split-draft] { min-height: 40px; height: 40px; padding: 6px 4px; font-size: 14px; field-sizing: content; }
+  & .composer-footer { gap: 4px; }
+  & .send-now span { display: none; }
+  /* В Orbit перед списком стоит слово «Модель»: в окне доски на него нет места. */
+  & .routing-caption { display: none !important; }
+  & .feed-scroll { overscroll-behavior: contain; }
+}
+.canvas-window[data-color] .conversation .composer { background: color-mix(in oklab, var(--tint) 14%, var(--raised)); }
+.canvas-window[data-color] .conversation .message.user.chat .message-body { background: color-mix(in oklab, var(--tint) 26%, var(--raised)); }
+/* Пока чат пуст, выделять в нём нечего. */
+.cw-blank, .cw-body:has(.cw-blank) :is(.feed-scroll, .composer) { user-select: none; }
+.cw-body:has(.cw-blank) .composer textarea { user-select: text; }
+.cw-blank { display: grid; justify-items: center; gap: 6px; padding: 18% 12px 12px; text-align: center; color: var(--muted); font-size: 13px; }
+.cw-blank strong { font-size: 16px; color: var(--text); }
+.cw-blank p { margin: 0 0 6px; }
+.cw-turn { flex: none; display: grid; gap: 4px; padding: 6px 16px 2px; font-size: 12.5px; color: var(--muted); }
+.cw-turn-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.cw-turn-row strong { color: var(--text); font-weight: 600; }
+.cw-turn-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cw-turn-row time { font-variant-numeric: tabular-nums; }
+.cw-turn-row.is-stalled { color: var(--warning); }
+
+/* Заметка и сайт */
+.cw-note { flex: 1; width: 100%; resize: none; border: 0; outline: none; padding: 12px 14px; background: transparent; color: var(--text); font: 14px/1.55 inherit; font-family: inherit; }
+.cw-note::placeholder { color: var(--muted); }
+.cw-address { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border: 1px solid transparent; border-radius: 8px; background: var(--hover); color: var(--text); font: 12.5px var(--mono); }
+.cw-address:focus { outline: none; border-color: var(--accent); }
+.canvas-window[data-kind=site] .cw-head { padding-left: 8px; }
+.cw-site { flex: 1; width: 100%; border: 0; background: #fff; }
+/* На дробном масштабе белое основание страницы выглядывало светлой каймой вокруг тёмных сайтов. Край закрыт цветом окна. */
+.canvas-window[data-kind=site]:not(.is-full) > .cw-body::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1.5px var(--page); pointer-events: none; }
+.cw-site-text { margin: auto; padding: 20px; max-width: 40ch; text-align: center; line-height: 1.55; color: var(--muted); }
+/* Пока окно не выбрано, страница не перехватывает мышь: сквозь неё можно двигать и приближать холст. */
+.cw-shield { position: absolute; inset: 0; }
+.canvas-window.is-active > .cw-body > .cw-shield { display: none; }
+.canvas-view:is(.is-panning, .is-dragging, .is-linking, .is-wiring, .is-bending) .cw-shield { display: block !important; }
+
+/* Развёрнутое окно закрывает холст целиком и выглядит как обычный диалог. Соседи под ним не рисуются и не ловят Tab. */
+.canvas-view[data-full] {
+  cursor: default;
+  & :is(.canvas-window:not(.is-full), .canvas-wires, .canvas-label, .canvas-pill, .canvas-guides) { visibility: hidden; }
+  & > :is(.canvas-bar, .canvas-picked, .canvas-empty) { display: none; }
+}
+.canvas-window.is-full {
+  z-index: 1000 !important;
+  transform-origin: 0 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none !important;
+  & > :is(.cw-port, .cw-grip) { display: none; }
+  & > .cw-head { height: 48px; padding: 0 12px 0 20px; border-radius: 0; cursor: default; }
+  & > .cw-head > .cw-title { font-size: 15px; }
+  & > .cw-body, & > .cw-card { border-radius: 0; }
+  & .conversation :is(.feed, .composer-area), & .cw-turn { width: min(860px, 100%); margin-inline: auto; }
+  & .conversation .feed { padding: 24px 20px 14px; }
+  & .conversation .live-drafts { padding-block: 0; }
+  & .conversation .composer-area { padding: 8px 20px 18px; }
+  & [data-part=split-draft] { min-height: 58px; height: 58px; max-height: 38vh; font-size: 15px; }
+  & .send-now span { display: inline; }
+  & .cw-note { padding: 28px max(24px, calc(50% - 380px)); font-size: 16px; }
+}
+
+/* Издалека и пока лента спит, окно показывает карточку. Размер букв зависит от окна, поэтому её видно при любом масштабе. */
+.cw-card {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3cqmin;
+  padding: 6cqmin;
+  border-radius: 13px;
+  text-align: center;
+  background: inherit;
+  cursor: grab;
+  user-select: none;
+  & > strong { max-width: 100%; font-size: clamp(17px, 8cqmin, 58px); line-height: 1.15; font-weight: 650; color: var(--text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+  & > p { margin: 0; max-width: 100%; font-size: clamp(14px, 4.6cqmin, 26px); line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+}
+.cw-face { display: flex; align-items: center; gap: 2.4cqmin; font-size: clamp(15px, 6cqmin, 36px); color: var(--body); }
+.cw-face :is(.avatar, .avatar svg, .glyph) { width: 13cqmin; height: 13cqmin; }
+.cw-face .avatar { display: grid; place-items: center; border: 0; background: transparent; color: inherit; font-size: 7cqmin; }
+.cw-face .avatar:has(svg) { font-size: 0; }
+.cw-face .avatar svg { display: block; }
+.cw-card-state { padding: .15em .7em; border-radius: 99px; font-size: clamp(14px, 5cqmin, 30px); background: var(--hover); color: var(--body); }
+[data-state=work] .cw-card-state { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
+[data-state=ask] .cw-card-state { background: color-mix(in srgb, var(--warning) 24%, transparent); color: var(--text); }
+[data-state=error] .cw-card-state { background: color-mix(in srgb, #e35b49 26%, transparent); color: var(--text); }
+[data-state=wait] .cw-card-state { background: color-mix(in srgb, var(--warning) 22%, transparent); color: var(--text); }
+[data-state=fresh] .cw-card-state { background: color-mix(in srgb, oklch(.72 .15 152) 24%, transparent); color: var(--text); }
+.canvas-window[data-kind=chat]:not(.is-awake) .cw-card { display: flex; top: 42px; border-radius: 0 0 13px 13px; }
+.canvas-view[data-far] {
+  & .canvas-window:not([data-kind=site]) .cw-card { display: flex; top: 0; border-radius: 13px; }
+  & .canvas-window:not([data-kind=site]) .cw-body { content-visibility: hidden; }
+  & [data-kind=note] .cw-card { justify-content: flex-start; align-items: flex-start; text-align: left; }
+  & [data-kind=note] .cw-card > p { font-size: clamp(20px, 9cqmin, 40px); color: var(--text); -webkit-line-clamp: 7; white-space: pre-line; }
+  & .cw-port { scale: 2.4; }
+  /* Совсем издалека читаются только значок агента и название. */
+  &[data-tiny] {
+    & .cw-card-state, & [data-kind=chat] .cw-card > p, & .cw-face > span:last-child:not(.avatar) { display: none; }
+    & .cw-face :is(.avatar, .avatar svg, .glyph) { width: 34cqmin; height: 34cqmin; }
+    & .cw-card > strong { font-size: clamp(24px, 11cqmin, 80px); hyphens: auto; }
+  }
+  & .canvas-window { border-width: 2px; }
+}
+
+/* Точка на каждой стороне: от неё тянется провод. */
+.cw-port {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid var(--page);
+  border-radius: 50%;
+  background: var(--wire);
+  opacity: 0;
+  cursor: crosshair;
+  transition: opacity 140ms ease-out, scale 140ms ease-out;
+  /* Запас для мыши снаружи окна. Внутрь он почти не заходит: там заголовок, полоса прокрутки и поле ввода. */
+  &::before { content: ""; position: absolute; border-radius: 12px; }
+  &:hover { scale: 1.35; }
+  &[data-side=top] { top: -8px; left: calc(50% - 8px); &::before { inset: -10px -7px -1px; } }
+  &[data-side=bottom] { bottom: -8px; left: calc(50% - 8px); &::before { inset: -1px -7px -10px; } }
+  &[data-side=left] { left: -10px; top: calc(50% - 8px); &::before { inset: -7px -1px -7px -10px; } }
+  &[data-side=right] { right: -10px; top: calc(50% - 8px); &::before { inset: -7px -10px -7px -1px; } }
+}
+.canvas-window:is(:hover, .is-active, .is-selected, .is-target) > .cw-port, .cw-port:focus-visible { opacity: 1; }
+/* Сюда провод придёт, если отпустить мышь сейчас. */
+:is([data-goal=top] > .cw-port[data-side=top], [data-goal=right] > .cw-port[data-side=right], [data-goal=bottom] > .cw-port[data-side=bottom], [data-goal=left] > .cw-port[data-side=left]) {
+  outline: 4px solid color-mix(in oklab, var(--wire) 45%, transparent);
+}
+.cw-grip { position: absolute; z-index: 1; }
+.cw-grip[data-edge=n] { inset: -5px 14px auto; height: 9px; cursor: ns-resize; }
+.cw-grip[data-edge=s] { inset: auto 14px -5px; height: 9px; cursor: ns-resize; }
+.cw-grip[data-edge=e] { inset: 14px -5px 14px auto; width: 9px; cursor: ew-resize; }
+.cw-grip[data-edge=w] { inset: 14px auto 14px -5px; width: 9px; cursor: ew-resize; }
+.cw-grip:is([data-edge=ne], [data-edge=nw], [data-edge=se], [data-edge=sw]) { width: 18px; height: 18px; }
+.cw-grip[data-edge=ne] { top: -6px; right: -6px; cursor: nesw-resize; }
+.cw-grip[data-edge=nw] { top: -6px; left: -6px; cursor: nwse-resize; }
+.cw-grip[data-edge=se] { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.cw-grip[data-edge=sw] { bottom: -6px; left: -6px; cursor: nesw-resize; }
+
+/* Провода. Толщина не зависит от масштаба: издалека линия не пропадает. */
+.canvas-view { --wire: color-mix(in oklab, var(--accent) 45%, #8fa3e8); }
+.canvas-wires { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.canvas-wires path { fill: none; stroke-linecap: round; }
+.canvas-wire[data-color] { --wire: var(--tint); }
+/* Провода команды: синий несёт задачу и ответ, красный читает, зелёный исправляет. */
+.canvas-wire[data-role=task] { --wire: light-dark(#3f63d8, #6f90f5); }
+.canvas-wire[data-role=read] { --wire: light-dark(#cf4038, #ee6b62); }
+.canvas-wire[data-role=fix] { --wire: light-dark(#1f9a5b, #55c786); }
+.canvas-wire[data-role] .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); }
+.cwire-hit { stroke: transparent; stroke-width: calc(18px / var(--zoom, 1)); pointer-events: stroke; cursor: pointer; }
+.cwire-glow { stroke: var(--wire); stroke-width: calc(8px / var(--zoom, 1)); opacity: .13; }
+.cwire-line { stroke: var(--wire); stroke-width: calc(1.8px / var(--zoom, 1)); opacity: .85; }
+.canvas-wire circle { fill: var(--wire); r: calc(3.6px / var(--zoom, 1)); }
+.canvas-wire:is(:hover, .is-chosen) .cwire-glow { opacity: .32; }
+.canvas-wire.is-chosen .cwire-line { stroke-width: calc(2.8px / var(--zoom, 1)); opacity: 1; }
+/* Изгибы видно у выбранной линии: за них и за саму линию её можно тянуть. */
+.cwire-bends { display: none; }
+.canvas-wire:is(:hover, .is-chosen) .cwire-bends { display: inline; }
+.canvas-wire .cwire-bends circle { r: calc(4.6px / var(--zoom, 1)); fill: var(--page); stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); pointer-events: all; cursor: move; }
+.canvas-view.is-bending { cursor: move; & .canvas-pill { visibility: hidden; } }
+.canvas-wire .cwire-spark { r: calc(6px / var(--zoom, 1)); fill: color-mix(in oklab, var(--wire) 35%, white); filter: drop-shadow(0 0 calc(7px / var(--zoom, 1)) var(--wire)); }
+.canvas-wire.is-waiting .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1)); opacity: .95; }
+.canvas-wire.is-waiting .cwire-glow { opacity: .26; }
+.canvas-wire.is-waiting circle { r: calc(4.6px / var(--zoom, 1)); }
+.cwire-task { fill: var(--text); font-size: calc(12.5px / var(--zoom, 1)); text-anchor: middle; paint-order: stroke; stroke: var(--sheet); stroke-width: calc(5px / var(--zoom, 1)); stroke-linejoin: round; pointer-events: all; cursor: pointer; }
+.canvas-view[data-tiny] .cwire-task { display: none; }
+.canvas-loose { stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); stroke-dasharray: calc(7px / var(--zoom, 1)) calc(6px / var(--zoom, 1)); }
+.canvas-pill {
+  position: absolute;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 420px;
+  padding: 7px 8px 7px 13px;
+  transform-origin: 0 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  background: var(--raised);
+  box-shadow: var(--lift);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: default;
+}
+.canvas-pill-remove, .canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
+.canvas-pill-wait { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
+.canvas-pill-wait input { accent-color: var(--accent); }
+.canvas-pill > span { flex: 1 1 180px; }
+.canvas-pill:has(.canvas-pill-straight) > span { flex-basis: 100%; }
+.canvas-pill.has-task { width: 420px; }
+.canvas-pill-task { flex: 1 1 100%; min-height: 56px; max-height: 220px; margin: 1px 5px 1px 0; padding: 7px 10px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
+.canvas-pill-task::placeholder { color: var(--muted); }
+.canvas-guides i { position: absolute; top: 0; left: 0; z-index: 900; background: var(--accent); pointer-events: none; }
+.canvas-label { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: 12px; width: max-content; font-size: 30px; color: var(--muted); pointer-events: none; }
+.canvas-label strong { font-weight: 600; color: var(--text); }
+.canvas-label span { font-size: 22px; font-variant-numeric: tabular-nums; }
+.canvas-marquee { position: absolute; z-index: 3; border: 1px solid var(--accent); border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
+
+/* Панели поверх доски */
+.canvas-bar, .canvas-picked, .canvas-notice {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 20px);
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--raised);
+  box-shadow: var(--lift);
+  color: var(--body);
+  cursor: default;
+}
+.canvas-bar, .canvas-picked { left: 50%; translate: -50% 0; }
+.canvas-bar { bottom: 16px; }
+.canvas-bar > i { flex: none; width: 1px; height: 20px; margin: 0 5px; background: var(--line-strong); }
+.canvas-tool, .canvas-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--body);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.canvas-tool:hover:enabled, .canvas-action:hover:enabled { background: var(--hover); color: var(--text); }
+.canvas-tool:disabled { opacity: .4; }
+.canvas-zoom { min-width: 58px; font-variant-numeric: tabular-nums; }
+.canvas-picked { top: 14px; padding-left: 14px; flex-wrap: wrap; justify-content: center; }
+.canvas-picked > strong { margin-right: 8px; font-size: 13px; color: var(--text); white-space: nowrap; }
+.canvas-action.danger { color: color-mix(in oklab, #e35b49 72%, var(--text)); }
+.canvas-notice { top: 14px; right: 16px; max-width: min(360px, calc(100% - 32px)); gap: 10px; padding: 8px 9px 8px 14px; font-size: 13px; line-height: 1.4; }
+.canvas-notice:not(:has(button)) { padding-right: 14px; }
+.canvas-problem { position: absolute; z-index: 4; top: 14px; left: 50%; translate: -50% 0; margin: 0; max-width: min(560px, 90%); padding: 9px 14px; border: 1px solid color-mix(in srgb, #e35b49 60%, transparent); border-radius: 11px; background: var(--raised); color: var(--text); font-size: 13px; }
+.canvas-empty {
+  position: absolute;
+  inset: 0 0 60px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+  & h2 { margin: 0; font-size: 26px; font-weight: 550; color: var(--text); }
+  & p { margin: 0 0 8px; max-width: 46ch; line-height: 1.6; color: var(--muted); }
+  & > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; pointer-events: auto; }
+  & .send { width: auto; padding: 9px 18px; }
+}
+:root[data-design=clay] .canvas-empty h2 { font: 400 30px/1.2 var(--clay-serif); }
+@media (max-width: 1280px) {
+  .canvas-view:has(.canvas-picked:not([hidden])) .canvas-notice { top: 70px; }
+}
+@container canvas (max-width: 640px) {
+  .canvas-tool span { display: none; }
+}
+/* На телефонной ширине масштаб меняют щипком и колесом, кнопки уступают место остальным. */
+@container canvas (max-width: 440px) {
+  .canvas-spare { display: none; }
+  .canvas-tool { min-width: 32px; padding: 0 7px; }
+  .canvas-zoom { min-width: 50px; }
+  .canvas-bar > i { margin: 0 2px; }
+}
+@container canvas-window (max-width: 360px) {
+  /* Модель с уровнем рассуждений и доступ в одну строку не помещаются. */
+  .canvas-window :is(#split-form, [data-part=split-form]) .composer-footer { flex-wrap: wrap; }
+  .canvas-window :is(#split-model, [data-part=split-model]) { flex: 1 1 calc(100% - 44px); }
+  .cw-agent { display: none; }
+}
+
+/* Меню и список чатов */
+.canvas-menu { z-index: 40; min-width: 200px; }
+.canvas-menu .room-menu-item { display: flex; align-items: center; gap: 18px; }
+.canvas-menu kbd { margin-left: auto; font: 11.5px inherit; color: var(--muted); }
+.canvas-swatches { display: flex; gap: 6px; padding: 7px 9px; }
+.canvas-swatch { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--tint, transparent); }
+.canvas-swatch:not([data-color]) { background: linear-gradient(135deg, transparent 46%, var(--muted) 46% 54%, transparent 54%); }
+.canvas-swatch[aria-checked=true] { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--accent); }
+.canvas-picker { width: min(520px, calc(100% - 24px)); max-height: min(620px, 82%); padding: 0; border: 1px solid var(--line-strong); border-radius: 15px; background: var(--raised); color: var(--body); overflow: hidden; }
+.canvas-picker[open] { display: flex; flex-direction: column; }
+.canvas-picker header { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
+.canvas-picker input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--page); color: var(--text); font-size: 14px; }
+.canvas-picker-list { display: grid; gap: 2px; padding: 8px; overflow-y: auto; }
+.canvas-picker-list > p { margin: 14px; color: var(--muted); }
+.canvas-picker-row { display: flex; align-items: baseline; gap: 12px; padding: 9px 11px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 12.5px; text-align: left; }
+.canvas-picker-row strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 500; color: var(--text); }
+.canvas-picker-row:is(:hover, :focus-visible) { background: var(--hover); }
+
+/* Как работает доска (canvas-guide.js) */
+.canvas-guide {
+  width: min(680px, calc(100% - 24px));
+  max-height: min(820px, calc(100% - 24px));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--raised);
+  color: var(--body);
+  overflow: hidden;
+  &[open] { display: flex; flex-direction: column; }
+  & header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 16px 4px 26px; }
+  & h2 { margin: 0; font-size: 22px; font-weight: 600; color: var(--text); }
+  & footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 20px 14px 26px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  & footer .send { flex: none; width: auto; height: auto; padding: 9px 20px; }
+  & p { margin: 0; line-height: 1.5; }
+}
+:root[data-design=clay] .canvas-guide h2 { font: 400 25px/1.2 var(--clay-serif); }
+.cg-body { padding: 4px 26px 20px; overflow-y: auto; scrollbar-width: thin; }
+.cg-lead { font-size: 14px; }
+.canvas-guide ol { counter-reset: step; display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; margin: 18px 0 14px; padding: 0; list-style: none; }
+.canvas-guide li { counter-increment: step; display: flex; gap: 11px; font-size: 13px; }
+.canvas-guide li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); font-weight: 650; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.canvas-guide li strong { display: block; margin: 2px 0 3px; font-size: 14px; font-weight: 600; color: var(--text); }
+.canvas-guide .cg-more { font-size: 13px; }
+.canvas-guide dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin: 16px 0 0; font-size: 12.5px; }
+.canvas-guide dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
+.canvas-guide dt { flex: none; color: var(--text); }
+.canvas-guide dd { margin: 0; text-align: right; color: var(--muted); }
+.canvas-guide kbd { padding: 2px 7px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--hover); color: var(--text); font: 11.5px var(--mono); }
+
+.cg-scene { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 12%; margin-top: 14px; padding: 74px 34px 22px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(color-mix(in srgb, var(--text) 5%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--text) 5%, transparent) 1px, transparent 1px), var(--page); background-size: 28px 28px; }
+.cg-scene svg { position: absolute; top: 16px; left: 0; width: 100%; height: 60px; overflow: visible; fill: none; stroke: color-mix(in oklab, var(--accent) 45%, #8fa3e8); stroke-width: 2; stroke-linecap: round; }
+.cg-scene .cg-glow { stroke-width: 9; opacity: .14; }
+.cg-scene circle { fill: color-mix(in oklab, var(--accent) 30%, white); stroke: none; offset-path: path("M40 58C40 14 90 10 150 10s110 4 110 48"); offset-distance: 100%; }
+.cg-card { display: grid; align-content: start; gap: 8px; min-height: 104px; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); font-size: 12.5px; }
+.cg-card strong { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.cg-card strong i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.cg-card.is-second strong i { background: color-mix(in oklab, var(--accent) 45%, #8fa3e8); }
+.cg-card .cg-me { justify-self: end; padding: 5px 10px; border-radius: 10px; background: var(--hover); color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-animations=false], [data-animations=off]) .cg-scene {
+    & circle { animation: cg-run 6s cubic-bezier(.45, .05, .3, 1) 5; }
+    & .cg-me { animation: cg-ask 6s ease-out 5; }
+    & .cg-answer { animation: cg-reply 6s ease-out 5; }
+  }
+}
+/* Шесть секунд на круг: вопрос, свет по проводу, ответ. После пяти кругов схема стоит с готовым ответом. */
+@keyframes cg-ask { 0%, 6% { opacity: 0; translate: 0 5px; } 12%, 94% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
+@keyframes cg-run { 0%, 18% { offset-distance: 0%; opacity: 0; } 22% { opacity: 1; } 42% { offset-distance: 100%; opacity: 1; } 46%, 100% { offset-distance: 100%; opacity: 0; } }
+@keyframes cg-reply { 0%, 48% { opacity: 0; translate: 0 5px; } 56%, 94% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
+@media (max-width: 620px) {
+  .canvas-guide ol, .canvas-guide dl { grid-template-columns: 1fr; }
+  .cg-scene { padding-inline: 16px; gap: 6%; }
+  .canvas-guide footer span { display: none; }
+  .canvas-guide footer { justify-content: flex-end; }
+}

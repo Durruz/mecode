@@ -1,0 +1,240 @@
+/* Clay — оформление по умолчанию: тёплый нейтральный фон, воздух вокруг текста и терракота только там, где нужно действие.
+   Подключается последним, специфичность переменных та же, что у остальных дизайнов. */
+:root[data-design=clay][data-mode][data-palette] {
+  --page: #262624;
+  --panel: #1f1e1d;
+  --raised: #30302e;
+  --hover: #353532;
+  --line: #3a3936;
+  --line-strong: #56544e;
+  --text: #faf9f5;
+  --body: #dedcd1;
+  --muted: #b4b2a7;
+  --accent: #e8957a;
+  --accent-hover: #f2ab94;
+  --accent-ink: #2b1510;
+  --selected: #393936;
+  --selected-border: #4d4c47;
+  --warning: #f0b765;
+  --claude: #e8957a;
+  --codex: #a9bdf2;
+  --reading-width: 760px;
+  --clay-shadow: 0 2px 12px #0000002e;
+  --clay-float: 0 10px 34px #0000004d;
+  --clay-keyword: #d3a6e8;
+  --clay-string: #a3cf9b;
+  --clay-number: #e5b578;
+  --clay-serif: "Sitka Display", "Sitka Heading", Georgia, "Times New Roman", serif;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+:root[data-design=clay][data-mode=light][data-palette] {
+  --page: #faf9f5;
+  --panel: #f3f1ea;
+  --raised: #ffffff;
+  --hover: #ebe8de;
+  --line: #e2dfd4;
+  --line-strong: #c3bfb0;
+  --text: #1f1e1b;
+  --body: #3b3a35;
+  --muted: #63615a;
+  --accent: #9f4426;
+  --accent-hover: #85371d;
+  --accent-ink: #ffffff;
+  --selected: #e7e4da;
+  --selected-border: #cfcbbd;
+  --warning: #8a4b06;
+  --claude: #9f4426;
+  --codex: #3a55a4;
+  --clay-shadow: 0 2px 14px #3b2f1f14;
+  --clay-float: 0 10px 34px #3b2f1f2e;
+  --clay-keyword: #7a3b9a;
+  --clay-string: #33691e;
+  --clay-number: #8a4b06;
+}
+:root[data-design=clay] {
+  /* Акцент оставлен главной кнопке, счётчикам и ссылкам. Выбранное видно по плашке, а не по цвету. */
+
+  /* Верхняя панель: рамок нет, редкие инструменты лежат в меню «Инструменты» (orbit-widgets.js). */
+  & .topbar { background: var(--panel); border-bottom-color: transparent; }
+  & .topbar .icon-button, & .topbar .launch-split { border-color: transparent; background: transparent; color: var(--muted); }
+  & .topbar .icon-button:hover:enabled, & .topbar .launch-split:hover { background: var(--hover); color: var(--text); }
+  & .topbar .icon-button[aria-expanded=true] { background: var(--selected); color: var(--text); }
+  & .topbar #navigation-toggle[aria-expanded=true] { background: transparent; color: var(--muted); }
+  & #work-view-options:not([popover]) { background: transparent; padding: 0; }
+  & #work-view-options:not([popover]) .view-action { color: var(--muted); border-radius: 9px; padding-inline: 12px; }
+  & #work-view-options:not([popover]) .view-action:hover { background: var(--hover); color: var(--text); }
+  & #work-view-options .view-action[aria-pressed=true],
+  & #work-view-options:not([popover]) .view-action[aria-pressed=true] { background: var(--selected); color: var(--text); font-weight: 550; box-shadow: none; }
+
+  /* Строка состояния повторяет лимиты, настройки и контекст. Она нужна, только когда пропала связь. */
+  & .statusbar { background: var(--panel); border-top-color: transparent; }
+  & .statusbar:has(.connection-label.online) { display: none; }
+
+  /* Боковая панель */
+  & #sidebar { border-right: 0; }
+  & #sidebar .new-room { justify-content: flex-start; background: transparent; color: var(--text); border-radius: 9px; box-shadow: none; padding-inline: 8px; font-size: 13.5px; font-weight: 550; }
+  & #sidebar .new-room:enabled:hover { background: var(--hover); color: var(--text); }
+  & #sidebar .new-room svg { box-sizing: content-box; padding: 3px; margin-left: -3px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+  & #sidebar .new-room kbd { border-color: transparent; color: var(--muted); font-weight: 400; }
+  & #sidebar .sidebar-top { padding-bottom: 2px; }
+  & #sidebar .sidebar-nav { border-color: transparent; background: transparent; padding: 0; }
+  & #sidebar .sidebar-nav-item { border-radius: 9px; color: var(--body); font-weight: 450; }
+  & #sidebar .sidebar-nav-item[aria-pressed=true] { box-shadow: none; }
+  & #sidebar .sidebar-nav-item[aria-pressed=true] svg { color: var(--text); }
+  & #sidebar .sidebar-section-title { font-weight: 550; font-size: 12.5px; color: var(--muted); letter-spacing: 0; }
+  & #sidebar .sidebar-search { background: transparent; border-color: var(--line); border-radius: 9px; }
+  & #sidebar .sidebar-search:focus-within { border-color: var(--line-strong); box-shadow: none; color: var(--muted); }
+  & #sidebar .history-total { background: transparent; }
+  & #sidebar .room-group-title { font-weight: 500; }
+  &[data-studio] #sidebar .room-row .room-button[aria-current=true] .room-name { color: var(--text); font-weight: 500; }
+  & #sidebar .history-dot { width: 6px; height: 6px; opacity: .75; }
+  & #sidebar .rooms-empty { border: 0; padding: 14px 8px; text-align: left; color: var(--muted); }
+  & #sidebar :is(.search-mode, .history-tools > button)[aria-pressed=true] { color: var(--text); }
+  & #sidebar-limits { border-color: transparent; background: transparent; }
+  & #sidebar-limits .limits-bar { padding-inline: 0; }
+  & #sidebar-limits .limits-tabs button[aria-selected=true] { color: var(--text); }
+  & #sidebar .sidebar-bottom { border-top: 1px solid var(--line); padding-top: 8px; }
+  & #sidebar .sidebar-bottom-item { color: var(--body); font-weight: 450; }
+  & #sidebar #update-chip { order: 1; flex: 0 1 auto; margin-left: auto; padding: 4px 7px; background: transparent; color: var(--muted); font-size: 12px; border-color: transparent; }
+  & #sidebar #update-chip:hover { background: var(--hover); color: var(--text); }
+  & #sidebar #update-chip strong { font-weight: 400; }
+  & #sidebar #update-chip:not([data-ready=yes]) #update-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* Переписка: ответ агента — текст на странице, сообщение пользователя — мягкая плашка. */
+  & .conversation-header { border-bottom-color: transparent; }
+  & #work-view-tools .view-action[aria-pressed=true], & .pp-tool[aria-pressed=true] { background: var(--selected); color: var(--text); }
+  & .conversation-header .icon-button { border-color: transparent; background: transparent; color: var(--muted); }
+  & .conversation-header .icon-button:hover:enabled, & .conversation-header .icon-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
+  & .conversation-header #room-title { font-size: 15px; font-weight: 550; letter-spacing: 0; }
+  & .conversation-header .participants { display: none; }
+  & .conversation .message:not(.user), & .conversation .live-message { grid-template-columns: minmax(0, 1fr); }
+  & .conversation :is(.message, .live-message) > .avatar { display: none; }
+  & .conversation :is(.message:not(.user), .live-message) > .message-content { grid-column: 1; }
+  & .conversation :is(.message, .live-message) .message-meta strong { font-size: 13px; font-weight: 600; }
+  & .conversation .message.user.chat .message-body { background: var(--raised); border: 1px solid transparent; border-radius: 16px; color: var(--text); padding: 11px 16px; }
+  & .conversation .message.user.chat .message-content { display: flex; flex-direction: column; align-items: flex-end; }
+  & .conversation .message.user.chat .message-meta { order: 1; margin: 3px 4px 0; min-height: 26px; }
+  & .conversation .message.user.chat .message-meta strong { display: none; }
+  & .conversation .message.user.chat { margin-bottom: 10px; }
+  & .agent-reply .markdown, & .live-message .markdown { color: var(--text); }
+  & .agent-reply .markdown :is(h1, h2, h3) { font-family: var(--clay-serif); font-weight: 600; letter-spacing: -.005em; }
+  & .agent-reply .markdown :not(pre) > code { background: var(--hover); border-color: transparent; color: var(--text); }
+  & .markdown pre { background: var(--panel); border-color: var(--line); border-radius: 10px; }
+  & .markdown .copy-source { color: var(--muted); border-radius: 6px; }
+  & .markdown .copy-source:hover { color: var(--text); }
+  & .markdown table { border-collapse: collapse; }
+  & .agent-reply .markdown :is(th, td) { border: 0; border-bottom: 1px solid var(--line); padding: 9px 22px 9px 0; }
+  & .agent-reply .markdown th { background: transparent; color: var(--muted); font-size: .92em; font-weight: 550; border-bottom-color: var(--line-strong); }
+  & .agent-reply .markdown tr:last-child td { border-bottom: 0; }
+  & .syntax-keyword { color: var(--clay-keyword); font-weight: 400; }
+  & :is(.syntax-string, .syntax-added) { color: var(--clay-string); }
+  & .syntax-number { color: var(--clay-number); }
+  & .day-divider { color: var(--muted); }
+  & .turn-board { border-color: transparent; background: transparent; color: var(--muted); }
+  & .turn-board:hover { background: var(--hover); color: var(--text); border-color: transparent; }
+  & #jump-latest { border-color: var(--line); box-shadow: var(--clay-shadow); }
+  & #jump-latest:hover { border-color: var(--line-strong); }
+
+  /* Вкладки. Когда их больше одной, название уже есть на вкладке: заголовок отдаёт им свою строку. */
+  & .ms-tabs { border-bottom-color: transparent; padding-inline: 14px; min-height: 44px; }
+  & .ms-tab { position: relative; border-radius: 9px; max-width: 250px; }
+  & .ms-tab:hover { background: var(--hover); }
+  & .ms-tab:has([aria-current]) { background: var(--selected); border-color: transparent; }
+  & .ms-tabs .ms-tab-title { max-width: 210px; color: var(--muted); font-size: 12.5px; }
+  & .ms-tabs .ms-tab-title[aria-current=page] { color: var(--text); font-weight: 500; }
+  & .ms-tabs .ms-tab-title:hover { background: transparent; }
+  /* Крестик закрытой вкладки ложится поверх названия и не занимает места, пока он не нужен. */
+  & .ms-tab:not(:has([aria-current])) .ms-tab-close { position: absolute; right: 2px; background: var(--hover); }
+  & .ms-tab:not(:hover, :focus-within, :has([aria-current])) .ms-tab-close { opacity: 0; }
+  & .chat-panes:not(.is-split) > main.conversation:has(> .ms-tabs:not([hidden])) {
+    & > .conversation-header { position: absolute; z-index: 3; top: 0; right: 0; width: auto; min-height: 0; padding: 5px 14px 5px 8px; background: transparent; border: 0; }
+    & > .conversation-header .heading-group { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  & main.conversation { position: relative; }
+  /* Лента уходит под поле ввода плавно, а не обрезается по строке. */
+  & .conversation:not(:has(.home-idle)) .composer-area { position: relative; }
+  & .conversation:not(:has(.home-idle)) .composer-area::before { content: ""; position: absolute; inset: auto 0 100%; height: 20px; background: linear-gradient(to top, var(--page), transparent); pointer-events: none; }
+
+  /* Поле ввода */
+  & .conversation .composer-area .composer { border: 1px solid var(--line); border-radius: 18px; background: var(--raised); box-shadow: var(--clay-shadow); }
+  & .conversation .composer-area .composer:focus-within { border-color: var(--line-strong); }
+  & .composer .composer-routing { border-bottom-color: transparent; }
+  & .composer-workspace, & .composer-workspace #project-name { font-family: inherit; }
+  & .composer :is(.composer-workspace, .composer-workspace #project-name, .model-control strong) { font-weight: 450; }
+  & .composer .composer-workspace .folder-icon { color: var(--muted); }
+  & .composer :is(#send, [data-part="split-send"], .stop) { border-radius: 10px; }
+  & .composer :is(#tools-toggle, #voice-input, #split-attach) { border-color: transparent; background: transparent; color: var(--muted); }
+  & .composer :is(#tools-toggle, #voice-input, #split-attach):is(:hover:enabled, [aria-expanded=true]) { background: var(--hover); color: var(--text); }
+  & .composer .targets input:checked + span { background: var(--selected); color: var(--text); }
+  & .composer .targets label > span { border-radius: 8px; }
+  & .stop { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
+  & .stop:hover:enabled { background: var(--selected); }
+  & .composer :is(.model-control, .permission-control, .context-control):hover:enabled { border-color: transparent; }
+  & .composer-area:not(:has(#draft:focus)) #composer-key-hint { visibility: hidden; }
+  & .composer-note { justify-content: center; }
+
+  /* Всплывающие меню */
+  & .composer-popover { border-color: var(--line); border-radius: 14px; box-shadow: var(--clay-float); background: var(--raised); }
+  & .tools-popover { width: 246px; padding: 6px; }
+  & .tools-popover button { gap: 11px; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; color: var(--text); }
+  & .tools-popover svg { flex: none; color: var(--muted); }
+  & .context-popover { background: var(--page); }
+  & .picker-search { border-bottom: 0; padding: 8px 12px 4px; }
+  & #model-search { border: 0; padding-block: 5px; }
+  & #model-search:focus-visible { outline: 0; }
+  & .picker-agents button[aria-pressed=true], & .model-row .model-option[aria-pressed=true] { background: var(--selected); border-color: transparent; color: var(--text); }
+  & .model-row .model-option { border-radius: 8px; font-size: 13px; padding-inline: 10px; }
+  & .model-row .model-provider-dot { display: none; }
+  & .model-row .model-option[aria-pressed=true] .model-check { color: var(--text); }
+
+  /* Новый чат: одна строка приветствия и поле ввода по центру. */
+  & main.conversation:has(.home-idle) { background: var(--page); overflow-y: auto; }
+  & main.conversation:has(.home-idle)::after,
+  & main.conversation:has(.home-idle) :is(.home-ripple, .composer-companions),
+  & main.conversation:has(.home-idle) .composer::before { display: none; }
+  & main.conversation:has(.home-idle) .composer-area { flex: none; width: min(100%, 760px); padding-block: 10px clamp(40px, 14vh, 150px); }
+  & main.conversation:has(.home-idle) .orbit-welcome { display: flex; justify-content: center; margin: 0; min-height: 0; padding: 24px 2px 26px; }
+  & main.conversation:has(.home-idle) .orbit-welcome::before { display: none; }
+  & main.conversation:has(.home-idle) .orbit-welcome h2 { margin: 0; color: var(--text); font: 400 clamp(28px, 4.2cqw, 40px)/1.2 var(--clay-serif); letter-spacing: -.012em; text-align: center; text-wrap: balance; }
+  & main.conversation:has(.home-idle) .home-links { justify-content: center; }
+  & .home-links [data-quick] { margin-left: 0; color: var(--muted); }
+  & #starter-list button { border-color: var(--line); color: var(--body); }
+  & #starter-list button:hover:enabled { border-color: var(--line-strong); background: var(--hover); color: var(--text); }
+
+  /* Правая панель */
+  & #inspector-symbol { background: transparent; color: var(--muted); }
+  & #inspector .workspace-toolbar { border-color: transparent; background: transparent; padding-inline: 0; }
+  & #inspector .workspace-toolbar .icon-button { border-color: transparent; color: var(--muted); }
+  & #inspector .workspace-toolbar .icon-button[aria-pressed=true] { background: var(--selected); color: var(--text); box-shadow: none; }
+
+  /* Настройки, мастер и окна */
+  & dialog::backdrop { background: #1413128f; backdrop-filter: blur(3px); }
+  & .setup-header { background: transparent; }
+  & .setup-brand { color: var(--muted); font-weight: 500; letter-spacing: 0; }
+  & .setup-header h2 { font: 500 clamp(22px, 3vw, 28px)/1.2 var(--clay-serif); }
+  & .setup-steps li { border-bottom-width: 2px; font-weight: 500; }
+  & .setup-footer { background: transparent; }
+  & #settings-dialog #settings-page-title { font-family: var(--clay-serif); font-weight: 500; letter-spacing: -.01em; }
+  & #settings-dialog #settings-content :is(h4, .bb-card-title):not(.update-box *) { font-family: var(--clay-serif); font-size: 18px; line-height: 1.35; font-variant-numeric: lining-nums; }
+  & #settings-dialog #settings-page-group { color: var(--muted); font-weight: 400; }
+  & #settings-dialog .settings-nav-item { font-weight: 400; border-color: transparent; }
+  & #settings-dialog .settings-nav-item[aria-current=page] { background: var(--selected); color: var(--text); font-weight: 500; }
+  & #settings-dialog .settings-nav-item[aria-current=page] svg { color: var(--text); }
+}
+@media (hover: hover) {
+  :root[data-design=clay] {
+    /* Кнопки ответа видны у последнего сообщения, у остальных появляются под курсором. */
+    & #feed > .agent-reply:not(:last-child, :hover, :focus-within) .chat-tools { opacity: 0; }
+    & .message.user.chat:not(:hover, :focus-within) .message-meta time { opacity: 0; }
+    & #sidebar .sidebar-section:not(:hover, :focus-within) .history-tools { opacity: 0; }
+    & .model-row:not(:hover, :focus-within) button:not(.model-option, [aria-pressed=true]) { opacity: 0; }
+  }
+}
+/* Названия разделов читаются строкой. На узкой панели и низком окне остаются значки в ряд. */
+@media (min-height: 700px) {
+  @container history (min-width: 229px) {
+    :root[data-design=clay] #sidebar .sidebar-nav { grid-auto-flow: row; gap: 0; }
+    :root[data-design=clay] #sidebar .sidebar-nav-item { flex-direction: row; justify-content: flex-start; height: 34px; gap: 11px; padding-inline: 9px; font-size: 13.5px; }
+    :root[data-design=clay] #sidebar .nav-badge { position: static; margin-left: auto; }
+  }
+}

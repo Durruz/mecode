@@ -1,0 +1,30 @@
+# Образы Linux из проверенного запуска: их подписывают на компьютере выпуска, поэтому они ненадолго кладутся в соседнюю ветку.
+name: Linux files for signing
+on:
+  push:
+    branches: ['publish/**']
+permissions:
+  contents: write
+  actions: read
+env:
+  RUN: 'НОМЕР_ЗАПУСКА_LINUX'
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: mecode-linux-x86_64, path: linux-files/x86_64, run-id: '${{ env.RUN }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: mecode-linux-aarch64, path: linux-files/aarch64, run-id: '${{ env.RUN }}', github-token: '${{ github.token }}' }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for d in linux-files/*; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mkdir out
+          for image in linux-files/*/*.AppImage; do split -b 45M -d "$image" "out/$(basename "$image").part"; done
+          (cd linux-files/x86_64 && sha256sum *.AppImage) > out/SHA256SUMS
+          (cd linux-files/aarch64 && sha256sum *.AppImage) >> out/SHA256SUMS
+          cd out && ls -la && git init -q -b files && git add -A
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "AppImage for signing"
+          git push -q "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/publish/linux-files

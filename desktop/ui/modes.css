@@ -1,0 +1,285 @@
+/* Режимы «С проверкой», «Команда» и «Автопилот» (modes.js). Один вид на всё: агенты — карточки, передача работы — провод, как на доске.
+   Полоса с карточками стоит в поле ввода при настройке и в карточке хода. Итог — карточка в ленте. Цвета берёт у выбранного дизайна. */
+:is(.mode-setup, .mode-menu, .mode-role, .mode-runs, .mode-result, .mode-notes, .mode-dialog) {
+  --mode-ok: light-dark(#23744f, #6fcf9f);
+  --mode-warn: light-dark(#8a4b06, #f0b765);
+}
+[data-tint=claude] { --tint: var(--claude, #d97757); }
+[data-tint=codex] { --tint: var(--codex, #8fa3e8); }
+[data-tint=teal] { --tint: oklch(.7 .1 205); }
+[data-tint=violet] { --tint: oklch(.63 .17 300); }
+[data-tint=green] { --tint: oklch(.68 .14 152); }
+[data-tint=pink] { --tint: oklch(.68 .18 350); }
+[data-tint=amber] { --tint: oklch(.78 .14 82); }
+[data-tint=plain] { --tint: var(--muted); }
+
+/* ---- Полоса с карточками ---- */
+.mode-board {
+  --grid: color-mix(in srgb, var(--text) 5%, transparent);
+  container: mode-board / inline-size;
+  padding: 38px 6px 11px;
+  border-radius: 12px;
+  background: linear-gradient(var(--grid) 1px, transparent 1px) 0 -1px / 22px 22px, linear-gradient(90deg, var(--grid) 1px, transparent 1px) -1px 0 / 22px 22px,
+    color-mix(in oklab, var(--page) 88%, black);
+}
+:root[data-mode=light] .mode-board { background-color: color-mix(in oklab, var(--page) 97%, black); }
+.mode-board[hidden] { display: none; }
+.mode-row { position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); max-width: calc(var(--n) * 224px); margin: 0 auto; }
+.mode-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mode-wires path { fill: none; stroke: var(--tint); stroke-linecap: round; }
+.mode-glow { stroke-width: 7px; opacity: .14; }
+.mode-line { stroke-width: 1.7px; opacity: .85; }
+.mode-wire[data-state=wait] { & .mode-line { opacity: .42; } & .mode-glow { opacity: .05; } }
+.mode-spark { fill: color-mix(in oklab, var(--tint) 35%, white); filter: drop-shadow(0 0 6px var(--tint)); }
+
+.mode-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1px 9px;
+  min-width: 0;
+  min-height: 56px;
+  margin: 0 6px;
+  padding: 8px 11px 9px;
+  border: 1px solid color-mix(in oklab, var(--tint) 45%, var(--line-strong));
+  border-radius: 12px;
+  background: linear-gradient(168deg, color-mix(in oklab, var(--tint) 28%, var(--page)), color-mix(in oklab, var(--tint) 9%, var(--page)) 72%);
+  color: var(--body);
+  font: inherit;
+  text-align: left;
+  /* Точка, в которую приходит провод. */
+  &::before { content: ""; position: absolute; top: -4px; left: calc(50% - 3.5px); width: 7px; height: 7px; border-radius: 50%; background: var(--tint); }
+  &:has(> .mode-badge)::before { content: none; }
+  & > .mode-mark { grid-row: span 2; }
+  & > strong { overflow: hidden; color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+  & > small { grid-column: 2 / -1; overflow: hidden; color: color-mix(in oklab, var(--muted) 45%, var(--text)); font-size: 12.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+  & > .menu-chevron { color: var(--muted); }
+  &[data-state=wait] { border-style: dashed; background: color-mix(in oklab, var(--tint) 6%, var(--page)); }
+  &[data-state=wait] :is(.mode-mark, strong) { opacity: .75; }
+  &[data-state=now] { border-color: var(--tint); box-shadow: 0 0 0 1px var(--tint), 0 8px 22px -12px color-mix(in oklab, var(--tint) 70%, black); }
+  &[data-state=now] > small { color: var(--text); }
+  &[data-state=warn] { border-color: var(--mode-warn); }
+  &[data-state=warn] > small { color: var(--mode-warn); }
+}
+button.mode-card { cursor: pointer; }
+button.mode-card:is(:hover, [aria-expanded=true]):enabled { border-color: color-mix(in oklab, var(--tint) 75%, var(--text)); }
+.mode-tick { width: 15px; height: 15px; background: var(--mode-ok); mask: var(--i-check) center / contain no-repeat; }
+.mode-spin { box-sizing: border-box; width: 14px; height: 14px; border: 1.8px solid color-mix(in srgb, var(--tint) 30%, transparent); border-top-color: var(--tint); border-radius: 50%; animation: agent-spin .9s linear infinite; }
+/* Счётчик на верхней кромке: шаг автопилота, номер проверки. */
+.mode-badge { position: absolute; top: -11px; left: 50%; display: inline-flex; align-items: center; gap: 4px; min-width: 20px; height: 20px; padding: 0 7px; translate: -50%; justify-content: center; border: 1px solid color-mix(in oklab, var(--tint) 70%, var(--page)); border-radius: 99px; background: color-mix(in oklab, var(--tint) 24%, var(--page)); color: var(--text); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Значок агента: логотип или первая буква. */
+.mode-mark { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; background: color-mix(in oklab, var(--tint) 24%, var(--page)); color: color-mix(in oklab, var(--tint) 82%, var(--text)); font-size: 12px; font-weight: 700; }
+.mode-mark svg { display: block; width: 16px; height: 16px; }
+:root[data-mode=light] .mode-mark:not(:has(svg)) { color: color-mix(in oklab, var(--tint) 40%, var(--text)); }
+
+/* ---- Настройка в поле ввода ---- */
+.mode-setup { margin: 2px 0 10px; }
+.mode-setup[hidden], .mode-runs[hidden], .mode-body[hidden] { display: none; }
+.composer.has-mode :is(.targets, #model-toggle, #fast-toggle, #permission-toggle, #context-toggle) { display: none; }
+/* Во втором чате и в окне доски то же самое: получателя, модель и доступ задают карточки ролей. */
+.composer.has-mode :is(.split-recipient, .split-model-field, [data-part=split-model], [data-part=split-permission]), .canvas-window:has(.composer.has-mode) .cw-head [data-part=split-target] { display: none !important; }
+.mode-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.mode-foot > p { flex: 1 1 260px; min-width: 0; margin: 0; }
+.mode-limits { display: flex; flex-wrap: wrap; gap: 6px; }
+.mode-limits .mode-limit { width: auto; min-width: 0; max-width: 100%; min-height: 28px; height: auto; padding: 3px 9px; border: 1px solid transparent; border-radius: 8px; background-color: var(--hover); color: var(--body); font: inherit; font-size: 12.5px; }
+.mode-limits .mode-limit:hover:enabled { background-color: var(--selected); color: var(--text); }
+.mode-foot > .mode-gap { flex-basis: 100%; order: -1; color: var(--mode-warn); }
+.mode-gap button { min-height: 0; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--mode-warn) 45%, transparent); border-radius: 7px; background: transparent; color: var(--text); font: inherit; }
+.mode-gap button:hover:enabled { background: var(--hover); }
+.mode-foot > .mode-queue { flex: 1 1 100%; min-height: 52px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--text); font-family: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
+
+/* ---- Кнопка и меню режима ---- */
+.chat-mode-picker { position: relative; flex: none; }
+.chat-mode-button { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--body); font: inherit; font-size: 13px; }
+.chat-mode-button:hover:enabled, .chat-mode-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
+.chat-mode-button:disabled { opacity: 1; }
+.chat-mode-button:disabled .menu-chevron { display: none; }
+:is(.composer, .canvas-view) > .mode-menu { width: min(400px, calc(100% - 16px)); max-width: none; padding: 6px; z-index: 6; }
+.mode-option { display: grid; grid-template-columns: 46px minmax(0, 1fr) 16px; align-items: center; gap: 1px 13px; width: 100%; padding: 9px 11px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--body); font: inherit; text-align: left; }
+.mode-option > svg { grid-row: span 2; width: 46px; height: 28px; color: var(--muted); }
+.mode-option > strong { color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+.mode-option > small { grid-column: 2; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.mode-option:is(:hover, :focus-visible) { background: var(--hover); }
+.mode-option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mode-option[aria-checked=true] { background: var(--selected); }
+.mode-option[aria-checked=true] > svg { color: var(--accent); }
+.mode-option[aria-checked=true]::after { content: ""; grid-area: 1 / 3 / span 2; width: 15px; height: 15px; background: var(--accent); mask: var(--i-check) center / contain no-repeat; }
+.mode-option.is-off > :is(svg, strong) { opacity: .5; }
+.mode-menu hr { height: 1px; margin: 5px 11px; border: 0; background: var(--line); }
+
+/* ---- Окно роли ---- */
+:is(.composer, .canvas-view) > .mode-role { width: min(330px, calc(100% - 16px)); padding: 13px; z-index: 6; }
+.mode-role h2 { margin: 0 2px 9px; }
+.mode-agents { display: grid; gap: 3px; margin-bottom: 9px; }
+.mode-agent { display: grid; grid-template-columns: auto minmax(0, 1fr) 16px; align-items: center; gap: 0 10px; min-height: 40px; padding: 6px 9px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; text-align: left; }
+.mode-agent > strong { overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.mode-agent > small { grid-column: 2; color: var(--muted); font-size: 12px; }
+.mode-agent:hover:enabled { background: var(--hover); }
+.mode-agent[aria-pressed=true] { background: var(--selected); }
+.mode-agent[aria-pressed=true]::after { content: ""; grid-area: 1 / 3; width: 15px; height: 15px; background: var(--accent); mask: var(--i-check) center / contain no-repeat; }
+.mode-agent:disabled { opacity: .6; }
+.mode-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 2px; color: var(--body); font-size: 13px; }
+.mode-field select { width: 62%; min-width: 0; min-height: 32px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background-color: var(--page); color: var(--text); font: inherit; }
+.mode-role-note { margin: 9px 2px 1px; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+
+/* ---- Карточка хода над полем ввода ---- */
+.mode-runs { display: grid; gap: 8px; max-height: min(56vh, 520px); margin: 0 0 10px; overflow: hidden auto; overscroll-behavior: contain; }
+.mode-run { min-width: 0; padding: 13px 14px 11px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); color: var(--body); box-shadow: var(--clay-shadow, 0 2px 12px #0000002e); }
+.mode-run[data-state=ask] { border-color: color-mix(in srgb, var(--mode-warn) 55%, var(--line)); }
+.mode-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; margin: 0 2px 11px; }
+.mode-head:last-child { margin-bottom: 0; }
+.mode-head h3 { flex: 1 1 200px; min-width: 0; margin: 0; overflow: hidden; color: var(--text); font-family: var(--clay-serif, inherit); font-size: 17px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.mode-head time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mode-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.mode-buttons button { min-height: 29px; padding: 3px 11px; border: 1px solid transparent; border-radius: 8px; background: var(--hover); color: var(--text); font: inherit; font-size: 12.5px; white-space: nowrap; }
+.mode-buttons button:hover:enabled { background: var(--selected); }
+.mode-buttons .is-main { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mode-buttons .is-main:hover:enabled { background: var(--accent-hover); }
+.mode-facts { color: var(--muted); font-size: 12.5px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.mode-more { flex: none; min-height: 26px; padding: 2px 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; }
+.mode-more:hover:enabled { background: var(--hover); color: var(--text); }
+/* План команды до начала работы. */
+.mode-plan { display: grid; gap: 1px; margin: 9px 0 0; padding: 0; border-radius: 11px; overflow: hidden; background: var(--line); list-style: none; }
+.mode-plan > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 11px; padding: 10px 12px; background: var(--page); }
+div.mode-plan { gap: 9px; padding: 11px 12px; background: var(--page); }
+.mode-plan strong { color: var(--text); font-size: 13.5px; }
+.mode-plan p { margin: 2px 0 0; max-height: 7.4em; overflow: auto; font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.mode-plan .mode-files { margin-top: 7px; }
+.mode-plan :is(textarea, input) { box-sizing: border-box; width: 100%; margin-top: 7px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--raised); color: var(--text); font-family: inherit; font-size: 13px; line-height: 1.5; }
+.mode-plan .mode-actions { margin-top: 8px; }
+
+/* ---- Итог в ленте ---- */
+.mode-result { --state: var(--mode-ok); margin: 20px 0; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--body); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.mode-result[data-state=open] { --state: var(--mode-warn); }
+.mode-result[data-state=stopped] { --state: var(--muted); }
+.mode-result > header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; }
+.mode-result h3 { margin: 0; color: var(--text); font-family: var(--clay-serif, inherit); font-size: 20px; font-weight: 600; line-height: 1.25; }
+.mode-seal { grid-row: span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--state) 18%, transparent); }
+.mode-seal::before { content: ""; width: 18px; height: 18px; background: var(--state); mask: var(--i-check) center / contain no-repeat; }
+.mode-result[data-state=open] .mode-seal::before { width: 3.5px; height: 15px; border-radius: 2px; mask: linear-gradient(#000 0 9px, transparent 9px 11.5px, #000 11.5px); }
+.mode-result[data-state=stopped] .mode-seal::before { width: 11px; height: 11px; border-radius: 3px; mask: none; }
+.mode-result > header .mode-facts { grid-column: 2; }
+.mode-crew { grid-area: 1 / 3 / span 2; display: flex; }
+.mode-crew .mode-mark { width: 30px; height: 30px; border: 2px solid var(--panel); border-radius: 10px; }
+.mode-crew .mode-mark + .mode-mark { margin-left: -7px; }
+.mode-result > p { margin: 13px 0 0; white-space: pre-line; }
+.mode-list { display: grid; gap: 1px; margin: 14px 0 0; padding: 0; border-radius: 11px; overflow: hidden; background: var(--line); list-style: none; }
+.mode-list > li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; padding: 9px 13px; background: var(--page); }
+.mode-list i { width: 14px; height: 14px; margin-top: 4px; background: var(--mode-ok); mask: var(--i-check) center / contain no-repeat; }
+.mode-list [data-state=open] i { width: 8px; height: 8px; margin: 7px 3px 0; border-radius: 50%; background: var(--mode-warn); mask: none; }
+.mode-list [data-state=dropped] i { height: 2px; margin-top: 10px; background: var(--muted); mask: none; }
+.mode-list span, .mode-list small { display: block; }
+.mode-list small { color: var(--muted); font-size: 12.5px; }
+.mode-list .mode-file { margin-top: 5px; }
+.mode-rest { margin-top: 10px; font-size: 13px; }
+.mode-rest > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.mode-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px; font-size: 13px; }
+.mode-files > span { margin-right: 3px; color: var(--muted); }
+.mode-file { min-height: 0; padding: 2px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--page); color: var(--body); font: 12px/1.55 var(--mono, Consolas, monospace); text-align: left; overflow-wrap: anywhere; }
+button.mode-file { cursor: pointer; }
+button.mode-file:hover { border-color: var(--line-strong); color: var(--text); }
+.mode-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.mode-actions button { min-height: 34px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; font-size: 13.5px; }
+.mode-actions button:hover:enabled { border-color: var(--line-strong); background: var(--hover); }
+.mode-actions .is-main { border-color: transparent; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mode-actions .is-main:hover:enabled { border-color: transparent; background: var(--accent-hover); }
+/* Замечания проверяющего под его ответом. */
+.mode-notes { margin: 10px 0 4px; font-size: 13.5px; line-height: 1.5; }
+.mode-notes > strong { color: var(--text); font-weight: 600; }
+.mode-notes .mode-list { margin-top: 8px; border: 1px solid var(--line); }
+
+/* ---- Подробности и правки команды ---- */
+.mode-dialog { box-sizing: border-box; width: min(720px, calc(100vw - 28px)); max-height: 88vh; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--page); color: var(--body); box-shadow: var(--clay-float, 0 10px 34px #0000004d); }
+.mode-dialog[open] { display: flex; flex-direction: column; }
+.mode-dialog.is-wide { width: min(980px, calc(100vw - 28px)); }
+.mode-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 16px 12px 22px; }
+.mode-dialog > header h2 { margin: 3px 0 0; max-height: 4.2em; overflow: auto; color: var(--text); font-family: var(--clay-serif, inherit); font-size: 20px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.mode-dialog > .inline-error { margin: 0 22px; }
+.mode-dialog > .inline-error:empty { display: none; }
+.mode-dialog-body { flex: 1; min-height: 0; padding: 2px 22px 14px; overflow: auto; }
+.mode-dialog > footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 22px 14px; border-top: 1px solid var(--line); }
+.mode-dialog > footer:empty { display: none; }
+.mode-dialog > footer p { flex: 1; margin: 0; }
+.mode-dialog > footer .is-main { min-height: 34px; padding: 6px 16px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 13.5px; font-weight: 600; }
+.mode-member { padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.mode-member > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.mode-member > header strong { color: var(--text); font-size: 14px; }
+.mode-member > header span:not(.mode-mark) { color: var(--muted); }
+.mode-member > header small { margin-left: auto; padding: 1px 9px; border-radius: 99px; background: var(--hover); color: var(--body); font-size: 12px; }
+.mode-member[data-state=running] > header small { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); }
+.mode-member[data-state=completed] > header small { background: color-mix(in srgb, var(--mode-ok) 18%, transparent); color: var(--text); }
+.mode-member:is([data-state=failed], [data-state=canceled]) > header small { background: color-mix(in srgb, var(--mode-warn) 22%, transparent); color: var(--text); }
+.mode-member > p { margin: 7px 0 0; white-space: pre-line; }
+.mode-member details { margin-top: 8px; }
+.mode-member summary, .mode-log summary, .mode-patch summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.mode-member .mode-actions { margin-top: 10px; }
+.mode-member .mode-actions button { min-height: 28px; padding: 3px 11px; border-radius: 8px; font-size: 12.5px; }
+.mode-live { color: var(--text); }
+.mode-log { margin-top: 12px; font-size: 12.5px; }
+.mode-log p { margin: 5px 0 0; color: var(--muted); white-space: pre-line; }
+.mode-patch { margin-bottom: 10px; }
+.mode-patch summary { color: var(--text); font: 12.5px/1.6 var(--mono, Consolas, monospace); overflow-wrap: anywhere; }
+.mode-patch .review-patch { max-height: none; margin: 6px 0 0; border: 1px solid var(--line); border-radius: 10px; }
+
+/* ---- Узкое место: второй чат рядом, маленькое окно ---- */
+@container mode-board (max-width: 590px) {
+  /* Четыре карточки в ряд не помещаются: два на два, провода идут между рядами. */
+  .mode-row.is-long { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 0; }
+}
+@container mode-board (max-width: 560px) {
+  /* Три карточки остаются в ряд: значок сверху, подпись в две строки. */
+  .mode-row:not(.is-long) > .mode-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: start;
+    gap: 2px 4px;
+    margin: 0 3px;
+    padding: 8px 8px 9px;
+    & > .mode-mark { grid-area: 1 / 1; }
+    & > :is(.menu-chevron, .mode-tick, .mode-spin) { grid-area: 1 / 2; }
+    & > strong { grid-area: 2 / 1 / auto / -1; margin-top: 3px; font-size: 13px; }
+    & > small { grid-area: 3 / 1 / auto / -1; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; white-space: normal; }
+  }
+  .mode-row.is-long > .mode-card { margin: 0 3px; padding: 7px 8px 8px; column-gap: 7px; }
+}
+@media (max-width: 720px) {
+  .mode-result { padding: 14px; }
+  .mode-crew { display: none; }
+}
+/* В низком окне и в половине экрана провода убираем: лента и поле ввода важнее. */
+@media (max-height: 760px) { .mode-board { padding-top: 16px; } .mode-wires { display: none; } }
+.chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) { & .mode-board { padding-top: 16px; } & .mode-wires { display: none; } & .mode-runs { max-height: 30vh; } }
+/* Панель в половину высоты: от карточки хода остаётся строка с кнопками. */
+@media (max-height: 1040px) {
+  .chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > .conversation:not([data-count="3"] > .pane-leading) .mode-run { padding: 9px 12px 7px; & .mode-board { display: none; } & .mode-head { margin-bottom: 2px; } & .mode-foot { margin-top: 0; } }
+}
+/* Рядом с карточкой хода поле ввода остаётся на виду: лента уступает место, а не прокручивается всё вместе. */
+.chat-panes.is-split .mode-runs { max-height: min(46vh, 460px); }
+.chat-panes.is-split .composer-area:is(:has(.mode-runs:not([hidden])), :has(.mode-setup:not([hidden]))) { max-height: calc(82% + var(--snow-room, 0px)); }
+.canvas-window .conversation .composer-area:is(:has(.mode-runs:not([hidden])), :has(.mode-setup:not([hidden]))) { max-height: 82%; }
+.canvas-window .mode-setup { max-height: 44cqh; margin: 0 0 6px; overflow: hidden auto; overscroll-behavior: contain; }
+/* Пока в окне доски идёт работа, настройка следующей ждёт: вместе с карточкой хода она вытеснила бы поле ввода. */
+.canvas-window:not(.is-full) .composer-area:has(.mode-runs:not([hidden])) .mode-setup { display: none; }
+.canvas-window { & .mode-board { padding-top: 16px; } & .mode-wires { display: none; } & .mode-runs { max-height: 44cqh; margin-bottom: 8px; } & .mode-run { padding: 10px 11px 8px; box-shadow: none; } & .mode-head h3 { font-size: 15px; } }
+:root:is([data-animations=false], [data-animations=off]) .mode-spin { animation: none; }
+@media (prefers-reduced-motion: reduce) { .mode-spin { animation-duration: 3s; } }
+
+#sidebar .room-working.is-asking { color: var(--warning); }
+
+/* В Terminal углы прямые, а буквы шире. */
+:root[data-design=terminal] :is(.mode-board, .mode-card, .mode-run, .mode-result, .mode-list, .mode-plan, .mode-mark, .mode-file, .mode-queue, .mode-dialog, .mode-patch .review-patch) { border-radius: 2px; }
+:root[data-design=terminal] .mode-card > small { font-size: 11.5px; }
+
+/* Строка «Команда» на панели задач. */
+.team-launch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--page); }
+.team-launch > div { flex: 1 1 200px; }
+.team-launch small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+
+/* Команда до цели: чем проверяется цель и насколько трудна часть */
+.crew-goal { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 12px; flex: 1 1 100%; }
+.crew-field { display: grid; gap: 4px; min-width: 0; font-size: 12.5px; }
+.crew-field input { width: 100%; min-width: 0; min-height: 34px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--page); color: var(--text); font: inherit; font-size: 13px; }
+.crew-field input[data-key=check] { font-family: var(--mono); font-size: 12.5px; }
+.crew-field input:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); }
+.crew-level { margin-left: 8px; padding: 1px 8px; border-radius: 8px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 400; }

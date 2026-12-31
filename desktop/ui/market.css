@@ -1,0 +1,16 @@
+/* Страница настроек «Плагины Mecode» и проверка серверов MCP. Общие детали — в preferences.css. */
+#settings-dialog #settings-content .market-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+#settings-dialog #settings-content .market-filters input { flex: 1 1 220px; }
+#settings-dialog #settings-content .market-filters select { flex: none; width: auto; }
+/* Каталог — карточки в несколько колонок. Установленные — строки, шаблоны внутри них стоят рядом кнопок. */
+#settings-dialog #settings-content ul.market-catalog:has(> li > ul) { border: 0; border-radius: 0; background: transparent; overflow: visible; }
+#settings-dialog #settings-content ul.market-catalog > li:has(> ul) { padding: 0; border: 0; }
+#settings-dialog #settings-content ul.market-catalog > li:has(> ul) + li { margin-top: 20px; }
+#settings-dialog #settings-content ul.market-catalog ul.settings-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; margin-top: 10px; border: 0; border-radius: 0; background: transparent; }
+#settings-dialog #settings-content ul.market-catalog ul.settings-list > li:not([hidden]) { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 15px var(--prefs-x); border: 1px solid var(--prefs-line); border-radius: var(--prefs-card); background: var(--panel); }
+#settings-dialog #settings-content ul.market-catalog ul.settings-list > li > * { margin: 0; }
+#settings-dialog #settings-content ul.market-catalog ul.settings-list > li > .market-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+#settings-dialog #settings-content ul.settings-list:not(.market-catalog) > li > ul.settings-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; border: 0; border-radius: 0; background: transparent; }
+#settings-dialog #settings-content ul.settings-list:not(.market-catalog) > li > ul.settings-list > li:not([hidden]) { padding: 0; border: 0; }
+#settings-dialog #settings-content ul.settings-list > li > .bb-button { margin-top: 8px; }
+#settings-dialog #settings-content .market-tools { color: var(--text); font: 350 12px/1.6 var(--mono); white-space: pre-wrap; user-select: text; }

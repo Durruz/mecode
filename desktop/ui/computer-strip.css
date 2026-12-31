@@ -1,0 +1,16 @@
+/* Полоса поверх чужих окон: тёмная, чтобы читалась на любом фоне. */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; align-items: center; gap: 11px; padding: 0 7px 0 16px; background: #211e1b; color: #f6f1ea; font: 13.5px/1.25 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; cursor: default; user-select: none; }
+i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #ee7f5b; animation: work 1.6s ease-in-out infinite; }
+p { flex: 1; min-width: 0; margin: 0; }
+strong, span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+strong { font-weight: 600; }
+span { color: #b9aea2; font-size: 12px; }
+span:empty { display: none; }
+button { flex: none; height: 34px; padding: 0 18px; border: 0; border-radius: 9px; background: #e9573f; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+button:hover { background: #f2654c; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+button:disabled { opacity: .6; cursor: default; }
+@keyframes work { 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { i { animation: none; } }

@@ -1,0 +1,35 @@
+# Черновик выпуска: файлы Windows и подписи лежат в этой ветке, образы Linux берутся из проверенного запуска.
+name: Publish draft
+on:
+  push:
+    branches: ['publish/**']
+permissions:
+  contents: write
+  actions: read
+env:
+  RUN: 'НОМЕР_ЗАПУСКА_LINUX'
+  COMMIT: 'КОММИТ_ВЫПУСКА'
+  VERSION: 'ВЕРСИЯ'
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: mecode-linux-x86_64, path: linux-files/x86_64, run-id: '${{ env.RUN }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: mecode-linux-aarch64, path: linux-files/aarch64, run-id: '${{ env.RUN }}', github-token: '${{ github.token }}' }
+      - name: The files are the ones that were signed
+        run: |
+          for d in linux-files/*; do (cd "$d" && sha256sum -c SHA256SUMS); done
+          mv linux-files/*/*.AppImage linux-files/*/mecode-server-* files/
+          cd files
+          for sum in *.sha256; do tr -d '\r' < "$sum" | sha256sum -c -; done
+          ls -la
+      - name: Draft of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft --target "$COMMIT" --title "Mecode $VERSION — О ЧЁМ ВЫПУСК" --notes-file files/notes.md $(ls files/* | grep -v notes.md)

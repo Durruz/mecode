@@ -1,0 +1,15 @@
+/* То же окно, но пальцами. Подключается последним и только в браузере телефона. */
+html { -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+body { height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow: hidden; touch-action: manipulation; }
+/* iOS увеличивает страницу, если в поле буквы мельче 16 пикселей. */
+:is(input:not([type=checkbox], [type=radio], [type=range]), textarea, select) { font-size: 16px !important; }
+/* Клавиш на телефоне нет, а терминал, соседние программы и облачные панели остаются на компьютере. */
+:is(#sidebar-new-key, #composer-key-hint, #nav-duet, #nav-dot, #open-cloud, #open-services, #open-preview, #attach-folder,
+  #open-speech, #open-plugins, #preview-codex, #toggle-split, .panel-resizer, .pm-row[data-item=site], .pane-divider) { display: none !important; }
+:is(.icon-button, .sidebar-nav-item, .room-action-list button, .tools-popover > button) { min-height: 42px; }
+.icon-button { min-width: 42px; }
+/* То, что на компьютере видно при наведении, на телефоне видно всегда. */
+:is(.message-actions, .room-actions, .cw-head button) { opacity: 1 !important; }
+.canvas-bar button { min-width: 44px; min-height: 44px; }
+.cw-port { scale: 1.7; }
+.cw-grip { display: none; }
