@@ -37,8 +37,8 @@
 .topbar .room-action-list #delete-room { margin-top: 5px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; color: var(--change-minus, #c4453c); }
 
 #project-menu:popover-open {
-  position: fixed; inset: var(--topbar-height) 8px auto auto; margin: 4px 0 0; width: min(580px, 96%); max-height: min(78dvh, 640px); overflow: auto; overscroll-behavior: contain;
-  display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text);
+  position: fixed; inset: var(--topbar-height) 8px auto auto; margin: 4px 0 0; width: min(580px, 96%); max-height: min(78dvh, 640px); overflow: hidden auto; overscroll-behavior: contain;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text);
   box-shadow: 0 14px 38px -12px #0007;
 }
 @supports (position-anchor: --project-menu) {
