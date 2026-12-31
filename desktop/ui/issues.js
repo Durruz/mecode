@@ -65,6 +65,7 @@ const issueTexts = {
   forbidden: [tr("Провайдер отклонил запрос"), tr("Проверьте доступ к выбранной модели. Причина отказа указана в ответе провайдера."), "HTTP 403"],
   auth: [tr("Нужен вход"), tr("Провайдер не принял вход или ключ. Войдите заново, и Mecode повторит запрос.")],
   limit: [tr("Лимит исчерпан"), tr("Дождитесь обновления лимита или продолжите с другим агентом.")],
+  rejected: [tr("Сервис не принял запрос"), tr("Он ответил отказом. Причина, если он её назвал, указана в подробностях. Попробуйте ещё раз или выберите другую модель."), "HTTP 400"],
   overloaded: [tr("Сервис перегружен"), tr("Это временно. Подождите минуту и повторите.")],
   offline: [tr("Нет связи с сервисом"), tr("Проверьте интернет, VPN или прокси и повторите.")],
   interrupted: [tr("Ход прерван"), tr("Агент не закончил ответ. Его можно запустить заново с того же сообщения.")]
@@ -259,6 +260,7 @@ function appendIssueActions(card, issue, message) {
     auth: own ? [signIn, retry] : [connection, retry],
     limit: limited(),
     forbidden: [[tr("Выбрать модель"), () => openModelPicker(agent, roomId)], retry],
+    rejected: [retry, [tr("Выбрать модель"), () => openModelPicker(agent, roomId)]],
     network: [retry, proxy],
     offline: [retry, proxy],
   }[issue.id] || [retry]);

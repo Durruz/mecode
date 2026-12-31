@@ -3,11 +3,11 @@
 
 use std::ops::Deref;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentId, Author, Message, MessageKind};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Песочница Codex не запустилась.
@@ -20,15 +20,17 @@ pub enum Kind {
     Auth,
     Limit,
     Overloaded,
+    /// Сервис не принял сам запрос: код 400 или 422.
+    Rejected,
     Offline,
     Interrupted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issue {
     pub id: Kind,
     /// Чья программа не запустилась.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentId>,
 }
 
@@ -40,14 +42,14 @@ fn code(text: &str, wanted: &str) -> bool {
     })
 }
 
-/// «HTTP 503», «status: 502», «Error code: 500»: пятисотый код рядом со словом, которое его объясняет.
-fn server_code(text: &str) -> bool {
+/// «HTTP 503», «status: 502», «Error code: 500»: код рядом со словом, которое его объясняет.
+fn said_code(text: &str, fits: impl Fn(&str) -> bool) -> bool {
     ["http", "status", "error"].iter().any(|word| text.match_indices(word).any(|(at, _)| {
         let skip = |rest: &str| rest.trim_start_matches([' ', ':', '\t']).to_owned();
         let rest = skip(&text[at + word.len()..]);
         let rest = rest.strip_prefix("code").map_or(rest.clone(), skip);
         let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        digits.len() == 3 && digits.starts_with('5') && !rest[3..].starts_with(|c: char| c.is_alphanumeric())
+        digits.len() == 3 && fits(&digits) && !rest[3..].starts_with(|c: char| c.is_alphanumeric())
     }))
 }
 
@@ -87,8 +89,10 @@ pub fn classify(text: &str, author: Option<AgentId>) -> Option<Issue> {
     } else if hit || code(&text, "429") || has(&["rate limit", "rate_limit", "rate-limit", "ratelimit", "usage limit", "usage_limit", "usage-limit", "usagelimit",
         "quota", "too many requests", "limit reached", "лимит"]) { // i18n: слова ядра
         Kind::Limit
-    } else if code(&text, "529") || server_code(&text) || has(&["overloaded", "service unavailable", "internal server error", "bad gateway", "gateway timeout", "high demand"]) {
+    } else if code(&text, "529") || said_code(&text, |code| code.starts_with('5')) || has(&["overloaded", "service unavailable", "internal server error", "bad gateway", "gateway timeout", "high demand"]) {
         Kind::Overloaded
+    } else if said_code(&text, |code| matches!(code, "400" | "422")) {
+        Kind::Rejected
     } else if has(&["enotfound", "econnrefused", "econnreset", "etimedout", "eai_again", "fetch failed", "getaddrinfo", "dns error", "connection error", "connection refused",
         "connection reset", "unable to connect", "error sending request", "stream disconnected", "network error", "timed out", "превышено время"]) { // i18n: слова ядра
         Kind::Offline

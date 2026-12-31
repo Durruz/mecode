@@ -21,13 +21,40 @@ function teamSetup(enabled, saved = {}) {
   const free = () => [saved.reviewer, lead, ...readers].find(id => readers.includes(id) && !workers.includes(id));
   if (!free()) workers = workers.map((_, i) => others[(first + i) % others.length]);
   const reviewer = free() || lead;
-  const choice = {lead, workers, reviewer, turns: teamTurns.includes(saved.turns) ? saved.turns : 16, tokens: Number(saved.tokens) || 0};
-  if (!saved.crew) return choice;
+  const choice = {lead, workers, reviewer, turns: teamTurns.includes(saved.turns) ? saved.turns : 16, tokens: Number(saved.tokens) || 0,
+    access: {lead: teamLevel(saved.access?.lead), reviewer: teamLevel(saved.access?.reviewer)}};
+  // Запасной не может проверять: свою работу он бы и сверял.
+  const spare = checker => enabled.includes(saved.spare) && saved.spare !== checker ? {spare: saved.spare} : {};
+  if (!saved.crew) return {...choice, ...spare(reviewer)};
   // Состав назовёт главный. Позвать он может всех, кроме проверяющего.
   const checker = [saved.reviewer, lead, ...readers].find(id => readers.includes(id));
   const {rounds, check = "", done_when = ""} = saved.crew;
-  return {...choice, reviewer: checker, workers: enabled.filter(id => id !== checker), turns: teamTurns.includes(saved.turns) ? saved.turns : 40,
+  return {...choice, ...spare(checker), reviewer: checker, workers: enabled.filter(id => id !== checker), turns: teamTurns.includes(saved.turns) ? saved.turns : 40,
     crew: {rounds: crewRounds.includes(rounds) ? rounds : 3, check, done_when}};
+}
+// Руководитель и проверяющий смотрят чужую работу. Их правки в проект не попадают при любом выборе, разница в командах и тестах.
+const teamAccess = {read: tr("Только чтение"), auto: tr("Чтение и проверки"), full: tr("Полный доступ")};
+function teamLevel(level) { return Object.hasOwn(teamAccess, level) ? level : level === "edits" ? "auto" : "read"; }
+function watcherAccess(level) { return {level: teamLevel(level), label: teamAccess[teamLevel(level)]}; }
+// Исполнитель правит свою копию проекта всегда, большее берётся из чата.
+function workerAccess(room, agent, level = room && effectivePermission(composerAgentSettings(room, agent), room, agent)) {
+  if (!level) return null;
+  const own = ["auto", "full"].includes(level) ? level : "edits";
+  return {level: own, label: own === "edits" ? tr("Правки в копии") : permissionLabel(agent, own)};
+}
+// Доступ руководителя и проверяющего выбирают здесь же, в окне роли.
+function watcherField(room, key, choice) {
+  const agent = choice[key], levels = Object.keys(teamAccess).filter(level => level === "read" || availablePermissions(agent, room).includes(level));
+  return modeField(room, "watch", tr("Доступ"), levels.map(level => [level, teamAccess[level]]), levels.includes(choice.access[key]) ? choice.access[key] : "read", async level => {
+    if (level === "full" && !await confirmChatAction(tr("Полный доступ?"), tr`${names[agent] || agent} сможет выполнять любые команды, в том числе за пределами копии проекта. Его правки в проект всё равно не попадут.`, tr("Разрешить"))) return renderControls();
+    const now = teamChoice(room.id);
+    keepModeChoice(room.id, "team", {...now, access: {...now.access, [key]: level}});
+    renderControls();
+  });
+}
+function spareLimit(choice, limit) {
+  const others = modeAgents().filter(id => id !== choice.reviewer);
+  return modeLimit("spare", tr("Кто возьмёт часть после двух сбоев подряд"), [["", tr("Без запасной модели")], ...others.map(id => [id, tr`Запасная: ${names[id] || id}`])], choice.spare || "", id => limit({spare: id || undefined}));
 }
 function teamChoice(id = mainPlace.id) {
   const saved = modeChoice(id, "team");
@@ -82,26 +109,26 @@ modes.team = {
     const size = modeLimit("workers", tr("Сколько агентов делают части"), sizes, crew ? "crew" : workers.length, n => { teamResize(n === "crew" ? n : Number(n), id); renderControls(); });
     if (crew) return crewSetup(room, id, choice, size, limit);
     return {
-      cards: [{key: "lead", role: true, agent: lead, name: names[lead], text: tr("делит задачу"), label: tr("Кто делит задачу")},
-        ...workers.map((agent, i) => ({key: String(i), role: true, agent, name: names[agent], label: tr`Кто делает часть ${i + 1}`,
+      cards: [{key: "lead", role: true, agent: lead, name: names[lead], text: tr("делит задачу"), label: tr("Кто делит задачу"), access: watcherAccess(choice.access.lead)},
+        ...workers.map((agent, i) => ({key: String(i), role: true, agent, name: names[agent], label: tr`Кто делает часть ${i + 1}`, access: workerAccess(room, agent),
           text: workers.length > 1 ? tr`делает часть ${i + 1}` : tr("делает")})),
-        {key: "reviewer", role: true, agent: reviewer, name: names[reviewer], text: tr("сверяет итог"), label: tr("Кто сверяет итог")}],
+        {key: "reviewer", role: true, agent: reviewer, name: names[reviewer], text: tr("сверяет итог"), label: tr("Кто сверяет итог"), access: watcherAccess(choice.access.reviewer)}],
       wires: workers.flatMap((_, i) => [{from: 0, to: i + 1}, {from: i + 1, to: last}]),
       text: teamCopying.has(room?.id) ? tr("Готовлю копию проекта для команды…") : tr("Каждый работает в своей копии проекта. В проект правки попадут, когда вы согласитесь."),
       gap: null,
       limits: [size,
       modeLimit("turns", tr("Предел ответов на всю команду"), teamTurns.map(n => [n, tr`До ${`${n} ${tr.count(n, "ответа|ответов|ответов")}`}`]), turns,
         n => limit({turns: Number(n)})),
-      modeBudget(tokens, n => limit({tokens: n}))],
+      modeBudget(tokens, n => limit({tokens: n})), spareLimit(choice, limit)],
       placeholder: tr`Опишите большую задачу. ${names[lead]} разделит её на части`
     };
   },
   role(key, room) {
     const choice = teamChoice(room.id), pick = agent => teamPick(key, agent, room.id);
     const reading = id => teamCanRead(id) ? "" : tr("не умеет только читать");
-    if (key === "lead") return {title: choice.crew ? tr("Кто главный") : tr("Кто делит задачу"), agent: choice.lead, pick, refuse: reading,
+    if (key === "lead") return {title: choice.crew ? tr("Кто главный") : tr("Кто делит задачу"), agent: choice.lead, pick, refuse: reading, fields: () => [watcherField(room, "lead", choice)],
       note: choice.crew ? tr("Собирает команду, раздаёт задания и ведёт её до цели. Здесь стоит взять самую сильную модель.") : tr("Смотрит проект и раздаёт части. План вы увидите до начала работы.")};
-    if (key === "reviewer") return {title: tr("Кто сверяет итог"), agent: choice.reviewer, pick, refuse: reading,
+    if (key === "reviewer") return {title: tr("Кто сверяет итог"), agent: choice.reviewer, pick, refuse: reading, fields: () => [watcherField(room, "reviewer", choice)],
       note: tr("Смотрит правки всех вместе. Замечания исполнители исправят сами, до двух раз.")};
     return {title: tr`Кто делает часть ${Number(key) + 1}`, agent: choice.workers[Number(key)], access: "edits", pick,
       note: tr("Работает в копии проекта, ваши файлы не тронет.")};
@@ -130,7 +157,8 @@ modes.team = {
 
 // ---- Команда до цели ----
 // Главный сам решает, сколько нужно исполнителей и насколько трудна каждая часть, а Mecode по уровню берёт модель подешевле.
-function crewSetup(room, id, {lead, workers, reviewer, turns, tokens, crew}, size, limit) {
+function crewSetup(room, id, choice, size, limit) {
+  const {lead, workers, reviewer, turns, tokens, crew} = choice;
   const field = (key, label, hint, max) => {
     const box = node("label", "crew-field"), input = node("input");
     input.type = "text";
@@ -147,16 +175,16 @@ function crewSetup(room, id, {lead, workers, reviewer, turns, tokens, crew}, siz
   const body = node("div", "crew-goal");
   body.append(field("check", tr("Проверять командой"), tr("например, npm test"), 500), field("done_when", tr("Цель достигнута, когда"), tr("например, все тесты проходят"), 1000));
   return {
-    cards: [{key: "lead", role: true, agent: lead, name: names[lead], text: tr("главный"), label: tr("Кто собирает команду и ведёт её к цели")},
+    cards: [{key: "lead", role: true, agent: lead, name: names[lead], text: tr("главный"), label: tr("Кто собирает команду и ведёт её к цели"), access: watcherAccess(choice.access.lead)},
       {key: "crew", agent: "crew", tint: "amber", name: tr("Исполнители"), text: teamNames(workers), label: tr("Состав и модели назовёт главный. Вы увидите план до начала работы.")},
       ...(crew.check ? [{key: "check", agent: "check", tint: "plain", name: tr("Проверка"), text: crew.check, label: crew.check}] : []),
-      {key: "reviewer", role: true, agent: reviewer, name: names[reviewer], text: tr("подтверждает цель"), label: tr("Кто подтверждает, что цель достигнута"),
+      {key: "reviewer", role: true, agent: reviewer, name: names[reviewer], text: tr("подтверждает цель"), label: tr("Кто подтверждает, что цель достигнута"), access: watcherAccess(choice.access.reviewer),
         badge: {loop: true, text: "", title: tr("Не прошло: главный раздаёт исправления, и круг повторяется")}}],
     wires: crew.check ? [{from: 0, to: 1}, {from: 1, to: 2}, {from: 2, to: 3}] : [{from: 0, to: 1}, {from: 1, to: 2}],
     text: teamCopying.has(room?.id) ? tr("Готовлю копию проекта для команды…") : tr("Главный покажет план и начнёт после вашего согласия. Команда работает в копии проекта, пока проверка не подтвердит цель."),
     gap: null,
     limits: [size, modeLimit("rounds", tr("Сколько раз можно исправлять и проверять заново"), crewRounds.map(n => [n, tr`До ${`${n} ${tr.count(n, "круга|кругов|кругов")}`}`]), crew.rounds, n => limit({crew: {...teamChoice(id).crew, rounds: Number(n)}})),
-      modeLimit("turns", tr("Предел ответов на всю команду"), teamTurns.map(n => [n, tr`До ${`${n} ${tr.count(n, "ответа|ответов|ответов")}`}`]), turns, n => limit({turns: Number(n)})), modeBudget(tokens, n => limit({tokens: n}))],
+      modeLimit("turns", tr("Предел ответов на всю команду"), teamTurns.map(n => [n, tr`До ${`${n} ${tr.count(n, "ответа|ответов|ответов")}`}`]), turns, n => limit({turns: Number(n)})), modeBudget(tokens, n => limit({tokens: n})), spareLimit(choice, limit)],
     // Набранное в поле его не пересоздаёт: иначе щелчок по соседнему полю пришёлся бы в пустоту.
     extra: {shape: "crew", body},
     placeholder: tr`Какой результат нужен? ${names[lead]} соберёт команду и доведёт до цели`
@@ -167,7 +195,7 @@ function crewCards(run) {
   const look = (i, texts) => state(i) === "completed" ? {state: "done", text: texts.done} : state(i) === "running" && active ? {state: "now", text: teamLive(tasks[i])}
     : ["failed", "canceled", "running"].includes(state(i)) ? {state: "warn", text: state(i) === "failed" ? tr("не получилось") : tr("остановлен")} : {state: "wait", text: texts.wait};
   const at = list => list.at(-1), plans = tasks.flatMap((task, i) => i === 0 || task.plan ? [i] : []), lead = at(plans);
-  const card = (i, extra) => ({key: String(i), agent: tasks[i].target, name: names[tasks[i].target] || tasks[i].target, label: tasks[i].role, ...extra});
+  const card = (i, extra) => ({key: String(i), agent: tasks[i].target, name: names[tasks[i].target] || tasks[i].target, label: tasks[i].role, access: taskAccess(run, i), ...spareBadge(tasks[i]), ...extra});
   const cards = [card(lead, {key: "lead", ...look(lead, {wait: tr("соберёт команду"), done: plans.length > 1 ? tr("раздал исправления") : tr("собрал команду")}),
     ...(crew.round > 1 ? {badge: {loop: true, text: String(crew.round), title: tr`Круг ${crew.round} из ${crew.rounds}`}} : {})})];
   const seats = new Map();
@@ -260,6 +288,12 @@ function watchTeams() {
 function teamChanged(run) { return [...new Set(run.team.tasks.flatMap(task => task.result?.changed || []))]; }
 
 // ---- Ход работы ----
+// Доступ, который агент получил или получит: его назвало ядро, с учётом предела проекта.
+function taskAccess(run, i) {
+  const task = run.team.tasks[i], level = task.access || task.settings?.permission;
+  return !level ? null : task.access ? watcherAccess(level) : workerAccess(null, task.target, level);
+}
+const spareBadge = task => task.spare ? {badge: {text: tr("запасная"), title: tr("Прежняя модель сорвалась два раза подряд, часть делает запасная")}} : {};
 function teamLive(task) { const room = rooms.get(task.result?.room); return room ? modeAction(room, task.target) : tr("начинает"); }
 function teamCards(run) {
   if (run.team.crew) return crewCards(run);
@@ -268,8 +302,8 @@ function teamCards(run) {
   const look = (i, texts) => state(i) === "completed" ? {state: "done", text: texts.done} : state(i) === "running" && active ? {state: "now", text: teamLive(tasks[i])}
     : ["failed", "canceled"].includes(state(i)) || state(i) === "running" ? {state: "warn", text: state(i) === "failed" ? tr("не получилось") : tr("остановлен")} : {state: "wait", text: texts.wait};
   tasks.forEach((task, i) => {
-    if (task.fix) return;
-    const card = {key: String(i), agent: task.target, name: names[task.target] || task.target, label: task.role};
+    if (task.fix || task.plan) return;
+    const card = {key: String(i), agent: task.target, name: names[task.target] || task.target, label: task.role, access: taskAccess(run, i), ...spareBadge(task)};
     const files = task.result?.changed?.length || 0;
     if (leader && i === 0) Object.assign(card, look(i, {wait: tr("разделит задачу"), done: tr("разделил задачу")}));
     else if (review && i === last) {
@@ -279,6 +313,8 @@ function teamCards(run) {
     } else Object.assign(card, look(i, {wait: task.role, done: files ? `${files} ${tr.count(files, "файл|файла|файлов")}` : tr("без правок")}));
     cards.push(card);
   });
+  // Руководитель делит заново сорвавшуюся часть: это видно на его карточке.
+  tasks.forEach((task, i) => { if (task.part && state(i) !== "completed") Object.assign(cards[0], look(i, {wait: tr("разделит часть заново")})); });
   // Исправления делает один из исполнителей: это видно на его карточке.
   tasks.forEach((task, i) => {
     if (!task.fix || state(i) === "completed") return;
@@ -296,6 +332,7 @@ function teamTitle(run) {
   if (awaiting) return tr("Нужно ваше решение");
   if (run.status === "paused") return teamPlanned(run) ? tr("План готов, проверьте задания") : run.error ? tr("Команда дошла до предела") : tr("Команда на паузе");
   if (pause) return tr("Пауза, как только закончатся текущие шаги");
+  if (busy[0]?.part) return tr`${names[busy[0].target] || busy[0].target} делит заново часть «${busy[0].part}»`;
   const goal = run.team.crew && crewTitle(run, busy);
   if (goal) return goal;
   if (!busy.length) return tr("Команда собирается");
@@ -307,7 +344,71 @@ function teamTitle(run) {
   return new Set(busy.map(task => task.target)).size > 1 ? tr`${who} делают свои части` : busy.length > 1 ? tr`${who} делает части задачи` : tr`${who} делает свою часть`;
 }
 // Руководитель закончил, исполнители ещё не начинали: план ждёт человека.
-function teamPlanned(run) { return run.team.leader && run.status === "paused" && run.completed_steps === 1 && run.steps[0]?.status === "completed"; }
+// То же самое, когда он заново разделил сорвавшуюся часть.
+function teamPlanned(run) { return run.team.leader && run.status === "paused" && (run.completed_steps === 1 && run.steps[0]?.status === "completed" || run.team.tasks.some(task => task.fresh)); }
+
+// ---- Сбой исполнителя ----
+let teamSwap = null; // {id: запуск/шаг, agent, model, effort} — кому сейчас меняют модель
+function teamTroubles(run) {
+  return run.team.tasks.map((task, index) => ({task, index})).filter(({task, index}) => task.trouble && ["failed", "canceled"].includes(run.steps[index]?.status));
+}
+// Кому можно отдать часть: другим исполнителям и запасному, но не проверяющему.
+function teamOthers(run, index) {
+  const {tasks, crew, review, spare} = run.team, checker = review ? tasks.at(-1).target : "", own = tasks[index].target;
+  return [...new Set([...(crew?.pool || []), ...tasks.slice(1, review ? -1 : undefined).filter(task => !task.plan).map(task => task.target), spare])].filter(id => id && id !== own && id !== checker);
+}
+function troubleBody(run) {
+  const found = teamTroubles(run);
+  return found.length ? {shape: JSON.stringify([found, teamSwap, run.status]), build: () => troubleList(run, found)} : null;
+}
+function troubleList(run, found) {
+  const list = node("ul", "mode-plan mode-trouble"), roomId = teamSource(run), active = isActiveWorkflow(run);
+  // Остальные работают дальше. Остановившийся запуск после решения продолжается сам.
+  const decide = (action, index, payload) => async () => {
+    await teamChange(run, action, index, payload);
+    teamSwap = null;
+    if (!active) await teamResume(run);
+  };
+  for (const {task, index} of found) {
+    const {trouble} = task, li = node("li"), box = node("div"), known = providerIssue(trouble.issue), stopped = run.steps[index].status === "canceled";
+    const watches = Boolean(task.access) || task.plan, id = run.id + "/" + index, who = names[trouble.who] || trouble.who;
+    box.append(node("strong", "", `${who} · ${task.part || task.role}`), node("p", "", stopped ? tr("Остановлен вами.") : known ? `${known.label}. ${known.hint}` : trCore(trouble.error.split("\n")[0])));
+    if (trouble.files?.length) box.append(node("p", "mode-facts", tr`Сделанные правки сохранены: ${trouble.files.slice(0, 6).join(", ")}. Их получит тот, кто продолжит.`));
+    if (!stopped) {
+      const details = node("details");
+      details.append(node("summary", "fold", tr("Технические подробности")), node("pre", "", trCore(trouble.error)));
+      box.append(details);
+    }
+    if (teamSwap?.id === id) box.append(swapForm(run, index, decide));
+    else if (trouble.share) box.append(node("p", "mode-facts", tr("Руководитель разделит эту часть, когда остальные закончат.")));
+    else {
+      const row = node("div", "mode-actions");
+      row.append(modeButton({id: "retry", label: tr("Повторить"), main: true, run: decide("retry", index)}, roomId),
+        modeButton({id: "swap", label: tr("Сменить модель"), run: () => { teamSwap = {id, agent: task.target, model: task.settings?.model || "", effort: ""}; paintTeamCards(run.id); }}, roomId));
+      if (!watches && run.team.leader && teamOthers(run, index).length) row.append(modeButton({id: "share", label: tr("Отдать другим"), title: tr("Руководитель разделит только эту часть заново. План вы увидите до запуска"), run: decide("share", index)}, roomId));
+      box.append(row);
+    }
+    li.append(modeMark(trouble.who), box);
+    list.append(li);
+  }
+  return list;
+}
+function swapForm(run, index, decide) {
+  const room = rooms.get(teamSource(run)), task = run.team.tasks[index], watches = Boolean(task.access), checker = run.team.review ? run.team.tasks.at(-1).target : "";
+  const form = node("div", "team-swap"), row = node("div", "mode-actions"), swap = teamSwap;
+  const repaint = values => { teamSwap = {...swap, ...values}; paintTeamCards(run.id); renderControls(); };
+  const agents = modeAgents().filter(id => watches ? teamCanRead(id) : id !== checker);
+  const models = modelEntries(swap.agent, room?.id).map(entry => [entry.id, entry.name || entry.id]);
+  if (!models.some(([id]) => id === swap.model)) models.unshift([swap.model, swap.model === AUTO_MODEL ? autoModelName : swap.model || tr("По умолчанию")]);
+  const levels = regularEfforts(modelEntry(swap.agent, swap.model, room?.id));
+  form.append(modeField(room, "agent", tr("Агент"), agents.map(id => [id, names[id] || id]), swap.agent, agent => repaint({agent, model: modelEntries(agent, room?.id)[0]?.id || "", effort: ""})),
+    modeField(room, "model", tr("Модель"), models, swap.model, model => repaint({model, effort: ""})));
+  if (levels.length > 1) form.append(modeField(room, "effort", tr("Рассуждение"), levels.map(level => [level, level ? effortLabels[level] || level : tr("Авто")]), swap.effort, effort => repaint({effort})));
+  row.append(modeButton({id: "go", label: tr("Запустить с этой моделью"), main: true, run: () => decide("replace", index, {target: swap.agent, model: swap.model, effort: swap.effort})()}, teamSource(run)),
+    modeButton({id: "cancel", label: tr("Отмена"), run: () => { teamSwap = null; paintTeamCards(run.id); }}, teamSource(run)));
+  form.append(row);
+  return form;
+}
 
 let teamEditing = ""; // запуск/шаг, задание которого сейчас правят
 function teamRunView(room, run) {
@@ -315,7 +416,7 @@ function teamRunView(room, run) {
   const files = teamFiles.get(run.id) || teamChanged(run), waits = key => cards[key].state === "wait";
   const wires = t.crew ? crewWires(cards) : !t.leader && !t.review ? cards.slice(1).map((_, i) => ({from: i, to: i + 1, wait: waits(i + 1)}))
     : cards.flatMap((_, i) => i === 0 || i === last ? [] : [{from: 0, to: i, wait: cards[0].state !== "done"}, {from: i, to: last, wait: cards[i].state !== "done"}]);
-  const planned = teamPlanned(run), buttons = [];
+  const planned = teamPlanned(run), buttons = [], troubles = teamTroubles(run).length > 0;
   // Главный уже на доске: его команда садится под ним сама, пока человек не убрал её окна.
   const begun = t.crew ? t.tasks.filter((task, i) => i && !task.plan && task.result?.room) : [], seated = window.mecodeCanvas?.holds(teamSource(run)) && (!begun.length || begun.some(task => mecodeCanvas.holds(task.result.room)));
   if (active) {
@@ -332,8 +433,8 @@ function teamRunView(room, run) {
   }
   if (t.crew && !planned && !seated) buttons.push({id: "board", label: tr("Показать на доске"), title: tr("Окна команды встанут под этим чатом"), run: () => crewToBoard(run)});
   return {
-    key: "team-" + run.id, title: teamTitle(run), state: active ? "" : "ask", since: run.created_at * 1000, until: active ? 0 : run.updated_at * 1000,
-    cards, wires, buttons, body: t.awaiting && !active ? teamQuestion(run) : planned ? teamPlan(run) : null,
+    key: "team-" + run.id, title: teamTitle(run), state: active && !troubles ? "" : "ask", since: run.created_at * 1000, until: active ? 0 : run.updated_at * 1000,
+    cards, wires, buttons, body: t.awaiting && !active ? teamQuestion(run) : planned ? teamPlan(run) : troubleBody(run),
     facts: [t.crew?.round ? tr`Круг ${t.crew.round} из ${t.crew.rounds}` : "", files.length ? tr`Изменено в копиях: ${`${files.length} ${tr.count(files.length, "файл|файла|файлов")}`}` : "", modeSpent(t.tokens, t.estimated), tr`${t.turns} из ${t.max_turns || 16} ответов`].filter(Boolean).join(" · "),
     more: {label: tr("Подробнее"), anywhere: true, run: () => openTeamRun(run.id)}
   };
@@ -346,7 +447,8 @@ function teamPastView(run) {
 }
 // План до начала работы: задания можно поправить на месте.
 function teamPlan(run) {
-  const parts = run.team.tasks.map((task, index) => ({task, index})).filter(({index}) => index > 0 && !(run.team.review && index === run.team.tasks.length - 1));
+  const fresh = run.team.tasks.some(task => task.fresh);
+  const parts = run.team.tasks.map((task, index) => ({task, index})).filter(({task, index}) => fresh ? task.fresh : index > 0 && !(run.team.review && index === run.team.tasks.length - 1));
   return {shape: JSON.stringify([parts, teamEditing]), build: () => {
     const list = node("ul", "mode-plan");
     for (const {task, index} of parts) {
@@ -431,7 +533,7 @@ function paintTeamCards(id) {
   for (const box of document.querySelectorAll(`.mode-anchor[data-team-run="${id}"]`)) fillTeamCard(box);
 }
 function fillTeamCard(box) {
-  const run = teamRun(box.dataset.teamRun), shape = JSON.stringify(run || null);
+  const run = teamRun(box.dataset.teamRun), shape = JSON.stringify([run || null, run && teamSwap?.id.startsWith(run.id + "/") ? teamSwap : null]);
   if (box.dataset.shape === shape) return;
   box.dataset.shape = shape;
   const open = Boolean(run) && (isActiveWorkflow(run) || run.status === "paused");
@@ -466,7 +568,7 @@ function teamResultView(run) {
   return {
     state: !done && run.status !== "failed" ? "stopped" : done && !left && (files.length || !t.isolated) ? "ok" : "open", title, crew,
     facts: [`${crew.length} ${tr.count(crew.length, "агент|агента|агентов")}`, t.crew ? `${t.crew.round} ${tr.count(t.crew.round, "круг|круга|кругов")}` : "", modeDuration(run.updated_at - run.created_at), modeSpent(t.tokens, t.estimated)],
-    text: run.error ? trCore(apart || "") : remarks,
+    text: run.error ? trCore(apart || "") : remarks, body: teamTroubles(run).length ? () => troubleList(run, teamTroubles(run)) : null,
     rows, files, openFile: t.isolated && !t.applied ? path => openTeamChanges(run.id, path) : null, filesRoom: teamSource(run), actions
   };
 }

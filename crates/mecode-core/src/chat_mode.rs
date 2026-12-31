@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::AgentId;
+use crate::model::{AgentId, Permission};
 
 /// Поля совпадают с выбором в окне (`modes.js`): сюда он приходит как есть.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +22,12 @@ pub enum ChatMode {
         /// Состав подбирает руководитель, работа идёт кругами до цели. Тогда `workers` — кого он может позвать.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         crew: Option<CrewChoice>,
+        /// Что можно руководителю и проверяющему. Пусто — только читать.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access: Option<TeamAccess>,
+        /// Кто берёт часть исполнителя после двух сбоев подряд.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spare: Option<AgentId>,
     },
     /// «Автопилот».
     Autopilot {
@@ -35,6 +41,17 @@ pub enum ChatMode {
         queue: Vec<String>,
     },
 }
+
+/// Доступ тех, кто смотрит чужую работу. Их правки в проект не попадают при любом выборе: он про команды и тесты.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamAccess {
+    #[serde(default = "read_only")]
+    pub lead: Permission,
+    #[serde(default = "read_only")]
+    pub reviewer: Permission,
+}
+
+fn read_only() -> Permission { Permission::Read }
 
 /// Команда до цели: сколько кругов и чем проверяется цель.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

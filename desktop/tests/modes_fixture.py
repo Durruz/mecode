@@ -5,7 +5,7 @@
 
 Слова в задаче управляют имитацией:
 СПРОСИ / ASK    сначала задать вопрос с вариантами;
-СБОЙ / CRASH    закончить ход ошибкой;
+СБОЙ / CRASH    закончить ход ошибкой, а в «Команде» ещё и бросить начатый файл. Тот, кому часть передали, справится;
 ЖДИ / WAIT      не отвечать, пока не остановят;
 УЧТИ / NOTE     в ответ на сообщение только согласиться, файлы не трогать;
 НЕ ПОДХОДИТ / REJECT  проверяющий команды всегда недоволен.
@@ -43,7 +43,10 @@ def think(prompt, write):
     last = re.split(r"\[(?:user|system)\]:", prompt)[-1]
     last = re.split("Это делают другие|Others do this", last)[0]
     if re.search("ЖДИ|WAIT", last): time.sleep(40)
-    if re.search("СБОЙ|CRASH", last): raise Crash(say("сервер не отвечает", "the server is down"))
+    if re.search("СБОЙ|CRASH", last) and not re.search("начинал другой исполнитель|started this part", prompt):
+        half = re.search(r"(?:Твои файлы|Your files): ([\w./-]*\w)", prompt)
+        if half: write(half.group(1), "half\n")
+        raise Crash(say("HTTP 400: no details", "HTTP 400: no details") if half else say("сервер не отвечает", "the server is down"))
     if re.search("УЧТИ|NOTE", last) and "<mecode_" not in last: return say("Хорошо, учту.", "Fine, I will keep it in mind.")
     if "<mecode_review" in last:
         found = [] if 'round="1"' not in last else [

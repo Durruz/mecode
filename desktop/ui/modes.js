@@ -150,6 +150,12 @@ function modeCard(card) {
   const mark = card.open ? node("span", "menu-chevron") : node("span", {now: "mode-spin", done: "mode-tick"}[card.state] || "");
   mark.setAttribute("aria-hidden", "true");
   el.append(modeMark(card.agent, el.dataset.tint), node("strong", "", card.name), mark, node("small", "", card.text));
+  // Что агенту можно, видно до запуска. «Полный» выделен цветом.
+  if (card.access) {
+    const access = node("span", "mode-access", card.access.label);
+    access.dataset.level = card.access.level;
+    el.append(access);
+  }
   if (card.badge) {
     const badge = node("span", "mode-badge");
     if (card.badge.loop) badge.append(icon("reload", 12));
@@ -201,7 +207,7 @@ function modeBoard() {
 // Пока состав и состояния прежние, меняется только подпись: кружок крутится без рывков, фокус остаётся на месте.
 function paintModeBoard(board, cards, wires) {
   const row = board.firstElementChild;
-  const shape = JSON.stringify([cards.map(c => [c.key, c.agent, c.name, c.state, c.badge?.text, Boolean(c.open), c.tint]), wires]);
+  const shape = JSON.stringify([cards.map(c => [c.key, c.agent, c.name, c.state, c.badge?.text, Boolean(c.open), c.tint, c.access?.label]), wires]);
   if (row.dataset.shape !== shape) {
     const before = row.states || {}, focused = row.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     row.dataset.shape = shape;
@@ -370,26 +376,27 @@ function renderModeRole() {
     button.addEventListener("click", () => { role.pick(id); renderControls(); });
     list.append(button);
   }
-  const parts = [title, list, ...modeAgentFields(room, role.agent, role.access)];
+  const parts = [title, list, ...modeAgentFields(room, role.agent, role.access), ...(role.fields?.() || [])];
   if (role.note) parts.push(node("p", "mode-role-note", role.note));
   panel.replaceChildren(...parts);
   if (focused) panel.querySelector(`[data-key="${focused}"]`)?.focus({preventScroll: true});
 }
+function modeField(room, key, label, options, value, change) {
+  const row = node("label", "mode-field"), input = settingsSelect(options, value);
+  input.dataset.key = key;
+  input.disabled = !connected || options.length < 2;
+  input.addEventListener("change", async () => {
+    input.disabled = true;
+    try { await change(input.value); }
+    catch (error) { showChatError(room.id, error); renderControls(); }
+  });
+  row.append(node("span", "", label), input);
+  return row;
+}
 function modeAgentFields(room, agent, access) {
   const settings = composerAgentSettings(room, agent), provider = providerInfo.get(agent);
   if (!settings) return [];
-  const field = (key, label, options, value, change) => {
-    const row = node("label", "mode-field"), input = settingsSelect(options, value);
-    input.dataset.key = key;
-    input.disabled = !connected || options.length < 2;
-    input.addEventListener("change", async () => {
-      input.disabled = true;
-      try { await change(input.value); }
-      catch (error) { showChatError(room.id, error); renderControls(); }
-    });
-    row.append(node("span", "", label), input);
-    return row;
-  };
+  const field = (...args) => modeField(room, ...args);
   const save = values => persistAgent(room.id, agent, {...settings, ...values});
   const fields = [];
   if (provider?.capabilities.models ?? agents.includes(agent)) {
@@ -568,6 +575,7 @@ function modeResult(roomId, view) {
     if (count > 6) box.append(node("span", "", tr`и ещё ${count - 6}`));
     card.append(box);
   }
+  if (view.body) card.append(...[view.body()].flat());
   if (view.actions?.length) {
     const box = node("div", "mode-actions");
     box.append(...view.actions.map(item => modeButton(item, roomId)));

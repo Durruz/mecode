@@ -179,7 +179,7 @@ impl TeamPlan {
         let Some(crew) = self.crew.as_mut().filter(|crew| crew.round < crew.rounds) else { return false };
         crew.round += 1;
         let round = crew.round;
-        self.tasks.insert(at, TeamTask { role: lead.role, settings: lead.settings, instruction: found, plan: true, round, ..TeamTask::empty(lead.target) });
+        self.tasks.insert(at, TeamTask { role: lead.role, settings: lead.settings, access: lead.access, instruction: found, plan: true, round, ..TeamTask::empty(lead.target) });
         self.note(format!("Цель не достигнута. Начинается круг {round}."));
         true
     }
@@ -193,14 +193,14 @@ impl TeamPlan {
 }
 
 /// Доступ и модель агента из чата, откуда запустили команду. Менять свою копию исполнителю можно всегда.
-fn worker_settings(hub: &Hub, room: &str, target: AgentId) -> Result<AgentSettings, String> {
+pub(super) fn worker_settings(hub: &Hub, room: &str, target: AgentId) -> Result<AgentSettings, String> {
     let mut own = hub.agent_settings(room, target).map_err(|e| e.to_string())?;
     if !matches!(own.permission, Permission::Auto | Permission::Full) { own.permission = Permission::Edits; }
     Ok(own)
 }
 
 /// Делает установленные пакеты проекта видимыми в копии. Ссылку убирает `team_git::discard`, сами папки остаются на месте.
-fn borrow(project: &Path, copy: &Path) {
+pub(super) fn borrow(project: &Path, copy: &Path) {
     for name in BORROWED {
         let (from, to) = (project.join(name), copy.join(name));
         if !from.is_dir() || to.symlink_metadata().is_ok() { continue; }

@@ -94,6 +94,8 @@ type ActiveRun = Arc<Mutex<WorkflowRun>>;
 pub struct WorkflowRuns {
     directory: PathBuf,
     active: Mutex<HashMap<String, ActiveRun>>,
+    /// Человек решил, что делать со сбоем, пока остальные работают: запуск просыпается и начинает шаг снова.
+    wakes: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
 }
 
 impl WorkflowRuns {
@@ -108,6 +110,7 @@ impl WorkflowRuns {
         Ok(Self {
             directory,
             active: Mutex::new(HashMap::new()),
+            wakes: Mutex::default(),
         })
     }
 
@@ -416,6 +419,7 @@ async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Sen
 mod crew;
 pub use crew::check_in_project;
 pub mod team;
+mod trouble;
 mod team_git;
 pub use team::TeamPlan;
 #[cfg(test)]

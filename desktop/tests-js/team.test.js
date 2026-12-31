@@ -139,3 +139,40 @@ test("Команда · пока она не закончила, чат пока
   const {title, actions} = ctx.teamResultView(ready);
   assert.deepEqual([title, plain(actions.map(item => item.id))], ["Правки команды не перенесены", ["apply", "changes", "more"]]);
 });
+
+test("Команда · доступ подписан у каждого, запасной не проверяет сам себя", () => {
+  const select = () => ({dataset: {}, setAttribute() {}, addEventListener() {}});
+  const {ctx, get} = modesContext({settingsSelect: select, permissionLabel: (agent, level) => level}), room = ctx.rooms.get("r1");
+  room.agents = {codex: {permission: "full"}, "acp-deep": {permission: "read"}};
+  const labels = () => plain(get("modes").team.setup(room, "r1").cards.map(card => [card.access.level, card.access.label]));
+  assert.deepEqual(labels(), [["read", "Только чтение"], ["full", "full"], ["edits", "Правки в копии"], ["read", "Только чтение"]]);
+  ctx.keepModeChoice("r1", "team", {...ctx.teamChoice("r1"), access: {lead: "auto", reviewer: "full"}, spare: "claude"});
+  assert.deepEqual([labels()[0], labels()[3]], [["auto", "Чтение и проверки"], ["full", "Полный доступ"]]);
+  assert.equal(ctx.teamChoice("r1").spare, undefined, "Claude сверяет итог, запасным ему быть нельзя");
+  ctx.keepModeChoice("r1", "team", {...ctx.teamChoice("r1"), spare: "codex"});
+  assert.equal(ctx.teamChoice("r1").spare, "codex");
+  // В ходе работы доступ называет ядро: то, что ушло агенту.
+  const run = teamRun(["completed", "running", "queued", "queued"]);
+  run.team.tasks[0].access = "auto";
+  run.team.tasks[1].settings = {permission: "full"};
+  run.team.tasks[1].spare = true;
+  assert.deepEqual(plain(ctx.teamCards(run).map(card => [card.access?.level || "", card.badge?.text || ""])), [["auto", ""], ["full", "запасная"], ["", ""], ["", ""]]);
+});
+
+test("Команда · сбой исполнителя: что предложить и кому отдать часть", () => {
+  const {ctx} = modesContext({agents: ["claude", "codex", "acp-deep", "acp-free"]});
+  const run = teamRun(["completed", "failed", "running", "queued"]);
+  run.team.tasks[1].trouble = {who: "codex", error: "HTTP 400: no details", times: 1};
+  assert.deepEqual(plain(ctx.teamTroubles(run).map(item => item.index)), [1]);
+  assert.deepEqual(plain(ctx.teamOthers(run, 1)), ["acp-deep"], "проверяющему часть не отдают");
+  assert.deepEqual(plain(ctx.teamOthers({...run, team: {...run.team, spare: "acp-free"}}, 1)), ["acp-deep", "acp-free"]);
+  assert.equal(ctx.teamRunView(ctx.rooms.get("r1"), run).state, "ask", "человека ждут, хотя второй исполнитель работает");
+  run.steps[1].status = "queued";
+  assert.equal(ctx.teamTroubles(run).length, 0, "шаг начали заново");
+  // Новый план после «Отдать другим»: согласия ждут только новые задания.
+  const shared = teamRun(["completed", "completed", "queued", "completed", "queued"], {}, {status: "paused"});
+  shared.team.tasks.splice(1, 0, {target: "claude", role: "Руководитель", instruction: "x", plan: true, part: "Часть 1", result: {}});
+  shared.team.tasks[2].fresh = true;
+  assert.ok(ctx.teamPlanned(shared));
+  assert.equal(ctx.teamRunView(ctx.rooms.get("r1"), shared).buttons[0].label, "Начать работу");
+});
