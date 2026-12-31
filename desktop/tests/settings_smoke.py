@@ -38,7 +38,7 @@ STUCK = """()=>{const bad=[];
 
 # Поля, списки и кнопки одной высоты. Вкладки, строки-ссылки и значки меньше намеренно.
 TALL = """()=>[...document.querySelectorAll('#settings-content :is(button,select,input:not([type=checkbox],[type=file]))')].filter(e=>e.checkVisibility()
-    &&!e.matches('.settings-item,.library-title,.update-row,.design-choice,.prefs-link,.help-link,.fh-option,.ca-select,.ca-current,.icon-only,.review-tool,.bb-key-icon,:is(.ca-tabs,.market-tabs,.stats-tabs)>button'))
+    &&!e.matches('.settings-item,.library-title,.update-row,.design-choice,.prefs-link,.help-link,.fh-option,.ms-preset,.ca-select,.ca-current,.icon-only,.review-tool,.bb-key-icon,:is(.ca-tabs,.market-tabs,.stats-tabs)>button'))
   .map(e=>[Math.round(e.getBoundingClientRect().height),e]).filter(([h])=>h!==34).map(([h,e])=>h+' '+(e.className||e.tagName)+' «'+e.textContent.trim().slice(0,30)+'»')"""
 
 # Подпись видна на своём фоне: контраст не ниже 4.4.

@@ -167,10 +167,6 @@ function formatElapsed(ms) {
   return total < 60 ? tr`${total} с` : tr`${Math.floor(total / 60)} мин ${total % 60} с`;
 }
 
-function agentStatusText(room, agent) {
-  const state=liveTurn(room,agent);
-  return {text:[state.label,state.context,state.elapsed,state.warning].filter(Boolean).join(" · "),warn:state.warn};
-}
 document.addEventListener("visibilitychange", tickLiveTurns);
 const sending = new Set();
 const savingTarget = new Map();

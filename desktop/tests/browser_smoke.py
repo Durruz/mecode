@@ -52,7 +52,7 @@ def check(page, folder, url):
     page.evaluate("folder=>createQuickChat(folder)",str(folder))
     page.evaluate("chooseDesign('orbit')")
     page.locator("#draft").fill("Измени оформление")
-    page.locator("#open-preview").click()
+    project_menu(page, "browser")
     root=page.locator(".project-browser")
     root.wait_for()
     page.locator("#expand-inspector").click()
