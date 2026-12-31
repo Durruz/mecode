@@ -58,19 +58,19 @@ def check(page, folder, _url):
     # Из окна контекста сюда ведёт одна ссылка.
     page.locator("#context-toggle").click()
     page.get_by_role("button", name="Настройки расхода").click()
-    page.locator(".cx-saved [role=row]").nth(2).wait_for()
-    saved = page.locator(".cx-saved [role=row]").nth(1).locator("[role=cell]").all_inner_texts()
+    page.locator(".ctx-saved [role=row]").nth(2).wait_for()
+    saved = page.locator(".ctx-saved [role=row]").nth(1).locator("[role=cell]").all_inner_texts()
     saved = [text.replace("\xa0", " ") for text in saved]
     # 2700 символов инструкций во втором сообщении не повторились: у Claude это 1080 токенов.
     assert saved == ["1,1 тыс."] * 3, saved
-    assert page.locator(".cx-saved [role=row]").nth(2).locator("[role=cell]").all_inner_texts() == ["—"] * 3
+    assert page.locator(".ctx-saved [role=row]").nth(2).locator("[role=cell]").all_inner_texts() == ["—"] * 3
     rules = page.locator(".bb-card", has_text="Инструкции проекта")
     assert "CLAUDE.md" in rules.inner_text() and "Это много" in rules.inner_text(), rules.inner_text()
 
     claude = page.locator(".bb-row[data-agent=claude]")
     claude.get_by_role("button", name="Измерить").click()
     claude.get_by_text("сравнивать пока не с чем").wait_for()
-    bars = lambda: [text.replace("\xa0", " ") for text in claude.locator(".cx-bar b").all_inner_texts()]
+    bars = lambda: [text.replace("\xa0", " ") for text in claude.locator(".ctx-bar b").all_inner_texts()]
     assert bars() == ["29 тыс."], bars()
     option = lambda key: page.locator(f"#settings-dialog [data-option={key}]")
     option("claude_short_skills").check()
@@ -97,7 +97,7 @@ def check(page, folder, _url):
     page.locator("[data-option=claude_keep_open]").wait_for()
     assert not page.locator("[data-option=claude_sandbox]").count() and not page.locator("[data-option=claude_disable_memory]").count()
     page.get_by_role("button", name="Оптимизация контекста").last.click()
-    page.locator(".cx-saved").wait_for()
+    page.locator(".ctx-saved").wait_for()
     page.set_viewport_size({"width": 640, "height": 700})
     page.wait_for_timeout(250)
     assert page.locator("#settings-content").evaluate("el=>el.scrollWidth<=el.clientWidth+1")

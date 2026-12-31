@@ -71,7 +71,7 @@ window.contextSettings = (() => {
   // Размер одного запроса: полоска «заводские настройки» против полоски «сейчас».
   function measureRow(agent, options) {
     const run = settingsButton(tr("Измерить"), measure, "bb-button");
-    const row = bbRow(agents[agent], " ", run), text = row.querySelector("small"), bars = node("div", "cx-bars");
+    const row = bbRow(agents[agent], " ", run), text = row.querySelector("small"), bars = node("div", "ctx-bars");
     row.dataset.agent = agent;
     text.setAttribute("role", "status");
     text.before(bars);
@@ -85,7 +85,7 @@ window.contextSettings = (() => {
       }
       const percent = Math.round(100 * (last.before - last.after) / last.before), most = Math.max(last.before, last.after);
       for (const [name, value, kind] of last.same ? [[tr("Сейчас"), last.after, "now"]] : [[tr("Заводские"), last.before, "was"], [tr("Сейчас"), last.after, "now"]]) {
-        const line = node("div", "cx-bar"), track = node("i");
+        const line = node("div", "ctx-bar"), track = node("i");
         track.style.setProperty("--part", 100 * value / most + "%");
         line.dataset.kind = kind;
         line.append(node("span", "", name), track, node("b", "", short.format(value)));
@@ -114,7 +114,7 @@ window.contextSettings = (() => {
   }
 
   function savingsCard() {
-    const list = node("div", "cx-saved"), periods = [tr("Сегодня"), tr("За 7 дней"), tr("За 30 дней")];
+    const list = node("div", "ctx-saved"), periods = [tr("Сегодня"), tr("За 7 дней"), tr("За 30 дней")];
     list.setAttribute("role", "table");
     list.setAttribute("aria-label", tr("Сэкономленные токены"));
     const line = (cells, role) => {
@@ -127,7 +127,7 @@ window.contextSettings = (() => {
       }));
       return row;
     };
-    const note = node("small", "cx-note", tr("Mecode не повторяет инструкции и заметки, которые агент уже знает, и сокращает длинные ответы других агентов. Текст пересчитан в токены: у Claude это 2,5 символа, у Codex 3,9."));
+    const note = node("small", "ctx-note", tr("Mecode не повторяет инструкции и заметки, которые агент уже знает, и сокращает длинные ответы других агентов. Текст пересчитан в токены: у Claude это 2,5 символа, у Codex 3,9."));
     list.append(line(["", ...periods], "columnheader"));
     void call({action: "savings"}).then(values => {
       for (const agent of ["claude", "codex"]) {
@@ -151,10 +151,10 @@ window.contextSettings = (() => {
     const found = Object.keys(agents).filter(agent => report[agent].files.length).map(agent => {
       const {files, tokens, long} = report[agent];
       const names = files.map(file => `${file.path.split(/[\\/]/).at(-1)} · ${short.format(file.tokens)}`).join(", ");
-      const row = bbRow(agents[agent], names, node("strong", "cx-tokens", tr`${short.format(tokens)} ток.`));
+      const row = bbRow(agents[agent], names, node("strong", "ctx-tokens", tr`${short.format(tokens)} ток.`));
       row.title = files.map(file => file.path).join("\n");
       row.classList.toggle("is-long", long);
-      if (long) row.querySelector(".bb-row-text").append(node("small", "cx-long", tr("Это много: файлы уходят агенту в каждом запросе. Оставьте в них то, что нужно всегда, а подробности вынесите в отдельные документы и дайте на них ссылку.")));
+      if (long) row.querySelector(".bb-row-text").append(node("small", "ctx-long", tr("Это много: файлы уходят агенту в каждом запросе. Оставьте в них то, что нужно всегда, а подробности вынесите в отдельные документы и дайте на них ссылку.")));
       return row;
     });
     if (found.length) slot.replaceChildren(bbCard(tr`Инструкции проекта «${workspaceName(rooms.get(activeId).workspace)}»`, ...found));
@@ -197,7 +197,7 @@ window.contextSettings = (() => {
     const config = await request("/api/settings");
     if (!page.isConnected) return;
     const options = {...config.provider_options}, policy = {...config.context_compaction};
-    const root = node("div", "cx-page"), controls = node("div", "cx-page"), files = node("div", "cx-slot");
+    const root = node("div", "ctx-page"), controls = node("div", "ctx-page"), files = node("div", "ctx-slot");
     const sizes = Object.keys(agents).map(agent => measureRow(agent, options));
     const repaint = () => sizes.forEach(row => row.paint());
     controls.append(...controlCards(options, policy));

@@ -108,7 +108,7 @@ def check(page, folder, _url):
     page.keyboard.press("Escape")
     assert page.locator("#draft").input_value()=="Проверь, что изменилось в проекте"
     page.evaluate("openSettings('context')")
-    page.locator(".cx-saved [role=row]").nth(2).wait_for()
+    page.locator(".ctx-saved [role=row]").nth(2).wait_for()
     page.screenshot(path="target/codex-settings.png")
     budget=page.locator("#handoff-budget")
     assert budget.input_value()=="4000"
@@ -119,7 +119,7 @@ def check(page, folder, _url):
     original=page.evaluate("({width:innerWidth,height:innerHeight})")
     page.set_viewport_size({"width":640,"height":540})
     page.wait_for_timeout(240)
-    assert page.locator(".cx-saved").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    assert page.locator(".ctx-saved").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
     page.set_viewport_size(original)
     page.keyboard.press("Escape")
     page.locator("#settings-dialog").wait_for(state="hidden")
