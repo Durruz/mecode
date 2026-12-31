@@ -590,7 +590,7 @@ function fitComposerPopover(key) {
 
 function closeComposerPopover(restoreFocus = false) {
   if (!composerPanel) return;
-  const opener = composerOpener(composerPanel), menu = $(composerPanels[composerPanel]);
+  const opener = composerOpener(composerPanel), menu = $(composerPanels[composerPanel]), models = composerPanel === "model-toggle" && composerPlace === mainPlace;
   // Скрытое меню теряет фокус и просит закрыть себя ещё раз: к этому времени оно уже закрыто.
   composerPanel = composerPlace = null;
   modelEdit = null;
@@ -601,6 +601,7 @@ function closeComposerPopover(restoreFocus = false) {
   stopComposerFit = null;
   if (menu.parentElement !== composer) composer.append(menu);
   if (restoreFocus) opener?.focus({ preventScroll: true });
+  if (models && followChatTarget()) renderComposerControls(rooms.get(activeId));
 }
 
 function markChatMode(mode) {
@@ -1874,8 +1875,10 @@ function initializeComposer() {
     const edit = modelEdit;
     if (!agent || !edit || edit.agent === agent) return;
     if (!edit.handoff) {
+      // Один получатель меняется вместе с моделью: иначе сверху был бы один агент, а внизу модель другого.
+      const target = edit.id ? rooms.get(edit.id)?.default_target : homeTarget;
       const external = providerInfo.get(agent)?.visible_models || providerInfo.get(edit.agent)?.visible_models;
-      if (external && !await changeComposerTarget(agent)) return;
+      if ((external || messageAgents.includes(target)) && !await changeComposerTarget(agent)) return;
       if (modelEdit !== edit) return;
       composerAgent = agent;
       renderControls();

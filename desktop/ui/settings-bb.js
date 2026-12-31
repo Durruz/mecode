@@ -1013,7 +1013,10 @@ function bbCycleProvider(direction) {
   if (!agents.includes(composerAgent)) return;
   const enabled = agents.filter((agent) => !(agent in disabledAgentMap));
   if (!enabled.length) return;
-  composerAgent = bbCycle(enabled, composerAgent, direction);
+  const next = bbCycle(enabled, composerAgent, direction);
+  // В чате с одним агентом сочетание меняет и получателя, в общем — только чью модель видно.
+  if (messageAgents.includes(activeId ? rooms.get(activeId)?.default_target : homeTarget)) return void changeComposerTarget(next);
+  composerAgent = next;
   renderComposerControls(rooms.get(activeId));
 }
 

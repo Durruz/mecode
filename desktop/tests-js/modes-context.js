@@ -23,7 +23,7 @@ function modesContext({agents = ["claude", "codex", "acp-deep"], ...extra} = {})
     availablePermissions: agent => agent === "acp-free" ? ["full"] : ["read", "edits", "auto", "full"],
     describeActivity: text => ({kind: "file", read: text.startsWith("Read"), detail: text.split(": ")[1]}), activityFileNames: detail => [detail],
     tokenNumber: new Intl.NumberFormat("en", {notation: "compact"}), window: {__TAURI__: {core: {invoke() {}}}}, renderControls() {},
-    roomResume: () => null, resumeTime: () => "в 21:10",
+    roomResume: () => null, resumeTime: () => "в 21:10", renderReturnOffer() {},
     composerPlace: null, composerPanel: null, paneFor: () => null, showChatError(id, error) { throw error; },
     roomPath: (id, tail = "") => "/api/rooms/" + id + tail, request: async (path, method, body) => { asked.push([method, path, body]); },
     localStorage: {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)}, ...extra

@@ -31,7 +31,7 @@ function autoPickLine(message) {
 }
 function openModelPicker(agent, roomId) {
   const place = modePlace(roomId);
-  if (place === mainPlace) { composerAgent = agent; renderControls(); }
+  if (place === mainPlace) { composerAgent = agent; renderComposerControls(rooms.get(activeId)); }
   showComposerPopover("model-toggle", place);
 }
 

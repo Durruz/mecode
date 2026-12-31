@@ -207,14 +207,17 @@ impl Adapter {
 
     /// Лимиты подписки. Claude тратит крошечную часть лимита на пробный запрос,
     /// Codex спрашивает `account/rateLimits/read`; `probe_dir` нужен только Claude.
-    /// ACP лимитов не отдаёт.
-    pub async fn limits(self, cfg: &Config, probe_dir: &Path) -> anyhow::Result<Limits> {
+    /// ACP лимитов не отдаёт. `free` запрещает запрос к модели, если старый Claude Code иначе ответить не может.
+    pub async fn limits(self, cfg: &Config, probe_dir: &Path, free: bool) -> anyhow::Result<Limits> {
         match self {
             Adapter::Claude => {
-                let (limits, auth) = tokio::join!(
-                    info::claude_limits_probe(&cfg.claude, probe_dir),
-                    info::claude_auth(&cfg.claude)
-                );
+                let limits = async {
+                    match info::claude_usage(&cfg.claude, probe_dir).await {
+                        Err(_) if !free => info::claude_limits_probe(&cfg.claude, probe_dir).await,
+                        reply => reply,
+                    }
+                };
+                let (limits, auth) = tokio::join!(limits, info::claude_auth(&cfg.claude));
                 let (plan, account) = auth.unwrap_or_default();
                 limits.map(|limits| Limits { plan: plan.or(limits.plan), account, ..limits })
             }

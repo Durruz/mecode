@@ -846,10 +846,13 @@ async fn acp_profiles(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
 #[derive(Deserialize)]
 struct SetTarget {
     target: Target,
+    /// Чат переходит от агента, у которого кончился лимит.
+    #[serde(default)]
+    from: Option<AgentId>,
 }
 
 async fn set_target(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<SetTarget>) -> ApiResult<serde_json::Value> {
-    hub.set_target(&id, body.target)?;
+    hub.move_target(&id, body.target, body.from)?;
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -149,7 +149,7 @@ async fn run(app: &AppHandle, command: &str, a: Args) -> Result<Value, String> {
         "cli_accounts" => {
             let op: Value = a.get("op")?;
             // Посмотреть и переключить аккаунт можно, войти в новый — только на компьютере.
-            if !matches!(op["action"].as_str(), Some("list" | "models" | "select" | "refresh" | "check" | "pin")) {
+            if !matches!(op["action"].as_str(), Some("list" | "models" | "select" | "refresh" | "check" | "pin" | "continue")) {
                 return Err(ELSEWHERE.into());
             }
             let agent = if a.get::<String>("provider")? == "codex" { mecode_core::AgentId::Codex } else { mecode_core::AgentId::Claude };

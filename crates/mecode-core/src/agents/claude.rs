@@ -402,6 +402,23 @@ pub fn parse_limits(info: &Value) -> Option<Limits> {
     (!windows.is_empty()).then(|| Limits { plan: None, account: None, error: None, note: None, accounted: None, provider: None, windows, updated_at: Utc::now() })
 }
 
+/// Ответ на `get_usage`: те же окна, но время сброса — строкой, а расход — в процентах.
+pub(super) fn parse_usage(reply: &Value) -> Option<Limits> {
+    let limits = &reply["rate_limits"];
+    let windows: Vec<LimitWindow> = [("five_hour", "5h"), ("seven_day", "7d")].iter().filter_map(|(key, id)| {
+        let window = &limits[*key];
+        Some(LimitWindow {
+            id: (*id).into(),
+            used_percent: window["utilization_precise"].as_f64().or_else(|| window["utilization"].as_f64())?,
+            resets_at: window["resets_at"].as_str().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.timestamp()),
+        })
+    }).collect();
+    (!windows.is_empty()).then(|| Limits {
+        plan: reply["subscription_type"].as_str().map(String::from),
+        account: None, error: None, note: None, accounted: None, provider: None, windows, updated_at: Utc::now(),
+    })
+}
+
 /// Текст действия-размышления; интерфейс узнаёт его по этому значению.
 pub const THINKING: &str = "Размышление";
 
@@ -817,6 +834,19 @@ mod tests {
         assert_eq!(lim.windows[0].used_percent, 33.0);
         assert_eq!(lim.windows[1].used_percent, 37.5);
         assert_eq!(lim.windows[1].resets_at, Some(1795582800));
+    }
+
+    #[test]
+    fn usage_reply_becomes_limits() {
+        // Ответ Claude Code 2.1.356 на `get_usage`, лишние поля убраны.
+        let reply = json!({"subscription_type":"pro","rate_limits_available":true,"rate_limits":{
+            "five_hour":{"utilization":9,"utilization_precise":8.1,"resets_at":"2026-12-31T20:10:00+00:00"},
+            "seven_day":{"utilization":47,"resets_at":null},"seven_day_opus":null}});
+        let limits = parse_usage(&reply).unwrap();
+        assert_eq!(limits.plan.as_deref(), Some("pro"));
+        let rows: Vec<_> = limits.windows.iter().map(|w| (w.id.as_str(), w.used_percent, w.resets_at)).collect();
+        assert_eq!(rows, [("5h", 8.1, Some(1_798_747_800)), ("7d", 47.0, None)]);
+        assert!(parse_usage(&json!({"rate_limits_available":false,"rate_limits":null})).is_none(), "у входа по ключу лимитов нет");
     }
 
     #[test]

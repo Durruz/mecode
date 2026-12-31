@@ -200,6 +200,23 @@ def check(page, folder, _url):
     wait("[...messagesFor(activeId).values()].some(m=>m.author==='user'&&m.text.startsWith('@codex продолжи задачу'))")
     feed.get_by_text("Codex не найден").wait_for()
     assert replies() == 7
+    # Чат перешёл к Codex целиком: имя сверху, модель внизу и получатель одни, сообщение без «@» тоже для него.
+    assert page.evaluate("[rooms.get(activeId).default_target,composerAgent,document.querySelector('input[name=target]:checked').value,rooms.get(activeId).moved_from]") == ["codex", "codex", "codex", "claude"]
+    page.evaluate("()=>{draft.value='кодекс продолжай';draft.dispatchEvent(new Event('input',{bubbles:true}));composer.requestSubmit()}")
+    wait("[...messagesFor(activeId).values()].filter(m=>m.author==='codex'&&m.kind==='error').length===2")
+    assert replies() == 7, "Claude не отвечает"
+    # Лимит Claude снова есть: чат сам не прыгает, а предлагает вернуть.
+    offer = page.locator(".return-offer")
+    assert offer.count() == 0
+    page.evaluate("()=>{mergeQuotas({claude:{windows:[{id:'5h',used_percent:12,resets_at:Date.now()/1000+9000}],updated_at:new Date(Date.now()+60000).toISOString()}});renderControls()}")
+    assert offer.count() == 0, "проценты обещают остаток, но провайдер только что отказал"
+    page.evaluate("()=>{cliAccounts.refused=()=>false;renderControls()}")
+    offer.get_by_text("Лимит Claude обновился.").wait_for()
+    shot("return")
+    offer.get_by_role("button", name="Вернуть Claude").click()
+    wait("rooms.get(activeId).default_target==='claude'&&composerAgent==='claude'")
+    assert offer.count() == 0
+    page.evaluate("()=>changeComposerTarget('codex')")
     print("PASS limit and handoff", flush=True)
 
     # Песочница Codex не запустилась: причина понятна, а другой вид включает сам человек.

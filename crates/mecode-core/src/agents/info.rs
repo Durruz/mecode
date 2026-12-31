@@ -283,7 +283,22 @@ async fn claude_signed_in(cfg: &AgentConfig) -> Option<bool> {
     serde_json::from_slice::<Value>(&out.stdout).ok()?["loggedIn"].as_bool()
 }
 
-/// Лимиты Claude приходят только вместе с ответом модели, поэтому делаем минимальный запрос
+/// Лимиты Claude без обращения к модели: Claude Code спрашивает их у сервиса сам. Старые версии этого запроса не знают.
+pub async fn claude_usage(cfg: &AgentConfig, cwd: &Path) -> anyhow::Result<Limits> {
+    let mut cmd = Command::new(&cfg.bin);
+    super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
+    cmd.current_dir(cwd).args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--no-session-persistence", "--tools", "", "--strict-mcp-config"]);
+    let ask = [
+        ("mecode-usage-start", json!({"subtype":"initialize","hooks":{}})),
+        ("mecode-usage", json!({"subtype":"get_usage","skip_behaviors":true})),
+    ];
+    let reply = tokio::time::timeout(Duration::from_secs(30), super::claude_catalog::control(cmd, &ask)).await
+        .context("Claude Code не вернул лимиты за 30 с")??;
+    claude::parse_usage(&reply).context("Claude не вернул лимиты")
+}
+
+/// Запасной способ для старых версий Claude Code: лимиты приходят вместе с ответом модели, поэтому делаем минимальный запрос
 /// на Haiku без инструментов и без сохранения сессии. Тратит крошечную часть лимита.
 pub async fn claude_limits_probe(cfg: &AgentConfig, cwd: &Path) -> anyhow::Result<Limits> {
     let bin = &cfg.bin;

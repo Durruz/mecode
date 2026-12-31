@@ -241,7 +241,8 @@ impl TurnQueue {
 
 /// Сколько держать в памяти список моделей Codex.
 const MODELS_TTL: Duration = Duration::from_secs(600);
-const LIMITS_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// Проценты старше 15 минут считаются неизвестными, поэтому обновляем их чуть раньше.
+const LIMITS_REFRESH_INTERVAL: Duration = Duration::from_secs(12 * 60);
 
 type ModelCache = tokio::sync::Mutex<Option<(Instant, u64, Vec<ModelInfo>)>>;
 
@@ -1136,13 +1137,15 @@ impl Hub {
         }
     }
 
-    pub async fn poll_limits(&self) {
+    pub async fn poll_limits(self: Arc<Self>) {
         let first = tokio::time::Instant::now() + LIMITS_REFRESH_INTERVAL;
         let mut ticks = tokio::time::interval_at(first, LIMITS_REFRESH_INTERVAL);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
             self.refresh_limits(true).await;
+            // Запасные — по одному и только бесплатно: без них неизвестно, куда перейти, когда активный кончится.
+            for agent in [AgentId::Codex, AgentId::Claude] { self.refresh_spares(agent, 1, true).await; }
         }
     }
 
@@ -1164,7 +1167,10 @@ impl Hub {
         }
         let (cfg, revision, _profile) = self.cli_snapshot(agent);
         if self.accounts.lock().unwrap().signing_in(agent) { return Some("Дождитесь завершения входа.".into()); }
-        let result = Adapter::from(agent).limits(&cfg, &probe_dir).await;
+        let result = match known_limits(&self.data_dir, &self.active_account(agent)) {
+            Some(reply) => reply,
+            None => Adapter::from(agent).limits(&cfg, &probe_dir, false).await,
+        };
         let accounts = self.accounts.lock().unwrap();
         if accounts.revision(agent) != revision { return None; }
         let error = match result {
@@ -1220,8 +1226,14 @@ mod recovery;
 mod turn_changes;
 mod turns;
 
+/// Тесты подставляют остаток сами: настоящие CLI они не запускают.
+#[cfg(not(test))]
+fn known_limits(_: &Path, _: &str) -> Option<anyhow::Result<Limits>> { None }
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use accounts::tests::measured as known_limits;
 
 pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
 pub use computer::{Answer as ComputerAnswer, ComputerAsk, ComputerHolder, ComputerView};

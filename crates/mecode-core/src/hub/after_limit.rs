@@ -31,7 +31,7 @@ impl Hub {
         let now = Utc::now();
         let at = if self.spare_accounts(agent, &st.room.id) && tries == 0 {
             now
-        } else if let Some(reset) = self.limit_reset(agent, &st.room.id) {
+        } else if let Some(reset) = self.first_reset(agent, &st.room.id) {
             reset + chrono::Duration::seconds(MARGIN)
         } else {
             let Some(&minutes) = BLIND.get(tries as usize) else {
@@ -63,6 +63,24 @@ impl Hub {
         Ok(())
     }
 
+    /// Ждёт ли лимита сам чат, а не «Автопилот» или «С проверкой»: их шаг повторит режим.
+    pub(super) fn plain_wait(room: &Room) -> bool {
+        room.resume.as_ref().is_some_and(|resume| {
+            let pilot = room.persistent.as_ref().is_some_and(|run| run.agent == resume.agent && run.status == PersistentStatus::Paused && run.reason.as_deref() == Some(REASON));
+            let review = room.pair.as_ref().is_some_and(|run| run.active() && run.hold && run.owner() == Some(resume.agent));
+            !pilot && !review
+        })
+    }
+
+    /// Провайдер только что отказал: узнаём, у каких аккаунтов лимит есть, пока человек читает ошибку.
+    pub(super) fn recheck_accounts(self: &Arc<Self>, agent: AgentId) {
+        // Тесты настоящие CLI не запускают.
+        if cfg!(test) { return; }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let hub = Arc::clone(self);
+        runtime.spawn(async move { hub.refresh_all_accounts(agent, true).await; });
+    }
+
     /// Проверяет, кому пора продолжать. Живёт в общем планировщике ядра, раз в 20 секунд.
     pub async fn resume_after_limits(self: &Arc<Self>) {
         let now = Utc::now();
@@ -90,11 +108,19 @@ impl Hub {
             if Self::working(st, &turns) { return Ok(()); }
             // Свободного аккаунта не нашлось или окно сдвинулось: ждём дальше, запрос только потратил бы время.
             if let Some(reset) = self.limit_reset(agent, room_id) {
-                st.room.resume = Some(Resume { agent, at: reset + chrono::Duration::seconds(MARGIN) });
+                st.room.resume = Some(Resume { agent, at: self.first_reset(agent, room_id).unwrap_or(reset) + chrono::Duration::seconds(MARGIN) });
                 return self.keep_room(st);
             }
-            st.room.resume = None;
-            self.keep_room(st)?;
+        }
+        self.proceed(room_id, agent)
+    }
+
+    /// Чат берётся за прерванное: режим повторяет свой шаг, обычный чат получает просьбу продолжить.
+    pub(super) fn proceed(self: &Arc<Self>, room_id: &str, agent: AgentId) -> anyhow::Result<()> {
+        {
+            let mut rooms = self.rooms.lock().unwrap();
+            let st = rooms.get_mut(room_id).context("комната не найдена")?;
+            if st.room.resume.take().is_some() { self.keep_room(st)?; }
         }
         let room = self.room(room_id)?.room;
         if room.persistent.as_ref().is_some_and(|run| run.agent == agent && run.status == PersistentStatus::Paused && run.reason.as_deref() == Some(REASON)) {
@@ -129,7 +155,7 @@ mod tests {
     use super::*;
     use crate::hub::canvas::tests::{Desk, begin, task_draft, tasks, wait_draft, queue_codex};
     use crate::hub::turns::TurnOutcome;
-    use crate::model::Limits;
+    use crate::model::{Limits, Target};
     use serde_json::json;
 
     const HIT: &str = "You've hit your 5-hour limit · resets 9:10pm (Europe/Moscow)";
@@ -212,6 +238,36 @@ mod tests {
         }
         fail(&on, 0, AgentId::Claude, "сеть недоступна");
         assert_eq!(resume(&on, 0), None, "другой сбой ожиданием не лечится");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_chat_handed_over_stays_with_the_new_agent() -> anyhow::Result<()> {
+        for before in [Target::Claude, Target::All] {
+            let mut desk = desk(true);
+            desk.hub.set_target(&desk.rooms[0], before)?;
+            windows(&desk, AgentId::Claude, 40);
+            fail(&desk, 0, AgentId::Claude, HIT);
+            assert!(resume(&desk, 0).is_some());
+            desk.hub.move_target(&desk.rooms[0], Target::Codex, Some(AgentId::Claude))?;
+            assert_eq!(resume(&desk, 0), None, "Claude сам уже не продолжит: иначе ответили бы оба");
+            let ask = |desk: &Desk, text: &str| {
+                desk.hub.turns.lock().unwrap().cancel_waiting(&desk.rooms[0]);
+                desk.hub.rooms.lock().unwrap().get_mut(&desk.rooms[0]).unwrap().room.queued.clear();
+                desk.hub.send(&desk.rooms[0], text, SendOptions::default()).unwrap();
+                desk.hub.room(&desk.rooms[0]).unwrap().queued
+            };
+            assert_eq!(ask(&desk, "@codex продолжи задачу: Claude упёрся в лимит."), [AgentId::Codex]);
+            assert_eq!(ask(&desk, "кодекс продолжай"), [AgentId::Codex], "следующее сообщение без @ тоже для Codex");
+            desk.hub.turns.lock().unwrap().cancel_waiting(&desk.rooms[0]);
+            desk.reopen();
+            desk.hub.turns.lock().unwrap().running = 1;
+            assert_eq!(ask(&desk, "и ещё раз"), [AgentId::Codex], "и после перезапуска");
+            let room = desk.hub.room(&desk.rooms[0])?.room;
+            assert_eq!((room.default_target, room.moved_from), (Target::Codex, Some(AgentId::Claude)), "лимит обновится: окно предложит вернуть, само не вернёт");
+            desk.hub.set_target(&desk.rooms[0], Target::Claude)?;
+            assert_eq!(desk.hub.room(&desk.rooms[0])?.room.moved_from, None);
+        }
         Ok(())
     }
 

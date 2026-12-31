@@ -72,6 +72,13 @@ function forgetChatMode(id) {
   modeWrites.delete(id);
   pilotQueues.delete(id);
 }
+// Выбранный, но ещё не начатый режим зовёт этого агента. Человек передал чат другому: такой режим позвал бы прежнего снова.
+function modeCalls(id, agent) {
+  const own = savedMode(id);
+  if (!own || !modes[own.kind]) return false;
+  const {agent: runner, doer, reviewer, lead, workers = []} = modes[own.kind].choice(id) || {};
+  return [runner, doer, reviewer, lead, ...workers].includes(agent);
+}
 // Режим действует, пока для него хватает агентов.
 function chatMode(id) {
   const kind = savedMode(id)?.kind;
@@ -272,6 +279,7 @@ async function openModeRole(key, place) {
 function renderModes(place) {
   if (oldModes.size && connected) moveOldModes();
   renderAutoOffer(place);
+  renderReturnOffer(place);
   renderComputerAsk(place);
   const room = rooms.get(place.id), mode = room || place === mainPlace ? shownMode(room) : "";
   const holding = Object.values(modes).some(item => item.holds?.(room)), choosing = composerPanel === "mode-role" && composerPlace === place;

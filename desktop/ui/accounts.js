@@ -128,7 +128,20 @@ window.cliAccounts = (() => {
   }
 
   async function run(agent, action, fields = {}) {
-    const book = await accountRequest(agent,action,fields);
+    return accept(agent, action, await accountRequest(agent,action,fields));
+  }
+  // «Продолжить» после лимита: ядро обновит лимиты всех аккаунтов и само решит, куда идти. Ответ — что вышло.
+  async function goOn(agent, room, id = null) {
+    const book = await accountRequest(agent,"continue",{room,id});
+    accept(agent, "continue", book);
+    return book.way;
+  }
+  // Провайдер отказал аккаунту этого чата, и более свежих процентов пока нет.
+  function refused(agent, room) {
+    const book = books.get(agent), id = book?.pins?.[room] || book?.active;
+    return Boolean(book?.profiles.find(p => p.id === id)?.refused);
+  }
+  function accept(agent, action, book) {
     if (!Array.isArray(book?.profiles)) throw Error(tr("Обновите Mecode для работы с аккаунтами."));
     // Имя основного профиля ядро хранит по-русски, пока человек его не сменил.
     for (const p of book.profiles) if (p.name === "Основной") p.name = tr("Основной"); // i18n: имя из ядра
@@ -160,7 +173,7 @@ window.cliAccounts = (() => {
     if (switched) {
       const before=active(previous);
       const exhausted=(before.windows||[]).filter(w=>["5h","7d"].includes(w.id) && 100-w.used_percent<=(w.id==="5h"?before.hours:before.week));
-      const reason=action==="check" ? (exhausted.length>1?tr("порог 5 ч и недели"):exhausted[0]?.id==="5h"?tr("порог 5 ч"):exhausted.length?tr("порог недели"):tr("порог лимита")) : action==="remove"?tr("удаление профиля"):tr("вручную");
+      const reason=action==="check"||action==="continue" ? (exhausted.length>1?tr("порог 5 ч и недели"):exhausted[0]?.id==="5h"?tr("порог 5 ч"):exhausted.length?tr("порог недели"):tr("порог лимита")) : action==="remove"?tr("удаление профиля"):tr("вручную");
       const message=labels[agent]+" · "+before.name+" → "+active(book).name+" · "+reason;
       notice(message);
       window.mecodeDesk?.notify("Аккаунты",labels[agent]+" · "+reason); // i18n: источник хранится в истории уведомлений
@@ -356,6 +369,7 @@ window.cliAccounts = (() => {
     const box=node("div","ca-meters"), auto=books.get(agent)?.auto && p.include;
     if(!p.ready){box.append(node("p","ca-empty",tr("Завершите вход в браузере")));return box;}
     const windows=(p.windows||[]).filter(w=>Number.isFinite(w.used_percent));
+    if(p.refused)box.append(node("small","ca-low",tr("Провайдер сообщил, что лимит исчерпан")));
     if(!windows.length){box.append(node("p","ca-empty",tr("Лимиты ещё не получены")));return box;}
     for(const w of windows) {
       const left=Math.max(0,Math.min(100,100-w.used_percent)), reserve=!auto?0:w.id==="5h"?p.hours:p.week;
@@ -455,8 +469,7 @@ window.cliAccounts = (() => {
     toggle.setAttribute("role","switch");
     toggle.setAttribute("aria-label", tr("Автопереключение ") + labels[agent]);
     toggle.checked = initial.auto;
-    const summary = tr("При достижении любого порога будет выбран свободный аккаунт с запасом выше его порогов.") +
-      (agent === "claude" ? tr(" Проверка Claude отправляет короткий запрос Haiku и расходует часть лимита.") : "");
+    const summary = tr("При достижении любого порога будет выбран свободный аккаунт с запасом выше его порогов.");
     const tools = node("div","ca-tools"), search = node("input","bb-input");
     search.type = "search";
     search.placeholder = tr("Найти аккаунт");
@@ -474,7 +487,7 @@ window.cliAccounts = (() => {
       catch(e){draw();report(errorText(e),true);}
     };
     const reloadAll=button(tr("Обновить все"),()=>refresh(books.get(agent).profiles.filter(p=>p.ready)));
-    reloadAll.title=agent==="claude"?tr("Обновить лимиты всех аккаунтов. Каждая проверка Claude тратит короткий запрос Haiku."):tr("Обновить лимиты всех аккаунтов");
+    reloadAll.title=tr("Обновить лимиты всех аккаунтов");
     tools.append(search, reloadAll, add);
     const after=node("input","bb-switch");
     after.type="checkbox";
@@ -728,6 +741,6 @@ window.cliAccounts = (() => {
       tr`Откроется браузер. Системный вход может измениться и в других программах, использующих ${labels[agent]}. Следующий запрос основного профиля начнёт новый сеанс. Дополнительные аккаунты сохранятся.`,
       tr("Продолжить"));
   }
-  return {render,open,signIn,button:profileButton,schedule,sync,managed,quota,catalog,
+  return {render,open,signIn,button:profileButton,schedule,sync,managed,quota,catalog,goOn,refused,
     outdated:(agent,owner)=>books.has(agent)&&books.get(agent).active!==owner};
 })();

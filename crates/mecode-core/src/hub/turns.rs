@@ -1468,9 +1468,13 @@ impl Hub {
         let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
+        let limited = status == crate::runs::RunStatus::Failed
+            && [&outcome.failure, &error_only].into_iter().flatten().any(|text| after_limit::spent(text));
+        if limited {
+            self.refuse_account(agent, room_id);
+            self.recheck_accounts(agent);
+        }
         if let Some(st) = rooms.get_mut(room_id) {
-            let limited = status == crate::runs::RunStatus::Failed
-                && [&outcome.failure, &error_only].into_iter().flatten().any(|text| after_limit::spent(text));
             // Решаем до разбора хода: режимам нужно знать, что их шаг повторится сам.
             if limited { self.wait_for_limit(st, agent); } else if status == crate::runs::RunStatus::Ok { st.limit_tries.remove(&agent); }
             if !self.finish_room_turn(st, &mut turns, agent, outcome) {

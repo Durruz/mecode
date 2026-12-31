@@ -1872,6 +1872,7 @@ function renderControls() {
   $("worktree-room").disabled = !connected || !room || worktreesInProgress.has(activeId) || !window.__TAURI__?.core?.invoke;
   $("delete-room").disabled = !connected;
   draft.disabled = room ? room.workflow : !connected || creatingRoom;
+  followChatTarget();
   const target = savingTarget.get(activeId) || (room ? room.default_target || "all" : homeTarget);
   const targetDisabled = Boolean(room?.workflow) || !connected || creatingRoom || sending.has(activeId) || savingTarget.has(activeId);
   for (const radio of radios) {
@@ -2533,7 +2534,7 @@ function applyEvent(event) {
     if (!sameWorkspace) {
       void refreshProjectPermissions(event.room.id).catch(() => {});
     }
-    if (previous?.resume?.at !== event.room.resume?.at) refreshLimitCards(event.room.id);
+    if (previous?.resume?.at !== event.room.resume?.at || previous?.default_target !== event.room.default_target) refreshLimitCards(event.room.id);
     if (String(previous?.undone || "") !== String(event.room.undone || "")) refreshChangeCards(event.room.id);
     if (!activeId && !window.mecodeCanvas?.isOpen()) selectRoom(event.room.id);
     else {
@@ -2891,23 +2892,38 @@ async function changeComposerTarget(target, id = activeId) {
     return true;
   }
   if (savingTarget.has(id) || sending.has(id)) return false;
-  savingTarget.set(id, target);
-  renderControls();
   try {
-    await request(roomPath(id, "/target"), "PUT", { target });
-    if (rooms.has(id)) rooms.get(id).default_target = target;
-    if (activeId === id) {
-      if (messageAgents.includes(target)) composerAgent = target;
-      else if (!agents.includes(composerAgent)) composerAgent = agents[0];
-    }
+    await moveChatTarget(id, target);
     return true;
   } catch (error) {
     showChatError(id, error);
     return false;
+  }
+}
+// Меняет получателя чата. Не вышло — исключение: отправлять после этого ничего нельзя.
+// `from` — агент, у которого кончился лимит: когда лимит обновится, окно предложит вернуть его.
+async function moveChatTarget(id, target, from = null) {
+  if (savingTarget.has(id) || sending.has(id)) throw new Error(tr("Чат ещё сохраняет прошлый выбор. Повторите через секунду."));
+  savingTarget.set(id, target);
+  renderControls();
+  try {
+    await request(roomPath(id, "/target"), "PUT", from ? { target, from } : { target });
+    if (rooms.has(id)) Object.assign(rooms.get(id), { default_target: target, moved_from: from });
+    if (activeId === id) {
+      if (messageAgents.includes(target)) composerAgent = target;
+      else if (!agents.includes(composerAgent)) composerAgent = agents[0];
+    }
   } finally {
     savingTarget.delete(id);
     renderControls();
   }
+}
+// Модель внизу всегда того агента, кому уйдёт сообщение. Чужую можно смотреть, только пока открыт список моделей.
+function followChatTarget() {
+  const target = savingTarget.get(activeId) || (activeId ? rooms.get(activeId)?.default_target : homeTarget);
+  if (composerPanel === "model-toggle" || composerAgent === target || !messageAgents.includes(target)) return false;
+  composerAgent = target;
+  return true;
 }
 
 composer.addEventListener("submit", async (event) => {

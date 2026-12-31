@@ -358,6 +358,7 @@ impl Hub {
             outcome: None,
             handed: Vec::new(),
             resume: None,
+            moved_from: None,
             undone: Vec::new(),
             auto: HashMap::new(),
             seat: None,
@@ -412,14 +413,26 @@ impl Hub {
     }
 
     pub fn set_target(&self, room_id: &str, target: Target) -> anyhow::Result<()> {
+        self.move_target(room_id, target, None)
+    }
+
+    /// Меняет получателя чата. `from` — агент, у которого кончился лимит: окно предложит вернуть его, сам чат обратно не перейдёт.
+    pub fn move_target(&self, room_id: &str, target: Target, from: Option<AgentId>) -> anyhow::Result<()> {
         let target = self.preferences().resolve_chat_target(target);
         if let Some(agent) = target.agent() {
             self.check_profile(agent)?;
         }
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
-        st.room.default_target = target;
-        self.store.save_room(&st.room)?;
+        let mut room = st.room.clone();
+        room.default_target = target;
+        room.moved_from = from.filter(|agent| target.agent().is_some_and(|next| next != *agent));
+        // Прежний агент не возьмётся за работу сам, когда его лимит обновится: иначе ответили бы оба.
+        if Self::plain_wait(&room) && target.agent().is_some_and(|next| room.resume.as_ref().is_some_and(|resume| resume.agent != next)) {
+            room.resume = None;
+        }
+        self.store.save_room(&room)?;
+        st.room = room;
         self.emit(Event::RoomUpdated { room: Box::new(st.room.clone()) });
         Ok(())
     }

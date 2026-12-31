@@ -880,6 +880,9 @@ pub struct Room {
     /// Лимит исчерпан: чат продолжит сам, когда придёт время.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+    /// Чат перешёл к другому агенту, потому что у этого кончился лимит. Когда лимит обновится, окно предложит его вернуть.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<AgentId>,
     /// Задания с проводов: ждут, пока чат освободится и начнёт выбранный режим.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handed: Vec<String>,

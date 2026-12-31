@@ -138,6 +138,50 @@ function retireIssueActions(destination, message) {
     if (message.author === "user" || row.dataset.agent === message.author) row.remove();
 }
 
+// Чат переходит к другому агенту целиком: сначала меняется получатель, потом уходит просьба. Получатель не сменился — просьбы нет.
+async function handOver(roomId, from, to) {
+  await moveChatTarget(roomId, to, from);
+  if (modeCalls(roomId, from)) setChatMode(roomId, "");
+  const alias = providerInfo.get(to)?.alias || to;
+  await request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} продолжи задачу: ${names[from]} упёрся в лимит.`});
+}
+// Лимит прежнего агента снова есть. Пока проценты старые или провайдер отказывает, ничего не обещаем.
+function limitIsBack(agent, roomId) {
+  const limits = window.cliAccounts?.quota?.(agent, roomId, quotas?.[agent]) ?? quotas?.[agent];
+  return Boolean(limits?.windows?.length) && !limitReset(limits) && !window.cliAccounts?.refused?.(agent, roomId);
+}
+// Чат ушёл к другому агенту из-за лимита, а лимит вернулся: предлагаем прежнего. Сам чат обратно не переходит.
+function renderReturnOffer(place) {
+  const room = rooms.get(place.id), from = room?.moved_from, bar = place.form.parentElement?.querySelector(":scope > .return-offer");
+  if (!from || room.workflow || room.default_target === from || !providerInfo.get(from)?.enabled || disabledAgentMap[from] || !limitIsBack(from, room.id)) return bar?.remove();
+  const key = room.id + "/" + from;
+  if (bar?.dataset.key === key) return;
+  bar?.remove();
+  const next = node("div", "auto-offer return-offer"), text = node("p");
+  next.dataset.key = key;
+  next.setAttribute("role", "status");
+  text.append(node("strong", "", tr`Лимит ${names[from]} обновился.`), " " + tr`Сейчас отвечает ${names[room.default_target] || tr("другой агент")}.`);
+  const move = target => async () => {
+    for (const button of next.querySelectorAll("button")) button.disabled = true;
+    if (!await changeComposerTarget(target, room.id)) for (const button of next.querySelectorAll("button")) button.disabled = false;
+  };
+  next.append(text, settingsButton(tr`Вернуть ${names[from]}`, move(from), "auto-take"), settingsButton(tr("Не надо"), move(room.default_target), "auto-change"));
+  // Предложение взять модель сильнее стоит сразу над полем ввода, это — выше.
+  const above = place.form.previousElementSibling;
+  (above?.classList.contains("auto-offer") ? above : place.form).before(next);
+}
+// Что сказать, когда свободный аккаунт сам не нашёлся.
+function limitWay(way) {
+  if (way?.kind === "offer") {
+    const left = Math.floor(way.left);
+    return way.pinned ? tr`Чат закреплён за аккаунтом, где лимит кончился. На «${way.name}» осталось ${left}%.` : tr`Автопереключение выключено. На «${way.name}» осталось ${left}%.`;
+  }
+  if (way?.kind !== "wait") return "";
+  if (!way.at) return tr("Лимит ещё не обновился, а когда обновится, провайдер не сообщил.");
+  const time = resumeTime(way.at * 1000);
+  return way.several ? tr`Свободных аккаунтов нет. Первым обновится «${way.name}»: ${time}.` : tr`Лимит обновится ${time}.`;
+}
+
 async function retryFailedTurn(roomId, agent) {
   const runs = await request(roomPath(roomId, "/runs?limit=50"));
   const run = runs.find(run => run.agent === agent);
@@ -160,7 +204,7 @@ function appendIssueActions(card, issue, message) {
       for (const item of buttons.children) item.disabled = true;
       status.classList.remove("is-error");
       status.textContent = busy;
-      try { await run(); status.textContent = ""; }
+      try { const told = await run(); status.textContent = typeof told === "string" ? told : ""; }
       catch (error) { status.textContent = errorText(error); status.classList.add("is-error"); }
       finally { for (const item of buttons.children) item.disabled = false; }
     });
@@ -182,18 +226,29 @@ function appendIssueActions(card, issue, message) {
     card.querySelector("p").textContent = tr("Осталось войти в аккаунт. После входа Mecode повторит запрос.");
     offer([signIn]);
   }, globalThis.MECODE_OS==="linux"?tr("Агенты устанавливаются через npm в ~/.local без прав администратора."):tr("Устанавливаем. Обычно это занимает пару минут, Windows может попросить разрешение.")];
-  const resume = [tr("Продолжить"), () => {
-    const alias = providerInfo.get(agent)?.alias || agent;
-    return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} Продолжай с того места, на котором остановился.`});
-  }];
-  const waits = roomResume(roomId, agent), reset = limitReset(quotas?.[agent]);
+  const checking = tr("Проверяю лимиты аккаунтов…");
+  // Сначала свежие лимиты всех аккаунтов, потом свободный. Без согласия аккаунт не меняется, если автопереключение выключено или чат закреплён.
+  const goOn = async account => {
+    if (!window.cliAccounts?.managed?.(agent)) {
+      const alias = providerInfo.get(agent)?.alias || agent;
+      return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} Продолжай с того места, на котором остановился.`});
+    }
+    const way = await window.cliAccounts.goOn(agent, roomId, account);
+    if (way?.kind === "offer") offer([[tr`Продолжить на «${way.name}»`, () => goOn(way.id), checking], ...limited().slice(1)]);
+    else if (way?.kind === "wait") offer(limited());
+    return limitWay(way);
+  };
+  const waits = roomResume(roomId, agent);
   const wait = on => request(roomPath(roomId, "/resume"), "PUT", {agent, wait: on});
-  const later = waits ? [tr("Не продолжать"), () => wait(false)] : reset && [tr`Продолжить ${resumeTime(reset * 1000)}`, () => wait(true)];
   const other = [...messageAgents].find(id => id !== agent && providerInfo.get(id)?.enabled && !disabledAgentMap[id]);
-  const handoff = other && [tr`Продолжить с ${names[other]}`, () => {
-    const alias = providerInfo.get(other)?.alias || other;
-    return request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} продолжи задачу: ${names[agent]} упёрся в лимит.`});
-  }];
+  // После проверки лимитов время обновления уточняется, поэтому кнопки собираются заново.
+  const limited = () => {
+    const reset = limitReset(quotas?.[agent]);
+    return [[tr("Продолжить"), () => goOn(null), checking],
+      waits ? [tr("Не продолжать"), () => wait(false)] : reset && [tr`Продолжить ${resumeTime(reset * 1000)}`, () => wait(true)],
+      other && [tr`Продолжить с ${names[other]}`, () => handOver(roomId, agent, other)],
+      own && [tr("Аккаунты"), () => cliAccounts.open(agent)], !waits && retry];
+  };
   const plain = own && [tr("Включить обычную"), async () => {
     await saveCoreSettings({provider_options: {codex_plain_sandbox: true}});
     await request(roomPath(roomId, "/messages"), "POST", {text: tr`@${providerInfo.get(agent)?.alias || agent} песочница теперь запускается. Повтори команды, которые не выполнились.`});
@@ -202,8 +257,8 @@ function appendIssueActions(card, issue, message) {
     sandbox: [plain || retry],
     missing: issue.agent ? [install || retry] : [connection, retry],
     auth: own ? [signIn, retry] : [connection, retry],
-    limit: [resume, later, handoff, own && [tr("Аккаунты"), () => cliAccounts.open(agent)], !waits && retry],
-    forbidden: [[tr("Выбрать модель"), () => { composerAgent = agent; renderControls(); showComposerPopover("model-toggle"); }], retry],
+    limit: limited(),
+    forbidden: [[tr("Выбрать модель"), () => openModelPicker(agent, roomId)], retry],
     network: [retry, proxy],
     offline: [retry, proxy],
   }[issue.id] || [retry]);
