@@ -363,17 +363,18 @@ window.cliAccounts = (() => {
       const meter=node("div","ca-meter"), head=node("div","ca-meter-head"), track=node("div","ca-track"), fill=node("i"), over=w.resets_at>0 && w.resets_at*1000<Date.now();
       meter.dataset.level=left<=reserve?"out":left<20?"low":"ok";
       meter.classList.toggle("is-old",p.margin===null||over);
-      head.append(node("span","",name),node("strong","",percentage.format(left)+"%"));
+      const reset=node("small","ca-reset"), rest=node("span","ca-left",tr("осталось")+" ");
+      reset.dataset.at=w.resets_at||0;
+      reset.textContent=resetLabel(w.resets_at);
+      rest.append(node("strong","",percentage.format(left)+"%"));
+      head.append(node("span","",name),reset,rest);
       fill.style.width=left+"%";
       track.append(fill);
       if(reserve){const mark=node("b");mark.style.left=reserve+"%";mark.title=tr`Запас ${reserve}%`;track.append(mark);}
       track.setAttribute("role","meter");
       for(const [key,value] of [["valuemin",0],["valuemax",100],["valuenow",Math.round(left)]]) track.setAttribute("aria-"+key,String(value));
       track.setAttribute("aria-label",tr`${name}: осталось ${percentage.format(left)}%`);
-      const reset=node("small","ca-reset");
-      reset.dataset.at=w.resets_at||0;
-      reset.textContent=resetLabel(w.resets_at);
-      meter.append(head,track,reset);
+      meter.append(head,track);
       if(auto&&left<=reserve)meter.append(node("small","ca-low",tr("Достигнут порог")));
       box.append(meter);
     }
@@ -386,7 +387,7 @@ window.cliAccounts = (() => {
   }
   // Расход: столбики за две недели, под ними таблица по дням.
   function historyFor(p) {
-    const history=node("details","ca-history"), summary=node("summary"), dates=Object.entries(p.days||{}).reverse();
+    const history=node("div","ca-history"), summary=node("div","ca-history-head"), dates=Object.entries(p.days||{}).reverse();
     if(!dates.length)return null;
     const day=offset=>{const d=new Date();d.setDate(d.getDate()-offset);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");};
     const amounts=Array.from({length:14},(_,i)=>{const d=p.days[day(13-i)];return d?d.tokens+d.estimated:0;}), most=Math.max(...amounts,1), spark=node("span","ca-spark");
@@ -472,7 +473,9 @@ window.cliAccounts = (() => {
       try{await run(agent,"sort",{ordered:order.value==="list"});draw();}
       catch(e){draw();report(errorText(e),true);}
     };
-    tools.append(search, add);
+    const reloadAll=button(tr("Обновить все"),()=>refresh(books.get(agent).profiles.filter(p=>p.ready)));
+    reloadAll.title=agent==="claude"?tr("Обновить лимиты всех аккаунтов. Каждая проверка Claude тратит короткий запрос Haiku."):tr("Обновить лимиты всех аккаунтов");
+    tools.append(search, reloadAll, add);
     const after=node("input","bb-switch");
     after.type="checkbox";
     after.setAttribute("role","switch");
@@ -575,14 +578,37 @@ window.cliAccounts = (() => {
         if(root.isConnected)draw();else refreshOpenPage();
       }
     }
+    // Лимиты обновляются по одному: ядро и так ждёт ответа каждого CLI. Неудача одного не мешает остальным.
+    async function refresh(list) {
+      reloadAll.disabled=true;
+      const failed=[];
+      for(const [i,p] of list.entries()) {
+        report(list.length>1?tr`Проверяю лимиты «${p.name}» · ${i+1} из ${list.length}`:tr`Проверяю лимиты «${p.name}»…`);
+        try{await run(agent,"refresh",{id:p.id});}
+        catch(e){failed.push(p.name+": "+errorText(e));}
+        if(!root.isConnected)return;
+      }
+      reloadAll.disabled=false;
+      draw();
+      if(failed.length)report(failed.join("\n"),true);
+      else report(list.length>1?tr("Лимиты всех аккаунтов обновлены."):tr`Лимиты «${list[0].name}» обновлены.`);
+    }
+    // Активный аккаунт показан первым, остальные по порядку. Соседи считаются по тому, что видно.
+    const shown=book=>[...book.profiles].sort((a,b)=>(b.id===book.active)-(a.id===book.active));
+    function neighbour(p,step) {
+      const book=books.get(agent), list=p.id===book.active?book.profiles:shown(book).filter(row=>row.id!==book.active);
+      const next=list[list.findIndex(row=>row.id===p.id)+step];
+      return next?book.profiles.indexOf(next):-1;
+    }
+    const spending=new Set();
     let dragged=null;
     async function move(id,position) {
-      if(!id||termActive())return;
+      if(!id||position<0||termActive())return;
       try{
         await run(agent,"order",{id,position});
         draw();
-        rows.querySelector('[data-profile="'+id+'"]')?.focus();
-        report(tr("Приоритет сохранён. Выбор идёт сверху вниз."));
+        rows.querySelector('[data-id="'+id+'"] .ca-grip')?.focus();
+        report(books.get(agent).ordered?tr("Порядок сохранён."):tr("Порядок сохранён. Он нужен, когда первым выбирают «По порядку в списке»."));
       }catch(e){report(errorText(e),true);}
     }
     function termActive(){return !!search.value.trim();}
@@ -592,11 +618,14 @@ window.cliAccounts = (() => {
       const pendingLogin=signingIn.get(agent);
       add.disabled=!!pendingLogin;
       rows.replaceChildren();
+      reloadAll.hidden=book.profiles.filter(p=>p.ready).length<2;
+      search.hidden=book.profiles.length<=5;
       order.value=book.ordered?"list":"balance";
       pin.replaceChildren(new Option(tr("Общий выбор"),""));
       for(const p of book.profiles)if(p.ready)pin.add(new Option(p.name,p.id));
       pin.value=book.pins?.[room]||"";
-      for (const [idx,p] of book.profiles.entries()) {
+      for (const p of shown(book)) {
+        const idx=book.profiles.indexOf(p);
         if (!p.name.toLowerCase().includes(term)) continue;
         const current = p.id === book.active;
         const account = node("div","ca-account"), row = node("div","ca-row"), head = node("div","ca-head");
@@ -619,24 +648,27 @@ window.cliAccounts = (() => {
         choose.dataset.profile = p.id;
         choose.disabled=!p.ready && !!pendingLogin;
         const grip=node("span","ca-grip");
-        grip.append(icon("grip",15));
-        grip.title=tr("Перетащите, чтобы изменить порядок");
-        const refresh = button("", async () => {
-          refresh.disabled = true;
-          report(tr`Проверяю лимиты «${p.name}»…`);
-          try {
-            await run(agent,"refresh",{id:p.id});
-            report(tr`Лимиты «${p.name}» обновлены.`);
-            draw();
-            rows.querySelector('[data-profile="'+p.id+'"]')?.focus({preventScroll:true});
-          } catch (e) {refresh.disabled=false; report(errorText(e),true);}
-        },"ca-icon");
-        refresh.append(icon("reload",16));
-        refresh.title=p.updated?tr("Обновить лимиты. Данные от ")+new Date(p.updated).toLocaleString(uiLocale):tr("Обновить лимиты");
-        refresh.setAttribute("aria-label",tr("Обновить лимиты · ")+p.name);
-        refresh.hidden=!p.ready;
+        if(book.ordered&&book.profiles.length>1)grip.append(node("b","",String(idx+1)));
+        else grip.append(icon("grip",15));
+        grip.hidden=book.profiles.length<2;
+        grip.tabIndex=0;
+        grip.setAttribute("role","button");
+        grip.setAttribute("aria-label",tr`Порядок · ${p.name}: ${idx+1} из ${book.profiles.length}`);
+        grip.title=tr("Перетащите или нажмите ↑ и ↓, чтобы изменить порядок");
+        grip.onkeydown=e=>{
+          const step={ArrowUp:-1,ArrowDown:1}[e.key];
+          if(!step)return;
+          e.preventDefault();
+          void move(p.id,neighbour(p,step));
+        };
         const main=p.id==="main";
+        const spent=historyFor(p);
         const more=button("",()=>popMenu(more,[
+          p.ready&&{label:tr("Обновить лимиты"),hint:p.updated?tr("Данные от ")+new Date(p.updated).toLocaleString(uiLocale):"",run:()=>refresh([p])},
+          spent&&{label:spending.has(p.id)?tr("Скрыть расход"):tr("Расход по дням"),run:()=>{
+            if(!spending.delete(p.id))spending.add(p.id);
+            draw();
+          }},
           {label:tr("Пороги…"),run:()=>editor(agent,p,()=>{
             draw();
             rows.querySelector('[data-profile="'+p.id+'"]')?.focus();
@@ -647,8 +679,8 @@ window.cliAccounts = (() => {
             try{await settingInvoke("open_chatgpt_desktop",{});}
             catch(e){report(errorText(e),true);}
           }},
-          {label:tr("Выше"),disabled:termActive()||!book.profiles[idx-1],run:()=>move(p.id,idx-1)},
-          {label:tr("Ниже"),disabled:termActive()||!book.profiles[idx+1],run:()=>move(p.id,idx+1)},
+          book.profiles.length>1&&{label:tr("Выше"),disabled:termActive()||neighbour(p,-1)<0,run:()=>move(p.id,neighbour(p,-1))},
+          book.profiles.length>1&&{label:tr("Ниже"),disabled:termActive()||neighbour(p,1)<0,run:()=>move(p.id,neighbour(p,1))},
           !main&&{label:tr("Удалить…"),danger:true,disabled:signing,run:()=>removeProfile(p,more)}
         ]),"ca-icon ca-more");
         more.append(icon("more",16));
@@ -656,16 +688,15 @@ window.cliAccounts = (() => {
         more.setAttribute("aria-label",tr("Действия с аккаунтом · ")+p.name);
         const title=nameLine(p,"");
         if(!p.include)title.append(node("small","",tr("только вручную")));
-        head.append(grip,title,choose,refresh,more);
-        head.draggable=!term;
+        head.append(grip,title,choose,more);
+        head.draggable=!term&&book.profiles.length>1;
         head.ondragstart=e=>{dragged=p.id;e.dataTransfer.setData("text/plain",p.name);};
         row.ondragover=e=>{if(dragged){e.preventDefault();row.dataset.drop="true";}};
         row.ondragleave=()=>delete row.dataset.drop;
         head.ondragend=()=>{dragged=null;rows.querySelectorAll("[data-drop]").forEach(r=>delete r.dataset.drop);};
         row.ondrop=e=>{e.preventDefault();delete row.dataset.drop;if(dragged&&p.id!==dragged)void move(dragged,idx);dragged=null;};
         row.append(head,meters(agent,p));
-        const spent=historyFor(p);
-        account.append(row,...(spent?[spent]:[]));
+        account.append(row,...(spent&&spending.has(p.id)?[spent]:[]));
         rows.append(account);
       }
       if (!rows.childElementCount) rows.append(node("p","ca-help",tr("Аккаунт не найден.")));

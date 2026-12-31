@@ -102,9 +102,24 @@ def check(page, folder, _url):
     page.click(".ca-editor button[type=submit]")
     wait(lambda:state()["profiles"][0]["hours"]==20)
     assert state()["profiles"][0]["week"]==10
-    for label in ["Основной","Рабочий","Личный"]:
-        page.get_by_role("button",name="Обновить лимиты · "+label,exact=True).click()
+    for label in ["Основной","Рабочий"]:
+        act(label,"Обновить лимиты")
         page.locator(".ca-status").filter(has_text="«"+label+"» обновлены").wait_for()
+    page.get_by_role("button",name="Обновить все",exact=True).click()
+    page.locator(".ca-status").filter(has_text="Лимиты всех аккаунтов обновлены").wait_for()
+    # Карточка: имя с одной кнопкой и две полоски. Сброс и остаток стоят рядом с названием окна.
+    assert page.locator(".ca-row").first.evaluate("row=>row.children.length")==2
+    assert "осталось 85%" in page.locator(".ca-account[data-id=main] .ca-meter-head").first.inner_text()
+    assert page.locator(".ca-tools input").is_hidden(),"поиск нужен, когда аккаунтов больше пяти"
+    # Порядок с клавиатуры: активный всегда первый, меняются местами остальные.
+    cards=lambda:page.locator(".ca-account").evaluate_all("rows=>rows.map(r=>r.dataset.id)")
+    assert cards()==["main",work,personal]
+    page.locator('.ca-account[data-id="'+personal+'"] .ca-grip').focus()
+    page.keyboard.press("ArrowUp")
+    wait(lambda:cards()==["main",personal,work])
+    assert page.evaluate("document.activeElement.className")=="ca-grip","фокус остаётся на том же аккаунте"
+    page.keyboard.press("ArrowDown")
+    wait(lambda:cards()==["main",work,personal])
     screenshot("profiles")
     viewport = page.evaluate("({width:innerWidth,height:innerHeight})")
     for width,height in [(750,620),(640,540)]:
@@ -114,11 +129,10 @@ def check(page, folder, _url):
         if width==640:screenshot("narrow")
         assert page.locator(".ca-row").evaluate_all("rows=>rows.every(r=>r.scrollWidth <= r.clientWidth + 1)")
     page.set_viewport_size(viewport)
-    page.fill(".ca-tools input","рабоч")
-    page.keyboard.press("Enter")
+    page.click('.ca-select[data-profile="'+work+'"]')
     wait(lambda:state()["active"]==work)
+    wait(lambda:cards()[0]==work)
     wait(lambda:page.evaluate("modelCatalog?.codex?.some(m=>m.id==='"+work+"')"))
-    page.fill(".ca-tools input","")
     select_main(21,11)
     page.keyboard.press("Escape")
     wait(lambda:not page.locator("#settings-dialog").is_visible())
@@ -182,7 +196,7 @@ def check(page, folder, _url):
     assert len(levels)==2 and all(width==now+"%" for now,width in levels),levels
     page.get_by_role("button",name="Действия с аккаунтом · Основной",exact=True).click()
     entries=page.locator(".pop-menu button").all_inner_texts()
-    assert entries==["Пороги…","Сменить вход","Открыть ChatGPT","Выше","Ниже"],entries
+    assert entries==["Обновить лимиты","Пороги…","Сменить вход","Открыть ChatGPT","Выше","Ниже"],entries
     page.keyboard.press("Escape")
     page.locator(".pop-menu").wait_for(state="detached")
     assert page.locator("#settings-dialog").is_visible(),"Esc закрывает только меню"
@@ -263,7 +277,14 @@ def check(page, folder, _url):
     assert marker.stat().st_mtime_ns==stamp
     assert page.evaluate("id=>rooms.has(id)",room_id)
     incomplete=op("add",name="Без входа")["created"]
+    spare=[op("add",name="Запас "+str(n))["created"] for n in range(4)]
+    page.get_by_role("button",name="Сводка",exact=True).click()
+    page.get_by_role("button",name="Codex",exact=True).click()
+    page.locator(".ca-tools input").wait_for()
+    page.fill(".ca-tools input","без")
+    wait(lambda:cards()==[incomplete])
     page.fill(".ca-tools input","")
+    for ident in spare: op("remove",id=ident,revision=state()["revision"],confirm=True)
     page.get_by_role("button",name="Сводка",exact=True).click()
     page.get_by_role("button",name="Codex",exact=True).click()
     remove("Без входа",True)
