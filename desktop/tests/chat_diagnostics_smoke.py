@@ -56,15 +56,10 @@ def check(page, folder, _url):
     link.wait_for()
     expected = folder / "Защита проекта (итоги)" / "Рассказ о проекте.txt"
     assert link.get_attribute("data-workspace-path") == str(expected)
-    page.evaluate("""() => {
-        const invoke = settingInvoke;
-        settingInvoke = async (command, args) => {
-            if (command === 'workspace_reveal_file') window.clickedFile = args;
-            else return invoke(command, args);
-        };
-    }""")
+    # Текст открывается рядом с чатом сразу, а не показывается в Проводнике.
     link.press("Enter")
-    assert page.evaluate("window.clickedFile") == {"roomId": room, "path": str(expected)}
+    page.locator(".viewer-tab", has_text="Рассказ о проекте.txt").wait_for()
+    assert page.evaluate("viewerTabs.get(activeId)[0].target") == str(expected)
     wait("!rooms.get(activeId).busy.length && !rooms.get(activeId).queued.length")
     assert feed.locator(".message.claude").count() == 0
     assert not page.evaluate("rooms.get(activeId).cursors.claude")

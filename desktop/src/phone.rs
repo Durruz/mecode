@@ -84,6 +84,7 @@ async fn run(app: &AppHandle, command: &str, a: Args) -> Result<Value, String> {
     let main = || app.get_webview_window("main").ok_or("Откройте Mecode на компьютере");
     match command {
         "workspace_projects" => give!(workspace::workspace_projects(hub())),
+        "workspace_ready_files" => give!(workspace::workspace_ready_files(hub(), a.get("roomId")?, a.get("paths")?).await?),
         "workspace_list" => give!(workspace::workspace_list(hub(), a.get("roomId")?, a.get("directory")?).await?),
         "workspace_read_text" => give!(workspace::workspace_read_text(hub(), a.get("roomId")?, a.get("path")?, a.get("compare")?).await?),
         "workspace_save_text" => give!(workspace::workspace_save_text(main()?, hub(), a.get("roomId")?, a.get("path")?, a.get("expected")?, a.get("text")?).await?),

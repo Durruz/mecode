@@ -1,0 +1,27 @@
+/* Готовый файл в ответе агента. */
+.file-card { display: flex; align-items: stretch; width: min(380px, 100%); margin: 10px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--body); overflow: hidden; }
+.file-card:hover { border-color: var(--line-strong); }
+.file-card + .file-card { margin-top: -2px; }
+.file-card button { border: 0; background: none; color: inherit; font: inherit; }
+.file-card-open { flex: 1; display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 54px; padding: 7px 10px; text-align: left; }
+.file-card-open:hover, .file-card-more:is(:hover, [aria-expanded=true]) { background: var(--hover); }
+.file-card button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 11px; }
+.file-card-icon { --ink: var(--muted); position: relative; flex: none; display: grid; place-items: end center; width: 32px; height: 39px; padding-bottom: 5px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
+  background: color-mix(in srgb, var(--ink) 14%, transparent); color: color-mix(in srgb, var(--ink) 78%, var(--text)); font: 700 9.5px/12px "Segoe UI", sans-serif; letter-spacing: .01em; text-transform: uppercase; }
+/* Загнутый уголок листа. */
+.file-card-icon::before { content: ""; position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); border-radius: 0 6px 0 4px; background: var(--raised); }
+.file-card[data-look=pdf] .file-card-icon { --ink: #d6453d; }
+.file-card[data-look=doc] .file-card-icon { --ink: #3f73d8; }
+.file-card[data-look=sheet] .file-card-icon { --ink: #219a5c; }
+.file-card[data-look=slides] .file-card-icon { --ink: #d9742b; }
+.file-card[data-look=media] .file-card-icon { --ink: #9a5bd6; }
+.file-card[data-look=program] .file-card-icon { --ink: var(--accent); }
+.file-card-text { display: grid; gap: 1px; min-width: 0; }
+.file-card-text strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 19px; }
+.file-card-text small { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+.file-card-more { flex: none; display: grid; place-items: center; width: 38px; padding: 0; color: var(--muted); }
+/* Абзац или пункт, где была одна ссылка: вместо неё карточка. */
+.file-card-line > .markdown-link, li.file-card-line::marker { display: none; }
+li.file-card-line { list-style: none; margin-inline-start: -23px; }
+.file-card-line > .file-card { margin: 0; }
+.message-content p.file-card-line { margin-block: 10px; font-size: 0; }

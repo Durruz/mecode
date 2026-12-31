@@ -304,7 +304,7 @@ markdown.renderer.rules.link_open = (tokens, index) => {
   const url = markdown.utils.escapeHtml(href);
   const path = window.__TAURI__ && markdownWorkspacePath(href);
   const open = /^https?:\/\//i.test(href) ? ` data-href="${url}" role="link" tabindex="0"`
-    : path ? ` data-workspace-path="${markdown.utils.escapeHtml(path)}" role="link" tabindex="0"` : "";
+    : path ? ` data-workspace-path="${markdown.utils.escapeHtml(path)}"${/:\d+$/.test(href) ? " data-line" : ""} role="link" tabindex="0"` : "";
   const title = path ? markdown.utils.escapeHtml(path) : url;
   return `<span class="markdown-link" title="${title}"${open}${pictureAttribute(href)}>`;
 };
@@ -549,6 +549,7 @@ function appendReplyPart(article, group, message) {
       renderMarkdown(body, answer.text);
       decorateCodeBlocks(body);
       inText = decorateMessageMedia(body, message.room_id, message.attachments);
+      fileCards.decorate(body, message.room_id || activeId);
       part.append(body);
     }
     if (checked.kind) part.append(pairBlockNode(checked, message.room_id || activeId));
@@ -579,6 +580,10 @@ function appendMessageFiles(parent, message, inText = new Set()) {
     if (message.author !== "user" && item.is_image && item.path && !item.local) {
       parent.append(chatPicture(roomId, item.path, tr`Картинка от ${names[message.author] || message.author}`,
         () => attachmentChip(item, undefined, roomId)));
+    } else if (message.author !== "user" && item.path && !item.local && !["video", "audio"].includes(viewerKind(item.name))) {
+      const box = fileCards.card(roomId, item.path);
+      box.fill(item);
+      parent.append(box);
     } else files.append(attachmentPreview(item, roomId));
   }
   if (files.childElementCount) parent.append(files);
@@ -3972,11 +3977,7 @@ function revealChatFile(event) {
   const roomId = link && (paneAt(link)?.id || activeId);
   if (!roomId || event.defaultPrevented || !window.__TAURI__) return;
   event.preventDefault();
-  const path = link.dataset.workspacePath;
-  if (roomId === activeId && window.mecodeViews?.isOpen()) return window.mecodeViews.preview(path);
-  if (viewerKind(path) === "model") return openInViewer(path, null, roomId);
-  settingInvoke("workspace_reveal_file", { roomId, path })
-    .catch((error) => showChatError(roomId, error));
+  void fileCards.open(roomId, link.dataset.workspacePath);
 }
 
 document.addEventListener("keydown", (event) => {

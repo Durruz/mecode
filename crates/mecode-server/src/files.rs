@@ -95,6 +95,12 @@ fn roots_for(hub: &Hub, room_id: &str) -> Result<(Vec<PathBuf>, PathBuf), &'stat
     Ok((roots, room.workspace))
 }
 
+/// Файл, который можно показать в этом чате: из его папки, хранилища или папок проекта. Секреты не отдаём.
+pub fn room_file(hub: &Hub, room_id: &str, requested: &str) -> Result<PathBuf, &'static str> {
+    let (roots, workspace) = roots_for(hub, room_id)?;
+    resolve(&roots, &workspace, requested)
+}
+
 async fn serve(
     State(hub): State<Arc<Hub>>,
     UrlPath(id): UrlPath<String>,
@@ -103,8 +109,7 @@ async fn serve(
 ) -> Response {
     let preview = query.view.is_some();
     let found = tokio::task::spawn_blocking(move || {
-        let (roots, workspace) = roots_for(&hub, &id)?;
-        resolve(&roots, &workspace, &query.path)
+        room_file(&hub, &id, &query.path)
     })
     .await;
     let path = match found {

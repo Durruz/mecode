@@ -25,6 +25,7 @@ mod devices;
 mod lan;
 pub use lan::{Lan, LanStatus, serve_desktop};
 mod files;
+pub use files::room_file;
 mod keys;
 mod mcp_api;
 mod persistent;
