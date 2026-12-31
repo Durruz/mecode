@@ -357,6 +357,8 @@ impl Hub {
             teams: Vec::new(),
             outcome: None,
             handed: Vec::new(),
+            cycle: None,
+            cycle_ask: None,
             resume: None,
             moved_from: None,
             undone: Vec::new(),
@@ -462,6 +464,7 @@ impl Hub {
     /// Убирает чат в архив или возвращает его в список. Работающий ход продолжается.
     pub fn set_archived(self: &Arc<Self>, room_id: &str, archived: bool) -> anyhow::Result<Room> {
         let mut rooms = self.rooms.lock().unwrap();
+        if archived { self.end_cycle_of(&mut rooms, &mut self.turns.lock().unwrap(), room_id, "Чат отправлен в архив"); }
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         if archived {
             let mut turns = self.turns.lock().unwrap();
@@ -480,6 +483,7 @@ impl Hub {
     /// Удаляет комнату и её историю. Работающие агенты останавливаются.
     pub fn delete(self: &Arc<Self>, room_id: &str) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
+        self.end_cycle_of(&mut rooms, &mut self.turns.lock().unwrap(), room_id, "Чат удалён");
         let mut st = rooms.remove(room_id).context("комната не найдена")?;
         self.console.lock().unwrap().forget(room_id);
         let mut turns = self.turns.lock().unwrap();

@@ -59,6 +59,12 @@ fn entry(parts: &[Part]) -> String {
     text
 }
 
+/// Файлы из карточек изменений после сообщения `since`. Карточка сравнивает снимки папки, поэтому видит и правки командой.
+pub(super) fn shown_since(st: &RoomState, since: u64) -> Vec<String> {
+    st.messages.iter().filter(|m| m.seq > since && m.kind == MessageKind::Activity).filter_map(|m| parse(&m.text))
+        .flatten().flat_map(|part| part.rows).map(|row| row.path).collect()
+}
+
 fn parse(text: &str) -> Option<Vec<Part>> {
     let mut parts: Vec<Part> = Vec::new();
     let mut lines = text.lines();

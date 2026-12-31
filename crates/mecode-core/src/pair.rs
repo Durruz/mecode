@@ -155,15 +155,42 @@ impl PairRun {
                     if !opened {
                         self.reason = Some(format!("{reviewer} не подтвердил, что открыл изменённые файлы. Его вывод может быть неточным."));
                     }
-                } else if self.round < self.max_rounds {
-                    self.stage = PairStage::Fixing;
-                    return Next::Ask { agent: self.doer, prompt: self.fix_prompt(reviewer), read_only: false };
                 }
-                self.close(PairStage::Done);
-                Next::Finish
+                self.fix_or_finish(reviewer)
             }
             PairStage::Done | PairStage::Stopped => Next::Finish,
         }
+    }
+
+    fn fix_or_finish(&mut self, reviewer: &str) -> Next {
+        if self.findings.iter().any(|f| f.state == FindingState::Open) && self.round < self.max_rounds {
+            self.stage = PairStage::Fixing;
+            return Next::Ask { agent: self.doer, prompt: self.fix_prompt(reviewer), read_only: false };
+        }
+        self.close(PairStage::Done);
+        Next::Finish
+    }
+
+    /// Работу проверила команда, а не агент, и она не прошла: круг засчитан, исполнитель получает её вывод замечанием.
+    pub(crate) fn fail_check(&mut self, said: &str, command: &str, found: String, reviewer: &str) -> Next {
+        if self.stage == PairStage::Fixing { self.take_fixes(said); }
+        self.round += 1;
+        // Та же команда падает снова: это прежнее замечание, а не новое.
+        let known = self.findings.iter().position(|f| f.text.contains(&format!("`{command}`")));
+        self.take_review(vec![Raised { known, file: None, text: clip(&found, 4000) }]);
+        self.fix_or_finish(reviewer)
+    }
+
+    /// Человек продолжил остановленную работу: исполнитель снова получает то, что осталось.
+    pub(crate) fn reopen(&mut self, reviewer: &str) -> Next {
+        (self.finished_at, self.reason) = (None, None);
+        self.fix_or_finish(reviewer)
+    }
+
+    /// Дальше идти незачем: работа закончена, но не до цели.
+    pub(crate) fn give_up(&mut self, reason: impl Into<String>) {
+        self.close(PairStage::Done);
+        self.reason = Some(reason.into());
     }
 
     fn review(&mut self, files: &[String], doer: &str) -> Next {
@@ -250,6 +277,11 @@ impl PairRun {
 
     /// Итог для чата: понятен и без интерфейса Mecode, данные для карточки лежат в блоке.
     pub fn summary(&self, files: &[String], doer: &str, reviewer: &str) -> String {
+        self.summary_with(files, doer, reviewer, serde_json::json!({}))
+    }
+
+    /// `more` — что ещё нужно карточке итога.
+    pub(crate) fn summary_with(&self, files: &[String], doer: &str, reviewer: &str, more: Value) -> String {
         let count = |state| self.findings.iter().filter(|f| f.state == state).count();
         let (fixed, open) = (count(FindingState::Fixed), count(FindingState::Open));
         let head = match (&self.reason, self.approved, open) {
@@ -259,11 +291,12 @@ impl PairRun {
             (None, true, _) => format!("{reviewer} проверил работу {doer}. Исправлено замечаний: {fixed}."),
             (None, false, _) => format!("Круги проверки закончились. Исправлено: {fixed}, осталось: {open}."),
         };
-        let data = serde_json::json!({
+        let mut data = serde_json::json!({
             "doer": self.doer, "reviewer": self.reviewer, "rounds": self.round, "approved": self.approved, "reason": self.reason,
             "stopped": self.stage == PairStage::Stopped, "files": files, "findings": self.findings, "spent": self.spent,
             "seconds": self.finished_at.map(|end| (end - self.started_at).num_seconds().max(0)),
         });
+        if let (Some(data), Value::Object(more)) = (data.as_object_mut(), more) { data.extend(more); }
         format!("{head}\n\n```mecode-pair\n{data}\n```")
     }
 }

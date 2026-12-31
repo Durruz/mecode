@@ -114,7 +114,7 @@ impl Hub {
         // Работа пошла дальше: ждать обновления лимита больше незачем.
         st.room.resume = None;
         let mut turns = self.turns.lock().unwrap();
-        if !Self::unfinished(st, &turns) { turns.halted.remove(room_id); }
+        if Self::idle(st, &turns) { turns.halted.remove(room_id); }
         self.hold_persistent(st, &mut turns, &targets);
         if only.or(in_pair).is_none() && st.room.pair.as_ref().is_some_and(crate::pair::PairRun::active) {
             self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
@@ -253,8 +253,10 @@ impl Hub {
             let unfinished = Self::unfinished(st, &turns);
             self.pause_persistent(st, &mut turns, crate::persistent::PersistentStatus::Stopped, "Остановлено пользователем");
             self.stop_pair(st, &mut turns, "Остановлено пользователем");
+            self.end_cycle_of(&mut rooms, &mut turns, room_id, "Остановлено пользователем");
             unfinished
         };
+        let st = rooms.get_mut(room_id).context("комната не найдена")?;
         let cancelled = self.cancel_waiting(room_id);
         let handed = !std::mem::take(&mut st.room.handed).is_empty() | st.room.resume.take().is_some();
         if cancelled > 0 || handed {
@@ -345,7 +347,12 @@ impl Hub {
     /// Соседям по проводам рано начинать: чат занят, его команда не отдала итог, он сам ещё не взялся за задание
     /// или ждёт обновления лимита.
     pub(super) fn unfinished(st: &RoomState, turns: &TurnQueue) -> bool {
-        Self::working(st, turns) || !st.room.teams.is_empty() || !st.room.handed.is_empty() || st.room.resume.is_some()
+        !Self::idle(st, turns) || st.room.cycle_ask.is_some() || st.room.cycle.as_ref().is_some_and(crate::cycle::CycleRun::active)
+    }
+
+    /// Чат ответил сам и ничего не ждёт. Круг, в котором он участвует, при этом может идти дальше у соседа.
+    pub(super) fn idle(st: &RoomState, turns: &TurnQueue) -> bool {
+        !Self::working(st, turns) && st.room.teams.is_empty() && st.room.handed.is_empty() && st.room.resume.is_none()
     }
 
     /// Соседний чат не закончил ход: снимаем ждущие его ходы и все зависимые дальше по цепочке.
@@ -685,6 +692,7 @@ impl Hub {
             .and_then(|st| st.room.pair.as_mut()).filter(|run| run.inflight && run.owner() == Some(agent)) {
             run.spent = run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
         }
+        self.count_in_cycle(room_id, entry.total_input().saturating_add(entry.total_output()));
         if let Some(id) = self.rooms.lock().unwrap().get(room_id).and_then(|st| st.run_ids.get(&agent))
             && let Some(run) = self.runs.lock().unwrap().iter_mut().find(|run| run.id == *id)
         {
@@ -1468,6 +1476,7 @@ impl Hub {
         let error_only = outcome.provider_error.clone().filter(|_| outcome.said.trim().is_empty());
         let status = Self::turn_status(outcome.cancelled, &outcome.failure, &error_only);
         turns.running -= 1;
+        let mut stumbled = false;
         let limited = status == crate::runs::RunStatus::Failed
             && [&outcome.failure, &error_only].into_iter().flatten().any(|text| after_limit::spent(text));
         if limited {
@@ -1479,6 +1488,7 @@ impl Hub {
             if limited { self.wait_for_limit(st, agent); } else if status == crate::runs::RunStatus::Ok { st.limit_tries.remove(&agent); }
             if !self.finish_room_turn(st, &mut turns, agent, outcome) {
                 turns.halt(room_id, Some(agent));
+                stumbled = true;
             } else if let Some(who) = turns.halted.get_mut(room_id) {
                 // Прошлый ход этого агента сорвался или его прервало новое сообщение, а теперь он ответил.
                 who.remove(&Some(agent));
@@ -1492,6 +1502,7 @@ impl Hub {
         if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !goes_on {
             turns.cut.push(room_id.to_string());
         }
+        if stumbled && !goes_on { self.hold_cycle(&mut rooms, &mut turns, room_id, agent, status, limited); }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.pass_on(rooms, turns, room_id);
     }

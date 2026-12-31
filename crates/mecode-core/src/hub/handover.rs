@@ -102,9 +102,22 @@ impl Hub {
 
     /// Чат мог освободиться: если он закончил, работа идёт дальше по проводам. Затем начинается всё, что теперь может начаться.
     pub(super) fn pass_on<'a>(self: &'a Arc<Self>, mut rooms: MutexGuard<'a, HashMap<String, RoomState>>, mut turns: MutexGuard<'a, TurnQueue>, room_id: &str) {
-        let done = rooms.get(room_id).is_some_and(|st| !Self::unfinished(st, &turns))
-            && turns.halted.remove(room_id).is_none_or(|who| who.is_empty());
-        let next = if done { self.wire_tasks(room_id) } else { Vec::new() };
+        // Круг решает первым: пока он идёт, дальше по проводам работа не уходит. Закончился — свободны оба его чата.
+        let mut settled = vec![room_id.to_owned()];
+        if rooms.get(room_id).is_some_and(|st| Self::idle(st, &turns)) && turns.halted.get(room_id).is_none_or(HashSet::is_empty) {
+            settled.extend(self.turn_cycle(&mut rooms, &mut turns, room_id).into_iter().filter(|id| id != room_id));
+        }
+        self.hand_on(rooms, turns, settled);
+    }
+
+    /// Чаты закончили: их задания уходят по проводам, и начинается всё, что теперь может начаться.
+    pub(super) fn hand_on<'a>(self: &'a Arc<Self>, mut rooms: MutexGuard<'a, HashMap<String, RoomState>>, mut turns: MutexGuard<'a, TurnQueue>, settled: Vec<String>) {
+        let mut next = Vec::new();
+        for id in &settled {
+            if rooms.get(id).is_some_and(|st| !Self::unfinished(st, &turns)) && turns.halted.remove(id).is_none_or(|who| who.is_empty()) {
+                next.extend(self.wire_tasks(id));
+            }
+        }
         if !next.is_empty() {
             // Задание встаёт в чат раньше запуска очереди: сообщение человека, которое там ждало, уйдёт вместе с ним.
             drop(turns);
@@ -122,7 +135,7 @@ impl Hub {
         canvas.boards.iter().flat_map(|board| board.wires.iter().filter_map(|wire| {
             let from = board.node(&wire.from)?.room.as_deref()?;
             let to = board.node(&wire.to)?.room.clone()?;
-            (wire.wait && !wire.task.trim().is_empty() && from == room_id && to != room_id).then(|| (to, wire.task.clone()))
+            (wire.waits() && !wire.task.trim().is_empty() && from == room_id && to != room_id).then(|| (to, wire.task.clone()))
         })).collect()
     }
 

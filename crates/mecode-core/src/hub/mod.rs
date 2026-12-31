@@ -285,6 +285,8 @@ pub struct Hub {
     canvas: Mutex<crate::canvas::Canvas>,
     /// Запускает команду. Она живёт в приложении для Windows, ядро её не знает.
     pub team_starter: std::sync::OnceLock<TeamStarter>,
+    /// Проверяет цель командой. Живёт там же, вместе с «Командой до цели».
+    pub goal_checker: std::sync::OnceLock<GoalChecker>,
     /// Расписания и планировщик: работают, пока запущен процесс Mecode.
     automations: crate::automations::AutomationStore,
     /// Держит блокировку папки данных, пока жив Hub: второй экземпляр не должен трогать те же чаты.
@@ -327,7 +329,7 @@ impl Hub {
                 store.save_room(&room)?;
                 cut.push(room.id.clone());
             }
-            if pair::interrupted(&mut room) {
+            if pair::interrupted(&mut room) | cycle::interrupted(&mut room) {
                 store.save_room(&room)?;
             }
             // Чаты из старых версий: дописываем настройки агентов по умолчанию.
@@ -407,6 +409,7 @@ impl Hub {
             computer: Mutex::default(),
             canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
             team_starter: std::sync::OnceLock::new(),
+            goal_checker: std::sync::OnceLock::new(),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
             _data_lock: data_lock,
@@ -1210,6 +1213,7 @@ mod claude_prompt;
 mod codex_prompt;
 mod commands;
 mod compaction;
+mod cycle;
 mod computer;
 mod context;
 mod context_report;
@@ -1236,6 +1240,7 @@ mod tests;
 use accounts::tests::measured as known_limits;
 
 pub use canvas::{BoardDraft, CanvasView, LastWord, LinkedWire};
+pub use cycle::GoalChecker;
 pub use computer::{Answer as ComputerAnswer, ComputerAsk, ComputerHolder, ComputerView};
 pub(crate) use computer::CodexQuestions;
 pub use handover::{TeamStarter, TeamState};

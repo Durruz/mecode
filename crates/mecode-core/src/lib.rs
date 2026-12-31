@@ -11,6 +11,7 @@ pub mod checkpoints;
 pub mod code_mode;
 pub mod computer;
 pub mod config;
+pub mod cycle;
 pub mod github;
 pub mod hub;
 pub mod issue;

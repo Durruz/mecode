@@ -221,6 +221,13 @@ fn tail(output: &str) -> String {
     if skip == 0 { text.trim_end().into() } else { format!("…{}", text.trim_end().chars().skip(skip).collect::<String>()) }
 }
 
+/// Проверка цели для круга на доске: исполнитель правит сам проект, поэтому и команда запускается прямо в нём.
+pub fn check_in_project(workspace: &Path, command: &str, stopped: &(dyn Fn() -> bool + Sync)) -> Result<(bool, String), String> {
+    let done = run_watched(workspace, command, CHECK_LIMIT, true, &|| stopped())?;
+    let output = if done.timed_out { say_format!("{}\nПроверка не закончилась за 15 минут и остановлена.", "{}\nThe check did not finish in 15 minutes and was stopped.", tail(&done.output)) } else { tail(&done.output) };
+    Ok((done.success, output))
+}
+
 impl WorkflowRuns {
     /// Проверяет цель командой, если для неё пришло время. `true` — состояние запуска изменилось.
     pub(super) async fn check_goal(self: &Arc<Self>, active: &ActiveRun) -> Result<bool, String> {

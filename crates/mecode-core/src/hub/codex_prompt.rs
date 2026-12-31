@@ -78,9 +78,9 @@ pub(super) fn fresh_messages(st: &RoomState, agent: AgentId) -> (u64, Vec<Messag
                             r.active() && r.agent == agent && r.pending_seq == Some(m.seq)
                         }))
                     || (m.kind == MessageKind::Pair
-                        && st.room.pair.as_ref().is_some_and(|r| {
+                        && (st.room.pair.as_ref().is_some_and(|r| {
                             r.owner() == Some(agent) && r.pending_seq == Some(m.seq)
-                        })))
+                        }) || st.room.cycle_ask.as_ref().is_some_and(|ask| ask.agent == agent && ask.seq == m.seq))))
         })
         .cloned()
         .collect();

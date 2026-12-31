@@ -109,7 +109,7 @@ fn last_word(history: &cache::History) -> Option<LastWord> {
 }
 
 /// Название в одну строку: оно стоит внутри разметки запроса.
-fn label(title: &str) -> String {
+pub(super) fn label(title: &str) -> String {
     agents::clip(&title.split_whitespace().collect::<Vec<_>>().join(" ").replace(['"', '<', '>'], ""), 80)
 }
 
@@ -169,6 +169,7 @@ impl Hub {
         // Правка доски могла снять ожидание или убрать его источник: очередь пересчитывается сразу.
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
+        self.drop_cut_cycles(&mut rooms, &mut turns);
         self.dispatch_turns(&mut rooms, &mut turns);
         Ok(revision)
     }
@@ -222,7 +223,7 @@ impl Hub {
         let canvas = self.canvas.lock().unwrap();
         let mut edges: HashMap<String, Vec<String>> = HashMap::new();
         for board in &canvas.boards {
-            for wire in board.wires.iter().filter(|wire| wire.wait) {
+            for wire in board.wires.iter().filter(|wire| wire.waits()) {
                 let Some((from, to)) = board.node(&wire.from).zip(board.node(&wire.to)) else { continue };
                 if from.kind != NodeKind::Chat || to.kind != NodeKind::Chat { continue; }
                 let (Some(from), Some(to)) = (from.room.as_ref(), to.room.as_ref()) else { continue };

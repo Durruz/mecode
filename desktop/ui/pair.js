@@ -126,6 +126,9 @@ function pairResult(text) {
 }
 function pairTitle(result) {
   const open = result.findings.filter(item => item.state === "open").length;
+  // Круг между двумя чатами доски: итог тот же, слова про цель.
+  if (result.cycle) return result.stopped ? ["stopped", tr("Круг остановлен")] : result.approved ? ["ok", tr("Цель достигнута")]
+    : result.reason ? ["open", tr("Круг остановился, нужно ваше решение")] : ["open", tr("Круги кончились, замечания остались")];
   if (result.stopped) return ["stopped", tr("Проверка остановлена")];
   if (result.reason) return ["open", tr("Проверка неполная")];
   if (open) return ["open", tr`Осталось исправить: ${open}`];
@@ -143,7 +146,8 @@ function pairMessageNode(message) {
     // Просьба агенту: в ленте достаточно строки, что началось.
     const step = /<mecode_(review|fix) round="(\d+)" of="(\d+)">/.exec(message.text || "");
     return node("div", "context-clear mode-divider", !step ? tr("Проверка работы")
-      : step[1] === "review" ? tr`Проверка ${step[2]} из ${step[3]}` : tr("Исправление замечаний"));
+      // 255 — без предела кругов.
+      : step[1] === "review" ? step[3] === "255" ? tr`Проверка ${step[2]}` : tr`Проверка ${step[2]} из ${step[3]}` : tr("Исправление замечаний"));
   }
   const [state, title] = pairTitle(result), doer = names[result.doer] || result.doer, reviewer = names[result.reviewer] || result.reviewer;
   const by = value => result.findings.filter(item => item.state === value);
@@ -153,14 +157,17 @@ function pairMessageNode(message) {
     ...by("fixed").map(item => ({text: item.text, file: item.file, note: tr("Исправлено")})),
     ...by("dropped").map(item => ({state: "dropped", text: item.text, file: item.file, note: tr`Снято: ${reviewer} согласился с возражением. ${doer}: ${item.note || tr("без объяснения")}`}))];
   const left = [...by("open"), ...by("disputed")], files = result.files || [], actions = [];
-  if (left.length) actions.push({id: "fix", label: tr("Исправить остальное"), main: true, run: () => request(roomPath(roomId, "/pair"), "POST", {
+  // Последний круг можно продолжить. Проверяющий живёт в другом чате, поэтому остальные кнопки «С проверкой» сюда не подходят.
+  if (result.cycle) {
+    if (by("open").length && rooms.get(roomId)?.cycle?.ended_seq === message.seq) actions.push({id: "more", label: tr("Продолжить круг"), main: true, run: () => request(roomPath(roomId, "/cycle/resume"), "POST")});
+  } else if (left.length) actions.push({id: "fix", label: tr("Исправить остальное"), main: true, run: () => request(roomPath(roomId, "/pair"), "POST", {
     doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice(roomId)?.max_rounds || 2,
     task: tr("Исправь оставшиеся замечания проверки:\n") + left.map(item => `- ${item.file ? item.file + ": " : ""}${item.text}`).join("\n")
   })});
-  if (result.reason && !result.stopped) actions.push({id: "again", label: tr("Проверить ещё раз"), main: !left.length, run: () => request(roomPath(roomId, "/messages"), "POST", {
+  if (!result.cycle && result.reason && !result.stopped) actions.push({id: "again", label: tr("Проверить ещё раз"), main: !left.length, run: () => request(roomPath(roomId, "/messages"), "POST", {
     text: tr`@${providerInfo.get(result.reviewer)?.alias || result.reviewer} проверь последнюю выполненную задачу ещё раз и открой изменённые файлы. Ничего не исправляй.`, read_only: true
   })});
-  const task = result.stopped && [...messagesFor(roomId).values()].filter(item => item.author === "user" && item.seq < message.seq).sort((a, b) => a.seq - b.seq).at(-1);
+  const task = !result.cycle && result.stopped && [...messagesFor(roomId).values()].filter(item => item.author === "user" && item.seq < message.seq).sort((a, b) => a.seq - b.seq).at(-1);
   if (task?.text) actions.push({id: "retry", label: tr("Попробовать ещё раз"), main: true, run: () => request(roomPath(roomId, "/pair"), "POST", {
     doer: result.doer, reviewer: result.reviewer, max_rounds: pairChoice(roomId)?.max_rounds || 2, task: task.text
   })});

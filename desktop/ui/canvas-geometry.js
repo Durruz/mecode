@@ -205,6 +205,16 @@ const canvasGeometry = (() => {
     const now = sidesOf(from, to, wire || {}), own = ownSides(from, to);
     return now.from === own.from && now.to === own.to ? {} : wire;
   }
+  /** Тот же провод от другого конца: линия остаётся на месте. */
+  function turned({from_side, to_side, bends} = {}) {
+    return {...(to_side && {from_side: to_side}), ...(from_side && {to_side: from_side}),
+      ...(bends?.length && {bends: [...bends].reverse().map(bend => ({...bend, at: Math.round((1 - bend.at) * 1000) / 1000}))})};
+  }
+  /** Куда ведёт провод между двумя окнами, с какого бы конца его ни начали: заметка и сайт запросов не получают, содержимое идёт от них в чат. */
+  function directed(a, b, shape = null) {
+    if (!a || !b || a === b || ![a, b].some(n => n.kind === "chat")) return null;
+    return b.kind === "chat" ? {from: a, to: b, shape} : {from: b, to: a, shape: shape && turned(shape)};
+  }
   const bendPoint = (a, b, bend) => { const p = between(a, b, bend.at); return {x: p.x + bend.x, y: p.y + bend.y}; };
   function bendOf(a, b, point, at) {
     const p = between(a, b, at);
@@ -341,5 +351,5 @@ const canvasGeometry = (() => {
   }
 
   return {minZoom, maxZoom, liveZoom, gap, clamp, center, toWorld, zoomAt, bounds, fit, overlaps, screen, freeSpot, snap,
-    closesLoop, sides: Object.keys(edges), anchor, drawn, plain, wirePath, trace, bendSpots, bendAt, moveBend, easeBend, awake};
+    closesLoop, sides: Object.keys(edges), anchor, drawn, plain, turned, directed, wirePath, trace, bendSpots, bendAt, moveBend, easeBend, awake};
 })();

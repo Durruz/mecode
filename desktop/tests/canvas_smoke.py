@@ -190,7 +190,7 @@ def check(page, folder, url):
     link(camera, rings)
     pick_wire()
     waits.click()
-    page.get_by_text("Чаты ждали бы друг друга по кругу").wait_for()
+    page.get_by_text("Чаты ждали бы друг друга вечно").wait_for()
     assert not waits.is_checked() and [wire["wait"] for wire in board()["wires"]] == [True, False]
     page.locator(".canvas-pill").get_by_role("button", name="Убрать").click()
     print("PASS чаты не могут ждать друг друга по кругу", flush=True)

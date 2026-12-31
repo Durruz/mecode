@@ -129,6 +129,7 @@ impl Hub {
         if room.pair.as_ref().is_some_and(|run| run.active() && run.hold && run.owner() == Some(agent) && run.stage != PairStage::Working) {
             return self.repeat_pair_step(room_id, agent);
         }
+        if room.cycle_ask.as_ref().is_some_and(|ask| ask.agent == agent) { return self.repeat_cycle_step(room_id); }
         self.deliver(room_id, say("Продолжай с того места, на котором остановился.", "Continue from where you stopped."), SendOptions::default(), Some(agent)).map(drop)
     }
 

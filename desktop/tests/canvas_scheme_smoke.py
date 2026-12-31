@@ -227,7 +227,8 @@ def check(w):
     assert shape("main", "right") == plain and "bends" not in wires()["main", "right"]
     print("PASS линию гнут мышью, выпрямляют кнопкой и отменяют клавишей Esc", flush=True)
 
-    # Увеличенный интерфейс: линия идёт ровно под мышью.
+    # Увеличенный интерфейс: линия идёт ровно под мышью. Подсказка провода закрыта, чтобы не лежала поверх точек окна.
+    page.keyboard.press("Escape")
     page.evaluate("document.documentElement.style.zoom = 1.25")
     page.get_by_role("button", name="Показать все окна").click()
     page.wait_for_timeout(300)

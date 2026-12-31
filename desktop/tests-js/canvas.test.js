@@ -235,3 +235,43 @@ test('Доска · ход, оборванный перезапуском, жд�
   const busy = live({busy: ['claude'], queued: []}, word('claude', 'Посмотрю код.'));
   assert.deepEqual([busy.key, busy.text, busy.step], ['work', 'Обдумывает задачу · 10 мин 2 с', 'Перепроверка подозрений']);
 });
+
+test('Доска · провод от чата к сайту и от сайта к чату — один и тот же', () => {
+  const chat = {...box('chat', 0, 0), kind: 'chat'}, site = {...box('site', 900, 700, 760, 560), kind: 'site'}, note = {...box('note', 0, 900, 280, 220), kind: 'note'};
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const drawn = {from_side: 'right', to_side: 'top', bends: [{at: .25, x: 40, y: -10}, {at: .8, x: 5, y: 60}]};
+  const there = g.directed(chat, site, drawn), back = g.directed(site, chat, g.turned(drawn));
+  assert.deepEqual([there.from.id, there.to.id], ['site', 'chat'], 'адрес отдаёт сайт');
+  assert.deepEqual(plain(there), plain(back));
+  assert.deepEqual(plain(there.shape), {from_side: 'top', to_side: 'right', bends: [{at: .2, x: 5, y: 60}, {at: .75, x: 40, y: -10}]});
+  // Нарисованная линия осталась на месте: те же точки, только с другого конца.
+  const spots = (from, to, shape) => plain(g.bendSpots(from, to, shape)).map(p => [Math.round(p.x), Math.round(p.y)]);
+  assert.deepEqual(spots(site, chat, there.shape), spots(chat, site, drawn).reverse());
+  assert.deepEqual(plain(g.turned({from_side: 'left'})), {to_side: 'left'});
+  assert.equal(g.directed(note, site), null, 'без чата провод ни к чему');
+  assert.equal(g.directed(chat, chat), null);
+  assert.equal(g.directed(note, chat).from.id, 'note');
+});
+
+test('Доска · подпись круга: номер, кто работает и сколько потрачено', () => {
+  const ctx = vm.createContext({names: {claude: 'Claude', codex: 'Codex'}, modeSpent: n => n ? n + ' токенов' : '', trCore: text => text});
+  vm.runInContext(read('canvas-cycle.js'), ctx);
+  const rules = {rounds: 5, tokens: 1000}, pair = {round: 2, max_rounds: 5, stage: 'reviewing', doer: 'claude', reviewer: 'codex', spent: 900, findings: []};
+  const label = (run, own = rules) => ctx.cycleLabel(own, run);
+  assert.equal(label(null), 'По кругу, до 5 проверок');
+  assert.equal(label({state: 'active', pair}), 'Круг 2 из 5 · Codex проверяет · 900 токенов');
+  assert.equal(label({state: 'active', pair: {...pair, stage: 'fixing'}}, {rounds: 0}), 'Круг 2 · Claude исправляет · 900 токенов');
+  assert.equal(label({state: 'active', testing: true, pair: {...pair, round: 0, spent: 0}}), 'Круг 1 из 5 · идёт проверка командой');
+  assert.equal(label({state: 'active', hold: 'Лимит исчерпан', pair: {...pair, spent: 0}}), 'Круг 2 из 5 · ждёт вас: Лимит исчерпан');
+  assert.equal(label({state: 'done', pair: {...pair, approved: true}}), 'Цель достигнута · 2 круга · 900 токенов');
+  assert.match(label({state: 'done', pair: {...pair, reason: 'Два круга подряд нет новых правок. Решите, что делать дальше.'}}), /^Два круга подряд нет новых правок · /);
+  const actions = run => [...ctx.cycleActions(run)];
+  assert.deepEqual([actions({state: 'active', pair}), actions({state: 'active', hold: 'x', pair}), actions({state: 'done', pair})], [['stop'], ['resume', 'stop'], []]);
+  assert.deepEqual(actions({state: 'done', pair: {...pair, findings: [{state: 'open'}]}}), ['resume']);
+  // Круг и ожидание не мешают друг другу: ядро такую доску не приняло бы.
+  const refuse = (wires, a, b) => ctx.cycleRefusal(wires, a, b, g.closesLoop);
+  assert.equal(refuse([{from: 'b', to: 'a', wait: true}], 'a', 'b'), '', 'встречное ожидание снимается само');
+  assert.match(refuse([{from: 'b', to: 'c', wait: true}, {from: 'c', to: 'a', wait: true}], 'a', 'b'), /ждут друг друга/);
+  assert.match(refuse([{from: 'a', to: 'c', cycle: {}}], 'a', 'b'), /только в одном круге/);
+  assert.ok(g.closesLoop(ctx.cycleWaits([{from: 'a', to: 'b', cycle: {}}]), 'b', 'a') && g.closesLoop(ctx.cycleWaits([{from: 'a', to: 'b', cycle: {}}]), 'a', 'b'));
+});

@@ -886,6 +886,12 @@ pub struct Room {
     /// Задания с проводов: ждут, пока чат освободится и начнёт выбранный режим.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub handed: Vec<String>,
+    /// Круг на доске, в котором этот чат исполнитель: идущий или последний.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<crate::cycle::CycleRun>,
+    /// Просьба круга, которую выполняет этот чат: проверить соседа или исправить своё.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle_ask: Option<crate::cycle::CycleAsk>,
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

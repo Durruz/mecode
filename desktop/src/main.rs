@@ -364,6 +364,7 @@ fn main() {
                 let hub = wire_hub.upgrade().ok_or("Mecode закрывается")?;
                 workflows::start_team_by_wire(&hub, &wire_runs, room, task)
             }));
+            let _ = hub.goal_checker.set(Box::new(workflows::check_in_project));
             let held_runs = runs.clone();
             let team_hub = hub.clone();
             let teams = std::sync::Arc::new(move |id: &str, action: &str, index: Option<usize>| {

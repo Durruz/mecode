@@ -68,13 +68,13 @@ window.mecodeCanvas = (() => {
   const byRoom = id => board.nodes.find(n => n.kind === "chat" && n.room === id);
   // Чат ещё не отдал соседям итог: отвечает, стоит в очереди, ведёт режим или команду, не взялся за задание с провода. То же считает ядро.
   const unfinished = room => Boolean(room && (room.busy?.length || room.queued?.length || room.persistent?.status === "active"
-    || pairRunning(room) && !room.pair.hold || room.teams?.length || room.handed?.length || room.resume));
+    || pairRunning(room) && !room.pair.hold || room.teams?.length || room.handed?.length || room.resume || room.cycle_ask || room.cycle?.state === "active"));
   // Почему чат молчит: сосед на проводе с ожиданием ещё не закончил.
   function waitText(n) {
     const room = rooms.get(n?.room), queued = Boolean(room?.queued?.length || room?.handed?.length);
     if (!room || !queued && room.busy?.length) return "";
     for (const wire of board.wires) {
-      if (!wire.wait || wire.to !== n.id || !queued && !wire.task?.trim()) continue;
+      if (!wire.wait || wire.cycle || wire.to !== n.id || !queued && !wire.task?.trim()) continue;
       const from = byId(wire.from), source = from?.kind === "chat" && rooms.get(from.room);
       if (!unfinished(source)) continue;
       if (source.teams?.some(team => team.ready)) return tr`Ждёт, когда вы перенесёте правки команды из «${labelOf(from)}»`;
@@ -231,7 +231,7 @@ window.mecodeCanvas = (() => {
     loaded = true;
     return !revision && !board.nodes.length;
   }
-  const wireOf = w => ({from: w.from, to: w.to, wait: Boolean(w.wait), task: w.task || "", ...(w.role && {role: w.role}), ...shapeOf(w)});
+  const wireOf = w => ({from: w.from, to: w.to, wait: Boolean(w.wait), task: w.task || "", ...(w.cycle && {cycle: w.cycle}), ...(w.role && {role: w.role}), ...shapeOf(w)});
   // Доска без окон команды: по ней видно, менял ли её кто-то, кроме ядра.
   const outline = view => { const {nodes, wires} = view.boards.find(b => b.id === "main"); return JSON.stringify([nodes.filter(n => !ofTeam(n.id)), wires.filter(w => !w.role).map(wireOf)]); };
   /** Ядро поставило окна команды. Берём их, а то, что человек двигает прямо сейчас, остаётся как у него. */
@@ -350,8 +350,8 @@ window.mecodeCanvas = (() => {
       const port = node("button", "cw-port");
       port.type = "button";
       port.dataset.side = side;
-      port.title = tr("Потяните линию к чату, который получит это содержимое. Как проведёте, так она и ляжет.");
-      port.setAttribute("aria-label", tr("Соединить с чатом"));
+      port.title = n.kind === "chat" ? tr("Потяните линию к другому окну. Как проведёте, так она и ляжет.") : tr("Потяните линию к чату, который получит это содержимое. Как проведёте, так она и ляжет.");
+      port.setAttribute("aria-label", n.kind === "chat" ? tr("Соединить с окном") : tr("Соединить с чатом"));
       port.tabIndex = -1; // с клавиатуры то же делает пункт меню «Связать с чатом…»
       port.onclick = () => startLink(n.id, side);
       return port;
@@ -650,13 +650,15 @@ window.mecodeCanvas = (() => {
           return dot;
         }));
       }
-      group.task = w.wait || w.role ? canvasPlain(w.task) : "";
+      group.task = w.cycle ? cycleLabel(w.cycle, cycleOf(w)) : w.wait || w.role ? canvasPlain(w.task) : "";
       if (w.role) group.dataset.role = w.role;
       else delete group.dataset.role;
       group.middle = shape.middle;
       if (from.color) group.dataset.color = from.color;
       else delete group.dataset.color;
-      group.classList.toggle("is-waiting", Boolean(w.wait));
+      group.classList.toggle("is-waiting", Boolean(w.wait && !w.cycle));
+      group.classList.toggle("is-cycle", Boolean(w.cycle));
+      group.classList.toggle("is-held", Boolean(w.cycle && cycleOf(w)?.hold));
       group.classList.toggle("is-chosen", chosenWire === key);
     }
     for (const old of known.values()) old.remove();
@@ -675,12 +677,44 @@ window.mecodeCanvas = (() => {
     }
     tasksZoom = zoom;
   }
+  // Круг лежит в чате исполнителя. Прошлый круг с другим соседом к этому проводу не относится.
+  const cycleOf = w => { const run = rooms.get(byId(w.from)?.room)?.cycle; return run?.peer === byId(w.to)?.room ? run : null; };
+  /** Включает или снимает «Повторять по кругу». `null` — снять. */
+  function setCycle(wire, rules) {
+    const refusal = rules && cycleRefusal(board.wires, wire.from, wire.to, g.closesLoop);
+    if (refusal) return void toast(refusal);
+    change(() => {
+      if (!rules) { delete wire.cycle; return; }
+      wire.cycle = rules;
+      // Чья очередь, решает круг: ожидание между этими двумя чатами только остановило бы обоих.
+      for (const w of board.wires) if (w === wire || w.from === wire.to && w.to === wire.from) w.wait = false;
+    });
+  }
+  function loopChats([doer, checker]) {
+    const between = board.wires.filter(w => !w.role && [w.from, w.to].includes(doer.id) && [w.from, w.to].includes(checker.id));
+    let wire = between.find(w => w.cycle) || between[0];
+    if (!wire?.cycle) {
+      const refusal = cycleRefusal(board.wires, doer.id, checker.id, g.closesLoop);
+      if (refusal) return toast(refusal);
+      if (!wire) change(() => board.wires.push({from: doer.id, to: checker.id}));
+      wire ||= board.wires.at(-1);
+      setCycle(wire, {...cycleDefaults});
+      toast(tr`«${labelOf(byId(wire.from))}» делает, «${labelOf(byId(wire.to))}» проверяет. Напишите первому чату задачу.`, true);
+    }
+    choose(null);
+    chosenWire = wireKey(wire);
+    paintWires();
+  }
+  async function cycleAct(roomId, action) {
+    try { await request(roomPath(roomId, "/cycle/" + action), "POST"); }
+    catch (error) { toast(errorText(error)); }
+  }
   function paintPill() {
     const group = chosenWire && [...lines.querySelectorAll(".canvas-wire")].find(el => el.dataset.key === chosenWire);
     pill.hidden = !group;
     if (!group) { chosenWire = null; return; }
     // Пока человек пишет задание, поле остаётся на месте вместе с курсором.
-    if (pill.dataset.key === chosenWire && document.activeElement?.matches(".canvas-pill-task")) return;
+    if (pill.dataset.key === chosenWire && document.activeElement?.matches(".canvas-pill-task, .cycle-form input, .cycle-form select")) return;
     const key = pill.dataset.key = chosenWire, [from, to] = key.split(">").map(byId);
     // Доску могли перечитать, пока открыта подсказка: правим провод, который лежит на ней сейчас.
     const own = () => board.wires.find(w => wireKey(w) === key), wire = own();
@@ -689,23 +723,42 @@ window.mecodeCanvas = (() => {
       : own()?.role === "read" ? tr`«${labelOf(to)}» проверяет работу «${labelOf(from)}»`
       : own()?.role && !ofTeam(to.id) ? tr`Итог проверки возвращается в «${labelOf(to)}»`
       : own()?.role ? own().role === "fix" ? tr`«${labelOf(to)}» исправляет то, что нашла проверка` : tr`«${labelOf(to)}» получил задачу из «${labelOf(from)}»`
+      : own()?.cycle ? cycleOf(own()) ? cycleLabel(own().cycle, cycleOf(own())) : tr`«${labelOf(from)}» делает, «${labelOf(to)}» проверяет, замечания возвращаются сами. Круг начнётся с вашей задачи первому чату`
       : own()?.wait && own().task?.trim() ? tr`Когда «${labelOf(from)}» ответит, «${labelOf(to)}» начнёт сам с этим заданием`
       : tr`Последний ответ из «${labelOf(from)}» уйдёт в «${labelOf(to)}» со следующим запросом`;
     const parts = [node("span", "", what())];
-    if (from.kind === "chat" && wire && !wire.role) {
+    const tick = (text, checked, set) => {
       const label = node("label", "canvas-pill-wait"), box = node("input");
       box.type = "checkbox";
-      box.checked = Boolean(wire.wait);
-      box.addEventListener("change", () => {
+      box.checked = checked;
+      box.addEventListener("change", () => set(box));
+      label.append(box, text);
+      parts.push(label);
+    };
+    if (from.kind === "chat" && wire && !wire.role) {
+      if (!wire.cycle) tick(tr("Ждать ответа"), Boolean(wire.wait), box => {
         // Ядро такую доску не примет, и перестали бы сохраняться все правки.
-        if (box.checked && g.closesLoop(board.wires.filter(w => w.wait), from.id, to.id)) {
+        if (box.checked && g.closesLoop(cycleWaits(board.wires), from.id, to.id)) {
           box.checked = false;
-          return toast(tr("Чаты ждали бы друг друга по кругу. Сначала снимите «Ждать ответа» с другого провода."));
+          return toast(tr("Чаты ждали бы друг друга вечно. Чтобы они работали по очереди, включите «Повторять по кругу»."));
         }
         change(() => { own().wait = box.checked; });
       });
-      label.append(box, tr("Ждать ответа"));
-      parts.push(label);
+      tick(tr("Повторять по кругу"), Boolean(wire.cycle), box => { setCycle(own(), box.checked ? {...cycleDefaults} : null); paintWires(); });
+    }
+    if (wire?.cycle) {
+      const run = cycleOf(wire);
+      for (const action of cycleActions(run)) parts.push(settingsButton(action === "stop" ? tr("Стоп") : tr("Продолжить"), () => cycleAct(from.room, action), "canvas-pill-remove canvas-pill-act"));
+      if (run?.state !== "active") {
+        const swap = settingsButton(tr("Поменять роли"), () => {
+          const w = own(), turned = g.turned(shapeOf(w));
+          change(() => { [w.from, w.to] = [w.to, w.from]; reshape(w, turned); });
+          chosenWire = wireKey(w);
+          paintWires();
+        }, "canvas-pill-remove");
+        swap.title = tr`Делать будет «${labelOf(to)}», а проверять «${labelOf(from)}»`;
+        parts.push(swap);
+      }
     }
     if (wire && g.drawn(wire)) {
       const straighten = settingsButton(tr("Выпрямить"), () => change(() => reshape(own())), "canvas-pill-remove canvas-pill-straight");
@@ -713,7 +766,14 @@ window.mecodeCanvas = (() => {
       parts.push(straighten);
     }
     parts.push(settingsButton(tr("Убрать"), () => removeWire(key), "canvas-pill-remove"));
-    if (from.kind === "chat" && wire?.wait) {
+    if (wire?.cycle) parts.push(cycleForm(wire.cycle, values => {
+      const next = {...own().cycle, ...values}, endless = !next.rounds && !next.tokens;
+      if (endless) next.tokens = cycleDefaults.tokens;
+      document.activeElement?.blur();
+      change(() => { own().cycle = next; });
+      if (endless) toast(tr("Без предела кругов остаётся предел токенов: иначе круг было бы нечему остановить."));
+    }));
+    else if (from.kind === "chat" && wire?.wait) {
       const task = node("textarea", "canvas-pill-task");
       task.rows = 2;
       task.maxLength = 4000;
@@ -733,7 +793,7 @@ window.mecodeCanvas = (() => {
       });
       parts.push(task);
     }
-    pill.classList.toggle("has-task", Boolean(wire?.wait));
+    pill.classList.toggle("has-task", Boolean(wire?.wait || wire?.cycle));
     const held = pill.contains(document.activeElement);
     pill.replaceChildren(...parts);
     // Галочку перерисовали под рукой: без фокуса Esc и пробел ушли бы мимо подсказки.
@@ -757,10 +817,11 @@ window.mecodeCanvas = (() => {
   function connect(from, to, shape = null) {
     linking = null;
     root.classList.remove("is-linking");
-    const target = byId(to);
-    if (!byId(from) || !target || from === to) return;
-    if (target.kind !== "chat") return toast(tr("Провод ведёт в чат: заметка и сайт запросов не получают."));
-    if (shape) shape = g.plain(byId(from), target, shape);
+    if (!byId(from) || !byId(to) || from === to) return;
+    const way = g.directed(byId(from), byId(to), shape);
+    if (!way) return toast(tr("Один конец провода должен быть у чата."));
+    const target = way.to;
+    [from, to, shape] = [way.from.id, target.id, way.shape && g.plain(way.from, target, way.shape)];
     const known = board.wires.find(w => w.from === from && w.to === to);
     if (known) {
       // Линию провели заново: провод остаётся тем же, с ожиданием и заданием, и ложится по новому пути.
@@ -775,7 +836,8 @@ window.mecodeCanvas = (() => {
   function startLink(from, side) {
     linking = {from, side};
     root.classList.add("is-linking");
-    toast(tr("Выберите чат, который получит содержимое этого окна. Esc — отмена."));
+    toast(byId(from)?.kind === "chat" ? tr("Выберите окно. Чат получит ответ отсюда, а содержимое заметки или сайта придёт сюда. Esc — отмена.")
+      : tr("Выберите чат, который получит содержимое этого окна. Esc — отмена."));
   }
   // Свет бежит один раз и только тогда, когда контекст действительно ушёл.
   function pulse(wires) {
@@ -804,6 +866,7 @@ window.mecodeCanvas = (() => {
     const chats = many.filter(n => n.kind === "chat").length;
     picked.replaceChildren(node("strong", "", tr`Выбрано: ${many.length}`),
       ...(chats ? [button(tr("Обсудить вместе"), () => void discuss(many))] : []),
+      ...(chats === 2 && many.length === 2 ? [button(tr("Повторять по кругу"), () => loopChats(many))] : []),
       button(tr("Выстроить"), event => arrangeMenu(event.currentTarget)),
       button(tr("Цвет"), event => openMenu([{colors: many}], event.currentTarget)),
       button(tr("Убрать с доски"), () => remove(many), "danger"),
@@ -1076,7 +1139,7 @@ window.mecodeCanvas = (() => {
     }
     if (n.kind === "site") items.push({label: tr("Открыть в браузере"), disabled: !n.url, run: () => openOutside(n.url)});
     items.unshift({label: full === n.id ? tr("Свернуть") : tr("Развернуть"), hint: full === n.id ? "Esc" : "", run: () => toggleFull(n.id)});
-    if (!full) items.push({label: tr("Связать с чатом…"), run: () => startLink(n.id)});
+    if (!full) items.push({label: n.kind === "chat" ? tr("Связать с окном…") : tr("Связать с чатом…"), run: () => startLink(n.id)});
     items.push("-", {colors: [n]}, "-", {label: tr("Убрать с доски"), hint: "Del", danger: true, run: () => remove([n])});
     openMenu(items, trigger, at);
   }
@@ -1292,7 +1355,7 @@ window.mecodeCanvas = (() => {
         const p = g.toWorld(camera, pointOf(e)), last = trail.at(-1);
         // Частые точки ничего не добавляют, а считать линию пришлось бы дольше.
         if (!last || Math.hypot(p.x - last.x, p.y - last.y) * camera.zoom > 3) trail.push(p);
-        const next = windowAt(e)?.dataset.id, target = next !== id && byId(next)?.kind === "chat" ? seat(byId(next)) : null;
+        const next = windowAt(e)?.dataset.id, target = g.directed(byId(id), byId(next)) ? seat(byId(next)) : null;
         line = g.trace(from, side, trail.at(-1) === p ? trail : [...trail, p], target, camera.zoom, target ? others.filter(n => n.id !== next) : []);
         loose.setAttribute("d", line.d);
         mark(next, target && line.side);
@@ -1501,6 +1564,7 @@ window.mecodeCanvas = (() => {
     if (ctrl || event.altKey) return;
     if (event.key === " ") { panKey = true; root.classList.add("can-pan"); return event.preventDefault(); }
     if (["Delete", "Backspace"].includes(event.key)) return done(() => { if (chosenWire) removeWire(chosenWire); else if (chosen.length) remove(chosen); });
+    if (linking && event.key === "Enter" && view) return done(() => connect(linking.from, view.dataset.id, linking.side && {from_side: linking.side}));
     if (event.key === "Enter" && chosen.length === 1) return done(() => enter(chosen[0]));
     if (["=", "+"].includes(event.key)) return done(() => zoomBy(1.25));
     if (event.key === "-") return done(() => zoomBy(1 / 1.25));
@@ -1603,6 +1667,8 @@ window.mecodeCanvas = (() => {
         const n = byRoom(roomId);
         if (n) { refreshWindow(n.id); windows.get(n.id)?.pane?.paintTurn(); }
       }
+      // Номер круга, кто работает и сколько потрачено, написано на самом проводе.
+      if (event.type === "room_updated" && board.wires.some(w => w.cycle && byId(w.from)?.room === id)) paintWires();
     });
   }
   function sees(roomId) {

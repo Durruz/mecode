@@ -414,6 +414,7 @@ async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Sen
 }
 
 mod crew;
+pub use crew::check_in_project;
 pub mod team;
 mod team_git;
 pub use team::TeamPlan;

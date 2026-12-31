@@ -142,6 +142,7 @@ fn api_routes() -> Router<Arc<Hub>> {
         .route("/api/rooms/{id}/target", put(set_target))
         .route("/api/rooms/{id}/mode", put(set_mode))
         .route("/api/rooms/{id}/resume", put(set_resume))
+        .route("/api/rooms/{id}/cycle/{action}", post(cycle_action))
         .route("/api/rooms/{id}/agents/{agent}/raise", post(raise_model))
         .route("/api/rooms/{id}/changes/{seq}", get(change_diff).put(undo_changes))
         .route("/api/rooms/{id}/parent", put(set_parent))
@@ -894,6 +895,16 @@ struct ResumeUpdate {
 /// Продолжить, когда обновится лимит. `wait: false` отменяет ожидание.
 async fn set_resume(State(hub): State<Arc<Hub>>, Path(id): Path<String>, Json(body): Json<ResumeUpdate>) -> ApiResult<serde_json::Value> {
     hub.set_resume(&id, body.agent, body.wait)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Круг на доске: `resume` продолжает остановленный, `stop` останавливает оба чата.
+async fn cycle_action(State(hub): State<Arc<Hub>>, Path((id, action)): Path<(String, String)>) -> ApiResult<serde_json::Value> {
+    match action.as_str() {
+        "resume" => hub.resume_cycle(&id)?,
+        "stop" => hub.stop_cycle(&id)?,
+        _ => return Err(anyhow::anyhow!("неизвестное действие").into()),
+    }
     Ok(Json(json!({ "ok": true })))
 }
 

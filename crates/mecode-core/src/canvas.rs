@@ -86,6 +86,9 @@ pub struct Wire {
     pub to_side: Option<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bends: Vec<Bend>,
+    /// «Повторять по кругу»: чат `from` делает, чат `to` проверяет, замечания сами возвращаются. Ждать ответа такому проводу не нужно.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<crate::cycle::CycleRules>,
     /// Провод провела команда: что по нему идёт. От этого зависит цвет линии. Пусто — провод человека.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
@@ -169,6 +172,11 @@ impl Default for Canvas {
     }
 }
 
+impl Wire {
+    /// Чат на конце ждёт ответа соседа. Круг сам решает, чей сейчас ход, и ожиданием не считается.
+    pub fn waits(&self) -> bool { self.wait && self.cycle.is_none() }
+}
+
 impl Board {
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|node| node.id == id)
@@ -223,7 +231,7 @@ impl Board {
     fn lead(&mut self, from: &str, to: &str, role: Role, task: String) {
         match self.wires.iter_mut().find(|wire| wire.from == from && wire.to == to) {
             Some(known) => (known.role, known.task) = (Some(role), task),
-            None => self.wires.push(Wire { from: from.into(), to: to.into(), wait: false, task, from_side: None, to_side: None, bends: Vec::new(), role: Some(role), seen: BTreeMap::new() }),
+            None => self.wires.push(Wire { from: from.into(), to: to.into(), wait: false, task, from_side: None, to_side: None, bends: Vec::new(), cycle: None, role: Some(role), seen: BTreeMap::new() }),
         }
     }
 
@@ -270,7 +278,13 @@ impl Board {
             }
         }
         let mut pairs = HashSet::new();
+        let mut looped = HashSet::new();
         for wire in &self.wires {
+            if let Some(rules) = &wire.cycle {
+                ensure!(self.node(&wire.from).is_some_and(|node| node.kind == NodeKind::Chat), "по кругу работают только два чата");
+                ensure!(looped.insert(wire.from.as_str()) && looped.insert(wire.to.as_str()), "чат может быть только в одном круге");
+                rules.validate()?;
+            }
             ensure!(wire.from != wire.to && ids.contains(wire.from.as_str()), "провод ни к чему не подключён");
             ensure!(self.node(&wire.to).is_some_and(|node| node.kind == NodeKind::Chat), "провод должен вести в чат");
             ensure!(pairs.insert((wire.from.as_str(), wire.to.as_str())), "такой провод уже есть");
@@ -282,9 +296,12 @@ impl Board {
             );
         }
         // Провода с ожиданием не должны замыкаться в круг: иначе чаты будут ждать друг друга вечно.
+        // Чаты одного круга заканчивают вместе. Ожидание между ними, даже через третий чат, остановило бы оба.
+        let pair: HashMap<&str, &str> = self.wires.iter().filter(|wire| wire.cycle.is_some()).map(|wire| (wire.to.as_str(), wire.from.as_str())).collect();
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
-        for wire in self.wires.iter().filter(|wire| wire.wait) {
-            edges.entry(wire.from.as_str()).or_default().push(wire.to.as_str());
+        for wire in self.wires.iter().filter(|wire| wire.waits()) {
+            let [from, to] = [wire.from.as_str(), wire.to.as_str()].map(|id| pair.get(id).copied().unwrap_or(id));
+            edges.entry(from).or_default().push(to);
         }
         fn cyclic<'a>(node: &'a str, edges: &HashMap<&'a str, Vec<&'a str>>, active: &mut HashSet<&'a str>, done: &mut HashSet<&'a str>) -> bool {
             if done.contains(node) { return false; }
@@ -362,7 +379,7 @@ mod tests {
     }
 
     fn wire(from: &str, to: &str) -> Wire {
-        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), from_side: None, to_side: None, bends: Vec::new(), role: None, seen: BTreeMap::new() }
+        Wire { from: from.into(), to: to.into(), wait: false, task: String::new(), from_side: None, to_side: None, bends: Vec::new(), cycle: None, role: None, seen: BTreeMap::new() }
     }
 
     fn waiting(from: &str, to: &str) -> Wire {
@@ -393,6 +410,16 @@ mod tests {
         board(nodes(), vec![waiting("a", "b"), waiting("b", "a")]).validate().unwrap_err();
         board(nodes(), vec![waiting("a", "b"), waiting("b", "c"), waiting("c", "a")]).validate().unwrap_err();
         board(nodes(), vec![waiting("n", "a"), waiting("a", "n")]).validate().unwrap_err();
+        // Круг из двух чатов — другое дело: у него есть предел, и он сам решает, чей ход.
+        let looped = |from: &str, to: &str| Wire { cycle: Some(Default::default()), ..waiting(from, to) };
+        board(nodes(), vec![looped("a", "b"), wire("b", "a"), waiting("b", "c")]).validate().unwrap();
+        for bad in [vec![looped("a", "b"), waiting("b", "a")], vec![looped("a", "b"), waiting("b", "c"), waiting("c", "a")]] {
+            board(nodes(), bad).validate().unwrap_err();
+        }
+        for bad in [vec![looped("a", "b"), looped("b", "c")], vec![looped("n", "a")], vec![looped("a", "b"), looped("b", "a")],
+            vec![Wire { cycle: Some(crate::cycle::CycleRules { rounds: 0, tokens: 0, ..Default::default() }), ..wire("a", "b") }]] {
+            board(nodes(), bad).validate().unwrap_err();
+        }
         let task = |length| Wire { task: "я".repeat(length), ..waiting("a", "b") };
         board(nodes(), vec![task(MAX_TASK_CHARS)]).validate().unwrap();
         board(nodes(), vec![task(MAX_TASK_CHARS + 1)]).validate().unwrap_err();
