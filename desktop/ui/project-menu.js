@@ -123,7 +123,7 @@ const projectMenu = (() => {
     services: {name: tr("Локальные сервисы"), run: press("open-services")},
     cloud: {name: tr("Облачные агенты"), run: press("open-cloud"), skip: () => $("open-cloud").hidden}
   };
-  const groups = [[tr("Открыть"), ["folder", "site", "github"]], [tr("Посмотреть¦раздел меню"), ["files", "changes", "commit", "tasks", "browser", "terminal"]],
+  const groups = [[tr("Открыть"), ["folder", "site", "github"]], [tr("Посмотреть¦раздел"), ["files", "changes", "commit", "tasks", "browser", "terminal"]],
     [tr("Вид"), ["split", "desk", "panel", "minimal", "design"]], [tr("Инструменты"), ["monitor", "services", "cloud"]]];
   const shortcut = action => action.key && settingsPreferences.shortcuts ? bbShortcutOf(action.key) : "";
 

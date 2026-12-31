@@ -4,15 +4,15 @@
 
 **Chat with agents, project files, Git and a terminal in one window.** Let Codex look into a problem, hand the task to Claude Code or FreeHand and check the result next to the conversation.
 
-<a href="https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.15.1 for Windows x64"></a>
+<a href="https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.15.2 for Windows x64"></a>
 
-**Linux:** [x86_64](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x86_64.AppImage) · [ARM](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_aarch64.AppImage) · [how to start it](docs/LINUX.md) (in Russian)
+**Linux:** [x86_64](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x86_64.AppImage) · [ARM](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_aarch64.AppImage) · [how to start it](docs/LINUX.md) (in Russian)
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
 [User guide](docs/en/USER-GUIDE.md) · [Settings](docs/en/SETTINGS.md) · [All releases](https://github.com/Durruz/mecode/releases) · [Report a bug](https://github.com/Durruz/mecode/issues/new)
 
-In **Mecode 0.15.1** chats on the canvas hand work to each other: connect them with wires, write the tasks and send one message. The three ways to work, the model and the reasoning level are now chosen right in the canvas cards.
+**Mecode 0.15.2** shows who is working now, what they changed and whether the tests passed, and sends your comments to the agent [with one button](#reviewing-an-agents-work). [Context optimization](#a-slower-limit) shows where your limit goes.
 
 The interface is in English and Russian. You choose the language on the first launch, or later in **Settings → General**.
 
@@ -37,6 +37,18 @@ Wires also pass notes and site addresses. To ask everyone at once, select the ca
 **Run recording** shows who worked when, what was passed on and where it broke. You can repeat the work from any step.
 
 ![A run recording on the canvas: tracks of the participants and what they passed on](docs/screenshots/replay-en.png)
+
+## Reviewing an agent's work
+
+The **Changes** tab (**Alt+3**) holds everything you need to accept the work: how the run went, the tests and the files with their differences. Point at a line, click **+** and write a comment. **Request changes** sends all comments to the agent at once. [More](docs/en/USER-GUIDE.md#reviewing-an-agents-work)
+
+![The Changes tab: the tests passed, the difference in a file, a comment on a line and the Request changes and Accept buttons](docs/screenshots/changes-en.png)
+
+## A slower limit
+
+**Settings → Context optimization** measures how many tokens every Claude and Codex request takes and shows what can be left out. In our measurements a short skill list made Claude requests 17% smaller, and helpers on Haiku instead of Sonnet did the same task at 2.3 times lower cost. [All measurements](docs/en/SETTINGS.md#context-optimization)
+
+<img src="docs/screenshots/context-en.png" width="640" alt="Request size: Claude 28.9K tokens with default settings and 23.1K now, Codex 14.3K and 12.9K">
 
 ## Mecode on a phone
 
@@ -73,7 +85,7 @@ All three work with Claude, Codex and models connected through an API. [How to u
 
 ## First launch
 
-1. Download **[Mecode_0.15.1_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
+1. Download **[Mecode_0.15.2_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe)** and run it. The **Source code** archive is not an installer. Installing WebView2 may need the internet.
 2. The wizard starts with the language. It installs the programs you are missing, including Claude Code and Codex, and helps you sign in. You can skip any step. If you are updating, back up important data and close Mecode first.
 3. Choose a project folder, create a chat and pick a recipient. Subscriptions and API keys are not included.
 
@@ -85,10 +97,10 @@ All three work with Claude, Codex and models connected through an API. [How to u
 For in-app updates Mecode verifies the Tauri signature itself. When you install manually, Windows may warn about an unknown publisher because the EXE has no Authenticode signature. Run this in the download folder:
 
 ```powershell
-Get-FileHash .\Mecode_0.15.1_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.15.2_x64-setup.exe -Algorithm SHA256
 ```
 
-Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.15.1/Mecode_0.15.1_x64-setup.exe.sha256). If they differ, do not run the file.
+Compare the `Hash` line with the [SHA-256 from the release](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe.sha256). If they differ, do not run the file.
 </details>
 
 **Updating.** From 0.10.1 on, click the version number next to settings, then **Check for updates** and **Update**. With 0.10.0 and older, finish your tasks, close Mecode and run the new installer over the current version. [Update settings](docs/en/SETTINGS.md#mecode-updates)

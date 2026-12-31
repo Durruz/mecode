@@ -4,9 +4,9 @@
 
 | Компьютер | Какой файл скачать |
 |---|---|
-| Обычный ПК или ноутбук (x86_64) | `Mecode_0.15.1_x86_64.AppImage` |
-| Компьютер на ARM (aarch64) | `Mecode_0.15.1_aarch64.AppImage` |
-| Сервер без экрана | `mecode-server-0.15.1-x86_64` или `mecode-server-0.15.1-aarch64` |
+| Обычный ПК или ноутбук (x86_64) | `Mecode_0.15.2_x86_64.AppImage` |
+| Компьютер на ARM (aarch64) | `Mecode_0.15.2_aarch64.AppImage` |
+| Сервер без экрана | `mecode-server-0.15.2-x86_64` или `mecode-server-0.15.2-aarch64` |
 
 Какой у вас компьютер, покажет `uname -m`. Файлы лежат в [релизах](https://github.com/Durruz/mecode/releases/latest).
 
@@ -17,8 +17,8 @@
 Разрешите запуск файла в его свойствах или в терминале и откройте его:
 
 ```sh
-chmod +x Mecode_0.15.1_x86_64.AppImage
-./Mecode_0.15.1_x86_64.AppImage
+chmod +x Mecode_0.15.2_x86_64.AppImage
+./Mecode_0.15.2_x86_64.AppImage
 ```
 
 Если система пишет, что нет FUSE, добавьте `--appimage-extract-and-run`.
@@ -47,8 +47,8 @@ sudo apt install ca-certificates libgtk-3-0 libgl1 libegl1 libgbm1 libsecret-too
 ## Сервер без экрана
 
 ```sh
-chmod +x mecode-server-0.15.1-x86_64
-./mecode-server-0.15.1-x86_64 --no-open --port 39899
+chmod +x mecode-server-0.15.2-x86_64
+./mecode-server-0.15.2-x86_64 --no-open --port 39899
 ```
 
 Сервер слушает только `127.0.0.1` и печатает ссылку с временным ключом. Не пересылайте её и не публикуйте журнал запуска. С другого компьютера пробросьте порт: `ssh -L 39899:127.0.0.1:39899 user@host`. Остановить — Ctrl+C.

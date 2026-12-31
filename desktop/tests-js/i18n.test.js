@@ -59,6 +59,8 @@ for(const code of languages)test(`словарь ${code} полный и без 
       assert.ok(all[part].has(key),`текста больше нет, уберите его: node desktop/i18n/i18n.mjs prune ${code} · ${key.slice(0,60)}`);
       assert.equal(holes(value),holes(key),key);
       assert.ok(value.trim() && value===value.trim(),key);
+      // Из русского текста убирается одно слово после «¦», остальное увидел бы человек.
+      assert.ok(!/¦\S*\s/.test(key),`пометка после «¦» должна быть одним словом: ${key}`);
     }
   }
   const forms=new Intl.PluralRules(code).resolvedOptions().pluralCategories.length;
