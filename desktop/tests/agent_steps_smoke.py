@@ -91,7 +91,9 @@ def check(page, folder, _url):
     # Команда идёт: видно одно текущее действие, а сделанное раньше свёрнуто.
     page.locator(".turn-phase", has_text="Прогнать тесты ядра").wait_for()
     assert card.locator(".turn-detail").is_hidden() and "cargo test" not in card.inner_text(), card.inner_text()
-    assert steps.locator("ol").is_hidden() and "Все шаги · 5" in steps.locator("summary").inner_text(), steps.inner_text()
+    # Одна строка без рамки: точки, действие, время. Имя агента не нужно, пока работает он один.
+    assert steps.locator("ol").is_hidden() and card.locator(".turn-name").is_hidden() and card.bounding_box()["height"] < 40, card.bounding_box()
+    assert card.locator(".turn-dots i").count() == 4 and card.locator(".turn-count").text_content() == "Все шаги · 5"
     assert log() == ["Чтение tokens.rs, hub.rs", "Поиск «fn estimate»", "Правка tokens.rs · +2 −1"], log()
     page.wait_for_timeout(1200)
     page.screenshot(path=str(out / "steps-card.png"), animations="disabled")
@@ -112,7 +114,7 @@ def check(page, folder, _url):
     assert steps.locator(".is-helper").count() == 1 and steps.locator(".is-failed .turn-step-text").all_text_contents() == ["Чтение runs.rs"]
     assert "abcdef123" not in card.evaluate("card=>card.outerHTML")
     steps.locator("summary").click()
-    assert "Все шаги · 8" in card.locator(".turn-recent summary").inner_text()
+    assert card.locator(".turn-count").inner_text() == "Все шаги · 8"
     assert card.locator(".turn-recent li").count() == 7
     page.screenshot(path=str(out / "steps-all.png"), animations="disabled")
     for width in (390, 640):

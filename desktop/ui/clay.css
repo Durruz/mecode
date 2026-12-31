@@ -130,7 +130,6 @@
   & :is(.syntax-string, .syntax-added) { color: var(--clay-string); }
   & .syntax-number { color: var(--clay-number); }
   & .day-divider { color: var(--muted); }
-  & .turn-card { background: var(--raised); border-color: transparent; border-radius: 14px; box-shadow: var(--clay-shadow); }
   & .turn-board { border-color: transparent; background: transparent; color: var(--muted); }
   & .turn-board:hover { background: var(--hover); color: var(--text); border-color: transparent; }
   & #jump-latest { border-color: var(--line); box-shadow: var(--clay-shadow); }

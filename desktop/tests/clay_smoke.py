@@ -169,7 +169,7 @@ def check(page, folder, _url):
     go.unlink()
     draft.fill("Вторая задача")
     draft.press("Enter")
-    wait("document.querySelector('.turn-card')?.getBoundingClientRect().height>60")
+    wait("document.querySelector('.turn-card')?.getBoundingClientRect().height>20")
     wait(gap + "<2")
     assert jump.is_hidden()
     go.touch()

@@ -164,7 +164,9 @@ function turnSignal(roomId, agent, activity) {
 
 function formatElapsed(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
-  return total < 60 ? tr`${total} с` : tr`${Math.floor(total / 60)} мин ${total % 60} с`;
+  if (total < 60) return tr`${total} с`;
+  const minutes = Math.floor(total / 60), seconds = total % 60;
+  return minutes < 60 ? tr`${minutes} мин ${seconds} с` : tr`${Math.floor(minutes / 60)} ч ${minutes % 60} мин ${seconds} с`;
 }
 
 document.addEventListener("visibilitychange", tickLiveTurns);

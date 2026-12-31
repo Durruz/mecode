@@ -1,15 +1,30 @@
-.turn-activity{display:grid;gap:6px;max-height:min(38vh,300px);overflow:auto;margin:0 0 9px;overscroll-behavior:contain}
+.turn-activity{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;max-height:min(38vh,300px);overflow:auto;margin:0 0 6px;overscroll-behavior:contain}
 .turn-activity[hidden],.turn-card [hidden]{display:none!important}
-.turn-card{min-width:0;background:color-mix(in srgb,var(--accent) 5%,var(--page));border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:12px;padding:10px 13px;font-size:12px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
-.turn-head{display:flex;align-items:center;gap:8px;min-width:0}
-.turn-phase{min-width:0;font-weight:600;overflow-wrap:anywhere}
-.turn-name{color:var(--accent);max-width:30%}
-.turn-time{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
-.turn-card code{display:block;font:12px/1.5 Consolas,monospace;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.turn-card .turn-detail{padding-top:4px;max-height:3em;overflow:auto;font:inherit;font-size:12px;line-height:1.5;color:var(--muted)}
-.turn-warning,.turn-failed .turn-phase{display:block;color:light-dark(#964600,#ffc07a);font-size:12px;margin-top:3px}
-.turn-recent{margin-top:5px;color:var(--muted)}
-.turn-recent summary{cursor:pointer;width:fit-content}
+/* Работа агента: одна строка над полем ввода, без рамки. */
+.turn-card{min-width:0;font-size:13px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.turn-line{display:flex;align-items:center;gap:8px;box-sizing:border-box;width:fit-content;max-width:100%;min-height:28px;padding:2px 9px 2px 5px;border-radius:8px;list-style:none;cursor:pointer}
+.turn-line::-webkit-details-marker{display:none}
+.turn-line::after{content:"";flex:none;width:11px;height:11px;margin-left:-1px;background:currentColor;opacity:.85;mask:var(--i-chevron) center/contain no-repeat;rotate:-90deg;transition:rotate 160ms ease}
+.turn-recent[open]>.turn-line::after{rotate:0deg}
+.turn-line:hover,.turn-recent[open]>.turn-line{color:var(--text)}
+.turn-line:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.turn-dots{flex:none;display:grid;grid-template-columns:3px 3px;gap:5px;margin:0 4px 0 1px}
+.turn-dots i{width:3px;height:3px;border-radius:50%;background:var(--accent);animation:turn-dot 1.25s ease-in-out infinite}
+.turn-dots i:nth-child(2){animation-delay:.16s}.turn-dots i:nth-child(4){animation-delay:.32s}.turn-dots i:nth-child(3){animation-delay:.48s}
+@keyframes turn-dot{0%,55%,100%{opacity:.4;transform:scale(.85)}22%{opacity:1;transform:scale(1.35)}}
+.turn-name{flex:none;color:var(--text);font-weight:600}
+.turn-phase,.turn-detail{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.turn-phase{flex-shrink:.4}
+.turn-detail{opacity:.8}
+.turn-time{flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
+.turn-warning{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.turn-warning,.turn-failed .turn-phase,.turn-card[data-phase=stalled] .turn-phase{color:light-dark(#964600,#ffc07a)}
+.turn-card[data-phase=stalled] .turn-dots i{background:light-dark(#964600,#ffc07a);animation-duration:2.6s}
+.turn-more{padding:4px 5px 6px 27px}
+.turn-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+.turn-count{margin-right:auto;font-size:12.5px}
+.turn-more ol{max-height:180px;overflow:auto}
+.turn-more li{flex-wrap:wrap}
 .turn-card ol{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:3px}
 .turn-card li{display:flex;align-items:baseline;gap:8px;min-width:0;color:var(--muted);font-size:12.5px;line-height:1.45}
 .turn-card li::before{content:"✓";flex:none;width:12px;color:var(--accent);font-size:11px}
@@ -18,16 +33,13 @@
 .turn-card li.is-helper{padding-left:16px}
 .turn-step-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .turn-card li time{flex:none;margin-left:auto;font-variant-numeric:tabular-nums;opacity:.8}
-.turn-recent ol{max-height:180px;overflow:auto}
-.turn-recent li{flex-wrap:wrap}
 .turn-card .turn-step-raw{flex:1 0 calc(100% - 20px);margin-left:20px;color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .turn-board{background:var(--page);border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px;color:var(--text);cursor:pointer}
 .turn-board:hover{border-color:var(--accent)}
 .turn-ask{white-space:nowrap;flex-shrink:0}
-.turn-queued{display:block;color:var(--muted);font-size:12px;margin-top:3px}
-@media(max-width:720px){.turn-head{flex-wrap:wrap}.turn-phase{order:4;flex-basis:100%}.turn-card{padding:7px 10px}.turn-activity{max-height:24vh}}
+.turn-queued{display:block;padding-left:27px;font-size:12px}
+@media(max-width:720px){.turn-line{min-height:34px}.turn-activity{max-height:30vh}}
 .composer-area:has(.turn-activity:not([hidden])) .composer-companions{display:none}
-.turn-card .turn-phase,.turn-card .turn-name{font-size:13px}
 
 /* План агента: в карточке хода и под ответом. */
 .agent-plan{min-width:0;color:var(--text);font-size:13px;line-height:1.45}
@@ -42,9 +54,9 @@
 .plan-step[data-state=in_progress] .plan-mark{border:1.5px solid color-mix(in srgb,var(--accent) 60%,transparent)}
 .is-live .plan-step[data-state=in_progress] .plan-mark{border-color:var(--line-strong,var(--line));border-top-color:var(--accent);animation:agent-spin .9s linear infinite}
 .plan-step[data-state=completed] .plan-mark{border:0;border-radius:0;background:var(--accent);mask:var(--i-check) center/contain no-repeat}
-.turn-card .agent-plan{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.turn-card .agent-plan{margin:0 0 7px;padding-left:4px}
 .turn-card .plan-steps{position:relative;max-height:132px;overflow:auto;overscroll-behavior:contain}
 .message-content>.agent-plan{width:fit-content;max-width:100%;min-width:min(260px,100%);margin-top:12px;padding:11px 14px;border:1px solid var(--line);border-radius:12px}
 .message-content>.agent-plan:has(+ .reply-steps,+ .reply-part){margin-bottom:12px}
-:root:is([data-animations=false],[data-animations=off]) .plan-mark{animation:none!important}
-@media(prefers-reduced-motion:reduce){.is-live .plan-step[data-state=in_progress] .plan-mark{animation-duration:3s}}
+:root:is([data-animations=false],[data-animations=off]) :is(.plan-mark,.turn-dots i){animation:none!important}
+@media(prefers-reduced-motion:reduce){.turn-dots i{animation:none}.is-live .plan-step[data-state=in_progress] .plan-mark{animation-duration:3s}}

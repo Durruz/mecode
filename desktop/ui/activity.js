@@ -423,6 +423,13 @@ function tickLiveTurns() {
   if (connected && !document.hidden) refreshLiveTurns();
 }
 
+// Четыре бегущие точки. Меняются только прозрачность и масштаб: их ведёт видеокарта.
+function turnDots() {
+  const dots=node("span","turn-dots");
+  dots.setAttribute("aria-hidden","true");
+  dots.append(node("i"),node("i"),node("i"),node("i"));
+  return dots;
+}
 function refreshLiveTurns(){
   const mount=$("turn-activity");
   const source=rooms.get(activeId);
@@ -439,28 +446,27 @@ function refreshLiveTurns(){
     ids.add(id);
     let card=Array.from(mount.children).find(el=>el.dataset.id===id);
     if(!card){
+      // Одна строка, как в Claude Code: бегущие точки, что делает агент, сколько времени. Шаги и кнопки — под стрелкой.
       card=node("section","turn-card");card.dataset.id=id;
-      const head=node("div","turn-head");
-      const spinner=node("span","agent-spinner");spinner.setAttribute("aria-hidden","true");
-      head.append(spinner,node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("time","turn-time"));
+      const recent=node("details","turn-recent"),line=node("summary","turn-line"),more=node("div","turn-more"),tools=node("div","turn-tools");
+      line.append(turnDots(),node("strong","turn-name",names[agent]||agent),node("span","turn-phase"),node("span","turn-detail"),node("time","turn-time"),node("small","turn-warning"));
+      tools.append(node("span","turn-count"));
       if(!team && !room.workflow && agent==="claude"){
         const ask=node("button","turn-board turn-ask",tr("Спросить без очереди"));
         ask.type="button";
         ask.title=tr("Задать вопрос отдельно, пока идёт работа. Ответ не попадёт в историю.");
         ask.onclick=()=>prepareAside(agent);
-        head.append(ask);
+        tools.append(ask);
       }
       if (!team && terminalSupported()) {
-        const terminal = node("button", "turn-board turn-terminal", ">_");
+        const terminal = node("button", "turn-board turn-terminal", tr("Открыть терминал агента"));
         terminal.type = "button";
-        terminal.title = tr("Открыть терминал агента");
-        terminal.setAttribute("aria-label", terminal.title);
         terminal.onclick = () => openTerminalPanel("agent");
-        head.append(terminal);
+        tools.append(terminal);
       }
-      const recent=node("details","turn-recent");
-      recent.append(node("summary"),node("ol"));
-      card.append(head,node("code","turn-detail"),node("small","turn-warning"),node("small","turn-queued"),planNode(),recent);
+      more.append(tools,node("ol"));
+      recent.append(line,more);
+      card.append(planNode(),recent,node("small","turn-queued"));
       mount.append(card);
     }
     const state=liveTurn(room,agent),entry=turnEntry(room.id,agent);
@@ -471,6 +477,9 @@ function refreshLiveTurns(){
     };
     const phase=state.kind==="think"?"think":state.warn?"stalled":entry?.writing?"writing":"working";
     if (card.dataset.phase !== phase) card.dataset.phase = phase;
+    // Имя нужно, только когда работает не один агент.
+    const name=card.querySelector(".turn-name");
+    if (name.hidden !== (rows.length<2)) name.hidden = rows.length<2;
     set(".turn-phase",(team?room.title+" · ":"")+state.label);
     set(".turn-detail",state.context);
     set(".turn-time",state.elapsed);
@@ -487,14 +496,14 @@ function refreshLiveTurns(){
       paintPlan(planBox,plan,true);
     }
     if(plan)followPlan(planBox,plan);
-    // В карточке стоит одно текущее действие. Законченные шаги свёрнуты: строка о них уже есть в ленте.
-    const details=card.querySelector("details"),steps=(entry?.recent||[]).filter(step=>step.took!==undefined);
+    // Законченные шаги свёрнуты: строка о них уже есть в ленте.
+    const list=card.querySelector(".turn-more ol"),steps=(entry?.recent||[]).filter(step=>step.took!==undefined);
     const mark=(entry?.lastAction||0)+":"+steps.length;
     if(card.dataset.changes!==mark){
       card.dataset.changes=mark;
-      details.querySelector("summary").textContent=tr("Все шаги · ")+(entry?.steps||steps.length);
-      details.querySelector("ol").replaceChildren(...groupSteps(steps).map(step=>stepRow(step,true)));
-      details.hidden=!steps.length;
+      set(".turn-count",steps.length?tr("Все шаги · ")+(entry?.steps||steps.length):"");
+      list.replaceChildren(...groupSteps(steps).map(step=>stepRow(step,true)));
+      list.hidden=!steps.length;
     }
   }
   for(const card of Array.from(mount.children))if(!ids.has(card.dataset.id))card.remove();

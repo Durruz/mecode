@@ -36,7 +36,6 @@
 
   /* Снеговик стоит на верхней из видимых полок: на поле ввода или на карточке хода. */
   & #composer { anchor-name: --shelf-composer; }
-  & #turn-activity { anchor-name: --shelf-turn; }
   & #mode-run { anchor-name: --shelf-mode; }
   & .snowman {
     position: absolute; z-index: 2; position-anchor: --shelf-composer; right: anchor(right); bottom: anchor(top);
@@ -55,7 +54,8 @@
   & main > .snowman.is-held > * { cursor: grabbing; }
   /* Снежки и осыпающийся снег летят поверх чата и ничему не мешают. */
   & .snowplay { position: fixed; z-index: 40; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  & #chat-panes > main:has(#turn-activity:not([hidden])) .snowman { position-anchor: --shelf-turn; margin-bottom: -1px; }
+  /* Строка о работе агента не заходит под снеговика. */
+  & .turn-line { max-width: calc(100% - 66px); }
   & #chat-panes > main:has(#mode-run:not([hidden])) .snowman { position-anchor: --shelf-mode; margin-bottom: -1px; }
   & .projects-open .snowman { display: none; }
   /* В конце ленты последняя строка не прячется за снеговиком. */

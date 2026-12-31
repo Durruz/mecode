@@ -91,7 +91,7 @@ class CanvasChat extends SplitChat {
       let row = this.turn.children[i];
       if (!row) {
         row = node("div", "cw-turn-row");
-        row.append(node("span", "agent-spinner"), node("strong"), node("span", "cw-turn-text"), node("time"));
+        row.append(turnDots(), node("strong"), node("span", "cw-turn-text"), node("time"));
         row.firstElementChild.setAttribute("aria-hidden", "true");
         this.turn.append(row);
       }

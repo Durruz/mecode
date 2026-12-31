@@ -79,8 +79,9 @@ def check(page, folder, _url):
     mouse.up()
     page.wait_for_timeout(700)
     assert page.evaluate(SCENE) == CHAT, page.evaluate(SCENE)
-    card, stands = page.evaluate("()=>['#turn-activity','main > .snowman'].map(s=>document.querySelector(s).getBoundingClientRect()).map((r,i)=>i?r.bottom:r.top)")
-    assert abs(stands - card) < 4, (card, stands)
+    card, stands = page.evaluate("()=>['#composer','main > .snowman'].map(s=>document.querySelector(s).getBoundingClientRect()).map((r,i)=>i?r.bottom:r.top)")
+    # Строка о работе агента не полка: снеговик остаётся на снегу.
+    assert -20 < stands - card < 7, (card, stands)
     page.screenshot(path=str(shots / "holiday-app-chat.png"))
     (folder.parent / "go").touch()
     wait("$('turn-activity').hidden && $('feed').innerText.includes('Строка ответа 30.')", "ответ")

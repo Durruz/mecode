@@ -33,7 +33,6 @@
 :root { interpolate-size: allow-keywords; --spring: linear(0, .37 9%, .8 20%, 1.02 31%, 1.05 40%, 1.01 56%, .997 74%, 1); }
 @property --used { syntax: "<percentage>"; inherits: true; initial-value: 0%; }
 @keyframes ui-pop { from { scale: .4; opacity: 0; } }
-@keyframes ui-shimmer { from { transform: translateX(-75%); } to { transform: translateX(75%); } }
 @keyframes ui-caret { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion-input=keyboard]) {
@@ -64,16 +63,9 @@
     & .design-options .design-choice:nth-child(3n) { animation-delay: 70ms; }
   }
 
-  /* Работа агента: мягкий блик по текущему действию и живой курсор в конце ответа.
+  /* Живой курсор в конце ответа.
      Бесконечные анимации меняют только transform и opacity: их ведёт видеокарта. Движение фона или тени
      перерисовывается в главном потоке и на экране 240 Гц занимало его на треть, пока работает агент. */
-  .turn-card :is(.turn-head, .turn-phase) { background: inherit; }
-  .turn-card .turn-phase { position: relative; overflow: clip; }
-  .turn-card:not([data-phase=stalled], .turn-failed) .turn-phase::after {
-    content: ""; position: absolute; inset: 0; background: inherit; opacity: .6; pointer-events: none;
-    mask: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%); animation: ui-shimmer 2.4s linear infinite;
-  }
-  .turn-card { animation: ui-arrive 240ms var(--glide); }
   .live-message .markdown > :is(p, h1, h2, h3):last-child::after,
   .live-message .markdown > :is(ul, ol):last-child > li:last-child::after {
     content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 4px; vertical-align: -.16em; border-radius: 2px; background: var(--accent); animation: ui-caret 1.1s ease-in-out infinite;

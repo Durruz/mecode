@@ -231,11 +231,11 @@ From far away, a card shows a summary: the agent, the title and what it is doing
 - **Links.** A link can open in the viewer panel. If the site does not allow embedding, click **In browser**.
 - **Git.** Click **Commit…** in **Changes** or **Project → Git and commit**, choose a file and read the diff. You can switch or create a branch, commit selected files and push the branch. The status of a linked PR is available when `gh` is installed and signed in. Remote operations use your own Git credentials.
 - **Worktree.** Creating a worktree links the chat to a separate Git working folder. Check the chat's current folder and unsaved files before switching.
-- **Progress.** All agent messages stay in the feed in order, and the work between them is folded into one line: “Ran 8 commands, changed 2 files, 1 error”. Click it to see every step. While the agent works you see one current action.
+- **Progress.** All agent messages stay in the feed in order, and the work between them is folded into one line: “Ran 8 commands, changed 2 files, 1 error”. Click it to see every step. While the agent works, one line above the message field says what it is doing and for how long. The arrow opens the steps, the agent terminal and **Ask on the side**.
 - **A finished file** in a reply is shown as a card with an icon, name and size. Click it to open the file. Mecode asks before running a program. The card's **⋯** menu has **Show in folder**, **Copy path** and **Save as**.
 - **Changes card.** Below an answer you see the files the agent created, changed and deleted, with line counts. Click a file to see the difference. **Undo** returns the files to what they were before this answer, **Restore** brings the edits back.
 - **Agent plan.** For work with several steps Claude and Codex make a list themselves. It is visible in the turn card and stays in the chat after the answer. To be sure you get one, ask: “make a plan first”.
-- **Agent terminal.** Click `>_` in the card of the current action. You see the commands the agent ran, their output and exit codes. Scroll up to stop automatic scrolling.
+- **Agent terminal.** Click the line with the current action, then **Open agent terminal**. You see the commands the agent ran, their output and exit codes. Scroll up to stop automatic scrolling.
 - **My terminal.** Switch to this tab for your own commands in the project folder. The shell runs with the rights of the user who started the app.
 
 ## Workspace

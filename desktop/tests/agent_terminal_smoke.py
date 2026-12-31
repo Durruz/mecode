@@ -35,6 +35,7 @@ def check(page, folder, _url):
     page.evaluate("changeComposerTarget('codex')")
     page.locator("#draft").fill("Проверь запуск Python")
     page.locator("#send").click()
+    page.locator(".turn-line").click()
     page.locator(".turn-terminal").click()
     panel = page.locator("#panel-content")
     panel.locator('.shell-entry[data-state=running]').wait_for()

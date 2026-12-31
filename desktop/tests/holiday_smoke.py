@@ -190,12 +190,12 @@ def run(ui):
         page.evaluate("localStorage.removeItem('mecode.display.scale');applyDisplayOptions()")
         print("PASS сугроб и снеговик на месте во всех дизайнах", flush=True)
 
-        # Карточка хода появляется над полем: снеговик переходит на неё и не закрывает текст.
-        # Меряем в том же вызове: без чата окно само прячет карточку при следующей отрисовке.
-        card, man, field = page.evaluate("""()=>{const box=$('turn-activity');box.innerHTML='<div class="turn-card"><b class="turn-phase">Читает файлы</b></div>';box.hidden=false;
-            const y=s=>{const r=document.querySelector(s).getBoundingClientRect();return [r.top,r.bottom]};
-            const at=[y('#turn-activity'),y('main > .snowman'),y('#composer')];box.hidden=true;box.replaceChildren();return at}""")
-        assert abs(man[1] - card[0]) < 4 and card[1] < field[0], (card, man, field)
+        # Строка о работе агента появляется над полем: снеговик остаётся на снегу и не закрывает её.
+        # Меряем в том же вызове: без чата окно само прячет строку при следующей отрисовке.
+        words, man, field = page.evaluate("""()=>{const box=$('turn-activity');box.innerHTML='<div class="turn-card"><span class="turn-line"><span class="turn-phase">'+'Читает файлы проекта. '.repeat(30)+'</span></span></div>';box.hidden=false;
+            const at=['.turn-line','main > .snowman','#composer'].map(s=>{const r=document.querySelector(s).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom}});
+            box.hidden=true;box.replaceChildren();return at}""")
+        assert abs(man["bottom"] - field["top"]) < 20 and words["right"] <= man["left"] + 1 and words["bottom"] <= field["top"], (words, man, field)
 
         # Без анимаций снега нет, сугроб остаётся.
         page.evaluate("document.documentElement.dataset.animations='false'")

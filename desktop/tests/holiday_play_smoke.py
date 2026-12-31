@@ -302,10 +302,10 @@ def run(ui):
         page.wait_for_timeout(200)
         assert page.evaluate(strips) == 2
         for hidden, count in ((False, 1), (True, 2)):
-            # Без сервера refreshLiveTurns каждую секунду скрывает карточку. Держим её в нужном
+            # Без чата окно само скрывает карточку режима. Держим её в нужном
             # состоянии до кадра, в котором изменится область захвата.
             page.wait_for_function(f"""([hidden,count])=>{{
-                const card=$('turn-activity');
+                const card=$('mode-run');
                 if(card.hidden!==hidden) card.hidden=hidden;
                 return ({strips})()===count;
             }}""", arg=[hidden, count], timeout=500)

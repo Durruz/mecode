@@ -386,8 +386,8 @@ const holiday = (() => {
     snowman.style.setProperty("--man-lift", tidy(snowAt(home.pile, home.width - right - wide / 2)) + "px");
     home.gap = [home.width - right - wide, home.width - right];
   }
-  // Снеговик занимает место на снегу, только когда стоит на поле, а не на карточке хода и не рассыпался.
-  const cards = [$("turn-activity"), $("mode-run")], onCard = () => cards.some(card => !card.hidden);
+  // Снеговик занимает место на снегу, только когда стоит на поле, а не на карточке режима и не рассыпался.
+  const cards = [$("mode-run")], onCard = () => cards.some(card => !card.hidden);
   function manGap() {
     if (!home?.gap || atHome() && !manReady() || onCard()) return null;
     return home.gap;
