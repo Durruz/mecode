@@ -434,8 +434,8 @@ impl Telegram {
         let text = if known.is_some() {
             say("У Mecode новый адрес. Кнопки под старыми сообщениями больше не сработают, открывайте отсюда.", "Mecode has a new address. Buttons under old messages no longer work, open it from here.")
         } else {
-            say("Mecode подключён. Кнопка «Mecode» слева от поля ввода открывает его целиком: чаты, доску, изменения.\n\nНовый адрес появляется в интернете не сразу. Не открылось — попробуйте через пару минут.",
-                "Mecode is connected. The \"Mecode\" button to the left of the message field opens all of it: chats, the canvas, changes.\n\nA new address does not appear on the internet right away. If it does not open, try again in a couple of minutes.")
+            say("Mecode подключён. Кнопка «Mecode» слева от поля ввода открывает его целиком: чаты, доску, изменения.",
+                "Mecode is connected. The \"Mecode\" button to the left of the message field opens all of it: chats, the canvas, changes.")
         };
         self.tell(api, text, None).await;
     }

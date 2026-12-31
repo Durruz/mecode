@@ -2,6 +2,7 @@
 // Настройки → Телефон: то же окно Mecode в браузере телефона. Вход, адрес и список команд держит приложение (phone.rs).
 const phoneStages = {
   starting: tr("Получаем адрес. Обычно это несколько секунд."), missing: tr("Нужна бесплатная программа cloudflared: она соединяет телефон с этим компьютером. Mecode скачает её со страницы Cloudflare на GitHub, это около 50 МБ."),
+  publishing: tr("Cloudflare публикует новый адрес. Так бывает только в первый раз, обычно это несколько минут. QR-код появится, когда адрес заработает."),
   failed: tr("Адрес не получен. Mecode пробует снова."), on: tr("Готово, можно подключать телефон.")
 };
 
@@ -149,7 +150,7 @@ async function renderPhoneSettings(page) {
     toggle.checked = state.on;
     status.hidden = !state.on;
     const [title, note] = status.querySelectorAll("strong, small").length > 1 ? status.querySelectorAll("strong, small") : [status.querySelector("strong"), status.firstElementChild.appendChild(node("small"))];
-    writeText(title, state.stage === "on" ? state.url : state.stage === "missing" ? tr("Нет программы cloudflared") : tr("Соединяемся"));
+    writeText(title, state.stage === "on" ? state.url : state.stage === "missing" ? tr("Нет программы cloudflared") : state.stage === "publishing" ? tr("Адрес почти готов") : tr("Соединяемся"));
     writeText(note, state.loading == null ? [phoneStages[state.stage], state.error && trCore(state.error)].filter(Boolean).join(" ") : tr`Скачано ${state.loading} %`);
     install.remove();
     connect.remove();

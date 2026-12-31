@@ -145,6 +145,13 @@ def main():
                 print("--- output of the window\n" + (SHOTS / "log.txt").read_text(errors="replace")[-6000:], flush=True)
                 raise
             finally:
+                if os.environ.get("MECODE_SHOW"):
+                    import base64
+                    for shot in sorted(SHOTS.glob("*.png")):
+                        small = subprocess.run(["convert", str(shot), "-resize", "1000x", "-quality", "55", "jpg:-"], capture_output=True, check=False).stdout
+                        text = base64.b64encode(small).decode()
+                        for at in range(0, len(text), 3000):
+                            print(f"PIC {shot.stem} {at} {text[at:at + 3000]}")
                 for process in reversed(started):
                     process.terminate()
                 subprocess.run(["pulseaudio", "--kill"], check=False)
@@ -154,10 +161,15 @@ def phone(window):
     """The phone page through the real Cloudflare: the program is downloaded, the address answers, the code lets in."""
     window.run("await settingInvoke('phone_install')")
     window.run("await settingInvoke('phone_switch',{on:true})")
-    state = window.wait("settingInvoke('phone_status').then(s=>['on','failed'].includes(s.stage)&&s)", 90, 1)
-    if state["stage"] == "failed":
+    for _ in range(100):
+        state = window.run("return settingInvoke('phone_status')")
+        if state["stage"] in ("on", "failed"):
+            break
+        time.sleep(3)
+    if state["stage"] != "on":
         # Cloudflare limits how many addresses one network gets, and all the machines of GitHub share theirs.
-        return print("NOTE no address from Cloudflare:", state["error"], flush=True)
+        # The name of a new address may also take a quarter of an hour to appear.
+        return print("NOTE no address from Cloudflare:", state["stage"], state["error"], flush=True)
     address = state["url"]
 
     def ask(path, body=None, cookie=""):
@@ -206,12 +218,13 @@ def check(window, project, recording):
     picture("chat")
     print("PASS the window shows the answer of the agent", flush=True)
 
-    window.run("await mecodeCanvas.open()")
+    window.run("mecodeViews.show('canvas')")
+    window.wait("mecodeCanvas.isOpen()")
     window.run("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Got it')?.click()")
     window.run("mecodeCanvas.show(args[0])", window.run("return [...rooms.keys()][0]"))
     window.wait("document.querySelector('.canvas-window .cw-body')")
     picture("board")
-    window.run("mecodeCanvas.close()")
+    window.run("mecodeViews.show('chat')")
     print("PASS the board opens the chat", flush=True)
 
     window.run("selectRoom([...rooms.keys()][0])")
@@ -233,13 +246,6 @@ def check(window, project, recording):
     assert "country" in text.lower(), text
     print(f"PASS dictation in {time.monotonic() - spoken:.0f} s: {text}", flush=True)
     phone(window)
-    if os.environ.get("MECODE_SHOW"):
-        import base64
-        for name in ("chat", "board", "question", "dictated"):
-            small = subprocess.run(["convert", str(SHOTS / f"{name}.png"), "-resize", "1000x", "-quality", "55", "jpg:-"], capture_output=True, check=True).stdout
-            text = base64.b64encode(small).decode()
-            for at in range(0, len(text), 3000):
-                print(f"PIC {name} {at} {text[at:at + 3000]}")
     window.close()
     system = next(line.split("=", 1)[1].strip().strip('"') for line in open("/etc/os-release") if line.startswith("PRETTY_NAME"))
     print(f"the window works on {system} {platform.machine()}, {engine}, {time.monotonic() - begun:.0f} s")

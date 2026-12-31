@@ -18,8 +18,14 @@ use tokio::time::Instant;
 
 const SERVICE: &str = "Cloudflare";
 const ISSUE: &str = "https://api.trycloudflare.com/tunnel";
+const NAMES: &str = "https://cloudflare-dns.com/dns-query";
 /// За это время туннель должен соединиться, иначе начинаем заново.
 const PATIENCE: Duration = Duration::from_secs(45);
+/// Имя нового адреса появляется в интернете не сразу, бывает и через четверть часа. Кто спросит раньше, запомнит, что
+/// такого нет. Поэтому сначала ждём сами, а потом показываем адрес человеку.
+const ASK_EVERY: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+/// Столько раз подряд узнать не вышло: спрашивать нечем, показываем адрес как есть.
+const BLIND: u32 = 6;
 
 /// Выданный адрес и ключ к нему.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +34,9 @@ struct Ticket {
     hostname: String,
     account_tag: String,
     secret: String,
+    /// Имя уже появилось в интернете.
+    #[serde(default)]
+    published: bool,
 }
 
 #[derive(Clone)]
@@ -42,6 +51,8 @@ const OFF: State = State { stage: "off", url: None, error: None };
 pub struct Cloudflare {
     program: Option<PathBuf>,
     issue: String,
+    /// Где спрашивать об имени. Пусто — подставной адрес, ждать нечего.
+    names: String,
     data: PathBuf,
     state: Mutex<State>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -65,11 +76,12 @@ impl Cloudflare {
     pub fn new(data: PathBuf) -> Arc<Self> {
         // Подставные программа и служба для сценариев окна.
         let issue = std::env::var("MECODE_TEST_CLOUDFLARE_API").ok().filter(|url| url.starts_with("http://127.0.0.1:"));
-        Self::with(std::env::var_os("MECODE_TEST_CLOUDFLARE").map(PathBuf::from), issue.unwrap_or_else(|| ISSUE.into()), data)
+        let names = if issue.is_some() { String::new() } else { NAMES.into() };
+        Self::with(std::env::var_os("MECODE_TEST_CLOUDFLARE").map(PathBuf::from), issue.unwrap_or_else(|| ISSUE.into()), names, data)
     }
 
-    fn with(program: Option<PathBuf>, issue: String, data: PathBuf) -> Arc<Self> {
-        Arc::new(Self { program, issue, data, state: Mutex::new(OFF), task: Default::default() })
+    fn with(program: Option<PathBuf>, issue: String, names: String, data: PathBuf) -> Arc<Self> {
+        Arc::new(Self { program, issue, names, data, state: Mutex::new(OFF), task: Default::default() })
     }
 
     pub fn status(&self) -> Value {
@@ -124,9 +136,28 @@ impl Cloudflare {
         let mut value: Value = serde_json::from_slice(&raw).map_err(|_| refused())?;
         let ticket: Ticket = serde_json::from_value(value["result"].take()).map_err(|_| refused())?;
         ensure!(ticket.hostname.ends_with(".trycloudflare.com") && ticket.hostname.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.'), refused());
-        // Не сохранился — в следующий раз адрес будет другим, и только.
-        let _ = secrets::save(SERVICE, &self.data, &serde_json::to_string(&ticket)?);
+        self.keep(&ticket);
         Ok(ticket)
+    }
+
+    /// Не сохранился — в следующий раз адрес будет другим, и только.
+    fn keep(&self, ticket: &Ticket) {
+        if let Ok(raw) = serde_json::to_string(ticket) { let _ = secrets::save(SERVICE, &self.data, &raw); }
+    }
+
+    /// Появилось ли имя в интернете. Спрашиваем по HTTPS, мимо памяти этого компьютера. `None` — узнать не вышло.
+    async fn published(&self, host: &str) -> Option<bool> {
+        if self.names.is_empty() { return Some(true); }
+        let client = reqwest::Client::builder().timeout(Duration::from_secs(8));
+        let client = if self.names == NAMES { client } else { client.no_proxy() };
+        let reply = client.build().ok()?.get(format!("{}?name={host}&type=A", self.names)).header("accept", "application/dns-json").send().await.ok()?;
+        let answer: Value = serde_json::from_slice(&reply.bytes().await.ok()?).ok()?;
+        answer["Status"].as_i64().map(|status| status == 0 && answer["Answer"].as_array().is_some_and(|rows| !rows.is_empty()))
+    }
+
+    fn open(&self, url: &str, tell: &(impl Fn(Option<&str>) + Send + Sync)) {
+        *self.state.lock().unwrap() = State { stage: "on", url: Some(url.to_owned()), error: None };
+        tell(Some(url));
     }
 
     /// Возвращает, через сколько секунд повторить.
@@ -135,7 +166,7 @@ impl Cloudflare {
             self.set("missing", None);
             return 4;
         };
-        let ticket = match self.ticket().await {
+        let mut ticket = match self.ticket().await {
             Ok(ticket) => ticket,
             Err(error) => { self.set("failed", Some(format!("{error:#}"))); return 15; }
         };
@@ -154,17 +185,27 @@ impl Cloudflare {
         };
         let Some(out) = child.stderr.take() else { return 15 };
         let (mut lines, url, deadline) = (BufReader::new(out).lines(), format!("https://{}", ticket.hostname), Instant::now() + PATIENCE);
-        let (mut said, mut gone) = (String::new(), false);
+        let (mut said, mut gone, mut connected, mut blind) = (String::new(), false, false, 0);
+        let mut ask = tokio::time::interval(ASK_EVERY.max(Duration::from_millis(20)));
         while !gone {
-            let line = if self.url().is_some() { lines.next_line().await } else {
-                match tokio::time::timeout_at(deadline, lines.next_line()).await { Ok(line) => line, Err(_) => break }
+            let line = tokio::select! {
+                line = lines.next_line() => line,
+                () = tokio::time::sleep_until(deadline), if !connected => break,
+                _ = ask.tick(), if connected && self.url().is_none() => {
+                    let seen = self.published(&ticket.hostname).await;
+                    blind = if seen.is_none() { blind + 1 } else { 0 };
+                    if seen == Some(true) {
+                        ticket.published = true;
+                        self.keep(&ticket);
+                    }
+                    if seen == Some(true) || blind >= BLIND { self.open(&url, tell); }
+                    continue;
+                }
             };
             let Ok(Some(line)) = line else { break };
             if line.contains("Registered tunnel connection") {
-                if self.url().is_none() {
-                    *self.state.lock().unwrap() = State { stage: "on", url: Some(url.clone()), error: None };
-                    tell(Some(&url));
-                }
+                connected = true;
+                if ticket.published && self.url().is_none() { self.open(&url, tell); } else if self.url().is_none() { self.set("publishing", None); }
             } else if let Some((_, error)) = line.split_once(" ERR ") {
                 said = error.trim().chars().take(300).collect();
                 // Cloudflare забыл этот туннель, например после долгого простоя. Нужен новый адрес.
@@ -176,7 +217,7 @@ impl Cloudflare {
             self.set("starting", None);
             return 1;
         }
-        if self.url().is_some() {
+        if connected {
             self.set("starting", None);
             return 2;
         }
@@ -204,16 +245,21 @@ mod tests {
             echo 2026 INF Registered tunnel connection connIndex=0 1>&2\r\n:wait\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n").unwrap();
         let given = Arc::new(AtomicUsize::new(0));
         let count = given.clone();
+        // Имя появляется с третьего вопроса, и спрашивают о нём только один раз за жизнь адреса.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let questions = asked.clone();
         let app = Router::new().route("/tunnel", post(move || async move {
             let n = count.fetch_add(1, Ordering::Relaxed);
             Json(json!({ "success": true, "result": { "id": format!("id-{n}"), "hostname": format!("word-{n}.trycloudflare.com"), "account_tag": "tag", "secret": "c2VjcmV0", "name": "x" } }))
+        })).route("/names", axum::routing::get(move || async move {
+            Json(if questions.fetch_add(1, Ordering::Relaxed) < 2 { json!({ "Status": 3 }) } else { json!({ "Status": 0, "Answer": [{ "type": 1, "data": "192.0.2.1" }] }) })
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let issue = format!("http://{}/tunnel", listener.local_addr().unwrap());
+        let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let told = Arc::new(Mutex::new(Vec::new()));
-        let cloudflare = Cloudflare::with(Some(program), issue, dir.clone());
+        let cloudflare = Cloudflare::with(Some(program), format!("{base}/tunnel"), format!("{base}/names"), dir.clone());
         let run = async || {
             let told = told.clone();
             let tell = move |url: Option<&str>| told.lock().unwrap().push(url.map(str::to_owned));
@@ -221,13 +267,15 @@ mod tests {
         };
         assert!(run().await.is_err(), "адрес держится, пока идёт процесс");
         assert_eq!(cloudflare.url().as_deref(), Some("https://word-0.trycloudflare.com"));
-        assert_eq!(told.lock().unwrap().last().unwrap().as_deref(), Some("https://word-0.trycloudflare.com"));
+        assert_eq!(*told.lock().unwrap(), [Some("https://word-0.trycloudflare.com".to_owned())], "адрес назван, только когда имя появилось");
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
         assert!(!std::fs::read_to_string(dir.join("args.txt")).unwrap().contains("c2VjcmV0"), "ключ не виден в списке процессов");
         assert!(std::fs::read_to_string(dir.join("key.txt")).unwrap().contains("c2VjcmV0"));
 
         cloudflare.set("starting", None);
         assert!(run().await.is_err());
         assert_eq!((given.load(Ordering::Relaxed), cloudflare.url().as_deref()), (1, Some("https://word-0.trycloudflare.com")), "после перезапуска адрес прежний");
+        assert_eq!(asked.load(Ordering::Relaxed), 3, "об опубликованном имени больше не спрашиваем");
 
         cloudflare.set("starting", None);
         std::fs::write(dir.join("gone"), "").unwrap();
