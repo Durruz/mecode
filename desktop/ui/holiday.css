@@ -54,8 +54,8 @@
   & main > .snowman.is-held > * { cursor: grabbing; }
   /* Снежки и осыпающийся снег летят поверх чата и ничему не мешают. */
   & .snowplay { position: fixed; z-index: 40; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  /* Строка о работе агента не заходит под снеговика. */
-  & .turn-line { max-width: max(50%, calc(100% - var(--man-right, 16px) - 50px)); }
+  /* Строка о работе агента не заходит под снеговика, где бы его ни поставили: его отступ и ширина с запасом. */
+  & .turn-line { max-width: max(50%, calc(100% - var(--man-right, 44px) - 48px)); }
   & #chat-panes > main:has(#mode-run:not([hidden])) .snowman { position-anchor: --shelf-mode; margin-bottom: -1px; }
   & .projects-open .snowman { display: none; }
   /* В конце ленты последняя строка не прячется за снеговиком. */

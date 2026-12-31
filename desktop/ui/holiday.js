@@ -381,8 +381,10 @@ const holiday = (() => {
     const edge = Math.max(4, home.radius * .5), most = home.width - wide - edge;
     const pixels = atHome(), tidy = value => pixels ? Math.round(value) : Number(value.toFixed(1)); // пиксели не дробятся
     const right = tidy(spot === null ? parseFloat(getComputedStyle(snowman).marginRight) || 0 : Math.max(edge, Math.min(most, home.width * (1 - spot) - wide / 2)));
-    if (spot === null) snowman.style.removeProperty("--man-right");
-    else snowman.style.setProperty("--man-right", right + "px");
+    // Отступ знает весь чат: строка о работе агента не заходит под снеговика и там, куда его перетащили.
+    const chat = snowman.parentElement;
+    if (spot === null) chat.style.removeProperty("--man-right");
+    else chat.style.setProperty("--man-right", right + "px");
     snowman.style.setProperty("--man-lift", tidy(snowAt(home.pile, home.width - right - wide / 2)) + "px");
     home.gap = [home.width - right - wide, home.width - right];
   }
