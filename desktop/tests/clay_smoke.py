@@ -106,7 +106,8 @@ def check(page, folder, _url):
     asked.wait_for(state="detached")
     switch.click()
     about.locator("[data-item=site]", has_text="shop.example.com").click()
-    page.wait_for_function("opened.length===3")
+    # Перед открытием окно спрашивает, не запущен ли у проекта свой сервер.
+    wait("opened.length===3")
     assert page.evaluate("opened") == ["https://github.com/me/shop", "https://shop.example.com/", "https://shop.example.com/"]
     switch.click()
     page.screenshot(path=str(shots / "clay-project.png"), animations="disabled")
