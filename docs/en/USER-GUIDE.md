@@ -24,7 +24,7 @@ Click the version number at the bottom of the chat panel, then **Check for updat
 
 1. Press **Ctrl+Shift+U** or open **Settings → Accounts**. The bars show how much is left for 5 hours and for the week. There you also add an account, set thresholds and turn on **Auto-switching**. Each provider switches on its own.
 2. Choose a model and reasoning level below the message field. If you would rather not choose, take **Choose for me**: [how it works](#model-reasoning-access-and-limits). The lightning button turns on fast mode. The ∞ button for GPT-6.3 Astra turns on Persistent. If your profile has not confirmed support for a mode, its button is hidden.
-3. To preview a request, choose Codex and click **+ → What Codex receives**. You can change how instructions are sent under **Settings → Codex provider → Context optimization**.
+3. To preview a request, choose Codex and click **+ → What Codex receives**. You can change how instructions are sent under **Settings → Context optimization**, which also shows how many tokens every request takes.
 4. Click **Open a second chat** or **Create a chat side by side**. At the top of the second panel you can choose another conversation.
 
 **When the limit runs out.** With auto-switching, Mecode takes another account that has quota left. The new account cannot see the old session, so the agent gets the task, the plan, the list of changed files and the last messages and goes on from the same place. If there is no other account, click **Continue** in the **Limit reached** card after the limit resets. To let the chat take up the work itself, turn on **Continue when the limit resets**.
@@ -33,7 +33,7 @@ Click the version number at the bottom of the chat panel, then **Check for updat
 
 ## Finding a setting
 
-In the Clay design, files, tasks, the browser, Git changes, usage and local services open from the **Tools** menu at the top. To bring back separate buttons, turn off **Settings → Appearance → Tools in one menu**.
+There are three buttons in the top right corner. **Project** opens a menu with every action: folder, website and GitHub, files, changes, tasks, browser, second chat, panels, usage and local services. Start typing to find one, and use the pin button to keep up to two favorites next to it. The bell shows notifications, **⋯** holds the actions of this chat. To bring back separate buttons, turn off **Settings → Appearance → One row of buttons**.
 
 You change the theme under **Settings → Appearance**: the first click selects it, the next one switches between light and dark. **New Year decorations** are there too, with snow, a snowdrift on the message field and a snowman. You can roll the snow into a ball with the mouse and throw it, or click the pixel Claude on the start screen.
 
@@ -155,18 +155,25 @@ For Codex the menu shows the tokens of the last call: cached and new input, reas
 
 ## Workspace views
 
-Choose **Chat**, **Project**, **Review** or **Canvas** at the top. In a narrow window click the current view's icon with the arrow. You can change the shortcuts in settings.
+Choose **Chat**, **Files**, **Changes** or **Canvas** at the top. In a narrow window click the current view's icon with the arrow. You can change the shortcuts in settings.
 
 | View | What you can do |
 |---|---|
 | **Chat** · Alt+1 | Go back to the conversation and the draft |
-| **Project** · Alt+2 | Click **Files**, find a file in the current folder and view it next to the chat. A file link in the conversation opens here too |
-| **Review** · Alt+3 | Choose the working copy or a commit, open a file's changes and mark it **Viewed**. Type a comment and click **To draft** or press Ctrl+Enter. The text goes into the draft with the file name, and you send it yourself |
+| **Files** · Alt+2 | Find a file in the current folder and view it next to the chat. A file link in the conversation opens here too |
+| **Changes** · Alt+3 | See how the last run went: whether the tests passed, how many commands and errors there were, how long it took. Below are the files with their differences and the **Viewed** mark, your comments and your decision. [Reviewing an agent's work](#reviewing-an-agents-work) |
 | **Canvas** · Alt+4 | Keep several chats, notes and sites on one surface. [More](#chat-canvas) |
 
-In **Project** and **Review** the **Expand** button gives the file the whole width of the window. The cross returns you to the chat. **Focus** collapses the side panels and moves some commands to the **More** menu. Click it again to restore the layout.
+In **Files** and **Changes** the **Expand** button gives the file the whole width of the window. The cross returns you to the chat. **Project → Focus** collapses the side panels, choosing it again restores the layout.
 
-Comments are kept separately for each chat and working folder. Choose **My comments** in the list above the files to return to them, even after the agent has made a commit. With **Save drafts** on, comments stay on this device after a restart.
+Comments are kept separately for each chat and stay after a restart.
+
+### Reviewing an agent's work
+
+1. Open **Changes** (Alt+3). The line at the top says whether the last run succeeded and which tests ran. **Plan** unfolds the steps the agent promised.
+2. Go through the files and mark them **Viewed**.
+3. Point at a line and click **+** to comment on that line. You can also comment on a file, on a plan step or on the work as a whole.
+4. **Request changes** sends all comments to the agent that made the edits, in one message. **Accept** marks that you are happy with the result. Nothing goes to Git until you click **Commit…**.
 
 ## Chat canvas
 
@@ -218,13 +225,14 @@ From far away, a card shows a summary: the agent, the title and what it is doing
 
 ## Files, browser, Git and terminal
 
-- **The Project menu** at the top holds everything about the open folder: files, Git changes, plan and review, the site and the GitHub repository. Mecode finds the site address itself or asks for it once.
-- **Files.** In **Project** you can view code, images, PDF, audio, video and HTML. Source files are limited to 256 KiB. Local HTML opens without scripts. To run a web app choose **Site**.
+- **The Project menu** at the top holds everything about the open folder: files, changes, Git and commit, the site and the GitHub repository. Mecode finds the site address itself or asks for it once.
+- **Files.** In **Files** you can view code, images, PDF, audio, video and HTML. Source files are limited to 256 KiB. Local HTML opens without scripts. To run a web app choose **Site**.
 - **3D models.** WebGL 2 is needed. GLB, glTF, OBJ and STL files of up to 32 MiB are supported. Embed textures and data into GLB and glTF files. Rotate with the mouse or arrow keys, zoom with the wheel or + and −, press Home to reset the view.
 - **Links.** A link can open in the viewer panel. If the site does not allow embedding, click **In browser**.
-- **Git.** Open the changes panel, choose a file and read the diff. You can switch or create a branch, commit selected files and push the branch. The status of a linked PR is available when `gh` is installed and signed in. Remote operations use your own Git credentials.
+- **Git.** Click **Commit…** in **Changes** or **Project → Git and commit**, choose a file and read the diff. You can switch or create a branch, commit selected files and push the branch. The status of a linked PR is available when `gh` is installed and signed in. Remote operations use your own Git credentials.
 - **Worktree.** Creating a worktree links the chat to a separate Git working folder. Check the chat's current folder and unsaved files before switching.
-- **Progress.** All agent messages stay in the feed in order, and the work between them is folded into one line: what was read, run and changed. Click the line to see every step.
+- **Progress.** All agent messages stay in the feed in order, and the work between them is folded into one line: “Ran 8 commands, changed 2 files, 1 error”. Click it to see every step. While the agent works you see one current action.
+- **A finished file** in a reply is shown as a card with an icon, name and size. Click it to open the file. Mecode asks before running a program. The card's **⋯** menu has **Show in folder**, **Copy path** and **Save as**.
 - **Changes card.** Below an answer you see the files the agent created, changed and deleted, with line counts. Click a file to see the difference. **Undo** returns the files to what they were before this answer, **Restore** brings the edits back.
 - **Agent plan.** For work with several steps Claude and Codex make a list themselves. It is visible in the turn card and stays in the chat after the answer. To be sure you get one, ask: “make a plan first”.
 - **Agent terminal.** Click `>_` in the card of the current action. You see the commands the agent ran, their output and exit codes. Scroll up to stop automatic scrolling.
@@ -232,17 +240,17 @@ From far away, a card shows a summary: the agent, the title and what it is doing
 
 ## Workspace
 
-**Ctrl+Shift+K** opens a window with all the work in one place. The sections are on the left:
+**Who is working now.** When an agent is busy or waits for an answer, a button like “Working 2, waiting for you 1” appears above the chat list. Click it to see the chat, who works there, what they are doing and for how long. Those waiting for you come first. **Open** takes you to the chat, **Stop** ends the work.
+
+**Notifications** open with the bell or **Ctrl+Shift+J**: answers, checks and errors. You can keep only what waits for your reply. **Ctrl+Shift+F** searches the messages of all chats.
+
+**Ctrl+Shift+K** opens the workspace. The sections are on the left:
 
 | Section | What it holds |
 |---|---|
 | **Project** | File snapshots and going back to them, checks after every answer, commands the agents ran in this folder |
 | **Open folders** | All folders with chats, a new chat in any of them |
-| **Agents** | Who is working now in all chats, with **Open** and **Stop** |
-| **Search** | Search in the messages of all chats |
-| **Notifications** | Answers, checks and errors. You can keep only what waits for your reply |
 | **System** | How much of the processor and memory Mecode and every program it started take, connections to the agents, the error log |
-| **View** | Theme, panels and ready-made work profiles |
 
 A snapshot keeps up to 400 files of the folder, except files with secrets. You can bring back one file or the whole snapshot.
 

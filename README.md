@@ -197,7 +197,7 @@ cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets -- -D war
 - [Переносимые конфиги: экспорт, импорт, откат](docs/CONFIGS.md)
 - [Графический конфиг и редактор](docs/UI-CONFIG.md)
 - [Локальные плагины: формат и безопасность](docs/PLUGINS.md)
-- [Экран «План → Изменения → Проверка»](docs/RUN-REVIEW.md)
+- [Как проверять работу агента: вкладка «Изменения»](docs/RUN-REVIEW.md)
 - [Предпросмотр приложения](docs/PREVIEW.md)
 - [Обзор задач и подготовка worktree](docs/TASKS.md)
 - [Файлы проекта](docs/PROJECT-FILES.md)

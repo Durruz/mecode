@@ -22,8 +22,9 @@ Open **Settings** at the bottom of the left panel. **Ctrl+F** starts the search,
 | Agents | Claude Code profiles with their own API and models. The key is stored in Windows Credential Manager |
 | Providers | Whether the CLI is installed, turning providers on and off, model, reasoning and access for new chats. **Choosing a model** sets what to take for simple, usual and hard tasks when **Choose for me** is selected |
 | AI services | Automatic titles for new chats |
-| Codex provider | Memory, subagents, fast mode and context optimization |
-| Claude Code provider | Memory, available features and the context threshold (600K tokens by default). **Quick replies** keep Claude Code open for 5 minutes after an answer |
+| Context optimization | How many tokens every Claude and Codex request takes and what can be left out: compaction, memory, subagents, skills, work profiles. [More](#context-optimization) |
+| Codex provider | The kind of Windows sandbox |
+| Claude Code provider | Claude in Chrome, quick replies, own MCP servers and command descriptions. **Quick replies** keep Claude Code open for 5 minutes after an answer |
 | ACP agent | Named profiles, command and arguments, mentions, MCP servers for compatible agents |
 | Provider limits | Subscription status, limit windows and refreshing the data |
 | Provider restart | Retries when a CLI temporarily fails to start |
@@ -68,7 +69,7 @@ Open **Settings → Accounts** or press **Ctrl+Shift+U**. To switch quickly, cli
 3. Open **Thresholds** for an account. **Keep 20% and 10%** keeps that much in reserve for 5 hours and for the week. You can enter other values from 0 to 100. Other profiles start with both thresholds at 0%. To leave an account out of automatic selection, clear its checkbox.
 4. Turn on **Auto-switching** for the provider. It is off by default. In this example, when 20% of the 5-hour limit **or** 10% of the weekly limit is left, Mecode pauses new messages from this account and checks the others.
 
-**Who to choose first** sets whether accounts are tried by list order or by remainder. In the second case Mecode starts with the largest known reserve above the thresholds. Only fresh, confirmed limits count. If no profile fits, the check repeats in two minutes. For Claude Code, checking limits sends a short Haiku request that uses part of the quota.
+**Refresh all** checks the limits of every account, **⋯ → Refresh limits** checks one. Change the order by dragging or with ↑ and ↓ on the account number. **Who to choose first** sets whether accounts are tried by list order or by remainder. In the second case Mecode starts with the largest known reserve above the thresholds. Only fresh, confirmed limits count. If no profile fits, the check repeats in two minutes. For Claude Code, checking limits sends a short Haiku request that uses part of the quota.
 
 Thresholds are checked after the CLI reports its data, so a request that has already started can use part of the reserve. Switching accounts keeps the Mecode chat and draft. The new profile starts its own CLI session, so Mecode gives the agent the task, the plan, the list of changed files and the last messages, and it goes on from the same place.
 
@@ -88,9 +89,32 @@ Open the model list below the message field. The slider changes the reasoning le
 - **∞ Persistent** appears for GPT-6.3 Astra when your Codex profile reports this level. Click ∞ and send a task. Click again to return to the previous level for the next messages. **Stop** ends the current task. This mode can use more of the limit.
 - **Autopilot** in the mode list is not the ∞ level: Mecode runs its steps, and it works with any model. [How to use it](USER-GUIDE.md#autopilot)
 
-## Codex context optimization
+## Context optimization
 
-Open **Settings → Codex provider → Context optimization**. The choice is saved right away and applies to the next Codex requests in all chats.
+Every message to an agent goes out together with the CLI instructions, the list of tools, the skills and the whole earlier conversation. The less of it there is, the slower your limit runs down. Everything that affects this is under **Settings → Context optimization**.
+
+1. Click **Measure** next to Claude Code or Codex. Mecode asks the same short question three times with default settings and three times with yours, and shows the request size in tokens as reported by the provider.
+2. Choose a **work profile** or change settings one by one.
+3. Measure again.
+
+| Setting | Measured on December 31, 2026 |
+|---|---|
+| **Short skill list** (Claude) | Request 28.9K → 24.0K tokens. Claude picked the right skill in all three tries |
+| **Subagent model** (Claude) | The same task with a Haiku subagent instead of Sonnet cost 2.3 times less, with an equally complete answer |
+| **Turn off subagents** | Claude: 2.6K tokens less per request, Codex: 1.4K less. The agent does all the work itself |
+| **Turn off memory** | Claude: 900 tokens less. Codex memory is off, turning it on adds 1.3K |
+| **Turn off 1M context** | A 200K-token window instead of a million, 4.9K tokens less per request |
+| **Compact Claude Code context** | At 600K tokens by default. A lower threshold makes long conversations cheaper, but a summary replaces old messages sooner |
+
+The numbers depend on your skills, MCP servers and CLI version, which is why you can measure on your own computer.
+
+**Project instructions.** The section shows how much CLAUDE.md and AGENTS.md of the open chat's folder take. These files go out with every request: 15,000 characters are about 6K tokens for Claude. Mecode warns about long ones.
+
+**Saved by Mecode.** The table counts the tokens that were not sent again today, in 7 and in 30 days: the agent gets instructions and notes once, and long replies from other agents come as excerpts.
+
+### Codex request mode
+
+The choice is saved right away and applies to the next Codex requests in all chats.
 
 | Mode | What Codex receives |
 |---|---|
@@ -106,7 +130,7 @@ Claude Code gets the rules at the start of a conversation and then only what cha
 
 Type a message and click **+ → What Codex receives** to see the text Mecode has prepared for the draft. Viewing does not send the message or upload files. Codex's internal instructions and CLI history are not shown.
 
-**Characters saved** compares what was sent with the same messages in standard mode. It does not measure tokens or subscription percentages.
+What we measured and did not add because it gave nothing: cutting long test output (both agents already read only what they need), custom compaction instructions (Claude remembered the early decisions without them), a separate Codex compaction threshold, and turning MCP servers off per chat (a server with 25 tools adds 290 tokens to a Sonnet request and none to a Codex one).
 
 ## Working folder and connecting agents
 
