@@ -367,7 +367,7 @@ impl Telegram {
     /// Держит кнопку «Mecode» с действующим адресом и сообщает о законченной работе.
     async fn report(self: &Arc<Self>, api: &Api) {
         let (mut events, mut dirty) = (self.hub.subscribe(), HashSet::new());
-        let (started, mut told) = (Utc::now(), HashMap::<String, DateTime<Utc>>::new());
+        let (started, mut told) = (Utc::now(), HashMap::<String, (DateTime<Utc>, Option<bool>)>::new());
         let mut ticks = tokio::time::interval(Duration::from_secs(if self.base == OFFICIAL { 2 } else { 1 }));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -382,10 +382,16 @@ impl Telegram {
                     self.refresh_button(api).await;
                     for room in std::mem::take(&mut dirty) {
                         // Ещё работает: следующее событие придёт, когда закончит.
-                        let Some((title, word)) = self.hub.settled(&room) else { continue };
-                        if word.ts <= told.get(&room).copied().unwrap_or(started) { continue; }
-                        told.insert(room.clone(), word.ts);
-                        let Some(news) = self.news(word.author, word.kind, word.asks) else { continue };
+                        let Some((title, word, team)) = self.hub.settled(&room) else { continue };
+                        let mark = (word.ts, team);
+                        if told.get(&room) == Some(&mark) || team.is_none() && word.ts <= started { continue; }
+                        told.insert(room.clone(), mark);
+                        let news = match team {
+                            Some(true) => Some(say("Команда закончила. Посмотрите правки и перенесите их в проект.", "The team has finished. Look at the changes and move them to the project.").into()),
+                            Some(false) => Some(say("Команда ждёт вашего решения.", "The team is waiting for your decision.").into()),
+                            None => self.news(word.author, word.kind, word.asks),
+                        };
+                        let Some(news) = news else { continue };
                         if self.owner().is_none() || self.state.lock().unwrap().saved.quiet || self.at_the_computer().await { continue; }
                         self.tell(api, &format!("{title}\n{news}"), Some(&room)).await;
                     }
@@ -394,9 +400,9 @@ impl Telegram {
         }
     }
 
-    /// Окно Mecode впереди других: человек видит всё сам.
+    /// Человек только что двигал мышь или печатал в окне Mecode: он видит всё сам.
     async fn at_the_computer(&self) -> bool {
-        (self.commands)("window_focused".into(), Value::Null).await.is_ok_and(|focused| focused == true)
+        (self.commands)("person_here".into(), Value::Null).await.is_ok_and(|here| here == true)
     }
 
     fn news(&self, author: Author, kind: MessageKind, asks: bool) -> Option<String> {

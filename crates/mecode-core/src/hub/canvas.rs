@@ -114,12 +114,15 @@ fn label(title: &str) -> String {
 }
 
 impl Hub {
-    /// Название чата и его последние слова, если работа в нём закончилась. Служебные чаты режимов не в счёт.
-    pub fn settled(&self, room_id: &str) -> Option<(String, LastWord)> {
+    /// Название чата и его последние слова, если дальше дело за человеком. Служебные чаты режимов не в счёт.
+    /// Третье — команда этого чата: `true` закончила и ждёт переноса правок, `false` ждёт решения.
+    pub fn settled(&self, room_id: &str) -> Option<(String, LastWord, Option<bool>)> {
         let rooms = self.rooms.lock().unwrap();
         let st = rooms.get(room_id).filter(|st| !st.room.workflow && !st.room.archived)?;
-        if Self::unfinished(st, &self.turns.lock().unwrap()) { return None; }
-        last_word(&st.messages).map(|word| (st.room.title.clone(), word))
+        let (turns, team) = (self.turns.lock().unwrap(), st.room.teams.last().filter(|team| team.ready || team.asks).map(|team| team.ready));
+        let busy = if team.is_some() { Self::working(st, &turns) } else { Self::unfinished(st, &turns) };
+        if busy { return None; }
+        last_word(&st.messages).map(|word| (st.room.title.clone(), word, team))
     }
 
     pub fn canvas(&self) -> CanvasView {

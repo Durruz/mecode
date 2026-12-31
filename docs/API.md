@@ -32,7 +32,7 @@ interface Room {
   parent_id?: string; auto_title?: true; title_from_first_message?: true;
   workflow?: true; archived?: true; archived_at?: string; in_flight?: AgentId[];
   mode?: ChatMode;                              // выбранный режим, нет — обычный чат
-  teams?: { run: string; ready?: true }[];      // запущенные отсюда команды без итога; ready — правки ждут переноса в проект
+  teams?: { run: string; ready?: true; asks?: true }[]; // запущенные отсюда команды без итога; ready — правки ждут переноса, asks — нужно решение человека
   handed?: string[];                            // задания с проводов доски: ждут, пока чат освободится
   undone?: number[];                            // ответы, правки которых человек отменил: seq карточки изменений
   auto?: Partial<Record<AgentId, AutoPick>>;    // модель, которую подобрал Mecode, и ступень выше

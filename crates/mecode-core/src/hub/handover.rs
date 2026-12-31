@@ -14,6 +14,8 @@ use crate::persistent::PersistentStart;
 /// Что сейчас с командой, которую человек запустил из чата.
 pub enum TeamState {
     Working,
+    /// Стоит и ждёт человека: согласия с планом, ответа или нового предела.
+    Asks,
     /// Работа сделана, правки ждут, когда человек перенесёт их в проект.
     Ready,
     Done(String),
@@ -215,13 +217,14 @@ impl Hub {
         let mut turns = self.turns.lock().unwrap();
         let Some(st) = rooms.get_mut(room_id) else { return };
         let known = st.room.teams.iter().position(|team| team.run == run);
-        match (state, known) {
-            (TeamState::Working, None) => st.room.teams.push(TeamHold { run: run.into(), ready: false }),
-            (TeamState::Working, Some(at)) => st.room.teams[at].ready = false,
-            (TeamState::Ready, Some(at)) => st.room.teams[at].ready = true,
+        let hold = |ready| TeamHold { run: run.into(), ready, asks: matches!(state, TeamState::Asks) };
+        match (&state, known) {
+            (TeamState::Working | TeamState::Asks, None) => st.room.teams.push(hold(false)),
+            (TeamState::Working | TeamState::Asks, Some(at)) => st.room.teams[at] = hold(false),
+            (TeamState::Ready, Some(at)) => st.room.teams[at] = hold(true),
             (TeamState::Done(text), Some(at)) => {
                 st.room.teams.remove(at);
-                st.room.outcome = Some(Outcome { seq: st.messages.last().map_or(0, |m| m.seq), text });
+                st.room.outcome = Some(Outcome { seq: st.messages.last().map_or(0, |m| m.seq), text: text.clone() });
                 // Решает итог команды: прежний сбой в самом чате к нему не относится.
                 turns.halted.remove(room_id);
             }
@@ -480,7 +483,13 @@ mod tests {
         begin(&desk, 0, AgentId::Claude);
         desk.hub.stop(&desk.rooms[0])?;
         end(&desk, 0, AgentId::Claude, "");
+        // О том, что дело за человеком, сообщает телефон.
+        let waits = || desk.hub.settled(&desk.rooms[0]).map(|(_, _, team)| team);
+        assert_eq!(waits(), None);
+        state(TeamState::Asks);
+        assert_eq!(waits(), Some(Some(false)));
         state(TeamState::Ready);
+        assert_eq!(waits(), Some(Some(true)));
         let view = desk.hub.room(&desk.rooms[1])?;
         assert!(view.queued.contains(&AgentId::Codex) && view.busy.is_empty() && tasks(&desk, 1) == 0, "правки ещё не в проекте: {view:?}");
         assert!(room(&desk, 0).teams[0].ready);

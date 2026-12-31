@@ -559,7 +559,8 @@ pub(super) fn report(hub: &Arc<Hub>, run: &WorkflowRun) {
         WorkflowStatus::Completed if team.unapplied() => TeamState::Ready,
         WorkflowStatus::Completed => TeamState::Done(team.outcome()),
         WorkflowStatus::Failed | WorkflowStatus::Canceled => TeamState::Cut,
-        WorkflowStatus::Queued | WorkflowStatus::Running | WorkflowStatus::Paused => TeamState::Working,
+        WorkflowStatus::Paused => TeamState::Asks,
+        WorkflowStatus::Queued | WorkflowStatus::Running => TeamState::Working,
     });
 }
 

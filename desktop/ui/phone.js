@@ -18,6 +18,17 @@ function qrCanvas(rows, label = tr("QR-код для входа с телефо�
   return canvas;
 }
 
+// Человек за компьютером: бот в Telegram не повторяет то, что и так видно в окне.
+if (window.__TAURI__?.core?.invoke && !window.MECODE_PHONE) {
+  let told = -Infinity;
+  const here = () => {
+    if (performance.now() - told < 30000) return;
+    told = performance.now();
+    void settingInvoke("phone_here").catch(() => {});
+  };
+  for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) addEventListener(type, here, {capture: true, passive: true});
+}
+
 async function renderPhoneSettings(page) {
   const host = node("div");
   page.append(host);
@@ -96,7 +107,7 @@ async function renderPhoneSettings(page) {
       rows.push(bbRow(tr("Открывать Mecode в Telegram"), tr("Создайте бота у @BotFather командой /newbot и вставьте сюда его токен. Кнопка в боте откроет это же окно, а сам он напишет, когда агент закончит."), line));
     } else if (owner) {
       rows.push(bbRow(`@${name}`, tr`Подключён: ${owner}. Откройте бота и нажмите «Mecode» слева от поля ввода.`, unplug),
-        bbRow(tr("Сообщать, когда агент закончил"), tr("Пока окно Mecode на компьютере не активно. В сообщении только название чата, сама переписка в Telegram не уходит."), notify));
+        bbRow(tr("Сообщать, когда агент закончил"), tr("Когда вы отошли от окна Mecode на компьютере. В сообщении только название чата, сама переписка в Telegram не уходит."), notify));
     } else {
       const actions = node("div", "phone-address is-end");
       actions.append(renew, unplug);

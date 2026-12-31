@@ -299,8 +299,11 @@ impl Hub {
             .truncate(false)
             .open(data_dir.join("mecode.lock"))
             .context("не удалось открыть файл блокировки данных")?;
-        if let Err(error) = data_lock.try_lock() {
+        // Прежняя копия могла ещё закрываться: после обновления новая стартует раньше, чем старая отпустит папку.
+        let patience = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while let Err(error) = data_lock.try_lock() {
             match error {
+                std::fs::TryLockError::WouldBlock if std::time::Instant::now() < patience => std::thread::sleep(std::time::Duration::from_millis(25)),
                 std::fs::TryLockError::WouldBlock => {
                     bail!("Mecode уже запущен с этой папкой данных ({}). Закройте другой экземпляр.", data_dir.display())
                 }

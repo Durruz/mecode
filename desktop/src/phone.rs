@@ -36,6 +36,14 @@ const CLOUDFLARED: Option<Asset> = Some(Asset {
 #[cfg(not(any(all(windows, target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))))]
 const CLOUDFLARED: Option<Asset> = None;
 
+/// Когда человек последний раз двигал мышь или печатал в окне. Окно могло остаться открытым и без него.
+static HERE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub fn phone_here() {
+    *HERE.lock().unwrap() = Some(std::time::Instant::now());
+}
+
 /// Сколько байт программы уже скачано. Ноль — сейчас ничего не скачивается.
 static LOADED: AtomicU64 = AtomicU64::new(0);
 
@@ -134,8 +142,8 @@ async fn run(app: &AppHandle, command: &str, a: Args) -> Result<Value, String> {
         // Голос с телефона распознаёт компьютер.
         "speech_transcribe" => give!(speech::speech_transcribe(main()?, app.state(), a.get("model")?, a.get("language")?, a.get("audio")?).await?),
         "computer_stop" => give!(computer::computer_stop(hub())?),
-        // Бот в Telegram молчит, пока человек смотрит в окно на компьютере.
-        "window_focused" => give!(main()?.is_focused().unwrap_or(false)),
+        // Бот в Telegram молчит, пока человек работает в окне на компьютере.
+        "person_here" => give!(HERE.lock().unwrap().is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(90))),
         "cli_accounts" => {
             let op: Value = a.get("op")?;
             // Посмотреть и переключить аккаунт можно, войти в новый — только на компьютере.

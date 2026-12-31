@@ -56,6 +56,9 @@ pub struct TeamHold {
     /// Работа сделана, человек ещё не перенёс правки в проект.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ready: bool,
+    /// Команда стоит: нужно согласие с планом, ответ на вопрос или новый предел.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
 }
 
 /// Итог команды. Она работала в своих чатах, поэтому ответа агента в этом чате нет.

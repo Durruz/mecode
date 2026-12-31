@@ -279,6 +279,7 @@ mod tests {
     fn system_processes_count_as_administrator() {
         // Процесс «System»: обычной программе он не открывается.
         assert!(elevated(4));
-        assert!(idle_ms() > 0);
+        // Ноль тоже годится: человек может двигать мышь прямо сейчас.
+        assert!(idle_ms() < u32::MAX);
     }
 }

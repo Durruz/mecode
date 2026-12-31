@@ -24,7 +24,7 @@ Mecode also opens right in Telegram, with a button in your own bot. No code is n
 3. Point the camera at the QR code and press **Start** in the bot. The bot listens only to you and does not answer anyone else.
 4. A **Mecode** button appears to the left of the message field. It opens the same window as on the computer.
 
-When an agent finishes, asks a question or stops with an error, the bot writes to you. It does so only while the Mecode window on the computer is not active. The message holds the name of the chat and what happened; the conversation itself does not go to Telegram. If you do not see the messages, check that the chat with the bot is not muted.
+When an agent finishes, asks a question or stops with an error, the bot writes to you. While you work in the Mecode window on the computer it stays silent, and starts a minute and a half after you last moved the mouse. The message holds the name of the chat and what happened; the conversation itself does not go to Telegram. If you do not see the messages, check that the chat with the bot is not muted.
 
 ## What you cannot do from a phone
 
