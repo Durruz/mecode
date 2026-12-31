@@ -13,7 +13,7 @@ import browser_smoke
 SEED = """async folder=>{
   const room=activeId;
   await settingInvoke('projects_register',{workspace:folder,name:null});
-  await settingInvoke('chat_save',{connection:{id:null,name:'Ollama',alias:'ollama',base_url:'http://127.0.0.1:11434/v1',models:['qwen3-coder:30b'],generation:null,key:null,remove_key:false}});
+  await settingInvoke('chat_save',{connection:{id:null,name:'Ollama',alias:'ollama',base_url:'http://127.0.0.1:11434/v1',models:['qwen3-coder:30b'],key:null,remove_key:false}});
   await request('/api/mcp/servers/mcpfiles','PUT',{name:'Filesystem',command:'npx',args:['-y','@modelcontextprotocol/server-filesystem','C:/Projects/shop'],env:{},disabled:false,freehand:false});
   await request('/api/settings/environment','PUT',{project:null,name:'PLAYWRIGHT_BROWSERS_PATH',value:'x'});
   for(const kind of ['skill','workflow'])await settingInvoke('save_library_entry',{entry:{kind,title:'Разбор ошибки в журнале сервера с названием на две строки, чтобы проверить перенос',text:'Шаг'}});

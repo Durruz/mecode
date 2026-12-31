@@ -427,15 +427,20 @@ pub async fn check(base: &str, key: Option<&str>, model: &str, tuning: &Tuning) 
         for (name, value) in fields { body[name] = value; }
         tokio::time::timeout(Duration::from_secs(60), request(base, key, Some(body), None, None)).await.context("Модель не ответила за минуту.")?
     };
+    // Параметр виноват, только если сервис не принял сам запрос. Занят или не пускает — настройка ни при чём.
+    let about_request = |error: &anyhow::Error| ["HTTP 400", "HTTP 422"].iter().any(|code| error.to_string().starts_with(code));
     let fields: Vec<(String, Value)> = tuning.fields().into_iter().collect();
     let Err(together) = ask(fields.clone()).await else { return Ok(Vec::new()) };
-    // Дело может быть не в настройке: без неё модель тоже должна ответить.
-    if fields.is_empty() { return Err(together); }
+    if fields.is_empty() || !about_request(&together) { return Err(together); }
+    // Без настройки модель тоже должна ответить.
     ask(Vec::new()).await?;
     let mut refused = Vec::new();
     for field in fields {
         let name = field.0.clone();
-        if let Err(error) = ask(vec![field]).await { refused.push((name, error.to_string())); }
+        match ask(vec![field]).await {
+            Err(error) if about_request(&error) => refused.push((name, error.to_string())),
+            answer => { answer?; }
+        }
     }
     if refused.is_empty() { refused.push((String::new(), together.to_string())); }
     Ok(refused)
@@ -574,6 +579,23 @@ mod tests {
         let own = |reasoning: &str| Tuning { reasoning: Some(reasoning.into()), ..Default::default() };
         let profile = crate::preferences::AcpProfile { tuning: [(String::new(), own("low")), ("a".into(), own("none"))].into(), ..profile };
         assert_eq!([profile.tuning("a"), profile.tuning("b")], [own("none"), own("low")]);
+    }
+
+    #[tokio::test]
+    async fn a_model_names_the_settings_it_refuses() {
+        const OK: &str = r#"{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}"#;
+        const NO: &str = r#"{"error":{"message":"this model always reasons"}}"#;
+        let tuning = Tuning { temperature: Some(50), reasoning: Some("none".into()), ..Default::default() };
+        let ask = async |responses| {
+            let server = crate::agents::claude_api::tests::mock_server(responses).await;
+            check(&format!("{}/v1", server.base), None, "m", &tuning).await
+        };
+        assert_eq!(ask(vec![(200, OK)]).await.unwrap(), []);
+        let one_by_one = tuning.fields().into_iter().map(|(name, _)| if name == "reasoning_effort" { (400, NO) } else { (200, OK) });
+        let refused = ask([(400, NO), (200, OK)].into_iter().chain(one_by_one).collect()).await.unwrap();
+        assert!(refused.len() == 1 && refused[0].0 == "reasoning_effort" && refused[0].1.contains("this model always reasons"), "{refused:?}");
+        assert!(ask(vec![(429, "")]).await.is_err(), "сервис занят, настройка ни при чём");
+        assert!(ask(vec![(400, NO), (400, NO)]).await.is_err(), "модель не отвечает и без настройки");
     }
 
     #[test]

@@ -1466,14 +1466,14 @@ pub(crate) mod tests {
         assert_eq!(suggest_alias("", "https://api.example.com", &[]), "example");
     }
 
-    struct MockServer {
-        base: String,
+    pub(crate) struct MockServer {
+        pub(crate) base: String,
         requests: tokio::task::JoinHandle<Vec<String>>,
     }
 
     /// Мини-сервер на TcpListener: отвечает по очереди и запоминает сырые запросы,
     /// чтобы проверять точный путь, заголовки и ID модели в теле.
-    async fn mock_server(responses: Vec<(u16, &'static str)>) -> MockServer {
+    pub(crate) async fn mock_server(responses: Vec<(u16, &'static str)>) -> MockServer {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -135,7 +135,7 @@ async function paceMove(roomId, from, {agent, model, effort}) {
   await request(roomPath(roomId, "/messages"), "POST", {text: tr`@${providerInfo.get(agent)?.alias || agent} Продолжай с того места, на котором остановился.`});
 }
 function renderPaceOffer(place) {
-  const room = rooms.get(place.id), bar = place.form.parentElement?.querySelector(":scope > .pace-offer");
+  const room = rooms.get(place.id), bar = offerBar(place, "pace-offer");
   // Идущий режим и круг на доске держат своего агента: там он ждёт до конца.
   const held = !room || room.workflow || room.cycle?.state === "active" || Object.values(modes).some(mode => !mode.apart && mode.holds?.(room));
   const agent = held ? null : room.busy?.find(id => paceStuck(room.id, id));
@@ -161,7 +161,7 @@ function renderPaceOffer(place) {
     text.append(node("strong", "", what), " " + then + " " + tr("Задание и готовые правки сохранятся."));
     next.append(text, ...paceButtons(room.id, room, agent, {id, repaint: renderControls}).map(button));
   }
-  if (bar) bar.replaceWith(next); else place.form.before(next);
+  showOffer(place, next, "pace-offer");
 }
 
 // ---- «Команда» ----

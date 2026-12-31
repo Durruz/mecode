@@ -114,7 +114,7 @@ def check(page, folder, _url):
     assert steps.locator(".is-helper").count() == 1 and steps.locator(".is-failed .turn-step-text").all_text_contents() == ["Чтение runs.rs"]
     assert "abcdef123" not in card.evaluate("card=>card.outerHTML")
     steps.locator("summary").click()
-    assert card.locator(".turn-count").inner_text() == "Все шаги · 8"
+    card.locator(".turn-count", has_text="Все шаги · 8").wait_for()
     assert card.locator(".turn-recent li").count() == 7
     page.screenshot(path=str(out / "steps-all.png"), animations="disabled")
     for width in (390, 640):

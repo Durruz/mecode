@@ -227,6 +227,7 @@ def check(page, folder, _url):
     assert page.locator(".turn-card").evaluate("c=>c.scrollWidth<=c.clientWidth+1")
     page.set_viewport_size({"width": 1280, "height": 800})
     draft.fill("какой план дальше")
+    page.locator(".turn-line").click()  # кнопки хода лежат под стрелкой
     page.get_by_role("button", name="Спросить без очереди").click()
     assert draft.input_value() == "/btw @claude какой план дальше"
     count = page.evaluate("messagesFor(activeId).size")

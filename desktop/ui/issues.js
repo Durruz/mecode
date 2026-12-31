@@ -153,11 +153,10 @@ function limitIsBack(agent, roomId) {
 }
 // Чат ушёл к другому агенту из-за лимита, а лимит вернулся: предлагаем прежнего. Сам чат обратно не переходит.
 function renderReturnOffer(place) {
-  const room = rooms.get(place.id), from = room?.moved_from, bar = place.form.parentElement?.querySelector(":scope > .return-offer");
+  const room = rooms.get(place.id), from = room?.moved_from, bar = offerBar(place, "return-offer");
   if (!from || room.workflow || room.default_target === from || !providerInfo.get(from)?.enabled || disabledAgentMap[from] || !limitIsBack(from, room.id)) return bar?.remove();
   const key = room.id + "/" + from;
   if (bar?.dataset.key === key) return;
-  bar?.remove();
   const next = node("div", "auto-offer return-offer"), text = node("p");
   next.dataset.key = key;
   next.setAttribute("role", "status");
@@ -167,9 +166,7 @@ function renderReturnOffer(place) {
     if (!await changeComposerTarget(target, room.id)) for (const button of next.querySelectorAll("button")) button.disabled = false;
   };
   next.append(text, settingsButton(tr`Вернуть ${names[from]}`, move(from), "auto-take"), settingsButton(tr("Не надо"), move(room.default_target), "auto-change"));
-  // Предложение взять модель сильнее стоит сразу над полем ввода, это — выше.
-  const above = place.form.previousElementSibling;
-  (above?.classList.contains("auto-offer") ? above : place.form).before(next);
+  showOffer(place, next, "return-offer");
 }
 // Что сказать, когда свободный аккаунт сам не нашёлся.
 function limitWay(way) {

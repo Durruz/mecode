@@ -55,10 +55,17 @@ function autoModelOption(edit, busy) {
 }
 
 // Человек пишет, что не получилось: над полем ввода стоит предложение. Без согласия модель не меняется.
+// Над полем ввода бывает несколько предложений сразу. У каждого своя полоса, ближе всех к полю — «модель сильнее».
+function offerBar(place, kind = "") {
+  return place.form.parentElement?.querySelector(":scope > .auto-offer" + (kind ? "." + kind : ":not(.return-offer, .pace-offer)")) || null;
+}
+function showOffer(place, next, kind = "") {
+  const bar = offerBar(place, kind);
+  if (bar) bar.replaceWith(next); else (kind && offerBar(place) || place.form).before(next);
+}
 function renderAutoOffer(place) {
   const room = rooms.get(place.id), [agent, pick] = Object.entries(room?.auto || {}).find(([, item]) => item.offer && item.next) || [];
-  let bar = place.form.previousElementSibling;
-  if (!bar?.classList.contains("auto-offer")) bar = null;
+  const bar = offerBar(place);
   if (!pick) return bar?.remove();
   const key = [room.id, agent, pick.next.model, pick.next.effort].join();
   if (bar?.dataset.key === key) return;
@@ -75,7 +82,7 @@ function renderAutoOffer(place) {
     }
   };
   next.append(autoGlyph(), text, settingsButton(tr("Взять и решить заново"), answer(true), "auto-take"), settingsButton(tr("Не надо"), answer(false), "auto-change"));
-  if (bar) bar.replaceWith(next); else place.form.before(next);
+  showOffer(place, next);
 }
 
 // Настройки: какую модель брать для простых, обычных и сложных задач. Пустое место в таблице заполняет Mecode.
