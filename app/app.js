@@ -1,6 +1,6 @@
 (() => {
 'use strict';
-const REL = {"v":"0.15.1","date":"2026-12-31","size":10852696,"sha":"17f1e3c1e605d6603271977b44d2c679ee2214e1f7ca7d81c2e02cd1462263c2"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","privacy":"privacy","lost":"404"};
+const REL = {"v":"0.15.2","date":"2026-12-31","size":10924557,"sha":"e412fcdad0d3a9eb455b0383b31fbafe30c9cbb1d62de8d98e02ed7e18b1369c"}, URLS = {"home":"","board":"board","modes":"modes","why":"why","agents":"agents","news":"news","download":"download","claude":"claude-code","codex":"codex","harness":"harness","about":"about","privacy":"privacy","lost":"404"};
 const LOGIC = {};
 class DCLogic {
   constructor(props) { this.props = props || {}; this.state = {}; this.$q = []; }
@@ -350,7 +350,7 @@ const Site = {
 };
 try { const s = JSON.parse(localStorage.getItem(KEY) || '{}'); if (SKINS[s.tint] || s.tint === 'auto') Site.tint = s.tint; Site.sound = s.sound === true; if (s.vol >= 0 && s.vol <= 1) Site.vol = s.vol; } catch (e) {}
 addEventListener('storage', (e) => { if (e.key !== KEY || !e.newValue) return; try { const s = JSON.parse(e.newValue); Site.set({ tint: s.tint, sound: s.sound, vol: s.vol ?? Site.vol }, false); } catch (err) {} });
-let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=932c72d2'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
+let wait = null; const ears = () => (wait = wait || new Promise((ok) => { const s = document.createElement('script'); s.src = '/mecode/app/sound.js?v=0c89db01'; s.onload = ok; s.onerror = ok; document.head.append(s); }));
 const play = (kind, o) => { const q = MC.sound; if (q) q.play(kind, o); else if (Site.sound) ears(); };
 const speak = (on) => { if (!on) play('off'); Site.set({ sound: on, vol: on && !Site.vol ? .7 : Site.vol }); if (on) ears().then(() => Site.sound && play('hello', { pan: 0 })); };
 const hum = (kind, x, v, o) => { const q = MC.sound; if (q) q.hold(kind, x, v, o); };
