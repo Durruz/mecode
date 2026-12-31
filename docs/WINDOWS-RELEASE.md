@@ -22,9 +22,19 @@ npm.cmd exec --yes --package '@tauri-apps/cli@2.13.0' -- tauri build --bundles n
 
 Приложение проверяет подпись пакета и привязку к версии, используя открытый ключ из `desktop/tauri.conf.json`. Для проверки скрипт запускает `check_signed_release`. Пакет с другой версией или усечённый файл должны быть отклонены. Для подписи Authenticode требуется отдельный сертификат Windows.
 
-Файлы для Linux собирает GitHub Actions (`linux.yml`): скачайте из запуска для ветки выпуска оба AppImage и положите в `dist/`. `sign-update.ps1` подпишет их тем же ключом и впишет в `latest.json`, без них получится выпуск только для Windows.
+## Порядок выпуска
 
-Создайте черновик GitHub Release с тегом `v<версия>`. Загрузите установщик, `.exe.sig`, `.exe.sha256`, `latest.json`, а для Linux оба AppImage с их `.sig` и `.sha256` и оба файла `mecode-server`. Сверьте хеши всех четырёх файлов, затем опубликуйте выпуск. Mecode читает каталог GitHub и загружает манифест именно выбранной версии. Не меняйте ключ между выпусками без предварительной подготовки перехода.
+Публикуйте, только когда на коммите выпуска зелёные все три проверки: Tests, Linux и Windows installer upgrade.
+
+1. Поменяйте номер, напишите `docs/RELEASE-<версия>.md` и отправьте ветку `release/<версия>`. GitHub проверит её и соберёт файлы для Linux.
+2. Соберите установщик: `./build-windows.ps1`. Прогоните на нём `run_windows.py` и `live_agents.py`.
+3. Заберите образы Linux. Скопируйте [`.github/release/linux-files.yml`](../.github/release/linux-files.yml) в `.github/workflows/publish.yml` новой пустой ветки, впишите номер запуска Linux и отправьте её как `publish/<версия>`. Через минуту появится ветка `publish/linux-files` с частями AppImage и суммами. Склейте части (`cat Mecode_….part* > Mecode_….AppImage`), сверьте суммы и положите образы в `dist/`.
+4. Подпишите всё разом: `./sign-update.ps1`. Скрипт впишет образы в `latest.json`, без них получится выпуск только для Windows.
+5. Создайте черновик. В той же ветке `publish/<версия>` замените сценарий на [`draft.yml`](../.github/release/draft.yml), а в папку `files` положите установщик, все `.sig` и `.sha256`, `latest.json` и `notes.md` с текстом выпуска без заголовка. Сценарий сверит суммы и соберёт черновик из 12 файлов.
+6. Сравните суммы на странице черновика со своими и нажмите **Publish release**.
+7. Перемотайте `main`, удалите ветки `publish/*`, запустите `cargo test … verify_published_update -- --ignored` и сценарий **Windows update button**, соберите сайт (`node _src/build.mjs fresh` в ветке `gh-pages`).
+
+Mecode читает каталог GitHub и загружает манифест именно выбранной версии. Не меняйте ключ между выпусками без предварительной подготовки перехода.
 
 ## Проверка окна
 
