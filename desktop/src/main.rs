@@ -419,8 +419,36 @@ fn main() {
             tauri::async_runtime::spawn(async move { hub.poll_limits().await });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(window_files(tauri::generate_context!()))
         .expect("failed to run Mecode");
+}
+
+/// В отладочной сборке `MECODE_TEST_UI` показывает файлы окна с диска: правку в desktop/ui видно без пересборки.
+#[cfg(debug_assertions)]
+fn window_files(mut context: tauri::Context) -> tauri::Context {
+    use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
+    struct Disk(PathBuf, Option<Box<dyn tauri::Assets<tauri::Wry>>>);
+    impl tauri::Assets<tauri::Wry> for Disk {
+        fn get(&self, key: &AssetKey) -> Option<std::borrow::Cow<'_, [u8]>> {
+            std::fs::read(self.0.join(key.as_ref().trim_start_matches('/'))).ok().map(Into::into)
+        }
+        fn iter(&self) -> Box<AssetsIter<'_>> {
+            self.1.as_ref().map_or_else(|| Box::new(std::iter::empty()) as Box<AssetsIter<'_>>, |built| built.iter())
+        }
+        fn csp_hashes(&self, path: &AssetKey) -> Box<dyn Iterator<Item = CspHash<'_>> + '_> {
+            self.1.as_ref().map_or_else(|| Box::new(std::iter::empty()) as Box<dyn Iterator<Item = CspHash<'_>> + '_>, |built| built.csp_hashes(path))
+        }
+    }
+    if let Some(folder) = std::env::var_os("MECODE_TEST_UI").map(PathBuf::from) {
+        let built = context.set_assets(Box::new(Disk(folder.clone(), None)));
+        context.set_assets(Box::new(Disk(folder, Some(built))));
+    }
+    context
+}
+
+#[cfg(not(debug_assertions))]
+fn window_files(context: tauri::Context) -> tauri::Context {
+    context
 }
 
 fn desktop_arguments() -> std::io::Result<(Option<PathBuf>, Option<String>)> {

@@ -92,11 +92,7 @@
   & #sidebar .sidebar-search:focus-within { border-color: var(--line-strong); box-shadow: none; color: var(--muted); }
   & #sidebar .history-total { background: transparent; }
   & #sidebar .room-group-title { font-weight: 500; }
-  & #sidebar .room-row { border-radius: 9px; }
-  &[data-studio] #sidebar .room-row:has(.room-button[aria-current=true]) { background: var(--selected); box-shadow: none; }
-  & #sidebar .room-row:has([aria-current=true])::before { content: none; }
   &[data-studio] #sidebar .room-row .room-button[aria-current=true] .room-name { color: var(--text); font-weight: 500; }
-  & #sidebar .room-row.unread .room-name { font-weight: 600; }
   & #sidebar .history-dot { width: 6px; height: 6px; opacity: .75; }
   & #sidebar .rooms-empty { border: 0; padding: 14px 8px; text-align: left; color: var(--muted); }
   & #sidebar :is(.search-mode, .history-tools > button)[aria-pressed=true] { color: var(--text); }

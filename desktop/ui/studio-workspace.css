@@ -14,10 +14,7 @@
 .ms-tab-title {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .ms-tabs button:hover,.ms-result:hover {background:var(--hover);color:var(--text)}
 :root[data-studio=no] #sidebar :is(.ms-hub,.ms-view),.ms-tabs[hidden],.projects-open .ms-tabs {display:none}
-:root[data-studio=yes] #sidebar .room-row>.room-button {min-height:44px;padding:6px 9px}
-:root[data-studio=yes] #sidebar .room-row:has(.room-button[aria-current=true]) {background:var(--selected);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 27%,transparent)}
 :root[data-studio=yes] #sidebar .room-row .room-name {letter-spacing:-.01em}
-:root[data-studio=yes] #sidebar .room-row .room-button[aria-current=true] .room-name {color:var(--accent)}
 :root[data-studio=yes] #sidebar .sidebar-search {border-radius:8px}
 .ms-tabs {display:flex;align-items:center;gap:4px;overflow:auto hidden;scrollbar-width:none;min-width:0;padding:5px 12px;border-bottom:1px solid var(--line);flex:none;min-height:38px}
 .ms-tab {display:flex;align-items:center;flex:none;max-width:215px;min-width:0;border-radius:7px;border:1px solid transparent}

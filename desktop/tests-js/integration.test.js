@@ -79,14 +79,16 @@ test('Плагин выбирает действие по ID манифеста,
   assert.deepEqual(inserted, ['ok']);
 });
 
-test('История: сегодня, вчера и прошлые недели определяются по местной полуночи', () => {
+test('История: сегодня, вчера и числа за неделю определяются по местной полуночи', () => {
   const code = ui('app.js');
-  const ctx = vm.createContext({});
-  vm.runInContext(code.slice(code.indexOf('function roomDayGroup('), code.indexOf('function renderRoomRow(')), ctx);
+  const ctx = vm.createContext({uiLocale: 'ru-RU'});
+  vm.runInContext(code.slice(code.indexOf('function roomDayGroup('), code.indexOf('let projectToOpen')), ctx);
   const now = new Date(2026, 0, 1, 0, 1);
   assert.equal(ctx.roomDayGroup(now.valueOf(), now), 'Сегодня');
   assert.equal(ctx.roomDayGroup(new Date(2025, 11, 31, 23, 59).valueOf(), now), 'Вчера');
-  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 22).valueOf(), now), 'За месяц');
+  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 29, 8).valueOf(), now), '29 дек.');
+  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 26, 8).valueOf(), now), '26 дек.');
+  assert.equal(ctx.roomDayGroup(new Date(2025, 11, 25, 23).valueOf(), now), 'Ранее');
   assert.equal(ctx.shortWorkspace('D:\\dev\\NewMe\\'), 'NewMe');
   assert.equal(ctx.shortWorkspace(''), 'Без папки');
 });

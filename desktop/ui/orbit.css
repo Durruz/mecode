@@ -68,7 +68,7 @@
   & #sidebar .room-button[aria-current=true] .room-name { color: var(--orbit-label); }
   & #sidebar .history-details { font-size: 12px; }
   & #sidebar .room-button .room-name { font-size: 14px; }
-  & #sidebar .room-row > .room-button { padding-inline: 10px; }
+  & #sidebar .room-row > .room-button { padding-right: 10px; }
   & #sidebar .sidebar-limits { background: var(--orbit-surface); border-color: var(--line); }
   & .statusbar { color: var(--muted); background: var(--panel); }
 

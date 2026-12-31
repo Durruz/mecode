@@ -219,7 +219,8 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
                     raise RuntimeError("WebView2 unavailable")
                 ctx=browser.contexts[0]
                 page=ctx.pages[0] if ctx.pages else ctx.wait_for_event("page",timeout=15000)
-                if ui:=os.environ.get("MECODE_TEST_UI"):
+                # Отладочная сборка читает файлы окна с диска сама. Выпускной их подменяет отладчик, и под нагрузкой это срывается.
+                if (ui:=os.environ.get("MECODE_TEST_UI")) and "debug" not in Path(executable).parts:
                     serve_ui(page,Path(ui).resolve())
                 try:
                     check(page,folder,f"http://127.0.0.1:{server.server_port}")

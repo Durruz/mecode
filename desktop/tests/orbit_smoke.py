@@ -112,10 +112,12 @@ def check(page, folder, _url):
     page.evaluate("renderRooms()")
     assert studio.get_attribute("aria-expanded") == "false"
     studio.click()
-    page.locator("#history-compact").click()
-    assert page.locator("#room-list.compact-history").count() == 1
+    # Обычно в строке одно название, с подробностями под ним видны папка и время.
+    assert page.locator("#room-list .history-details").first.is_hidden()
+    page.locator("#history-detailed").click()
+    assert page.locator("#room-list .history-details").first.is_visible()
     page.screenshot(path="target/orbit-project-groups.png", animations="disabled")
-    page.locator("#history-compact").click()
+    page.locator("#history-detailed").click()
     page.locator("#history-projects").click()
     for design in ["paper", "studio", "classic", "orbit"]:
         page.evaluate("design => chooseDesign(design)", design)

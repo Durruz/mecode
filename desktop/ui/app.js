@@ -1425,112 +1425,10 @@ function roomDayGroup(stamp, now = new Date()) {
   const day = new Date(stamp);
   const midnight = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
   const age = (midnight(now) - midnight(day)) / 86400000;
-  return age <= 0 ? tr('Сегодня') : age === 1 ? tr('Вчера') : age < 7 ? tr('За неделю') : age < 30 ? tr('За месяц') : tr('Ранее');
+  return age <= 0 ? tr('Сегодня') : age === 1 ? tr('Вчера') : age < 7 ? day.toLocaleDateString(uiLocale, {day: 'numeric', month: 'short'}) : tr('Ранее');
 }
 function shortWorkspace(path) {
   return String(path || '').split(/[\\/]/).filter(Boolean).pop() || tr('Без папки');
-}
-
-// Всё, от чего зависит вид строки. Пока это прежнее, строка остаётся в списке нетронутой.
-function roomRowKey(room, today) {
-  const run = modeState(room), from = room.branch;
-  return [room.title, room.workspace, from ? `${from.room}/${from.seq}/${rooms.get(from.room)?.title || ""}` : "", Math.floor(roomStamp(room) / 60000), today, roomIsUnread(room),
-    room.id === activeId, hasRoomDraft(room.id), run?.title || "", Boolean(run?.asks), room.busy.length > 0, Boolean(room.queued?.length), pinnedRooms.has(room.id)].join("\u0001");
-}
-
-function renderRoomRow(room, focusId, focusPinId = null, focusMoreId = null) {
-  const row = node("div", "room-row");
-  const unread = roomIsUnread(room);
-  row.classList.toggle("unread", unread);
-  const button = node("button", "room-button");
-  button.type = "button";
-  button.dataset.room = room.id;
-  button.title = room.title;
-  button.setAttribute("aria-label", unread ? tr`${room.title}, есть непрочитанные сообщения` : room.title);
-  button.draggable = Boolean(window.__TAURI__?.core?.invoke);
-  button.setAttribute("aria-current", String(room.id === activeId));
-  const copy = node('span', 'history-copy');
-  const details = node('span', 'history-details');
-  const badge = node("span", "room-draft", tr("Черновик"));
-  badge.hidden = !hasRoomDraft(room.id);
-  details.append(badge);
-  if (room.branch) {
-    const origin = node("span", "room-origin");
-    origin.append(sidebarGlyph("branch"));
-    origin.title = tr`Ветка: ${rooms.get(room.branch.room)?.title || tr("исходный чат")} · №${room.branch.seq}`;
-    details.append(origin);
-  }
-  const folder = node('span','history-folder',shortWorkspace(room.workspace));
-  folder.title = room.workspace || tr('Без папки');
-  const dot = node("i", "history-dot");
-  dot.title = folder.title;
-  dot.style.setProperty("--project-hue", projectHue(room.workspace));
-  details.append(dot, folder);
-  const stamp = roomStamp(room);
-  if (stamp) {
-    const when = new Date(stamp);
-    const label = roomDayGroup(stamp) === tr('Сегодня') ? clock.format(when) : when.toLocaleDateString(uiLocale, {day:'numeric', month:'short'});
-    const time = node('time', '', label);
-    time.dateTime = when.toISOString();
-    details.append(time);
-  }
-  copy.append(node('span', 'room-name', room.title), details);
-  button.append(copy);
-  button.title = [room.title, room.workspace].filter(Boolean).join(' · ');
-  button.setAttribute('aria-label', button.getAttribute('aria-label') + ', ' + shortWorkspace(room.workspace));
-  // Команда работает в своих чатах, а ждать решения человека режим может и без единого занятого агента.
-  const run = modeState(room);
-  if (run || room.busy.length || room.queued?.length) {
-    const state = node('span', run?.asks ? 'room-working is-asking' : 'room-working');
-    state.title = run?.title || (room.busy.length ? tr('Агент работает') : tr('В очереди'));
-    state.setAttribute('aria-label',state.title);
-    state.append(sidebarGlyph(run?.asks ? 'ask' : run || room.busy.length ? 'busy' : 'clock'));
-    button.append(state);
-  }
-  if (unread) {
-    const mark = node("span", "room-unread-dot");
-    mark.setAttribute("aria-hidden", "true");
-    mark.title = tr("Непрочитанные сообщения");
-    button.append(mark);
-  }
-  button.addEventListener("dragstart", (event) => {
-    event.dataTransfer.setData("text/mecode-room", room.id);
-    event.dataTransfer.effectAllowed = "move";
-    button.classList.add("dragging");
-  });
-  button.addEventListener("dragend", () => button.classList.remove("dragging"));
-  const pinned = pinnedRooms.has(room.id);
-  const pin = node("button", "room-pin");
-  pin.type = "button";
-  pin.dataset.room = room.id;
-  pin.setAttribute("aria-pressed", String(pinned));
-  pin.title = pinned ? tr("Открепить чат") : tr("Закрепить чат");
-  pin.setAttribute("aria-label", `${pin.title}: ${room.title}`);
-  pin.innerHTML = PIN_ICON;
-  pin.addEventListener("click", () => togglePinnedRoom(room.id));
-  const more = node("button", "room-more");
-  more.append(sidebarGlyph("more"));
-  more.type = "button";
-  more.dataset.room = room.id;
-  more.title = tr("Действия с чатом");
-  more.setAttribute("aria-label", tr`Действия с чатом «${room.title}»`);
-  more.setAttribute("aria-haspopup", "menu");
-  more.setAttribute("aria-controls", "room-menu");
-  more.setAttribute("aria-expanded", String(roomMenuTarget === room.id && !roomMenu.hidden));
-  more.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (roomMenuTarget === room.id && !roomMenu.hidden) closeRoomMenu();
-    else openRoomMenu(room.id, { trigger: more });
-  });
-  row.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    openRoomMenu(room.id, { trigger: more, point: { x: event.clientX, y: event.clientY } });
-  });
-  row.append(button, pin, more);
-  if (focusPinId === room.id) queueMicrotask(() => pin.focus());
-  else if (focusMoreId === room.id) queueMicrotask(() => more.focus());
-  else if (focusId === room.id) queueMicrotask(() => button.focus());
-  return row;
 }
 
 let projectToOpen = null;
@@ -1584,7 +1482,7 @@ function renderRooms() {
     .filter((room) => Boolean(room.archived) === showArchive)
     .filter((room) => !query || room.title.toLocaleLowerCase().includes(query) || room.workspace.toLocaleLowerCase().includes(query)));
   if (roomSort === "activity" && !query) newestListedRoom = sorted[0] || null;
-  paintRoomGroups(list, sorted, query, (room) => renderRoomRow(room, focusId, focusPinId, focusMoreId));
+  paintRoomGroups(list, sorted, query, (room, view) => renderRoomRow(room, view, {button: focusId, pin: focusPinId, more: focusMoreId}));
   // Порядок сменился, и строка с фокусом переехала вместе с ним.
   if (focusElement?.isConnected && document.activeElement !== focusElement) focusElement.focus({ preventScroll: true });
   if (!roomMenu.hidden && roomMenuTarget) {
