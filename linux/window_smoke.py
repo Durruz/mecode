@@ -204,7 +204,9 @@ def check(window, project, recording):
     begun = time.monotonic()
     window.wait("typeof connected!=='undefined' && connected", 60)
     window.run("localStorage.setItem('mecode.setup.completed','1');localStorage.setItem('mecode.language','en');"
-               "localStorage.setItem('mecode.local.language','en');setTimeout(()=>location.reload(),50)")
+               "localStorage.setItem('mecode.local.language','en');"
+               # The offer to install programs that this machine lacks would cover the chat.
+               "localStorage.setItem('mecode.setup.asked',JSON.stringify(Object.keys(setupEssentials)));setTimeout(()=>location.reload(),50)")
     time.sleep(1)
     window.wait("typeof connected!=='undefined' && connected && uiLanguage==='en'", 60)
     engine = window.run("return navigator.userAgent.match(/AppleWebKit\\/\\S+|Version\\/\\S+/g).join(' ')")
