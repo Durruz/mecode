@@ -10,11 +10,17 @@ if (!localStorage.getItem("mecode.language")) localStorage.setItem("mecode.langu
 localStorage.setItem("mecode.setup.completed", "phone");
 
 {
+  // Внутри Telegram: на всю высоту, а движение вниз по ленте и доске не закрывает окно.
+  const telegram = window.TelegramWebviewProxy;
+  for (const [name, body] of telegram ? [["web_app_ready", {}], ["web_app_expand", {}], ["web_app_setup_swipe_behavior", {allow_vertical_swipe: false}]] : []) telegram.postEvent(name, JSON.stringify(body));
+  if (location.hash.includes("tgWebApp")) history.replaceState(null, "", location.pathname + location.search);
+}
+{
   const send = window.fetch.bind(window);
   // Доступ отозвали на компьютере: вместо ошибок показываем вход.
   window.fetch = async (...request) => {
     const reply = await send(...request);
-    if (reply.status === 401) location.replace("/");
+    if (reply.status === 401) location.replace("/" + location.search);
     return reply;
   };
   const invoke = async (cmd, args = {}) => {

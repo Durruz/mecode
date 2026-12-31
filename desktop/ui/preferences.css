@@ -487,6 +487,9 @@ dialog.settings-dialog { inset: 0; width: 100%; height: 100%; max-width: none; m
 #settings-dialog .phone-qr { width: 232px; max-width: 100%; height: auto; border-radius: 12px; image-rendering: pixelated; }
 .phone-pairing > div { display: grid; flex: 1 1 220px; gap: 7px; min-width: 0; }
 .phone-pairing small { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.phone-link{overflow-wrap:anywhere;user-select:all}
+.phone-fault{margin:0;padding:0 18px 14px;color:var(--danger)}
 .phone-code { justify-self: start; color: var(--accent); font: 650 25px/1.3 var(--mono); letter-spacing: 3px; user-select: text; }
 .phone-address { display: flex; flex: 1 1 300px; gap: 8px; }
+.phone-address.is-end { justify-content: flex-end; }
 #settings-dialog #settings-content .phone-address .bb-input { flex: 1; width: auto; min-width: 0; max-width: none; }

@@ -7,12 +7,12 @@ code.setAttribute("aria-label", tr("Код с компьютера"));
 code.placeholder = "• • • • •";
 go.textContent = tr("Войти");
 
-async function enter() {
+async function enter(path = "pair", body = {code: code.value, name: deviceName()}) {
   go.disabled = true;
   problem.textContent = "";
   try {
-    const reply = await fetch("/api/devices/pair", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify({code: code.value, name: deviceName()})});
-    if (reply.ok) return location.replace("/");
+    const reply = await fetch("/api/devices/" + path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    if (reply.ok) return location.replace("/" + location.search);
     problem.textContent = trCore((await reply.json().catch(() => null))?.error || tr("Компьютер не ответил. Попробуйте ещё раз."));
   } catch { problem.textContent = tr("Компьютер не ответил. Попробуйте ещё раз."); }
   go.disabled = false;
@@ -22,8 +22,10 @@ function deviceName() {
   return name === "Macintosh" && navigator.maxTouchPoints > 1 ? "iPad" : name;
 }
 document.getElementById("form").addEventListener("submit", event => { event.preventDefault(); void enter(); });
-const given = decodeURIComponent(location.hash.slice(1));
-if (/^[A-Z0-9]{9}$/.test(given)) {
+// Страницу открыл бот: кто это, подписал Telegram, код не нужен. Скрипт Telegram не подключаем, данные стоят в адресе.
+const signed = new URLSearchParams(location.hash.slice(1)).get("tgWebAppData"), given = decodeURIComponent(location.hash.slice(1));
+if (signed) void enter("telegram", {data: signed});
+else if (/^[A-Z0-9]{9}$/.test(given)) {
   history.replaceState(null, "", "/");
   code.value = given;
   void enter();

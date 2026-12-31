@@ -42,7 +42,7 @@ Open **Settings** at the bottom of the left panel. **Ctrl+F** starts the search,
 | Environment variables | Variables for all projects and for single folders. Values are hidden in the interface but saved in the local config, so keep backups private |
 | Browser | Rewriting localhost links and opening pages in the chat panel or system browser |
 | Computers | Local HTTPS server, network, QR code, browser permissions, diagnostics and keeping the computer awake |
-| Phone | The same window in a phone browser, at home and over mobile internet: address, QR code, connected phones, your own domain. Below it is the address of a separate Mecode server. [How to connect](PHONE.md) |
+| Phone | The same window in a phone browser, at home and over mobile internet: address, QR code, Telegram bot, connected phones, your own domain. Below it is the address of a separate Mecode server. [How to connect](PHONE.md) |
 | Computer control | The agent-desktop program, mouse and keyboard, programs allowed without asking. [What is always off limits](USER-GUIDE.md#computer-control) |
 | Parallel work | How many agents can work at the same time. The rest wait in the queue |
 | Storage and cleanup | When to archive chats and when to delete archived ones. Turn deletion off to keep the history forever |

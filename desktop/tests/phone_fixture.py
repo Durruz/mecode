@@ -1,10 +1,11 @@
-"""Подставной Cloudflare для сценария телефона: ничего не выходит за пределы этого компьютера.
+"""Подставные Cloudflare и Telegram для сценария телефона: ничего не выходит за пределы этого компьютера.
 
 Служба выдаёт адрес, как trycloudflare.com, а программа туннеля держит для него HTTPS и передаёт запросы Mecode.
 Телефон изображает обычный Chromium: он узнаёт адрес из правила `rule()`.
 """
 import ctypes
 import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -12,6 +13,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+from urllib.parse import quote, urlencode
 
 FRONT = "two-words.trycloudflare.com"
 CLOUDFLARED = r'''import json, os, socket, ssl, sys, threading
@@ -84,9 +87,57 @@ class Cloudflare:
 
     @staticmethod
     def forget(data):
-        """Убирает ключ подставного туннеля из хранилища Windows: он записан под именем папки данных сценария."""
+        """Убирает подставные ключи из хранилища Windows: они записаны под именем папки данных сценария."""
         name = hashlib.sha256(str(data).lower().encode()).hexdigest()
-        ctypes.WinDLL("advapi32").CredDeleteW(ctypes.c_wchar_p(f"Mecode/Cloudflare/{name}"), 1, 0)
+        for service in ("Cloudflare", "Telegram"):
+            ctypes.WinDLL("advapi32").CredDeleteW(ctypes.c_wchar_p(f"Mecode/{service}/{name}"), 1, 0)
 
     def rule(self):
         return f"--host-resolver-rules=MAP {FRONT}:443 127.0.0.1:{(self.home / 'port').read_text()}"
+
+
+class Telegram:
+    """Подставной Telegram: отдаёт сообщения человека и запоминает всё, о чём его просит Mecode."""
+    TOKEN = "123456:AAF0123456789abcdefghijklmnopqrstuv"
+
+    def __init__(self):
+        self.asked, self.updates = [], []
+        telegram = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body, method = json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.path.rsplit("/", 1)[1]
+                result = {"message_id": 1}
+                if method == "getMe":
+                    result = {"username": "vera_bot"}
+                elif method == "getUpdates":
+                    result, telegram.updates = telegram.updates, []
+                    if not result:
+                        time.sleep(0.1)
+                else:
+                    telegram.asked.append((method, body))
+                data = json.dumps({"ok": True, "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{server.server_port}"
+
+    def write(self, user, text):
+        self.updates.append({"update_id": int(time.time() * 1000), "message": {
+            "text": text, "from": {"id": user, "first_name": "Вера"}, "chat": {"id": user, "type": "private"}}})
+
+    def page(self, user):
+        """Адрес, который открывает кнопка в боте: кто её нажал, подписывает Telegram."""
+        fields = {"auth_date": str(int(time.time())), "query_id": "AAF+q", "user": json.dumps({"id": user, "first_name": "Вера"}, ensure_ascii=False)}
+        key = hmac.new(b"WebAppData", self.TOKEN.encode(), hashlib.sha256).digest()
+        line = "\n".join(f"{name}={fields[name]}" for name in sorted(fields))
+        data = urlencode({**fields, "hash": hmac.new(key, line.encode(), hashlib.sha256).hexdigest()})
+        return f"https://{FRONT}/#tgWebAppData={quote(data, safe='')}&tgWebAppVersion=8.0&tgWebAppPlatform=ios"

@@ -146,7 +146,7 @@ def check(w):
     page.reload()
     w.wait("typeof connected !== 'undefined' && connected && document.querySelectorAll('.canvas-window').length===6")
     page.evaluate("id=>request(roomPath(id,'/messages'),'POST',{text:'Сделай кольца'})", first)
-    w.wait("id=>[...messagesFor(id).values()].some(m=>m.kind==='error')||rooms.get(id).last_activity&&!rooms.get(id).busy.length&&!rooms.get(id).queued.length", second)
+    w.wait("async id=>(await request(roomPath(id,'/messages'))).some(m=>m.kind==='error')", second)
     page.wait_for_timeout(600)
     page.get_by_role("button", name="Запись прогона: кто когда работал и что передал").click()
     record.wait_for()

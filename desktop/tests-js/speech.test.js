@@ -145,7 +145,7 @@ test("OpenAI dictation bypasses local models and only fills the draft",async()=>
   const env=vm.createContext({
     $,draft,activeId:"room",canAttachFiles:()=>true,window:{addEventListener(){}},
     navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}},
-    MediaRecorder:class{start(){this.state="recording"}stop(){this.state="inactive";queueMicrotask(()=>this.onstop())}},
+    voiceRecorder:()=>({start(){this.state="recording"},stop(){this.state="inactive";queueMicrotask(()=>this.onstop())}}),
     Blob,Event,Option:class{},setInterval(){},setTimeout(){},clearTimeout(){},
     prepareSpeech:async()=>"wav",localStorage:{getItem:key=>key==="mecode.speech.provider"?"openai":null},
     showError:(_,err)=>{if(err)throw err},
@@ -244,7 +244,7 @@ test("When Claude Desktop inserts nothing, dictation moves into Mecode with one 
     $,document,draft,activeId:"room",canAttachFiles:()=>true,window:{addEventListener(){}},node:()=>({append(){},setAttribute(){}}),
     Option:class{},setInterval(){},setTimeout:fn=>timers.push(fn),clearTimeout(){},Date:{now:()=>now},
     navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}},
-    MediaRecorder:class{start(){recording++;this.state="recording"}},
+    voiceRecorder:()=>({start(){recording++;this.state="recording"}}),
     localStorage:{getItem:key=>store[key]??null,setItem(key,value){store[key]=value;},removeItem(key){delete store[key];}},
     showError:(_,err)=>{if(err)throw err},
     settingInvoke:async name=>{calls.push(name);if(name==="speech_claude_hold")now+=3000;if(name==="speech_status")return status(true,false);}

@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 import browser_smoke
-from phone_fixture import FRONT, Cloudflare
+from phone_fixture import FRONT, Cloudflare, Telegram
 
 
 CLI = r'''
@@ -151,18 +151,49 @@ def check(page, folder, _url):
         page.evaluate("openSettings('remote')")
         page.get_by_role("button", name="Отвязать", exact=False).first.click()
         phone.get_by_role("heading", name="Вход в Mecode", exact=True).wait_for()
+
+        # Бот в Telegram: ссылка с кодом, кнопка с адресом и вход без кода. Чужой не войдёт.
+        page.get_by_label("Токен бота", exact=True).fill(telegram.TOKEN)
+        page.get_by_role("button", name="Подключить", exact=True).click()
+        link = page.locator(".phone-link").inner_text()
+        page.screenshot(path=str(shots / "phone-telegram.png"), animations="disabled")
+        telegram.write(5, "/start " + link.split("start=")[1])
+        page.get_by_text("Подключён: Вера.", exact=False).wait_for()
+        for _ in range(60):
+            if any(method == "setChatMenuButton" for method, _ in telegram.asked):
+                break
+            page.wait_for_timeout(100)
+        assert next(body for method, body in telegram.asked if method == "setChatMenuButton")["menu_button"]["web_app"]["url"] == f"https://{FRONT}/"
+        mini = context.new_page()
+        mini.add_init_script("window.told=[];window.TelegramWebviewProxy={postEvent:(name,body)=>told.push([name,JSON.parse(body)])}")
+        mini.goto(telegram.page(7))
+        mini.get_by_text("К этому Mecode подключён другой аккаунт Telegram.", exact=True).wait_for()
+        mini.goto("about:blank")
+        mini.goto(telegram.page(5))
+        mini.locator("#draft").wait_for()
+        wait(mini, "typeof connected!=='undefined' && connected")
+        assert mini.evaluate("location.hash") == "" and ["web_app_setup_swipe_behavior", {"allow_vertical_swipe": False}] in mini.evaluate("told")
+        page.get_by_role("button", name="Отвязать Telegram", exact=True).click()
+        mini.get_by_role("heading", name="Вход в Mecode", exact=True).wait_for()
+        mini.goto("about:blank")
+        mini.goto(telegram.page(5))
+        mini.get_by_text("Доступ из Telegram отвязан на компьютере.", exact=False).wait_for()
+        page.get_by_role("button", name="Отключить", exact=True).click()
+        page.get_by_label("Токен бота", exact=True).wait_for()
+        assert telegram.asked[-1][0] == "setChatMenuButton" and telegram.asked[-1][1]["menu_button"]["type"] == "default"
         toggle.click()
         wait(page, "async()=>!(await settingInvoke('phone_status')).on")
     finally:
         browser.close()
         cloudflare.forget(folder.parent / "profile" / "phone")
     assert not errors, errors
-    print("Phone: address, code, chat, board, refusals and revoke OK")
+    print("Phone: address, code, chat, board, refusals, revoke and Telegram OK")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mecode-phone-", ignore_cleanup_errors=True) as home:
-        cloudflare = Cloudflare(home)
+        cloudflare, telegram = Cloudflare(home), Telegram()
         os.environ["MECODE_TEST_CLOUDFLARE"], os.environ["MECODE_TEST_CLOUDFLARE_API"] = str(cloudflare.program), cloudflare.api
+        os.environ["MECODE_TEST_TELEGRAM"] = telegram.base
         browser_smoke.check = check
         browser_smoke.run(claude_fixture=CLI, executable=os.environ["MECODE_TEST_EXE"])

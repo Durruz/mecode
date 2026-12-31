@@ -39,3 +39,36 @@ test("Speech PCM16 header, signed samples and clipping",()=>{
   assert.equal(buf.readUInt32LE(40),12);
   assert.deepEqual(Array.from({length:6},(_,i)=>buf.readInt16LE(44+2*i)),[-32768,-32768,0,16384,32767,32767]);
 });
+
+test("without MediaRecorder the voice is collected from samples and needs no codecs", async () => {
+  // Так ведёт себя окно в Linux: MediaRecorder есть, но создать его нельзя.
+  let tap;
+  const node = {connect() {}};
+  Object.assign(media, {
+    Blob, queueMicrotask,
+    MediaRecorder: class { constructor() { throw Error("unsupported"); } },
+    AudioContext: class { sampleRate = 48000; destination = node; createMediaStreamSource() { return node; } createScriptProcessor() { return tap = {connect() {}}; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } },
+    AudioBuffer: class { constructor({length, sampleRate}) { this.data = new Float32Array(length); this.duration = length / sampleRate; } copyToChannel(part, _, at) { this.data.set(part, at); } },
+    OfflineAudioContext: class {
+      constructor(_, length) { this.length = length; }
+      createBufferSource() { return this.source = {connect() {}, start() {}}; }
+      // Каждый третий отсчёт: из 48 кГц в 16.
+      async startRendering() { return {getChannelData: () => Float32Array.from({length: this.length}, (_, i) => this.source.buffer.data[i * 3] ?? 0)}; }
+    },
+    FileReader: class { async readAsDataURL(blob) { this.result = "data:;base64," + Buffer.from(await new Blob([blob]).arrayBuffer()).toString("base64"); this.onload(); } }
+  });
+  const recorder = vm.runInContext("voiceRecorder({})", media), parts = [];
+  recorder.ondataavailable = event => parts.push(event.data);
+  const stopped = new Promise(done => { recorder.onstop = done; });
+  recorder.start();
+  assert.equal(recorder.state, "recording");
+  for (const value of [0.5, -0.5]) tap.onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(4800).fill(value)}});
+  recorder.stop();
+  await stopped;
+  tap.onaudioprocess({inputBuffer: {getChannelData: () => new Float32Array(9).fill(1)}});
+  media.recorded = new Blob(parts, {type: recorder.mimeType});
+  const wav = Buffer.from(await vm.runInContext("prepareSpeech(recorded)", media), "base64");
+  assert.equal(wav.toString("latin1", 0, 4) + wav.readUInt32LE(24), "RIFF16000");
+  assert.equal(wav.length, 44 + 3200 * 2, "0,2 секунды");
+  assert.deepEqual([wav.readInt16LE(44), wav.readInt16LE(44 + 1600 * 2)], [16384, -16384]);
+});

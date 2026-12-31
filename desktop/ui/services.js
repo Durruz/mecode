@@ -210,7 +210,7 @@ mic.onclick=async()=>{
     stream=await navigator.mediaDevices.getUserMedia({audio:true});
     if(byId("speech").hidden){stream.getTracks().forEach(t=>t.stop());return;}
     const clips=[];
-    recorder=new MediaRecorder(stream);
+    recorder=voiceRecorder(stream);
     recorder.ondataavailable=e=>clips.push(e.data);
     recorder.onstop=()=>{
       clearTimeout(recordTimer);
@@ -232,7 +232,7 @@ mic.onclick=async()=>{
   }catch{
     stream?.getTracks().forEach(t=>t.stop());
     recorder=null;
-    report("speech",tr("Проверьте доступ Mecode к микрофону в Windows или откройте файл."),true);
+    report("speech",tr("Проверьте доступ Mecode к микрофону или откройте файл."),true);
   }finally{mic.disabled=false;}
 };
 whisper.oninput=()=>report("speech","");

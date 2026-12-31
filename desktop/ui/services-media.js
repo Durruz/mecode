@@ -33,17 +33,55 @@ function encodeWave(samples){
   return buf;
 }
 
-async function prepareSpeech(blob){
-  if(!blob || !blob.size || blob.size>40*1024*1024)throw Error(tr("Выберите непустое аудио до 40 МБ."));
-  const ctx=new OfflineAudioContext(1,1,16000);
-  const decoded=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>{throw Error(tr("Не удалось прочитать запись. Попробуйте WAV или MP3."));});
-  if(decoded.duration>600)throw Error(tr("Выберите запись до 10 минут."));
-  const mono=new OfflineAudioContext(1,decoded.length,16000);
+// Звук в том виде, какой ждёт распознавание: один канал, 16 кГц.
+const readyWave="audio/wav;rate=16000";
+async function speechWave(sound){
+  const mono=new OfflineAudioContext(1,Math.max(1,Math.ceil(sound.duration*16000)),16000);
   const source=mono.createBufferSource();
-  source.buffer=decoded;
+  source.buffer=sound;
   source.connect(mono.destination);
   source.start();
-  const wav=encodeWave((await mono.startRendering()).getChannelData(0));
+  return encodeWave((await mono.startRendering()).getChannelData(0));
+}
+// Движок окна в Linux не умеет MediaRecorder. Там запись собирается из самих отсчётов, кодеки системы не нужны.
+class WaveRecorder{
+  state="inactive";mimeType=readyWave;parts=[];
+  constructor(stream){this.stream=stream;}
+  start(){
+    const ctx=this.ctx=new AudioContext(),tap=ctx.createScriptProcessor(4096,1,1);
+    tap.onaudioprocess=event=>{if(this.state==="recording")this.parts.push(event.inputBuffer.getChannelData(0).slice());};
+    ctx.createMediaStreamSource(this.stream).connect(tap);
+    tap.connect(ctx.destination); // без выхода движок звук не отдаёт
+    ctx.resume().catch(()=>{});
+    this.state="recording";
+  }
+  stop(){
+    if(this.state!=="recording")return;
+    this.state="inactive";
+    void this.finish().catch(error=>this.onerror?.(error));
+  }
+  async finish(){
+    const length=this.parts.reduce((sum,part)=>sum+part.length,0),sound=new AudioBuffer({length:Math.max(1,length),sampleRate:this.ctx.sampleRate});
+    this.ctx.close().catch(()=>{});
+    let at=0;
+    for(const part of this.parts){sound.copyToChannel(part,0,at);at+=part.length;}
+    this.ondataavailable?.({data:new Blob([await speechWave(sound)],{type:readyWave})});
+    this.onstop?.();
+  }
+}
+function voiceRecorder(stream){
+  try{return new MediaRecorder(stream);}
+  catch{return new WaveRecorder(stream);}
+}
+async function prepareSpeech(blob){
+  if(!blob || !blob.size || blob.size>40*1024*1024)throw Error(tr("Выберите непустое аудио до 40 МБ."));
+  let wav=blob;
+  if(blob.type!==readyWave){
+    const ctx=new OfflineAudioContext(1,1,16000);
+    const decoded=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>{throw Error(tr("Не удалось прочитать запись. Попробуйте WAV или MP3."));});
+    if(decoded.duration>600)throw Error(tr("Выберите запись до 10 минут."));
+    wav=await speechWave(decoded);
+  }
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(reader.result.split(",")[1]);

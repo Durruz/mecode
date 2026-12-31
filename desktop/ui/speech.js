@@ -332,7 +332,7 @@ function installSpeech(){
       }
       if(!available(s)){s.stream.getTracks().forEach(track=>track.stop());if(session===s)discard();return;}
       if(s.model==="codex-rtc"){await startCodexVoice(s);return;}
-      s.recorder=new MediaRecorder(s.stream);
+      s.recorder=voiceRecorder(s.stream);
       s.recorder.ondataavailable=event=>s.chunks.push(event.data);
       s.recorder.onstop=()=>recognize(s);
       s.recorder.onerror=()=>{if(session===s){discard();showError("inline-error",Error(tr("Не удалось записать аудио.")));}};

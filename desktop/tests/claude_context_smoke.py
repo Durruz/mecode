@@ -120,7 +120,7 @@ def check(page, folder, _url):
     assert sorted(marked)==["claude-fable-5-2","claude-opus-5-5"],marked
     # Новые модели стоят первыми, а не после прежних.
     order=page.evaluate("[...document.querySelectorAll('.model-option')].map(e=>e.dataset.model)")
-    assert order[:3]==["","claude-opus-5-6","claude-sonnet-5-6"] and len(order)==len(set(order)),order
+    assert order[:4]==["auto","","claude-opus-5-6","claude-sonnet-5-6"] and len(order)==len(set(order)),order
     page.locator("#model-options").evaluate("el=>el.scrollTop=0")
     page.wait_for_timeout(250)
     page.locator("#composer-model-panel").screenshot(path=str(out/"models.png"))

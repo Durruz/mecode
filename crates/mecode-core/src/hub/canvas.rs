@@ -114,6 +114,14 @@ fn label(title: &str) -> String {
 }
 
 impl Hub {
+    /// Название чата и его последние слова, если работа в нём закончилась. Служебные чаты режимов не в счёт.
+    pub fn settled(&self, room_id: &str) -> Option<(String, LastWord)> {
+        let rooms = self.rooms.lock().unwrap();
+        let st = rooms.get(room_id).filter(|st| !st.room.workflow && !st.room.archived)?;
+        if Self::unfinished(st, &self.turns.lock().unwrap()) { return None; }
+        last_word(&st.messages).map(|word| (st.room.title.clone(), word))
+    }
+
     pub fn canvas(&self) -> CanvasView {
         let rooms = self.rooms.lock().unwrap();
         let canvas = self.canvas.lock().unwrap();

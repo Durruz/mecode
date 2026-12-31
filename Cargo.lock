@@ -1044,8 +1044,10 @@ name = "mecode-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
+ "chrono",
  "dirs",
  "futures-util",
  "hyper",

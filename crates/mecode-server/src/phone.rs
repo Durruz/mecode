@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use crate::cloudflare::Cloudflare;
 use crate::devices::{Access, Devices};
 use crate::remote::PublicOrigin;
+use crate::telegram::Telegram;
 
 /// Файл окна по имени: содержимое и тип.
 pub type Files = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
@@ -65,6 +66,7 @@ pub struct Phone {
     files: Files,
     commands: Commands,
     tunnel: Arc<Cloudflare>,
+    telegram: Arc<Telegram>,
     file: PathBuf,
     address: RwLock<Option<PublicOrigin>>,
     pages: Mutex<HashMap<String, Arc<Page>>>,
@@ -77,7 +79,8 @@ impl Phone {
     pub fn new(hub: Arc<Hub>, devices: Arc<Devices>, files: Files, commands: Commands) -> Arc<Self> {
         let folder = hub.data_dir().join("phone");
         Arc::new(Self {
-            tunnel: Cloudflare::new(folder.clone()), file: folder.join("phone.json"), hub, devices, files, commands,
+            tunnel: Cloudflare::new(folder.clone()), telegram: Telegram::new(hub.clone(), commands.clone(), folder.clone()),
+            file: folder.join("phone.json"), hub, devices, files, commands,
             address: RwLock::default(), pages: Mutex::default(), failures: Mutex::default(), error: Mutex::default(), server: Default::default(),
         })
     }
@@ -105,7 +108,23 @@ impl Phone {
         json!({
             "on": saved.on, "stage": stage, "url": url, "own": saved.address, "port": PORT,
             "error": self.error.lock().unwrap().clone().map_or(tunnel["error"].clone(), Value::String),
+            "telegram": self.telegram.status(),
         })
+    }
+
+    /// Бот в Telegram, который открывает это же окно.
+    pub async fn telegram(&self, action: &str, token: &str) -> Result<()> {
+        match action {
+            "connect" => {
+                self.telegram.connect(token).await?;
+                self.telegram.offer(self.address.read().unwrap().as_ref().map(PublicOrigin::as_str));
+            }
+            "invite" => self.telegram.invite(),
+            "notify" | "quiet" => self.telegram.notify(action == "notify"),
+            "disconnect" => for device in self.telegram.disconnect().await { let _ = self.devices.revoke(&device).await; },
+            _ => anyhow::bail!("Неизвестное действие"),
+        }
+        Ok(())
     }
 
     pub async fn switch(self: &Arc<Self>, on: bool) -> Result<Value> {
@@ -154,15 +173,20 @@ impl Phone {
         if own.is_empty() {
             let this = Arc::downgrade(self);
             self.tunnel.start(port, move |url| {
-                if let Some(this) = this.upgrade() { *this.address.write().unwrap() = url.and_then(|url| PublicOrigin::parse(url).ok()); }
+                let Some(this) = this.upgrade() else { return };
+                *this.address.write().unwrap() = url.and_then(|url| PublicOrigin::parse(url).ok());
+                this.telegram.offer(url);
             }).await;
         } else {
             *self.address.write().unwrap() = Some(PublicOrigin::parse(&own)?);
         }
+        self.telegram.restore().await;
+        self.telegram.offer(self.address.read().unwrap().as_ref().map(PublicOrigin::as_str));
         Ok(())
     }
 
     async fn stop(&self) {
+        self.telegram.pause().await;
         self.tunnel.stop().await;
         if let Some(task) = self.server.lock().await.take() {
             task.abort();
@@ -178,6 +202,7 @@ impl Phone {
             .route("/", get(index))
             .route("/{*path}", get(file))
             .route("/api/devices/pair", post(pair).layer(axum::extract::DefaultBodyLimit::max(1024)))
+            .route("/api/devices/telegram", post(from_telegram).layer(axum::extract::DefaultBodyLimit::max(8 * 1024)))
             .route("/api/app/command", post(command).layer(axum::extract::DefaultBodyLimit::max(48 * 1024 * 1024)))
             .with_state(self.clone())
             .merge(api)
@@ -263,7 +288,7 @@ async fn guard(State(phone): State<Arc<Phone>>, mut request: Request, next: Next
         _ => None,
     };
     let api = path.starts_with("/api/");
-    if api && path != "/api/devices/pair" {
+    if api && !matches!(path.as_str(), "/api/devices/pair" | "/api/devices/telegram") {
         let refusal = |status, text: &str| (status, Json(json!({ "error": text })));
         if known.is_none() { return crate::refuse(request, refusal(StatusCode::UNAUTHORIZED, "Телефон не привязан")).await; }
         if CLOSED.iter().any(|closed| path.starts_with(closed)) {
@@ -312,9 +337,31 @@ async fn pair(State(phone): State<Arc<Phone>>, Json(request): Json<Pair>) -> Res
         }
     };
     phone.failures.lock().unwrap().clear();
-    // Год: телефон привязывают один раз, отозвать доступ можно на компьютере.
+    admit(&token)
+}
+
+/// Год: телефон привязывают один раз, отозвать доступ можно на компьютере.
+fn admit(token: &str) -> Response {
     let cookie = format!("{COOKIE}={token}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict");
     ([(header::SET_COOKIE, cookie)], Json(json!({ "ok": true }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct Visit {
+    data: String,
+}
+
+/// Мини-приложение в боте: кода не нужно, хозяина подтверждает подпись Telegram.
+async fn from_telegram(State(phone): State<Arc<Phone>>, Json(visit): Json<Visit>) -> Response {
+    let refusal = |text: String| (StatusCode::FORBIDDEN, Json(json!({ "error": text }))).into_response();
+    let known = match phone.telegram.vouch(&visit.data) { Ok(known) => known, Err(error) => return refusal(error.to_string()) };
+    if phone.devices.revoked(&known).await {
+        return refusal("Доступ из Telegram отвязан на компьютере. Подключите бота заново: Настройки → Телефон.".into());
+    }
+    let paired = match phone.devices.issue(Access::Full).await { Ok(code) => phone.devices.pair(&code, "Telegram").await, Err(error) => Err(error) };
+    let paired = match paired { Ok(paired) => paired, Err(error) => return refusal(error.to_string()) };
+    if let Some(old) = phone.telegram.seat(paired.id.clone()) { let _ = phone.devices.revoke(&old).await; }
+    admit(&paired.token)
 }
 
 #[derive(Deserialize)]

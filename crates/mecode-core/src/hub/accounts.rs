@@ -1347,7 +1347,12 @@ mod tests {
         hub.prepare_cli_session(&mut room, CODEX);
         assert!(!room.sessions.contains_key(&CODEX));
         assert_eq!(room.session_accounts[&CODEX], id);
+        // Фоновая задача ядра могла как раз держать его: папка освобождается, когда она закончит.
+        let closing = Arc::downgrade(&hub);
         drop(hub);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while closing.strong_count() > 0 { tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
+        }).await?;
         let hub = Hub::new(Config::default(), &dir)?;
         let view = hub.account_view(CODEX);
         assert_eq!(view["profiles"].as_array().unwrap().len(), 33);

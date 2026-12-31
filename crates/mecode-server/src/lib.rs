@@ -34,6 +34,7 @@ mod previews;
 mod push;
 mod remote;
 mod skills;
+mod telegram;
 
 pub use computer::computer_bridge;
 pub use keys::ApiKeys;

@@ -45,7 +45,8 @@ jobs:
           sudo apt-get install -y -qq webkit2gtk-driver patchelf
           mkdir -p dist/driver
           cp /usr/bin/WebKitWebDriver dist/driver/
-          ldd dist/driver/WebKitWebDriver | awk '$3 ~ /^\// && $1 !~ /^(libc|libm|libglib|libgobject|libgio|libgmodule|libstdc|libgcc)/ {print $3}' | xargs -I{} cp {} dist/driver/
+          # Only ICU, every system has its own version of it. An old copy of a common library would break the driver there.
+          ldd dist/driver/WebKitWebDriver | awk '$1 ~ /^libicu/ {print $3}' | xargs -I{} cp {} dist/driver/
           patchelf --force-rpath --set-rpath '$ORIGIN' dist/driver/WebKitWebDriver
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -124,9 +125,9 @@ jobs:
         run: |
           if command -v apt-get >/dev/null; then
             sudo=$(command -v sudo || true)
-            $sudo apt-get install -y -qq openbox imagemagick pulseaudio pulseaudio-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio > /dev/null
+            $sudo apt-get install -y -qq libsoup-3.0-0 openbox imagemagick pulseaudio pulseaudio-utils gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio > /dev/null
           else
-            dnf install -y -q --allowerasing openbox ImageMagick pulseaudio pulseaudio-utils gstreamer1-plugins-base gstreamer1-plugins-good > /dev/null
+            dnf install -y -q --allowerasing libsoup3 openbox ImageMagick pulseaudio pulseaudio-utils gstreamer1-plugins-base gstreamer1-plugins-good > /dev/null
           fi
       - name: Chat, board and dictation in the window
         if: ${{ !cancelled() }}

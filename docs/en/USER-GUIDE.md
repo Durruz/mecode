@@ -260,7 +260,7 @@ While an agent is at the computer, a strip with a **Stop** button stays on top o
 
 ## Mecode on a phone
 
-The phone opens the same window: chats, the canvas, modes, changes and settings. Turn on **Settings → Phone**, point the camera at the QR code and add the page to the Home Screen. The computer must be on. [Connecting, security and what to do if the address does not open](PHONE.md).
+The phone opens the same window: chats, the canvas, modes, changes and settings. Turn on **Settings → Phone**, point the camera at the QR code and add the page to the Home Screen. The computer must be on. A button in your own Telegram bot opens the same window, and the bot writes to you when an agent finishes. [Connecting, security and what to do if the address does not open](PHONE.md).
 
 ## Web search with sources
 

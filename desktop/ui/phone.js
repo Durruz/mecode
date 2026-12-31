@@ -5,11 +5,11 @@ const phoneStages = {
   failed: tr("Адрес не получен. Mecode пробует снова."), on: tr("Готово, можно подключать телефон.")
 };
 
-function qrCanvas(rows) {
+function qrCanvas(rows, label = tr("QR-код для входа с телефона")) {
   const size = Math.max(3, Math.floor(232 / (rows.length + 8))), canvas = node("canvas", "phone-qr"), side = (rows.length + 8) * size;
   canvas.width = canvas.height = side;
   canvas.setAttribute("role", "img");
-  canvas.setAttribute("aria-label", tr("QR-код для входа с телефона"));
+  canvas.setAttribute("aria-label", label);
   const draw = canvas.getContext("2d");
   draw.fillStyle = "#fff";
   draw.fillRect(0, 0, side, side);
@@ -65,6 +65,47 @@ async function renderPhoneSettings(page) {
   host.append(bbCard(tr("Свой адрес"), bbRow(tr("Домен в Cloudflare с кодом на почту"),
     tr`Не обязательно. Направьте туннель на http://127.0.0.1:${state.port}, а в Cloudflare Access включите вход по коду на почту. Пустое поле — адрес выдаст Cloudflare.`, line)));
 
+  // Бот: та же страница открывается внутри Telegram, хозяина подтверждает подпись Telegram.
+  const bot = bbCard("Telegram"), botBody = bot.querySelector(".bb-card-body"), token = node("input", "bb-input");
+  token.type = "password";
+  token.autocomplete = "off";
+  token.placeholder = "123456789:AAF…";
+  token.setAttribute("aria-label", tr("Токен бота"));
+  const telegram = (action, token) => settingInvoke("phone_telegram", {action, token}).then(next => { state = next; draw(); });
+  const plug = settingsButton(tr("Подключить"), () => attempt(plug, async () => { await telegram("connect", token.value.trim()); token.value = ""; }), "bb-button");
+  const renew = settingsButton(tr("Новая ссылка"), () => attempt(renew, () => telegram("invite")), "bb-button");
+  const unplug = settingsButton(tr("Отключить"), () => attempt(unplug, async () => { await telegram("disconnect"); await drawDevices(); }), "bb-button");
+  const notify = node("input", "bb-switch");
+  notify.type = "checkbox";
+  notify.setAttribute("role", "switch");
+  notify.setAttribute("aria-label", tr("Сообщать, когда агент закончил"));
+  notify.addEventListener("change", () => attempt(notify, () => telegram(notify.checked ? "notify" : "quiet")));
+  host.append(bot);
+  let botShown = "";
+  function drawBot() {
+    bot.hidden = !state.on;
+    const {stage, bot: name, owner, link, qr, error} = state.telegram, now = JSON.stringify(state.telegram);
+    // Поле с токеном не трогаем, пока в нём пишут.
+    if (now === botShown) return;
+    botShown = now;
+    notify.checked = state.telegram.notify;
+    const rows = [], fault = error && node("p", "phone-fault", trCore(error));
+    if (!name || stage === "refused") {
+      const line = node("div", "phone-address");
+      line.append(token, plug);
+      rows.push(bbRow(tr("Открывать Mecode в Telegram"), tr("Создайте бота у @BotFather командой /newbot и вставьте сюда его токен. Кнопка в боте откроет это же окно, а сам он напишет, когда агент закончит."), line));
+    } else if (owner) {
+      rows.push(bbRow(`@${name}`, tr`Подключён: ${owner}. Откройте бота и нажмите «Mecode» слева от поля ввода.`, unplug),
+        bbRow(tr("Сообщать, когда агент закончил"), tr("Пока окно Mecode на компьютере не активно. В сообщении только название чата, сама переписка в Telegram не уходит."), notify));
+    } else {
+      const actions = node("div", "phone-address is-end");
+      actions.append(renew, unplug);
+      rows.push(bbRow(`@${name}`, link ? tr("Откройте бота по этому коду и нажмите «Запустить». Бот будет слушать только вас.") : tr("Ссылка устарела. Возьмите новую."), actions));
+      if (link) { const code = node("div", "phone-pairing"); code.append(qrCanvas(qr, tr("QR-код бота")), node("code", "phone-link", link)); rows.push(code); }
+    }
+    botBody.replaceChildren(...[...rows, fault].filter(Boolean));
+  }
+
   host.append(bbCard(tr("Привязанные телефоны"), devices));
   host.append(bbCard(tr("Что важно знать"),
     bbRow(tr("Кто видит тексты"), tr("Соединение зашифровано, но проходит через серверы Cloudflare: технически он может его прочитать."), null),
@@ -74,8 +115,13 @@ async function renderPhoneSettings(page) {
   renderRemoteSettings(own);
   host.append(own);
 
+  let shown = "";
   async function drawDevices() {
     const list = (await request("/api/devices")).devices.filter(device => !device.revoked && device.access === "full");
+    // Время входа меняется всё время, а строка под рукой у человека прыгать не должна.
+    const now = list.map(device => device.id).join() || "-";
+    if (now === shown) return list.length;
+    shown = now;
     const rows = list.map(device => {
       const drop = settingsButton(tr("Отвязать"), () => attempt(drop, async () => {
         await request(`/api/devices/${encodeURIComponent(device.id)}`, "DELETE");
@@ -88,6 +134,7 @@ async function renderPhoneSettings(page) {
     return list.length;
   }
   function draw() {
+    drawBot();
     toggle.checked = state.on;
     status.hidden = !state.on;
     const [title, note] = status.querySelectorAll("strong, small").length > 1 ? status.querySelectorAll("strong, small") : [status.querySelector("strong"), status.firstElementChild.appendChild(node("small"))];
@@ -122,9 +169,8 @@ async function renderPhoneSettings(page) {
     try {
       const next = await settingInvoke("phone_status");
       if (JSON.stringify(next) !== JSON.stringify(state)) { state = next; draw(); }
-      if (!code) return;
       const count = await drawDevices();
-      if (count > paired) { code = null; draw(); }
+      if (code && count > paired) { code = null; draw(); }
       paired = count;
     } catch { /* повторим через секунду */ }
   }, 1000);

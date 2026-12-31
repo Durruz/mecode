@@ -87,7 +87,7 @@ struct PairRequest {
 
 #[derive(Serialize)]
 pub struct Paired {
-    id: String,
+    pub(super) id: String,
     name: String,
     /// Токен сессии. Сервер хранит только его хеш, поэтому вернуть его можно один раз.
     pub(super) token: String,
@@ -175,6 +175,12 @@ impl Devices {
     /// Выданные коды больше не действуют: кто-то подбирает их наугад.
     pub(crate) async fn burn_codes(&self) {
         self.state.lock().await.codes.clear();
+    }
+
+    /// Хотя бы одно из этих устройств человек отвязал.
+    pub(crate) async fn revoked(&self, ids: &[String]) -> bool {
+        let state = self.state.lock().await;
+        ids.iter().any(|id| state.devices.get(id).is_none_or(|device| device.revoked))
     }
 
     /// Обмен кода на токен сессии. Код одноразовый.

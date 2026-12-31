@@ -25,6 +25,8 @@ tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dirs = "6"
 base64 = "0.22"
+aws-lc-rs = { version = "1", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha2 = "0.10"
 uuid.workspace = true
 p256 = { version = "0.14", features = ["pem"] }

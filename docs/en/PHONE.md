@@ -15,6 +15,17 @@ The address stays the same after Mecode restarts. If Cloudflare does give a new 
 
 On the chat canvas, one finger moves it and two fingers zoom. To read a chat full screen, press the button in the corner of its window.
 
+## In Telegram
+
+Mecode also opens right in Telegram, with a button in your own bot. No code is needed: Telegram confirms who opened the page.
+
+1. Send `/newbot` to [@BotFather](https://t.me/BotFather), choose a name and copy the token.
+2. In **Settings → Phone → Telegram**, paste the token and press **Connect**.
+3. Point the camera at the QR code and press **Start** in the bot. The bot listens only to you and does not answer anyone else.
+4. A **Mecode** button appears to the left of the message field. It opens the same window as on the computer.
+
+When an agent finishes, asks a question or stops with an error, the bot writes to you. It does so only while the Mecode window on the computer is not active. The message holds the name of the chat and what happened; the conversation itself does not go to Telegram. If you do not see the messages, check that the chat with the bot is not muted.
+
 ## What you cannot do from a phone
 
 Open a terminal, install programs and plugins, see keys, sign in to a new account or connect another phone. These stay on the computer: a phone can be lost, and agents may have full access to files.
@@ -22,7 +33,8 @@ Open a terminal, install programs and plugins, see keys, sign in to a new accoun
 ## Security
 
 - Without a code, the address shows only the code field. After eight wrong attempts, sign-in closes for 5 minutes and issued codes stop working.
-- **Disconnect** next to a phone in **Settings → Phone** closes access at once, even if the page is open.
+- **Disconnect** next to a phone in **Settings → Phone** closes access at once, even if the page is open. If you disconnect the “Telegram” sign-in, the bot stops letting you in until you connect it again.
+- The bot token is kept with the other keys, not in the settings files. Do not show it to anyone.
 - The connection is encrypted but goes through Cloudflare servers, so technically Cloudflare can read the conversation. If that does not suit you, leave phone access off.
 - Turn off **Open Mecode from a phone**, and the address stops answering.
 
@@ -45,6 +57,8 @@ To go back to the free address, clear the field and save.
 | The computer has an address, but the phone does not open the page | Switch the phone from Wi-Fi to mobile internet or back: often only one of the networks is blocked |
 | “The code is wrong or has expired” | Press **Connect a phone** again and scan the new code |
 | “Port 8460 is used by another program” | Close that program and turn access on again. The port matters only for your own address |
+| The button in the bot opens an empty page | A new address does not appear on the internet right away. Wait a couple of minutes. On the computer, check that Mecode is open and phone access is on |
+| The bot is silent | Check that **Settings → Phone → Telegram** shows no error. Only one program can read a bot: create another one for a second computer |
 | The phone asks for a code again | Access was revoked on the computer, or the browser cleared the site data. Connect the phone again |
 
 **Settings → Computers** is for something else: access from the home network without Cloudflare, with a certificate on each device. [How it works](../RELEASE-0.8.1.md) (in Russian).

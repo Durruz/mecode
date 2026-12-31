@@ -134,6 +134,8 @@ async fn run(app: &AppHandle, command: &str, a: Args) -> Result<Value, String> {
         // Голос с телефона распознаёт компьютер.
         "speech_transcribe" => give!(speech::speech_transcribe(main()?, app.state(), a.get("model")?, a.get("language")?, a.get("audio")?).await?),
         "computer_stop" => give!(computer::computer_stop(hub())?),
+        // Бот в Telegram молчит, пока человек смотрит в окно на компьютере.
+        "window_focused" => give!(main()?.is_focused().unwrap_or(false)),
         "cli_accounts" => {
             let op: Value = a.get("op")?;
             // Посмотреть и переключить аккаунт можно, войти в новый — только на компьютере.
@@ -153,7 +155,20 @@ const ELSEWHERE: &str = "Это действие доступно на комп�
 pub fn phone_status(phone: State<'_, Arc<Phone>>) -> Value {
     let mut status = phone.status();
     if let (Some(asset), done @ 1..) = (CLOUDFLARED, LOADED.load(Ordering::Relaxed)) { status["loading"] = json!(done * 100 / asset.bytes); }
+    if let Some(link) = status["telegram"]["link"].as_str().and_then(|link| squares(link).ok()) { status["telegram"]["qr"] = json!(link); }
     status
+}
+
+#[tauri::command]
+pub async fn phone_telegram(phone: State<'_, Arc<Phone>>, action: String, token: Option<String>) -> Result<Value, String> {
+    phone.telegram(&action, token.as_deref().unwrap_or_default()).await.map_err(|e| format!("{e:#}"))?;
+    Ok(phone_status(phone))
+}
+
+/// Клетки QR-кода по строкам.
+fn squares(text: &str) -> Result<Vec<Vec<bool>>, String> {
+    let picture = qrcode::QrCode::new(text).map_err(|e| e.to_string())?;
+    Ok(picture.to_colors().chunks(picture.width()).map(|row| row.iter().map(|c| *c == qrcode::Color::Dark).collect()).collect())
 }
 
 /// Программу ставит человек кнопкой. Она ложится в папку Mecode, поэтому прав администратора не нужно.
@@ -188,8 +203,6 @@ pub async fn phone_address(phone: State<'_, Arc<Phone>>, address: String) -> Res
 #[tauri::command]
 pub async fn phone_code(phone: State<'_, Arc<Phone>>) -> Result<Value, String> {
     let mut code = phone.code().await.map_err(|e| format!("{e:#}"))?;
-    let picture = qrcode::QrCode::new(code["url"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
-    let rows: Vec<Vec<bool>> = picture.to_colors().chunks(picture.width()).map(|row| row.iter().map(|c| *c == qrcode::Color::Dark).collect()).collect();
-    code["qr"] = json!(rows);
+    code["qr"] = json!(squares(code["url"].as_str().unwrap_or_default())?);
     Ok(code)
 }
