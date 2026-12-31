@@ -185,7 +185,7 @@ fn plan_added(v: &Value) -> Option<PlanChange> {
     Some(PlanChange::Add { id: task["id"].as_str()?.into(), text: task["subject"].as_str()?.into() })
 }
 
-pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
+pub(super) fn parse_line(v: &Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     // Работа помощника идёт в его собственном контексте. Чату нужны только его действия.
     let helper = v["parent_tool_use_id"].is_string();
@@ -373,6 +373,42 @@ pub const THINKING: &str = "Размышление";
 /// Метка действия, которое выполнил помощник; интерфейс показывает его с отступом.
 pub const HELPER: &str = "↳ ";
 
+/// Действие уже записано, а потом не удалось. Окно по этой строке отмечает его и считает ошибки.
+pub(super) const FAILED: &str = "Не удалось: ";
+
+/// Строки одного процесса Claude Code. О сбое приходит только номер вызова, поэтому помним, что по нему делалось.
+#[derive(Default)]
+pub struct Lines(std::collections::HashMap<String, String>);
+
+impl Lines {
+    pub fn read(&mut self, line: &Value) -> Vec<AgentEvent> {
+        let mut events = parse_line(line);
+        let blocks = line["message"]["content"].as_array().into_iter().flatten();
+        match line["type"].as_str() {
+            Some("assistant") => {
+                let helper = if line["parent_tool_use_id"].is_string() { HELPER } else { "" };
+                for block in blocks.filter(|block| block["type"] == "tool_use" && block["name"] != "StructuredOutput" && !is_plan_call(block)) {
+                    if let Some(id) = block["id"].as_str() {
+                        let call = tool_summary(block);
+                        self.0.insert(id.into(), format!("{helper}{FAILED}{}", clip(call.lines().next().unwrap_or_default(), 140)));
+                    }
+                }
+            }
+            Some("user") => {
+                for block in blocks.filter(|block| block["type"] == "tool_result") {
+                    let call = block["tool_use_id"].as_str().and_then(|id| self.0.remove(id));
+                    // Остановил человек: это не ошибка агента.
+                    let failed = block["is_error"] == true && line["tool_use_result"]["interrupted"] != true;
+                    events.extend(call.filter(|_| failed).map(AgentEvent::Activity));
+                }
+            }
+            Some("result") => self.0.clear(),
+            _ => {}
+        }
+        events
+    }
+}
+
 /// Имя инструмента известно раньше его параметров: по нему видно, к чему готовится агент.
 fn preparing(tool: Option<&str>) -> &'static str {
     match tool {
@@ -400,7 +436,7 @@ fn tool_summary(block: &Value) -> String {
     match key {
         // Вторая строка зарезервирована для описания. Полный скрипт остаётся в терминале.
         Some(arg) if matches!(name, "Bash" | "PowerShell") && input["command"].is_string() => {
-            let mut summary = format!("{name}: {}", line(arg));
+            let mut summary = format!("{name}: {}", line(super::shell::essence(arg)));
             if let Some(description) = input["description"].as_str().filter(|d| !d.trim().is_empty()) {
                 summary.push('\n');
                 summary.push_str(&line(description));
@@ -586,6 +622,20 @@ mod tests {
         let set = |id: &str, state| AgentEvent::Plan(PlanChange::Set { id: id.into(), text: None, state: Some(state) });
         // Строки сняты с Claude Code 2.1.356. Номер шага приходит только в ответе.
         assert_eq!(parse_line(&call("TaskCreate", json!({"subject":"Прочитать файлы","description":"d","activeForm":"Читаю"}))), []);
+        // Сбой приходит без названия действия: его помнит тот, кто читает строки по порядку.
+        let mut lines = Lines::default();
+        let ask = |id: &str, name: &str, input: Value| json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
+        let answer = |id: &str, failed: bool| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":failed}]}});
+        let notes = |events: Vec<AgentEvent>| events.into_iter().filter_map(|event| match event { AgentEvent::Activity(text) => Some(text), _ => None }).collect::<Vec<_>>();
+        assert_eq!(notes(lines.read(&ask("a", "Bash", json!({"command":"cd /work && cargo test","description":"Тесты"})))), ["Bash: cargo test\nТесты"]);
+        assert_eq!(notes(lines.read(&ask("b", "Read", json!({"file_path":"/work/a.rs"})))), ["Read: /work/a.rs"]);
+        assert!(notes(lines.read(&answer("b", false))).is_empty());
+        assert_eq!(notes(lines.read(&answer("a", true))), ["Не удалось: Bash: cargo test"]);
+        assert!(notes(lines.read(&answer("a", true))).is_empty(), "об одном сбое говорим один раз");
+        lines.read(&ask("c", "Bash", json!({"command":"sleep 60"})));
+        let mut stopped = answer("c", true);
+        stopped["tool_use_result"] = json!({"interrupted":true});
+        assert!(notes(lines.read(&stopped)).is_empty(), "остановил человек");
         let mut created = json!({"type":"user","message":{"content":[{"tool_use_id":"t","type":"tool_result",
             "content":"Task #1 created successfully: Прочитать файлы"}]},"tool_use_result":{"task":{"id":"1","subject":"Прочитать файлы"}}});
         assert_eq!(parse_line(&created)[0], AgentEvent::Plan(PlanChange::Add { id: "1".into(), text: "Прочитать файлы".into() }));

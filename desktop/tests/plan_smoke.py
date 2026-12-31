@@ -86,7 +86,7 @@ def check(page, folder, _url):
     assert live.evaluate(STEPS) == [["in_progress", "Прочитать дорожную карту", "Выполняется"], ["pending", "Составить план", "Ожидает"], ["pending", LONG, "Ожидает"]], live.evaluate(STEPS)
     assert live.locator(".plan-count").inner_text() == "0 из 3" and kept.count() == 0
     assert page.evaluate("[...history.get(activeId).values()].filter(m=>m.kind==='activity').map(m=>m.text)") == ["Read: D:/work/docs/ROADMAP.md"]
-    assert page.locator(".turn-card .turn-log").is_hidden() and page.locator(".turn-recent summary").inner_text() == "Все шаги · 1"
+    assert page.locator(".turn-recent ol").is_hidden() and page.locator(".turn-recent summary").inner_text() == "Все шаги · 1"
     for width in (390, 640):
         page.set_viewport_size({"width": width, "height": 700})
         assert page.locator(".turn-card").evaluate("c=>c.scrollWidth<=c.clientWidth+1"), width

@@ -124,7 +124,7 @@ fn update_events(update: &Value, message: &mut String) -> Vec<AgentEvent> {
         }
         Some("tool_call_update") if update["status"].as_str() == Some("failed") => {
             let title = update["title"].as_str().unwrap_or("Инструмент");
-            vec![AgentEvent::Activity(format!("Не удалось: {}", clip(title, 140)))]
+            vec![AgentEvent::Activity(format!("{}{}", super::claude::FAILED, clip(title, 140)))]
         }
         Some("plan") => {
             let steps = update["entries"].as_array().into_iter().flatten()

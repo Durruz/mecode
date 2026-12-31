@@ -222,7 +222,7 @@ def check(page, folder, _url):
     # Уточнение приходит во время команды, пока обычное сообщение остаётся в очереди.
     type_and_enter("@claude долгая сборка")
     page.locator(".turn-phase", has_text="Сборка проекта").wait_for()
-    assert "python · скрипт" in page.locator(".turn-detail").inner_text()
+    assert page.locator(".turn-detail").is_hidden(), "название уже сказало, что происходит"
     page.set_viewport_size({"width": 390, "height": 640})
     assert page.locator(".turn-card").evaluate("c=>c.scrollWidth<=c.clientWidth+1")
     page.set_viewport_size({"width": 1280, "height": 800})

@@ -487,7 +487,7 @@ def check(page, folder, _url):
         turns = page.evaluate("[...messagesFor(activeId).values()].length")
         send(f"@{agent} " + say("Выполни в терминале ping -n 12 127.0.0.1, дождись конца и ответь одним коротким предложением.",
                                 "Run ping -n 12 127.0.0.1 in the terminal, wait for it to end and answer in one short sentence."))
-        page.locator(".turn-phase", has_text="ping").or_(page.locator(".turn-detail", has_text="ping")).first.wait_for(timeout=60000)
+        wait("agent=>/ping/.test(turnEntry(activeId,agent)?.action?.detail||'')", agent, what="команда ping началась", seconds=60)
         page.locator("#draft").fill(f"@{agent} " + say("Добавь в ответ слово АНАНАС.", "Add the word PINEAPPLE to your answer."))
         page.locator("#send-now").click()
         if agent == "claude":  # Codex подтверждает приём сразу, надпись не успевает появиться

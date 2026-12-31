@@ -33,7 +33,7 @@ STEPS = [
     use("5","Bash",command="cargo test --workspace",description="Прогнать тесты ядра"), "/one", done("5"), WAIT,
     say("Тесты прошли. Проверяю **крайние случаи**."),
     use("6","Agent",description="Проверить крайние случаи",prompt="..."),
-    use("7","Read",parent="6",file_path=ROOT+"runs.rs"), "/two", done("7",parent="6"), done("6"), WAIT,
+    use("7","Read",parent="6",file_path=ROOT+"runs.rs"), "/two", done("7",parent="6",is_error=True), done("6"), WAIT,
     use("8","Bash",command="curl -H 'Authorization: Bearer abcdef123' https://example.test"), done("8"), WAIT,
     PREPARE, "/three",
     use("9","Write",file_path=ROOT+"notes.md",content="1\n2\n3"), done("9"), WAIT,
@@ -83,12 +83,15 @@ def check(page, folder, _url):
     page.locator("#draft").press("Enter")
     card = page.locator(".turn-card")
 
-    def log():
-        return [" ".join(text.split()) for text in card.locator(".turn-log .turn-step-text").all_inner_texts()]
+    steps = card.locator(".turn-recent")
 
-    # Команда идёт: видно, что и чем запущено, и что уже сделано.
+    def log():
+        return [" ".join(text.split()) for text in steps.locator(".turn-step-text").evaluate_all("all=>all.map(e=>e.textContent)")]
+
+    # Команда идёт: видно одно текущее действие, а сделанное раньше свёрнуто.
     page.locator(".turn-phase", has_text="Прогнать тесты ядра").wait_for()
-    assert card.locator(".turn-detail").inner_text() == "cargo test --workspace"
+    assert card.locator(".turn-detail").is_hidden() and "cargo test" not in card.inner_text(), card.inner_text()
+    assert steps.locator("ol").is_hidden() and "Все шаги · 5" in steps.locator("summary").inner_text(), steps.inner_text()
     assert log() == ["Чтение tokens.rs, hub.rs", "Поиск «fn estimate»", "Правка tokens.rs · +2 −1"], log()
     page.wait_for_timeout(1200)
     page.screenshot(path=str(out / "steps-card.png"), animations="disabled")
@@ -106,9 +109,9 @@ def check(page, folder, _url):
     # Файл ещё пишется, его параметров нет, но действие уже названо. Токен из команды не виден нигде в карточке.
     page.locator(".turn-phase", has_text="Пишет файл").wait_for()
     assert "Прогнать тесты ядра" in log() and "Помощник: Проверить крайние случаи" in log() and "Действие с закрытыми данными" in log(), log()
-    assert card.locator(".turn-log .is-helper").count() == 1
+    assert steps.locator(".is-helper").count() == 1 and steps.locator(".is-failed .turn-step-text").all_text_contents() == ["Чтение runs.rs"]
     assert "abcdef123" not in card.evaluate("card=>card.outerHTML")
-    card.locator(".turn-recent summary").click()
+    steps.locator("summary").click()
     assert "Все шаги · 8" in card.locator(".turn-recent summary").inner_text()
     assert card.locator(".turn-recent li").count() == 7
     page.screenshot(path=str(out / "steps-all.png"), animations="disabled")
@@ -123,8 +126,12 @@ def check(page, folder, _url):
     assert page.locator("#feed .agent-reply").count() == 1
     order = page.evaluate("""()=>[...document.querySelector('#feed .agent-reply .message-content').children].filter(e=>e.matches('.reply-steps,.reply-part'))
       .map(e=>e.matches('.reply-part')?e.querySelector('.markdown').innerText.trim():'· '+e.querySelector('.step-count').innerText)""")
-    assert order == ["· Прочитал 2 файла, сделал 1 поиск", "Нашёл место, правлю подсчёт.", "· Изменил tokens.rs, выполнена 1 команда", "Тесты прошли. Проверяю крайние случаи.",
-                     "· Создал notes.md, прочитал runs.rs, поручил помощникам 1 задачу, 1 действие", "Исправил подсчёт токенов. Тесты прошли."], order
+    assert order == ["· Прочитано 2 файла, 1 поиск", "Нашёл место, правлю подсчёт.", "· Выполнена 1 команда, изменён tokens.rs", "Тесты прошли. Проверяю крайние случаи.",
+                     "· Создан notes.md, прочитан runs.rs, 1 задача помощнику, 1 действие, 1 ошибка", "Исправил подсчёт токенов. Тесты прошли."], order
+    # Сбой отмечен у самого действия, лишней строки о нём нет.
+    failed = page.locator("#feed .reply-steps").nth(2).locator(".activity-details")
+    assert failed.evaluate_all("all=>all.map(e=>[e.querySelector('summary').textContent,e.classList.contains('is-failed')])") == [
+        ["Помощник: Проверить крайние случаи", False], ["Чтение runs.rs", True], ["Действие с закрытыми данными", False], ["Правка notes.md · +3", False]]
     parts = page.locator("#feed .reply-part")
     assert all(parts.nth(i).is_visible() for i in range(3)) and page.locator("#feed .reply-steps[open]").count() == 0
     # Кнопки всегда стоят только под последней репликой, у остальных появляются при наведении и ленту не двигают.

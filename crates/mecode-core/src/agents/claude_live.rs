@@ -386,6 +386,7 @@ impl Process {
         let mut session = None;
         let mut compacted = None;
         let mut running = Running::default();
+        let mut lines = claude::Lines::default();
         let mut exit = None;
         let idle = tokio::time::sleep(TURN_IDLE_TIMEOUT);
         tokio::pin!(idle);
@@ -449,7 +450,7 @@ impl Process {
             if matches!(value["type"].as_str(), Some("assistant" | "stream_event")) {
                 followup = None;
             }
-            for event in claude::parse_line(&value) {
+            for event in lines.read(&value) {
                 match event {
                     AgentEvent::ContextCompacted { before, .. } if spec.task == Task::Compact => compacted = Some(before),
                     event => {

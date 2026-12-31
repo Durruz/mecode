@@ -84,7 +84,7 @@ def check(page, folder, _url):
     card = page.locator("#feed .changes-card")
     card.wait_for()
     rows = page.locator("#feed .step-count").all_inner_texts()
-    assert rows == ["Выполнено 9 команд", "Изменил tokens.rs, создал 4 файла, прочитал 4 файла"], rows
+    assert rows == ["Выполнено 9 команд", "Изменён tokens.rs, создано 4 файла, прочитано 4 файла"], rows
     last = page.locator("#feed .reply-steps > summary").last
     assert last.locator(".change-plus").inner_text() == "+9" and last.locator(".change-minus").inner_text() == "−3"
     wait("document.querySelectorAll('#feed .step-shot img').length === 3 && [...document.querySelectorAll('#feed .step-shot img')].every(i=>i.naturalWidth)")

@@ -385,7 +385,7 @@ pub fn parse_line(v: &Value) -> Vec<AgentEvent> {
                     let cmd = &bare_command(item["command"].as_str().unwrap_or(""));
                     let output = item["aggregated_output"].as_str().or_else(|| item["aggregatedOutput"].as_str());
                     let code = item["exit_code"].as_i64().map(|c| format!(" → {c}")).unwrap_or_default();
-                    out.push(AgentEvent::Activity(format!("$ {}{code}", clip(cmd, 160))));
+                    out.push(AgentEvent::Activity(format!("$ {}{code}", clip(super::shell::essence(cmd), 160))));
                     if let Some(id) = item["id"].as_str() {
                         // Some CLI versions only send the completed item. Start is idempotent.
                         out.push(AgentEvent::Terminal(ShellEvent::Start { id: id.into(), command: cmd.into() }));

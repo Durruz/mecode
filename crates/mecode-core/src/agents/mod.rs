@@ -16,6 +16,7 @@ pub mod info;
 mod running;
 #[cfg(target_os = "linux")]
 mod secret_service;
+mod shell;
 pub mod tool_loop;
 
 /// Scope only the child process, never the environment of Mecode or another agent.
@@ -253,7 +254,8 @@ impl Adapter {
             }
             Adapter::Claude => {
                 let (cmd, stdin) = claude::command(&cfg.claude, &spec);
-                run_jsonl(cmd, stdin, |v| claude::parse_line(&v), &tx, cancel, spec.launch_retries).await
+                let lines = std::sync::Mutex::new(claude::Lines::default());
+                run_jsonl(cmd, stdin, |v| lines.lock().unwrap().read(&v), &tx, cancel, spec.launch_retries).await
             }
             Adapter::Codex => {
                 codex::learn_plan_tool(&cfg.codex).await;

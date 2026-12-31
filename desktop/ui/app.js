@@ -531,11 +531,18 @@ function appendReplyPart(article, group, message) {
     group.steps = null;
   } else if (message.kind === "activity") {
     if (!group.steps) openStepBlock(group, content, message);
-    const item = activityItem(message, previousMessageTs(message));
-    item.title = clock.format(new Date(message.ts));
-    item.dataset.seq = message.seq;
-    item.dataset.category = activityCategory(message.text.split("\n")[0]);
-    group.items.append(item);
+    // Сбой отмечаем у самого действия, отдельной строкой его не повторяем.
+    const failure = failedActivity(message.text), broken = failure && [...group.items.children].findLast(item => item.dataset.text?.startsWith(failure));
+    if (broken) {
+      broken.classList.add("is-failed");
+    } else {
+      const item = activityItem(message, previousMessageTs(message));
+      item.title = clock.format(new Date(message.ts));
+      item.dataset.seq = message.seq;
+      if (describeActivity(message.text).kind !== "hidden") item.dataset.text = activityKey(message.text);
+      item.dataset.category = activityCategory(message.text.split("\n")[0]);
+      group.items.append(item);
+    }
     group.texts.push(message.text);
     paintSteps(group, message.room_id || activeId);
   } else {

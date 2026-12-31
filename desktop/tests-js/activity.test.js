@@ -143,13 +143,13 @@ test('В шаге видна сама команда, а не обёртка Pow
 
 test('Многострочная команда Codex сохраняет код завершения и все строки',()=>{
   const ctx=fixture(),entry={};
-  const command='$ pwsh -Command "cd src\ncargo test"';
+  const command='$ pwsh -Command "cd src\ncargo test\ncargo clippy"';
   ctx.rememberAction(entry,command,true);
-  assert.equal(entry.action.label,'Выполняет команду');
+  assert.equal(entry.action.label,'Запускает тесты');
   ctx.rememberAction(entry,command+' → 101',false);
   assert.equal(entry.recent.length,1);
   assert.equal(entry.action.failed,true);
-  assert.equal(entry.action.detail,'cd src\ncargo test');
+  assert.equal(entry.action.detail,'cargo test\ncargo clippy');
 });
 test('Краткая сводка использует имена файлов, заметки Bash, цель команды и код выхода',()=>{
   const {activityPreview:p,describeActivity:d}=fixture();
@@ -169,6 +169,19 @@ test('Краткая сводка использует имена файлов, 
   assert.ok(!p('Произвольный вывод').text.includes('Произвольный'));
   assert.equal(d('$ cargo test → 101').kind,'command');
 });
+test('Подготовка перед командой не мешает понять, что агент делает',()=>{
+  const {activityPreview:p}=fixture(), name=(text,want)=>assert.equal(p(text).text,want,text);
+  name("$ Set-Location -LiteralPath 'C:\\Base Me\\Mecode'; Get-Content -LiteralPath 'desktop\\ui\\app.js' -TotalCount 40 → 0",'Чтение app.js');
+  name("PowerShell: $ErrorActionPreference='Stop' Set-Location \"C:\\Мои проекты\\сайт\" Get-ChildItem -Recurse",'Структура проекта');
+  name("$ $ErrorActionPreference = 'Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; rg -n 'fn main' src → 0",'Поиск «fn main»');
+  name('Bash: cd "/d/my work" && RUST_LOG=debug cargo test -q','Запуск тестов');
+  name("$ & 'C:\\Program Files\\nodejs\\node.exe' app.js → 0",'Команда \'C:\\Program Files\\nodejs\\node.exe\' app.js');
+  name('$ python tools/build.py --fast → 0','Запуск build.py');
+  name("$ sed -n '10,40p' src/hub.rs → 0",'Чтение hub.rs');
+  name('$ git commit -m "x" → 0','Сохранение в Git');
+  name('$ npm install left-pad → 1','Установка пакетов · код 1');
+  name('$ cd src → 0','Команда cd src');
+});
 test('Заметка с кодом не считается ошибкой команды',()=>{
   const {activityPreview:p,describeActivity:d}=fixture();
   const raw='Bash: cd /d/work && cargo test\nПроверить код 404';
@@ -179,7 +192,7 @@ test('Заметка с кодом не считается ошибкой ком
 test('Долгая команда показывает цель и ожидание результата без строк скрипта',()=>{
   const ctx=fixture(),entry=ctx.turnEntry('r','claude',true),room={id:'r',busy:['claude']};
   const old="Bash: python - <<'EOF'\ndef edit(path, pairs):\n    pass\nEOF\nСборка";
-  assert.equal(ctx.activityPreview(old).text,'Команда python · скрипт');
+  assert.equal(ctx.activityPreview(old).text,'Запуск программы');
   for(const tool of ['Bash','PowerShell']){
     ctx.turnSignal('r','claude',tool+': python setup.py\nСборка проекта');
     ctx.rememberAction(entry,'Выполняет команду',true);
@@ -197,13 +210,17 @@ test('Строка между репликами называет сделанн
   assert.equal(sum('Размышление','$ cargo test → 0').text,'Выполнена 1 команда','размышления рядом с делом не считаем');
   assert.equal(sum('По проводам: чат «Камера»').text,'С доски: чат «Камера»','полученное с доски видно и в свёрнутой строке');
   assert.equal(sum('По проводам: чат «Камера»','$ ls → 0').text,'С доски: чат «Камера» · Выполнена 1 команда');
-  assert.equal(sum(...Array(9).fill('Bash: rg total'),'Skill: dataviz').text,'Выполнено 9 команд, открыл навык dataviz');
+  assert.equal(sum(...Array(9).fill('Bash: rg total'),'Skill: dataviz').text,'Выполнено 9 команд, навык dataviz');
   const work=sum('Read: D:/w/tokens.rs','Edit: D:/w/tokens.rs\n+4 −3','Edit: D:\\w\\tokens.rs\n+1 −0','Write: D:/w/new.rs\n+12','Write: D:/w/other.rs\n+3','Read: D:/w/hover.png','Grep: total');
-  assert.equal(work.text,'Изменил tokens.rs, создал 2 файла, прочитал hover.png, сделал 1 поиск','один файл в разных видах пути — один файл');
+  assert.equal(work.text,'Изменён tokens.rs, создано 2 файла, прочитан hover.png, 1 поиск','один файл в разных видах пути — один файл');
   assert.deepEqual([work.added,work.removed,work.pictures],[20,3,['D:/w/hover.png']]);
-  assert.equal(sum('Read: a.rs','Write: a.rs\n+5').text,'Изменил a.rs','открытый раньше файл не новый');
-  assert.equal(sum('файлы: add src/a.rs, update b.rs, update c.rs\n+7 −2').text,'Изменил 2 файла, создал a.rs');
-  assert.equal(sum('файлы: add a.rs','файлы: delete a.rs').text,'Удалил a.rs');
+  assert.equal(sum('Read: a.rs','Write: a.rs\n+5').text,'Изменён a.rs','открытый раньше файл не новый');
+  assert.equal(sum('файлы: add src/a.rs, update b.rs, update c.rs\n+7 −2').text,'Изменено 2 файла, создан a.rs');
+  assert.equal(sum('файлы: add a.rs','файлы: delete a.rs').text,'Удалён a.rs');
+  // Claude пишет о сбое отдельной строкой, Codex — кодом выхода. Поиск без совпадений ошибкой не считается.
+  const mixed=sum('Bash: cargo test','Не удалось: Bash: cargo test','Edit: a.rs\n+1','$ cargo build → 101','$ rg missing → 1','↳ Read: b.rs','↳ Не удалось: Read: b.rs');
+  assert.equal(mixed.text,'Выполнено 3 команды, изменён a.rs, прочитан b.rs, 3 ошибки');
+  assert.equal(sum(...Array(8).fill('Bash: ls'),'Edit: a.rs','Edit: b.rs','Не удалось: Edit: b.rs').text,'Выполнено 8 команд, изменено 2 файла, 1 ошибка');
   const hidden=sum('$ git diff --token private-demo');
   assert.ok(hidden.text && !JSON.stringify(hidden).includes('private-demo'));
 });
@@ -224,8 +241,10 @@ test('Карточка хода называет действие и показ�
   ctx.rememberAction(entry,'Bash: cd /d/work && grep -n "let mut cmd" tool_loop.rs | head\nПроверить импорты в tool_loop.rs',true);
   let state=ctx.liveTurn(room,'codex');
   assert.equal(state.label,'Проверить импорты в tool_loop.rs');
-  assert.equal(state.context,'grep -n "let mut cmd" tool_loop.rs | head');
-  assert.ok(entry.recent[0].detail.includes('cd /d/work'));
+  assert.equal(state.context,'','агент сам сказал, что делает: команда остаётся под «Все шаги»');
+  assert.equal(entry.recent[0].detail,'grep -n "let mut cmd" tool_loop.rs | head');
+  ctx.rememberAction(entry,'$ mytool --fix',true);
+  assert.equal(ctx.liveTurn(room,'codex').context,'mytool --fix','незнакомую команду показываем');
   ctx.rememberAction(entry,'Read: D:/work/src/agents/claude_api.rs',true);
   state=ctx.liveTurn(room,'codex');
   assert.equal(state.context,'claude_api.rs');
@@ -234,6 +253,16 @@ test('Карточка хода называет действие и показ�
   assert.equal(state.failed,true);
   assert.equal(state.detail,'cargo test');
   assert.equal(state.context,'cargo test');
+  ctx.rememberAction(entry,'$ cargo build → 0',true);
+  assert.equal(ctx.liveTurn(room,'codex').label,'Сборка проекта');
+});
+test('Сбой отмечает уже записанное действие и не становится новым',()=>{
+  const ctx=fixture(),entry=ctx.turnEntry('r','claude',true),room={id:'r',busy:['claude']};
+  ctx.rememberAction(entry,'Bash: cargo test\nПрогнать тесты',false);
+  ctx.rememberAction(entry,'Read: D:/w/a.rs',false);
+  ctx.rememberAction(entry,'Не удалось: Bash: cargo test',false);
+  assert.equal(JSON.stringify(entry.recent.map(step=>[step.text,Boolean(step.failed)])),JSON.stringify([['Прогнать тесты',true],['Чтение a.rs',false]]));
+  assert.equal(ctx.liveTurn(room,'claude').label,'Читает файл');
 });
 test('Слово token в имени файла или команде не прячет действие, а значение прячет',()=>{
   const {describeActivity:d,activityPreview:p}=fixture();
