@@ -131,6 +131,8 @@ jobs:
           fi
       - name: Chat, board and dictation in the window
         if: ${{ !cancelled() }}
+        env:
+          MECODE_SHOW: ${{ matrix.name == 'Ubuntu 24.04' && '1' || '' }}
         run: dbus-run-session -- xvfb-run -a -s '-screen 0 1440x900x24' python3 linux/window_smoke.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}

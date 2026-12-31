@@ -228,6 +228,13 @@ def check(window, project, recording):
     assert "country" in text.lower(), text
     print(f"PASS dictation in {time.monotonic() - spoken:.0f} s: {text}", flush=True)
     phone(window)
+    if os.environ.get("MECODE_SHOW"):
+        import base64
+        for name in ("chat", "board", "question", "dictated"):
+            small = subprocess.run(["convert", str(SHOTS / f"{name}.png"), "-resize", "1000x", "-quality", "55", "jpg:-"], capture_output=True, check=True).stdout
+            text = base64.b64encode(small).decode()
+            for at in range(0, len(text), 3000):
+                print(f"PIC {name} {at} {text[at:at + 3000]}")
     window.close()
     system = next(line.split("=", 1)[1].strip().strip('"') for line in open("/etc/os-release") if line.startswith("PRETTY_NAME"))
     print(f"the window works on {system} {platform.machine()}, {engine}, {time.monotonic() - begun:.0f} s")
