@@ -154,24 +154,32 @@ impl DrawnPictures {
 
 /// Список шагов Codex даёт модели только с этой настройкой (проверено на 0.180.0).
 /// Версия, которая её не знает, откажется запускаться, поэтому сначала спрашиваем сам CLI.
-pub(super) const PLAN_TOOL: &str = "tools.update_plan.enabled";
+pub(super) const PLAN_TOOL: (&str, bool) = ("tools.update_plan.enabled", true);
+/// Запрет субагентов. Прежние `features.multi_agent*` в новых версиях только переключают вид субагентов:
+/// с ними Codex 0.180 всё равно запускал помощника (проверено на Luna и Sol).
+pub(super) const NO_AGENTS: (&str, bool) = ("agents.enabled", false);
 
-fn plan_support() -> &'static Mutex<HashMap<String, bool>> {
-    static SUPPORT: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+fn support() -> &'static Mutex<HashMap<(String, &'static str), bool>> {
+    static SUPPORT: OnceLock<Mutex<HashMap<(String, &'static str), bool>>> = OnceLock::new();
     SUPPORT.get_or_init(Mutex::default)
 }
 
-/// Ответ `learn_plan_tool`. Пока CLI не спросили, настройку не передаём.
-pub(super) fn has_plan_tool(cfg: &AgentConfig) -> bool {
-    plan_support().lock().unwrap().get(&cfg.bin).copied().unwrap_or(false)
+/// Ответ `learn_options`. Пока CLI не спросили, настройку не передаём.
+pub(super) fn knows(cfg: &AgentConfig, option: (&'static str, bool)) -> bool {
+    support().lock().unwrap().get(&(cfg.bin.clone(), option.0)).copied().unwrap_or(false)
 }
 
-/// Один раз для каждого CLI: местная команда без модели и сети, меньше 0,1 с.
-pub(super) async fn learn_plan_tool(cfg: &AgentConfig) {
-    if plan_support().lock().unwrap().contains_key(&cfg.bin) { return; }
+/// Один раз для каждого CLI: местные команды без модели и сети, меньше 0,1 с.
+pub(super) async fn learn_options(cfg: &AgentConfig) {
+    tokio::join!(learn(cfg, PLAN_TOOL), learn(cfg, NO_AGENTS));
+}
+
+async fn learn(cfg: &AgentConfig, (name, value): (&'static str, bool)) {
+    let key = (cfg.bin.clone(), name);
+    if support().lock().unwrap().contains_key(&key) { return; }
     let mut cmd = Command::new(&cfg.bin);
     super::apply_account(&mut cmd, crate::AgentId::Codex, cfg.account_home.as_deref());
-    cmd.args(["features", "list", "-c", &format!("{PLAN_TOOL}=true")])
+    cmd.args(["features", "list", "-c", &format!("{name}={value}")])
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
     let known = match crate::process::ProcessTree::spawn_async(&mut cmd) {
         Ok((mut child, _tree)) => match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
@@ -181,7 +189,7 @@ pub(super) async fn learn_plan_tool(cfg: &AgentConfig) {
         },
         Err(_) => false,
     };
-    plan_support().lock().unwrap().insert(cfg.bin.clone(), known);
+    support().lock().unwrap().insert(key, known);
 }
 
 pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
@@ -223,8 +231,9 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     if spec.options.codex_disable_subagents {
         cmd.args(["-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"]);
     }
-    if has_plan_tool(cfg) {
-        cmd.args(["-c", &format!("{PLAN_TOOL}=true")]);
+    let known = [Some(PLAN_TOOL), spec.options.codex_disable_subagents.then_some(NO_AGENTS)];
+    for option in known.into_iter().flatten().filter(|option| knows(cfg, *option)) {
+        cmd.args(["-c", &format!("{}={}", option.0, option.1)]);
     }
     cmd.args(&cfg.extra_args);
     // `-i` принимает несколько файлов подряд, поэтому `--` отделяет их от id сессии и `-`.
@@ -776,24 +785,35 @@ mod tests {
     /// Настоящий CLI на незнакомую настройку отвечает ошибкой, поэтому без его согласия её не передаём.
     #[cfg(windows)]
     #[tokio::test]
-    async fn plan_tool_is_enabled_only_when_codex_knows_it() {
+    async fn new_options_are_sent_only_when_codex_knows_them() {
         let dir = std::env::temp_dir().join(format!("mecode-plan-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         for (name, code) in [("new.cmd", 0), ("old.cmd", 1)] {
             let bin = dir.join(name);
             std::fs::write(&bin, format!("@echo %*>>\"%~dpn0.log\"\r\n@exit /b {code}\r\n")).unwrap();
             let cfg = AgentConfig { bin: bin.to_string_lossy().into_owned(), ..crate::Config::default().codex };
-            assert!(!has_plan_tool(&cfg), "до ответа CLI настройки нет");
-            learn_plan_tool(&cfg).await;
-            learn_plan_tool(&cfg).await;
-            assert_eq!(has_plan_tool(&cfg), code == 0, "{name}");
+            assert!(!knows(&cfg, PLAN_TOOL), "до ответа CLI настройки нет");
+            learn_options(&cfg).await;
+            learn_options(&cfg).await;
             let asked = std::fs::read_to_string(bin.with_extension("log")).unwrap();
-            assert_eq!(asked.lines().count(), 1, "спрашиваем один раз: {asked}");
-            assert!(asked.contains("features list -c") && asked.contains(PLAN_TOOL));
+            assert_eq!(asked.lines().count(), 2, "о каждой настройке спрашиваем один раз: {asked}");
+            for (key, value) in [PLAN_TOOL, NO_AGENTS] {
+                assert_eq!(knows(&cfg, (key, value)), code == 0, "{name} {key}");
+                assert!(asked.contains("features list -c") && asked.contains(key), "{asked}");
+            }
+            let mut spec = TurnSpec {
+                inline_rules: false, pair_review: false, agent: crate::AgentId::Codex, task: Default::default(), workspace: ".".into(),
+                session: None, prompt: String::new(), system: String::new(), settings: Default::default(), images: vec![], extra_dirs: vec![],
+                launch_retries: 0, options: Default::default(), env: vec![], mcp_servers: vec![],
+            };
+            let sent = |spec: &TurnSpec| command(&cfg, spec).0.as_std().get_args().any(|arg| arg == "agents.enabled=false");
+            assert!(!sent(&spec), "субагенты разрешены");
+            spec.options.codex_disable_subagents = true;
+            assert_eq!(sent(&spec), code == 0, "старый Codex с незнакомой настройкой не запустится");
         }
         let missing = AgentConfig { bin: dir.join("none.exe").to_string_lossy().into_owned(), ..crate::Config::default().codex };
-        learn_plan_tool(&missing).await;
-        assert!(!has_plan_tool(&missing));
+        learn_options(&missing).await;
+        assert!(!knows(&missing, PLAN_TOOL));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

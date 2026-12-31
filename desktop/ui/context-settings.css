@@ -1,0 +1,18 @@
+/* Раздел настроек «Оптимизация контекста» */
+.cx-slot:empty { display: none; }
+.cx-bars { display: grid; gap: 5px; margin: 7px 0 5px; }
+.cx-bars:empty { display: none; }
+.cx-bar { display: grid; grid-template-columns: 6.5em minmax(60px, 1fr) 5.2em; align-items: center; gap: 10px; color: var(--prefs-sub); font-size: 12.5px; }
+.cx-bar i { height: 7px; border-radius: 4px; background: linear-gradient(var(--level), var(--level)) 0 / var(--part) 100% no-repeat color-mix(in srgb, var(--text) 9%, transparent); --level: color-mix(in srgb, var(--text) 38%, transparent); }
+.cx-bar[data-kind=now] i { --level: var(--accent); }
+.cx-bar b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cx-saved { display: grid; padding: 6px var(--prefs-x, 18px) 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cx-saved > div { display: grid; grid-template-columns: minmax(6em, 1.2fr) repeat(3, minmax(0, 1fr)); gap: 10px; align-items: baseline; padding: 8px 0; }
+.cx-saved > div + div { border-top: 1px solid var(--prefs-line); }
+.cx-saved span:not(:first-child) { text-align: right; }
+.cx-saved [role=columnheader] { color: var(--prefs-sub); font-size: 12px; }
+.cx-saved [role=cell] { color: var(--text); font-size: 16px; font-weight: 600; }
+.cx-note { display: block; padding: 6px var(--prefs-x, 18px) 14px; color: var(--prefs-sub); font-size: 12.5px; line-height: 1.55; }
+.cx-tokens { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.is-long .cx-tokens, #settings-dialog .bb-row-text .cx-long { color: var(--warning); }
+@media (max-width: 720px) { .cx-bar { grid-template-columns: 5.6em minmax(40px, 1fr) 4.6em; gap: 7px; } }

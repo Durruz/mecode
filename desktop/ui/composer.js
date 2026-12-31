@@ -455,6 +455,17 @@ function contextAgentPanel(agent, usage, titled) {
     failed.append(button);
     block.append(failed);
   }
+  // На телефоне этого раздела настроек нет.
+  if (!window.MECODE_PHONE) {
+    const heavy = [["memory_files", tr("CLAUDE.md и память")], ["skills", tr("Навыки")]]
+      .map(([id, name]) => [name, data?.parts?.find(part => part.id === id)?.tokens || 0]).filter(([, tokens]) => tokens > 5000);
+    const tip = node("p", "context-note", heavy.length ? heavy.map(([name, tokens]) => tr`${name}: ${contextShort.format(tokens)} токенов в каждом запросе.`).join(" ") + " " : "");
+    const open = node("button", "context-refresh", heavy.length ? tr("Как сократить") : tr("Настройки расхода"));
+    open.type = "button";
+    open.addEventListener("click", () => { closeComposerPopover(true); bbOpenSettingsPage("context"); });
+    tip.append(open);
+    block.append(tip);
+  }
   if (agent === "codex" && !rows.length) block.append(node("p", "context-note", tr("Для этого ответа Codex не передал разбивку токенов.")));
   const order = ["mcp_tools", "skills", "mcp_tools_deferred", "memory_files", "custom_agents"];
   const lists = [...(data?.lists || [])].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));

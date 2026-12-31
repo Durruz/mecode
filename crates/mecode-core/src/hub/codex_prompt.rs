@@ -412,26 +412,6 @@ impl Hub {
                 op["seq"].as_u64().context("Выберите сообщение")?,
                 op["enabled"].as_bool().context("Укажите режим")?)?));
         }
-        if op["action"] == "stats" {
-            let today = chrono::Local::now().date_naive();
-            let mut buckets = [[0i64; 3]; 3];
-            for entry in crate::tokens::entries(&self.data_dir.join("tokens.jsonl"))
-                .filter(|e| e.agent == CODEX)
-            {
-                let Some([standard, actual]) = entry.codex_prompt_chars else {
-                    continue;
-                };
-                let age = (today - entry.ts.with_timezone(&chrono::Local).date_naive()).num_days();
-                for (bucket, days) in buckets.iter_mut().zip([1, 7, 30]) {
-                    if (0..days).contains(&age) {
-                        bucket[0] += 1;
-                        bucket[1] += standard as i64;
-                        bucket[2] += actual as i64;
-                    }
-                }
-            }
-            return Ok(json!(buckets));
-        }
         ensure!(op["action"] == "preview", "Неизвестная операция");
         let text = op["text"].as_str().unwrap_or("").trim();
         ensure!(
@@ -807,7 +787,7 @@ mod tests {
         }
         assert!(hub.messages(&room.id)?.is_empty());
         assert_eq!(
-            hub.codex_request(json!({"action":"stats"}))?,
+            hub.context_savings()["codex"],
             json!([[0, 0, 0], [0, 0, 0], [0, 0, 0]])
         );
         room.sessions.insert(CODEX, "different-thread".into());

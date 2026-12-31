@@ -258,7 +258,7 @@ impl Adapter {
                 run_jsonl(cmd, stdin, |v| lines.lock().unwrap().read(&v), &tx, cancel, spec.launch_retries).await
             }
             Adapter::Codex => {
-                codex::learn_plan_tool(&cfg.codex).await;
+                codex::learn_options(&cfg.codex).await;
                 let (cmd, stdin) = codex::command(&cfg.codex, &spec);
                 let rollout = std::sync::Mutex::new((spec.session.clone(), false));
                 let pictures = std::sync::Mutex::new(codex::DrawnPictures::new(cfg.codex.account_home.clone(), spec.session.clone()));
@@ -329,6 +329,8 @@ pub enum Task {
     Compact,
     /// Вопрос в сторону: ответ даёт временная копия сессии, сама сессия не меняется.
     Aside,
+    /// Замер размера запроса: все инструменты обычного хода, в истории CLI ничего не остаётся.
+    Probe,
 }
 
 /// Один ход агента.

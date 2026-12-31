@@ -97,7 +97,7 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
             cmd.arg("--fork-session");
         }
     }
-    if spec.task == super::Task::Aside {
+    if matches!(spec.task, super::Task::Aside | super::Task::Probe) {
         cmd.arg("--no-session-persistence");
     }
     cmd.envs(spec.env.iter().cloned());
@@ -124,12 +124,16 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if spec.agent == crate::AgentId::Claude && s.fast {
         settings["fastMode"] = serde_json::json!(true);
     }
-    if o.claude_sandbox && matches!(s.permission, Permission::Edits | Permission::Auto) {
+    // В обычном Windows песочницы у Claude Code нет: параметр там ничего не меняет.
+    if o.claude_sandbox && !cfg!(windows) && matches!(s.permission, Permission::Edits | Permission::Auto) {
         settings["sandbox"] = serde_json::json!({"enabled":true,"autoAllowBashIfSandboxed":true});
     }
     // Больше окна модели Claude Code не возьмёт, поэтому моделям на 200 тыс. порог не мешает.
     if spec.agent == crate::AgentId::Claude && let Some(window) = o.claude_compact_window() {
         settings["autoCompactWindow"] = serde_json::json!(window);
+    }
+    if o.claude_short_skills {
+        settings["skillListingBudgetFraction"] = serde_json::json!(SHORT_SKILLS);
     }
     if settings.as_object().is_some_and(|s|!s.is_empty()) {
         cmd.arg("--settings").arg(settings.to_string());
@@ -137,12 +141,20 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if o.claude_disable_1m {
         cmd.env("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1");
     }
+    // Чужие провайдеры моделей Claude по этим именам не знают.
+    if spec.agent == crate::AgentId::Claude && !o.claude_subagent_model.is_empty() {
+        cmd.env("CLAUDE_CODE_SUBAGENT_MODEL", &o.claude_subagent_model);
+    }
     if o.claude_disable_memory {
         cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
     }
     cmd.args(&cfg.extra_args);
     cmd
 }
+
+/// Доля окна под описания навыков вместо обычного 1%. Названия навыков остаются все, поэтому Claude их по-прежнему находит:
+/// в шести пробах он выбрал нужный навык одинаково, а запрос стал короче на 4900 токенов из 28 900.
+const SHORT_SKILLS: f64 = 0.002;
 
 /// Список задач Claude Code: новые инструменты и один прежний.
 const PLAN_TOOLS: [&str; 5] = ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"];
@@ -563,6 +575,21 @@ mod tests {
         assert_eq!(settings(launch(&cfg, &spec, json!({}))), json!({"fastMode":true}), "порог выбирает сам Claude Code");
         spec.options.claude_compact_at = 1000;
         assert_eq!(settings(launch(&cfg, &spec, json!({})))["autoCompactWindow"], 100_000, "меньше Claude Code не принимает");
+        let model = |spec: &TurnSpec| launch(&cfg, spec, json!({})).as_std().get_envs().find(|(key, _)| *key == "CLAUDE_CODE_SUBAGENT_MODEL")
+            .and_then(|(_, value)| Some(value?.to_string_lossy().into_owned()));
+        assert_eq!(model(&spec), None);
+        spec.options.claude_subagent_model = "haiku".into();
+        spec.options.claude_short_skills = true;
+        spec.options.claude_sandbox = true;
+        spec.settings.permission = Permission::Edits;
+        assert_eq!(model(&spec).as_deref(), Some("haiku"));
+        let sent = settings(launch(&cfg, &spec, json!({})));
+        assert_eq!(sent["skillListingBudgetFraction"], SHORT_SKILLS);
+        assert_eq!(sent.get("sandbox").is_some(), !cfg!(windows), "в Windows песочницы Claude Code нет");
+        spec.task = super::super::Task::Probe;
+        let (probe, _) = command(&cfg, &spec);
+        let args: Vec<_> = probe.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.contains(&"--no-session-persistence") && !args.contains(&"--tools"), "замер идёт со всеми инструментами и не остаётся в истории");
     }
 
     #[test]

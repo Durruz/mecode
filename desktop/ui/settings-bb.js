@@ -298,22 +298,19 @@ for (const [type, hold] of [["keydown", true], ["keyup", false]]) {
 }
 window.addEventListener("blur", () => { document.documentElement.dataset.hints = "false"; });
 
+// Песочницы Claude Code в обычном Windows нет, а выбор вида песочницы Codex есть только там.
+const onWindows = globalThis.MECODE_OS !== "linux" && /Windows/i.test(navigator.userAgent);
+// Всё, что меняет размер запросов, собрано в разделе «Оптимизация контекста».
 const providerOptionRows = {
   claude: [
-    ["claude_disable_memory", tr("Отключить память Claude Code"), tr("Claude Code не читает и не пишет собственную автопамять в чатах Mecode.")],
-    ["claude_disable_subagents", tr("Отключить субагентов провайдера"), tr("Скрыть встроенные субагенты Claude Code. Изменение действует со следующего хода.")],
-    ["claude_disable_workflow", tr("Отключить инструмент Workflow"), tr("Скрыть встроенный инструмент Workflow Claude Code.")],
-    ["claude_disable_1m", tr("Отключить контекст 1M"), tr("Не использовать окно контекста в 1 млн токенов. Действует со следующего хода.")],
-    ["claude_sandbox", tr("Песочница Claude Code"), tr("Выполнять команды Bash в песочнице в режимах «Разрешать правки» и «Авто». Работает на macOS, Linux и WSL2; в обычном Windows параметр может не действовать.")],
-    ["claude_chrome", "Claude in Chrome", tr("Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai.")],
+    !onWindows && ["claude_sandbox", tr("Песочница Claude Code"), tr("Выполнять команды Bash в песочнице в режимах «Разрешать правки» и «Авто». Работает на macOS, Linux и WSL2.")],
+    ["claude_chrome", "Claude in Chrome", tr("Запускать Claude Code с инструментами браузера Claude in Chrome. Нужны расширение Chrome и вход в claude.ai. Каждый запрос длиннее примерно на 2,6 тыс. токенов.")],
     ["claude_keep_open", tr("Быстрые ответы"), tr("Claude Code остаётся открытым ещё 5 минут после ответа, поэтому следующее сообщение уходит сразу, без нового запуска. Так же работают подключения по API-ключу с полным доступом. Занимает память, одновременно держит до четырёх чатов.")],
     ["claude_mecode_servers_only", tr("Только серверы Mecode"), tr("Ускоряет ответы: Claude Code не подключает MCP-серверы и коннекторы из собственных настроек и не ждёт их перед каждым сообщением. Серверы из раздела «Плагины для ИИ» остаются.")]
-  ],
+  ].filter(Boolean),
   codex: [
-    ["codex_memories", tr("Память Codex"), tr("Разрешить Codex вспоминать память и создавать новые записи из чатов Mecode.")],
-    ["codex_disable_subagents", tr("Отключить субагентов провайдера"), tr("Запретить Codex запускать собственные субагенты.")],
-    ["codex_plain_sandbox", tr("Обычная песочница Windows"), tr("Включите, если команды Codex не запускаются из-за песочницы с правами администратора. Обычная тоже ограничивает запись, но слабее закрывает сеть. Настройки самого Codex не меняются.")]
-  ]
+    onWindows && ["codex_plain_sandbox", tr("Обычная песочница Windows"), tr("Включите, если команды Codex не запускаются из-за песочницы с правами администратора. Обычная тоже ограничивает запись, но слабее закрывает сеть. Настройки самого Codex не меняются.")]
+  ].filter(Boolean)
 };
 
 const claudeCompactChoices = [[200000, tr("200 тыс. токенов")], [300000, tr("300 тыс. токенов")], [400000, tr("400 тыс. токенов")],
@@ -347,35 +344,10 @@ function claudeCompactRow(options) {
 async function renderProviderOptions(page, agent) {
   const config = await request("/api/settings");
   const options = { ...(config.provider_options || {}) };
-  if (agent === "codex") window.codexPrompt?.settings(page, options,config.context_compaction);
-  const rows = providerOptionRows[agent].map(([key, title, description]) => {
-    const input = node("input");
-    input.type = "checkbox";
-    input.className = "bb-switch";
-    input.setAttribute("role", "switch");
-    input.setAttribute("aria-label", title);
-    input.checked = Boolean(options[key]);
-    input.addEventListener("change", async () => {
-      input.disabled = true;
-      try {
-        options[key] = input.checked;
-        await saveCoreSettings({ provider_options: { [key]: input.checked } });
-        showError("settings-error", null);
-      } catch (error) {
-        input.checked = !input.checked;
-        options[key] = input.checked;
-        showError("settings-error", error);
-      } finally {
-        input.disabled = false;
-      }
-    });
-    return bbRow(title, description, input);
-  });
-  if (agent === "claude") rows.unshift(claudeCompactRow(options));
-  const extra = agent === "claude"
-    ? [bbToggle("commandDescriptions", tr("Описания команд"), tr("Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки."), () => { if (activeId) renderFeed(false); })]
-    : [];
-  page.append(bbCard(agent === "claude" ? "Claude Code" : "Codex", ...rows, ...extra));
+  const rows = providerOptionRows[agent].map(row => contextSettings.toggle(options, row));
+  if (agent === "claude") rows.push(bbToggle("commandDescriptions", tr("Описания команд"), tr("Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки."), () => { if (activeId) renderFeed(false); }));
+  if (rows.length) page.append(bbCard(agent === "claude" ? "Claude Code" : "Codex", ...rows));
+  page.append(settingsHint(tr("Память, субагенты, сжатие и размер запросов"), tr("Эти настройки собраны вместе для всех агентов."), prefsLink(tr("Оптимизация контекста"), "context")));
 }
 
 async function renderAcpSettings(page) {
@@ -1060,7 +1032,7 @@ function bbStepSettingsPage(direction) {
 
 const bbSettingsPages = [
   "general", "providers", "appearance", "keyboard", "environment", "storage",
-  "claude-code", "codex-provider", "experiments",
+  "context", "claude-code", "codex-provider", "experiments",
 ];
 
 const bbShortcutDefs = [

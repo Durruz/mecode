@@ -26,7 +26,7 @@
 .ms-tabs .ms-tab-close {padding:0 6px;flex:none;font-size:16px;min-width:25px;color:var(--muted)}
 .ms-tabs button:focus-visible {outline:2px solid var(--accent);outline-offset:-1px}
 /* Профили работы */
-.ms-presets {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;padding:0 16px 14px}
+.ms-presets {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;padding:14px 16px}
 .ms-presets+.desk-text {padding:0 16px 14px}
 .ms-presets+.desk-text:empty {display:none}
 .ms-preset {display:grid;align-content:start;gap:2px;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--raised);color:var(--muted);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}

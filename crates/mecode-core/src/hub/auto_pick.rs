@@ -167,7 +167,7 @@ impl Hub {
             mcp_servers: Vec::new(),
             ..spec.clone()
         };
-        let metrics = PromptMetrics { prompt_tokens: crate::tokens::estimate_tokens(&ask.prompt), codex_prompt_chars: None };
+        let metrics = PromptMetrics { prompt_tokens: crate::tokens::estimate_tokens(&ask.prompt), prompt_chars: None };
         let token = token.child_token();
         // Опоздавшая оценка не должна работать дальше за счёт лимита.
         let _stop = token.clone().drop_guard();

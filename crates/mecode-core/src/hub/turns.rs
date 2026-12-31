@@ -5,6 +5,8 @@ use crate::agents::door::Passed;
 #[derive(Default)]
 pub(super) struct TurnProvider {
     codex_receipt: Option<codex_prompt::Receipt>,
+    /// Символов запроса без экономии и в отправленном виде, если их не считает `codex_receipt`.
+    prompt_counts: Option<[u64; 2]>,
     sections: Option<[usize; 6]>,
     prompt_state: Option<crate::model::AgentPromptState>,
     api: Option<agents::claude_api::ClaudeApi>,
@@ -44,7 +46,7 @@ enum ClaudeMode {
 
 pub(super) struct PromptMetrics {
     pub(super) prompt_tokens: u64,
-    pub(super) codex_prompt_chars: Option<[u64; 2]>,
+    pub(super) prompt_chars: Option<[u64; 2]>,
 }
 
 impl Hub {
@@ -671,7 +673,7 @@ impl Hub {
             cache_read_tokens: usage.map(|u| u.cache_read_tokens),
             cache_write_tokens: usage.map(|u| u.cache_write_tokens),
             exact: usage.is_some(),
-            codex_prompt_chars: prompt.codex_prompt_chars,
+            prompt_chars: prompt.prompt_chars,
             models: usage.map(|u| u.models.clone()).unwrap_or_default(),
         };
         if let Some(run) = self.rooms.lock().unwrap().get_mut(room_id)
@@ -748,7 +750,11 @@ impl Hub {
                 message.text = run.recall_prompt();
             }
         }
+        let length = |messages: &[Message]| messages.iter().map(|m| m.text.chars().count()).sum::<usize>();
+        let full = length(&fresh);
         self.shorten_handoff(st, &mut fresh, preferences.provider_options.handoff_chars, local, false);
+        // Сколько символов чужих ответов не ушло в запрос.
+        let mut spared = full.saturating_sub(length(&fresh));
         // The text adapter cannot open local attachments. Do not send local file paths.
         if chat.is_some() || (has_claude_api && claude_mode != ClaudeMode::Full) {
             for message in &mut fresh { message.attachments.clear(); }
@@ -783,7 +789,7 @@ impl Hub {
         // Символов инструкций и контекста проекта в этом ходе.
         let mut own = (preferences.custom_instructions.trim().chars().count(), current.chars().count());
         let mut prompt_state = None;
-        let (mut prompt, system, receipt) = if agent == AgentId::Codex {
+        let (mut prompt, system, mut receipt) = if agent == AgentId::Codex {
             let mut input = self.prepare_codex(&st.room,preferences,&fresh,&current,!project.memory.is_empty(),summary.as_deref());
             input.add_memory(recall.as_deref());
             input.add_links(links.as_ref());
@@ -800,8 +806,12 @@ impl Hub {
                 // Как и у Codex: сорванный ход не подтверждает, что агент это получил.
                 let known = st.room.agent_prompts.remove(&agent).filter(|known| session.as_ref() == Some(&known.session));
                 let update = claude_prompt::update(messages, known.as_ref(), session.as_deref(), &rules, &current, &preferences.custom_instructions);
+                if session.is_some() {
+                    // Инструкции и заметки, которые агент уже знает, второй раз не отправляются.
+                    spared += own.0.saturating_sub(update.global) + own.1.saturating_sub(update.project);
+                    own.1 = update.project;
+                }
                 own.0 = update.global;
-                if session.is_some() { own.1 = update.project; }
                 prompt_state = Some(update.state);
                 update.prompt
             } else {
@@ -834,6 +844,11 @@ impl Hub {
                 prompt = format!("{front}\n\n---\n\n{prompt}");
             }
         }
+        if let Some(receipt) = &mut receipt { receipt.counts[0] += spared as u64; }
+        let prompt_counts = (agent == AgentId::Claude).then(|| {
+            let sent = prompt.chars().count() as u64;
+            [sent + spared as u64, sent]
+        });
         let mut sections = receipt.as_ref().map(|r| r.prompt_chars).unwrap_or_else(|| {
             let text: usize = fresh.iter().map(|m| m.text.chars().count()).sum();
             let paths = format_chat(agent, &fresh, false).chars().count() - text;
@@ -948,7 +963,7 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, sections: Some(sections), prompt_state, keep_open, inbox, wish };
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -962,7 +977,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, sections, prompt_state, keep_open, mut inbox, wish } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, prompt_counts, sections, prompt_state, keep_open, mut inbox, wish } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let pair_review = spec.pair_review;
@@ -1399,9 +1414,9 @@ impl Hub {
             state.session = id;
             st.room.agent_prompts.insert(agent, state);
         }
-        let mut codex_prompt_chars = None;
+        let mut prompt_chars = prompt_counts.filter(|_| answered);
         if answered && let Some(mut receipt) = codex_receipt {
-            codex_prompt_chars = Some(receipt.counts);
+            prompt_chars = Some(receipt.counts);
             if !compacted && let Some(id) = confirmed_session.filter(|id| !id.is_empty())
                 && (receipt.state.session.is_empty() || receipt.state.session == id)
                 && let Some(st) = self.rooms.lock().unwrap().get_mut(&room_id)
@@ -1413,7 +1428,7 @@ impl Hub {
         self.record_tokens(
             &room_id,
             agent,
-            PromptMetrics { prompt_tokens, codex_prompt_chars },
+            PromptMetrics { prompt_tokens, prompt_chars },
             &said,
             exact_usage.as_ref(),
             provider_name,

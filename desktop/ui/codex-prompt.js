@@ -9,10 +9,12 @@ window.codexPrompt = (() => {
     clean:tr("В личном чате остаются ваши сообщения, инструкции и файлы. Кнопки вопросов и генерация изображений могут не сработать. Для полностью чистого контекста начните новый чат.")
   };
   const number = new Intl.NumberFormat(uiLocale);
+  // Измерено настоящими запросами: 3,7 символа на токен в русском тексте и 4,1 в коде.
+  const tokens = chars => Math.ceil(chars / 3.9);
   const count = n => number.format(n);
   const call = op => settingInvoke("codex_request", {op});
 
-  function settings(page, options, policy={}) {
+  function modeRow(options) {
     const select = settingsSelect(Object.entries(labels), options.codex_prompt_mode || "smart");
     select.className = "bb-select";
     select.id = "codex-prompt-mode";
@@ -32,60 +34,10 @@ window.codexPrompt = (() => {
         showError("settings-error", error);
       } finally {select.disabled = false;}
     };
-    const card = bbCard(tr("Оптимизация контекста"),row);
-    const handoff = settingsSelect([...new Set([0,1000,2000,4000,8000,16000,32000,options.handoff_chars ?? 4000])].sort((a,b)=>a-b)
-      .map(n=>[String(n),n ? count(n)+tr(" симв.") : tr("Полный текст")]),String(options.handoff_chars ?? 4000));
-    handoff.id="handoff-budget";
-    let lastBudget=handoff.value;
-    handoff.onchange=async()=>{
-      handoff.disabled=true;
-      try {
-        await saveCoreSettings({provider_options:{handoff_chars:Number(handoff.value)}});
-        lastBudget=handoff.value;
-        showError("settings-error",null);
-      } catch(error) {handoff.value=lastBudget;showError("settings-error",error);}
-      finally {handoff.disabled=false;}
-    };
-    card.querySelector(".bb-card-body").append(bbRow(tr("Ответы других агентов"),
-      tr("Лимит цитат на ход для всех агентов. Длинные ответы для Codex и Claude сохраняются во вложениях чата. Ваши сообщения не сокращаются."),handoff));
-    const thresholds=[...new Set([50,65,75,80,85,90,95,policy.auto_percent].filter(Boolean))].sort((a,b)=>a-b);
-    const auto=settingsSelect([["off",tr("Выключено")],...thresholds.map(v=>[String(v),tr`${v}% окна`])],policy.safety_gate&&policy.auto_percent?String(policy.auto_percent):"off");
-    auto.id="cp-threshold";
-    auto.className="bb-select";
-    let saved=auto.value;
-    auto.onchange=async()=>{
-      auto.disabled=true;
-      try{
-        await saveCoreSettings({context_compaction:{...policy,safety_gate:auto.value!=="off",auto_percent:auto.value==="off"?null:Number(auto.value)}});
-        saved=auto.value;
-      }catch(e){auto.value=saved;showError("settings-error",e);}
-      finally{auto.disabled=false;}
-    };
-    card.querySelector(".bb-card-body").append(bbRow(tr("Автосжатие во всех чатах"),tr("При заполнении окна Mecode сохранит сводку. Значок булавки у сообщения сохранит его текст после сжатия. Очистка контекста снимает закрепления."),auto));
-    page.append(card);
-    if (!native) return;
-    const body = card.querySelector(".bb-card-body");
-    const area = node("div","cp-stats");
-    area.setAttribute("role","status");
-    area.textContent = tr("Считаем символы…");
-    body.append(area);
-    const show = settingsButton(tr("Посмотреть"),preview,"bb-button");
-    body.append(bbRow(tr("Что получит Codex"),tr("Откройте черновик через «+» → «Что получит Codex». Просмотр не отправляет сообщение."),show));
-    void call({action:"stats"}).then(values => {
-      const title = node("strong","",tr("Экономия символов"));
-      const list = node("dl","cp-periods");
-      values.forEach(([turns,standard,actual],i) => {
-        const cell = node("div");
-        const label = [tr("Сегодня"),tr("За 7 дней"),tr("За 30 дней")][i];
-        cell.append(node("dt","",label),node("dd","",turns ? count(standard-actual) : "—"));
-        cell.title = label + tr(" · запросов ") + count(turns) + tr(" · отправлено символов ") + count(actual);
-        list.append(cell);
-      });
-      const note = values[2][0] ? tr("Сравнение со стандартным режимом для успешных ответов. Расход подписки может отличаться.") :
-        tr("Здесь появится разница со стандартным режимом после первого ответа Codex.");
-      area.replaceChildren(title,list,node("small","",note));
-    }).catch(() => {area.textContent = tr("Не удалось прочитать статистику запросов.");});
+    return row;
   }
+  const previewRow = () => bbRow(tr("Что получит Codex"), tr("Откройте черновик через «+» → «Что получит Codex». Просмотр не отправляет сообщение."),
+    settingsButton(tr("Посмотреть"), preview, "bb-button"));
 
   async function preview() {
     const id = activeId;
@@ -123,11 +75,11 @@ window.codexPrompt = (() => {
       }
       values.forEach((value,i) => {
         const pair = node("div");
-        pair.append(node("dt","",names[i]),node("dd","","≈"+count(Math.ceil(value/3))+tr(" ток.")));
+        pair.append(node("dt","",names[i]),node("dd","","≈"+count(tokens(value))+tr(" ток.")));
         parts.append(pair);
       });
       dlg.append(parts);
-      const notes = [tr`Оценка текста ≈${count(Math.ceil(total/3))} токенов. Каждый раздел округлён отдельно.`];
+      const notes = [tr`Оценка текста ≈${count(tokens(total))} токенов. Каждый раздел округлён отдельно.`];
       const groups=result.text.split(/\n+/).map(line=>line.trim().replace(/\s+/gu," ")).filter(line=>line.length>=40);
       const repeated=groups.length-new Set(groups).size;
       if(repeated)notes.push(tr`Повторяющихся строк в запросе — ${repeated}. Проверьте инструкции и цитаты.`);
@@ -154,7 +106,7 @@ window.codexPrompt = (() => {
     function paint(){
       const text=draft.value.trim();
       estimate.hidden=!text||composerAgent!=="codex";
-      if(!estimate.hidden)estimate.textContent="≈"+count(Math.ceil(Array.from(text).length/3))+tr(" ток.");
+      if(!estimate.hidden)estimate.textContent="≈"+count(tokens(Array.from(text).length))+tr(" ток.");
     }
     window.codexPrompt.paintEstimate=paint;
     draft.addEventListener("input",paint);
@@ -166,5 +118,5 @@ window.codexPrompt = (() => {
       void preview();
     };
   },{once:true});
-  return {settings};
+  return {modeRow, previewRow};
 })();

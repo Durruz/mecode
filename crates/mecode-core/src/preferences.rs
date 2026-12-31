@@ -312,6 +312,11 @@ impl Preferences {
             self.provider_options.handoff_chars <= 100_000,
             "бюджет ответов агентов больше 100 000 символов"
         );
+        let helper = &self.provider_options.claude_subagent_model;
+        anyhow::ensure!(
+            helper.len() <= 80 && helper.chars().all(|c| c.is_ascii_alphanumeric() || "-._[]".contains(c)),
+            "недопустимое имя модели субагентов"
+        );
         anyhow::ensure!(
             self.memory_budget_chars <= 100_000,
             "бюджет заметок памяти больше 100 000 символов"

@@ -56,7 +56,8 @@ struct Launch {
     mcp: Value,
     developer: String,
     memories: bool,
-    disable_subagents: bool,
+    /// Запрет субагентов; `true` внутри — CLI знает `agents.enabled`.
+    no_subagents: Option<bool>,
     priority: bool,
     windows_sandbox: Option<&'static str>,
     plan_tool: bool,
@@ -86,10 +87,10 @@ impl Launch {
             }).collect()),
             developer: spec.system.clone(),
             memories: spec.options.codex_memories,
-            disable_subagents: spec.options.codex_disable_subagents,
+            no_subagents: spec.options.codex_disable_subagents.then(|| codex::knows(cfg, codex::NO_AGENTS)),
             priority: spec.settings.fast && !spec.options.codex_disable_fast,
             windows_sandbox: codex::windows_sandbox(spec.settings.permission, cfg.account_home.as_deref(), &spec.workspace, spec.options.codex_plain_sandbox),
-            plan_tool: codex::has_plan_tool(cfg),
+            plan_tool: codex::knows(cfg, codex::PLAN_TOOL),
         })
     }
 
@@ -122,11 +123,12 @@ impl Launch {
             config["windows.sandbox"] = json!(sandbox);
         }
         if self.plan_tool {
-            config[codex::PLAN_TOOL] = json!(true);
+            config[codex::PLAN_TOOL.0] = json!(codex::PLAN_TOOL.1);
         }
-        if self.disable_subagents {
+        if let Some(known) = self.no_subagents {
             config["features.multi_agent"] = json!(false);
             config["features.multi_agent_v2"] = json!(false);
+            if known { config[codex::NO_AGENTS.0] = json!(codex::NO_AGENTS.1); }
         }
         if !self.settings.effort.is_empty() {
             config["model_reasoning_effort"] = json!(self.settings.effort);
@@ -176,9 +178,9 @@ impl Pool {
                 .position(|entry| Some(&entry.session) == spec.session.as_ref())
                 .map(|index| idle.remove(index))
         };
-        codex::learn_plan_tool(cfg).await;
+        codex::learn_options(cfg).await;
         let launch = Launch::for_turn(cfg, spec)?;
-        let aside = spec.task == Task::Aside;
+        let aside = matches!(spec.task, Task::Aside | Task::Probe);
         // У обычного хода есть запасной путь через exec, у сжатия и копии сессии его нет.
         let setup = if spec.task == Task::Reply { SETUP_TIMEOUT } else { SESSION_TIMEOUT };
         let prepare = async {
@@ -783,11 +785,13 @@ mod tests {
             let launch = Launch {
                 bin: "codex".into(), account_home: None, workspace: ".".into(),
                 settings: AgentSettings { permission, ..Default::default() },
-                developer: "trusted".into(), mcp: json!({}), memories: false, disable_subagents: true, priority: false, windows_sandbox: None, plan_tool: permission == Permission::Full,
+                developer: "trusted".into(), mcp: json!({}), memories: false, no_subagents: Some(permission == Permission::Full), priority: false, windows_sandbox: None, plan_tool: permission == Permission::Full,
             };
             for session in [None, Some("previous")] {
                 let params = launch.thread_params(session).unwrap();
-                assert_eq!(params["config"].get(codex::PLAN_TOOL).is_some(), permission == Permission::Full, "старый Codex эту настройку не поймёт");
+                for (key, _) in [codex::PLAN_TOOL, codex::NO_AGENTS] {
+                    assert_eq!(params["config"].get(key).is_some(), permission == Permission::Full, "старый Codex настройку {key} не поймёт");
+                }
                 assert_eq!(params["developerInstructions"], "trusted");
                 assert_eq!(params["sandbox"], requested);
                 assert_eq!(params["approvalPolicy"], policy);
@@ -1018,7 +1022,7 @@ mod tests {
         let launch = Launch {
             bin: "codex".into(), account_home: None, workspace: ".".into(),
             settings: AgentSettings { permission: Permission::Read, ..Default::default() }, developer: "OURS".into(),
-            mcp: json!({}), memories: false, disable_subagents: false, priority: false, windows_sandbox: None, plan_tool: false,
+            mcp: json!({}), memories: false, no_subagents: None, priority: false, windows_sandbox: None, plan_tool: false,
         };
         for (own, expected) in [(json!("USER"), "USER\n\nOURS"), (Value::Null, "OURS")] {
             let (mut client, mut peer) = pair();

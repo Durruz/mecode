@@ -304,7 +304,7 @@ mod tests {
             desk.hub.begin_run(st, AgentId::Claude, last.saturating_sub(1), None);
             if let Ok(text) = answer { desk.hub.push(st, AgentId::Claude.into(), MessageKind::Chat, text.into()); }
         }
-        desk.hub.record_tokens(room, AgentId::Claude, crate::hub::turns::PromptMetrics { prompt_tokens: 100, codex_prompt_chars: None }, answer.unwrap_or(""), None, "Claude".into());
+        desk.hub.record_tokens(room, AgentId::Claude, crate::hub::turns::PromptMetrics { prompt_tokens: 100, prompt_chars: None }, answer.unwrap_or(""), None, "Claude".into());
         desk.hub.finish(room, AgentId::Claude, TurnOutcome { said: answer.unwrap_or("").into(), failure: answer.err().map(Into::into), provider_error: None,
             first_text_ms: None, cancelled: false, context_changed: false });
     }

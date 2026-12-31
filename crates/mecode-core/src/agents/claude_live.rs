@@ -133,7 +133,7 @@ impl Pool {
         cancel: &CancellationToken,
     ) -> Option<anyhow::Result<()>> {
         // Временная копия сессии живёт один вопрос. Свои аргументы пользователя могут менять формат обмена.
-        if spec.task == Task::Aside || !cfg.extra_args.is_empty() {
+        if matches!(spec.task, Task::Aside | Task::Probe) || !cfg.extra_args.is_empty() {
             return None;
         }
         let mut launch = Launch::new(cfg, spec, adjust);

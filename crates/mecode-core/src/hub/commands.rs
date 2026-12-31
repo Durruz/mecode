@@ -2,7 +2,7 @@
 use super::turns::{PromptMetrics, TurnProvider};
 use super::*;
 
-const NATIVE: [AgentId; 2] = [AgentId::Claude, AgentId::Codex];
+pub(super) const NATIVE: [AgentId; 2] = [AgentId::Claude, AgentId::Codex];
 pub(super) const CODEX_SERVER_NEEDED: &str =
     "Codex не открыл свою сессию. Проверьте вход и обновите Codex CLI. Если в настройках заданы переменные окружения, эта команда с Codex не работает.";
 const ASIDE_LIMIT: Duration = Duration::from_secs(300);
@@ -227,7 +227,7 @@ impl Hub {
         tokio::time::timeout(ASIDE_LIMIT, events).await.map_err(|_| anyhow::anyhow!("{} не ответил за 5 минут", agent.display()))?;
         let result = work.await?;
         let answer = secrets.iter().fold(said, |text, secret| text.replace(secret.as_str(), "•••"));
-        self.record_tokens(room_id, agent, PromptMetrics { prompt_tokens, codex_prompt_chars: None }, &answer,
+        self.record_tokens(room_id, agent, PromptMetrics { prompt_tokens, prompt_chars: None }, &answer,
             usage.as_ref(), agent.display().to_string());
         if answer.trim().is_empty() {
             result?;

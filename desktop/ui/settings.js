@@ -67,11 +67,12 @@ const settingsSections = [
   ["community", tr("Сообщество"), "Community issues", renderCommunitySettings],
   ["guide", tr("Справка Mecode"), tr("справка помощь guide help инструкция как пользоваться файлы 100 миБ галерея черновики"), renderGuideSettings, true],
   ["questions", tr("Вопросы пользователю"), "Ask User Question", renderQuestionSettings, true],
-  ["claude-code", tr("Провайдер Claude Code"), tr("Claude Code provider память субагенты сжатие контекста лимит токенов 600"), (page) => renderProviderOptions(page, "claude"), true],
+  ["context", tr("Оптимизация контекста"), tr("контекст токены экономия расход лимит сжатие навыки память субагенты Codex Claude режим запроса промпт умный чистый CLAUDE.md AGENTS.md профили работы"), (page) => contextSettings.render(page), true],
+  ["claude-code", tr("Провайдер Claude Code"), tr("Claude Code provider песочница Chrome быстрые ответы серверы"), (page) => renderProviderOptions(page, "claude"), true],
   ["acp-agent", tr("ACP-агент"), tr("ACP providers внешний агент opencode MCP инструменты"), renderAcpSettings, true],
   ["connections", tr("Подключения моделей"), tr("Ollama LM Studio llama.cpp vLLM ComfyUI whisper.cpp DeepSeek Gemini OpenRouter CCode OpenAI Chat Completions API ключ локальные модели"), renderConnections, true],
   ["agents", tr("Агенты"), tr("Claude Code свой API URL ключ DeepSeek Anthropic"), renderClaudeApiSettings, true],
-  ["codex-provider", tr("Провайдер Codex"), tr("Codex provider память субагенты оптимизация контекста промпт экономия умный чистый"), (page) => renderProviderOptions(page, "codex"), true],
+  ["codex-provider", tr("Провайдер Codex"), tr("Codex provider песочница Windows"), (page) => renderProviderOptions(page, "codex"), true],
   ["notifications", tr("Уведомления"), tr("Push notifications уведомления рабочего стола"), renderNotificationSettings, true],
   ["storage", tr("Хранилище и очистка"), tr("Storage retention архив удалять старые чаты"), renderStorageSettings, true],
   ["concurrency", tr("Параллельность"), "Concurrency limit", renderConcurrencySettings, true],
@@ -93,7 +94,7 @@ if (window.MECODE_PHONE) {
 
 const settingsGroups = [
   [tr("Приложение"), ["general", "first-setup", "configs", "appearance", "appearance-editor", "keyboard", "notifications", "updates", "guide"]],
-  [tr("Модели и агенты"), ["connections", "accounts", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
+  [tr("Модели и агенты"), ["connections", "accounts", "context", "agents", "providers", "ai-services", "codex-provider", "claude-code", "acp-agent", "usage", "concurrency", "provider-retry", "questions", "instructions"]],
   [tr("Рабочее пространство"), ["projects", "files", "git", "pull-requests", "memory", "storage", "environment"]],
   [tr("Инструменты"), ["automations", "workflows", "browser", "computer", "machines", "remote"]],
   [tr("Расширения"), ["ai-plugins", "ai-skills", "extensions", "experiments", "community"]],

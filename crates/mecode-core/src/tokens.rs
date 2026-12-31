@@ -18,6 +18,17 @@ pub fn estimate_tokens(text: &str) -> u64 {
     chars.div_ceil(3)
 }
 
+/// Сколько токенов займёт столько символов у этого агента. Отношение измерено разницей настоящих запросов
+/// с русским текстом и кодом по 12 000 символов: у Claude (Haiku 5.5, Sonnet 5.6) 2,46 и 2,52, у Codex (Luna) 3,72 и 4,13.
+pub fn tokens_of(agent: AgentId, chars: u64) -> u64 {
+    let tenths = match agent {
+        AgentId::Claude => 25,
+        AgentId::Codex => 39,
+        _ => 30,
+    };
+    (chars * 10).div_ceil(tenths)
+}
+
 /// Точный расход одной модели в ходе (из `modelUsage` провайдера).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelUsage {
@@ -122,15 +133,26 @@ pub struct TokenUsage {
     /// `true` — числа взяты из usage провайдера, `false` — текстовая оценка.
     #[serde(default)]
     pub exact: bool,
-    /// Unicode characters in the standard and delivered Codex prompts. No request text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex_prompt_chars: Option<[u64; 2]>,
+    /// Символов в запросе без экономии Mecode и в отправленном. Самого текста здесь нет.
+    #[serde(default, alias = "codex_prompt_chars", skip_serializing_if = "Option::is_none")]
+    pub prompt_chars: Option<[u64; 2]>,
     /// Разбивка по моделям, если провайдер её сообщил.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelUsage>,
 }
 
 impl TokenUsage {
+    /// Запись о запросе вне чата: расход известен от провайдера.
+    pub(crate) fn measured(agent: AgentId, usage: &TurnUsage) -> Self {
+        Self {
+            ts: Utc::now(), room_id: String::new(), agent, prompt_tokens: 0, response_tokens: usage.output_tokens,
+            context_used: None, window: None, after_compaction: false, profile: None, provider: None, model: usage.model.clone(),
+            input_tokens: Some(usage.input_tokens), output_tokens: Some(usage.output_tokens),
+            cache_read_tokens: Some(usage.cache_read_tokens), cache_write_tokens: Some(usage.cache_write_tokens),
+            exact: true, prompt_chars: None, models: usage.models.clone(),
+        }
+    }
+
     /// Расход хода по моделям. Все суммы считаются из этого списка, поэтому доли моделей всегда дают целое.
     ///
     /// Claude Code поручает часть работы модели поменьше, и в общий usage хода её токены не входят:
@@ -375,7 +397,7 @@ mod tests {
             cache_read_tokens: None,
             cache_write_tokens: None,
             exact: false,
-            codex_prompt_chars: None,
+            prompt_chars: None,
             models: Vec::new(),
         }
     }
@@ -398,7 +420,7 @@ mod tests {
             cache_read_tokens: Some(cache_read),
             cache_write_tokens: Some(cache_write),
             exact: true,
-            codex_prompt_chars: None,
+            prompt_chars: None,
             models: vec![ModelUsage {
                 model: model.into(),
                 input_tokens: input,
@@ -538,7 +560,7 @@ mod tests {
                     cache_read_tokens: None,
                     cache_write_tokens: None,
                     exact: false,
-                    codex_prompt_chars: None,
+                    prompt_chars: None,
                     models: Vec::new(),
                 },
             );

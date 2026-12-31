@@ -1206,6 +1206,7 @@ mod commands;
 mod compaction;
 mod computer;
 mod context;
+mod context_report;
 mod pair;
 mod persistent;
 pub mod console;

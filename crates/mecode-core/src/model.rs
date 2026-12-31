@@ -485,6 +485,10 @@ pub struct ProviderOptions {
     pub claude_disable_1m: bool,
     /// На скольких токенах Claude Code сжимает старую переписку. `0` — решает сам Claude Code.
     pub claude_compact_at: u32,
+    /// Короткий список навыков в запросе Claude Code: все названия, описания только у самых нужных.
+    pub claude_short_skills: bool,
+    /// Модель субагентов Claude Code. Пусто — та же, что у главного.
+    pub claude_subagent_model: String,
     /// Запускать Claude Code с браузерными инструментами Claude in Chrome.
     pub claude_chrome: bool,
     /// Не подключать серверы и коннекторы из настроек самого Claude Code, только серверы Mecode.
@@ -514,6 +518,8 @@ impl Default for ProviderOptions {
             claude_disable_workflow: false,
             claude_disable_1m: false,
             claude_compact_at: 600_000,
+            claude_short_skills: false,
+            claude_subagent_model: String::new(),
             claude_chrome: false,
             claude_mecode_servers_only: false,
             claude_keep_open: true,

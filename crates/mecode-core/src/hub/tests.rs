@@ -1275,7 +1275,7 @@ for raw in sys.stdin:
             cache_read_tokens: None,
             cache_write_tokens: None,
             exact: false,
-            codex_prompt_chars: None,
+            prompt_chars: None,
             models: Vec::new(),
         };
         let path = dir.join("tokens.jsonl");

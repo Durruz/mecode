@@ -90,15 +90,15 @@ window.mecodeStudio=(()=>{
       toggle(tr("Чаты справа, инструменты слева"),tr("Когда окно шире 1200 px."),"swap",false));
   }
   function profilesCard(changed){
-    const presets=[[tr("Программирование"),"smart",80,true],[tr("Учёба"),"standard",85,false],[tr("Экономия"),"clean",65,true],[tr("Максимум"),"smart",95,false]];
+    const presets=[[tr("Программирование"),"smart",80,true,true,""],[tr("Учёба"),"standard",85,false,false,""],[tr("Экономия"),"clean",65,true,true,"haiku"],[tr("Максимум"),"smart",95,false,false,""]];
     const grid=node("div","ms-presets"),feedback=node("p","desk-text");
     feedback.setAttribute("role","status");
-    for(const [name,mode,limit,tight] of presets) {
+    for(const [name,mode,limit,tight,brief,helper] of presets) {
       const pick=settingsButton("",async()=>{
         pick.disabled=true;
         try{
           const prefs=await request("/api/settings");
-          await saveCoreSettings({provider_options:{codex_prompt_mode:mode},context_compaction:{...prefs.context_compaction,safety_gate:true,auto_percent:limit}});
+          await saveCoreSettings({provider_options:{codex_prompt_mode:mode,claude_short_skills:brief,claude_subagent_model:helper},context_compaction:{...prefs.context_compaction,safety_gate:true,auto_percent:limit}});
           store("tight",tight);put("preset",name);
           feedback.textContent=tr`Применён профиль «${name}».`;
           for(const b of grid.children)b.setAttribute("aria-pressed",String(b===pick));
@@ -107,7 +107,8 @@ window.mecodeStudio=(()=>{
         finally{pick.disabled=false;}
       },"ms-preset");
       pick.append(node("strong","",name),node("span","",tr("Запросы Codex: ")+({smart:tr("Умный"),standard:tr("Стандартный"),clean:tr("Чистый")})[mode]),
-        node("span","",tr`Сжатие чата при ${limit}%`),node("span","",tight?tr("Карточки компактные"):tr("Карточки просторные")));
+        node("span","",tr`Сжатие чата при ${limit}%`),
+        node("span","",brief?tr("Навыки Claude коротко"):tr("Навыки Claude полностью")),node("span","",helper?tr("Субагенты Claude на Haiku"):tr("Субагенты как главный агент")),node("span","",tight?tr("Карточки компактные"):tr("Карточки просторные")));
       pick.setAttribute("aria-pressed",String(get("preset","")===name));grid.append(pick);
     }
     const card=bbCard(tr("Профили работы"),grid,feedback);

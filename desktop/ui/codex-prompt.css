@@ -1,23 +1,14 @@
-.cp-stats {
-  display:grid;
-  gap:12px;
-  padding:15px var(--prefs-x, 18px);
-  font-size:13px;
-}
-.cp-stats small, .cp-preview small, .cp-preview .cp-meta {
+.cp-preview small, .cp-preview .cp-meta {
   color:var(--muted);
   font-size:12.5px;
   line-height:1.55;
 }
-.cp-periods, .cp-parts {
+.cp-parts {
   margin:0;
   display:grid;
   gap:10px;
   font-variant-numeric:tabular-nums;
 }
-.cp-periods { grid-template-columns:repeat(3,minmax(0,1fr)); }
-.cp-periods dt { font-size:12px; color:var(--prefs-sub); }
-.cp-periods dd { margin:5px 0 0; font-size:19px; font-weight:600; overflow-wrap:anywhere; }
 .cp-preview {
   width:min(660px,94vw);
   box-sizing:border-box;
@@ -50,11 +41,6 @@
   user-select:text;
 }
 .cp-preview pre:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-@media (max-width:720px) {
-  .cp-periods { grid-template-columns:1fr; gap:6px; }
-  .cp-periods div { display:flex; align-items:baseline; justify-content:space-between; }
-  .cp-periods dd { margin:0; font-size:15px; }
-}
 
 .chat-tools button[aria-pressed=true] {color:var(--accent);background:var(--selected)}
 .cp-estimate {cursor:pointer;color:var(--body);font:inherit;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;background:transparent;border:0;padding:4px;flex-shrink:0}

@@ -13,6 +13,21 @@ async fn codex_request(hub: tauri::State<'_, std::sync::Arc<Hub>>, op: serde_jso
         .await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
+/// Раздел «Оптимизация контекста»: экономия, длина инструкций проекта и замер запроса.
+#[tauri::command]
+async fn context_request(hub: tauri::State<'_, std::sync::Arc<Hub>>, op: serde_json::Value) -> Result<serde_json::Value, String> {
+    let hub = hub.inner().clone();
+    if op["action"] == "measure" {
+        let agent = serde_json::from_value(op["agent"].clone()).map_err(|_| "Неизвестный агент")?;
+        return hub.context_measure(agent).await.map_err(|e| format!("{e:#}"));
+    }
+    tauri::async_runtime::spawn_blocking(move || match op["action"].as_str() {
+        Some("files") => hub.context_files(op["id"].as_str().unwrap_or_default()).map_err(|e| e.to_string()),
+        Some("savings") => Ok(hub.context_savings()),
+        _ => Err("Неизвестная операция".to_owned()),
+    }).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn open_chatgpt_desktop() -> Result<(), String> {
     #[cfg(windows)]
@@ -154,6 +169,7 @@ fn main() {
             cli_accounts,
             open_chatgpt_desktop,
             codex_request,
+            context_request,
             attachments::attach_local_reference,
             #[cfg(target_os = "linux")]
             linux_webview::linux_file_paths,

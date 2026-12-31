@@ -1,6 +1,6 @@
 """Проверка перед выпуском с настоящими Claude Code и Codex: ответ, /btw, сообщение посреди работы, /compact и «Стоп» в собранной программе.
 
-python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--team] [--pilot] [--cost [--only=chat,pair,team,pilot]] [--steps] [--board] [--plain] [--full] [--english] [--notes] [--swap] [--fake-codex]
+python desktop/tests/separate_desktop.py desktop/tests/live_agents.py [claude] [codex] [--picture] [--pair] [--team] [--pilot] [--cost [--only=chat,pair,team,pilot]] [--steps] [--board] [--context] [--plain] [--full] [--english] [--notes] [--swap] [--fake-codex]
 
 Codex идёт в режиме «Авто»: так видно, что ему доступны запись в папку и постоянный сервер.
 Папку аккаунта, где песочница Windows ещё не выбрана, задаёт CODEX_HOME.
@@ -11,6 +11,7 @@ Codex идёт в режиме «Авто»: так видно, что ему д
 --cost сравнивает расход: одна задача в обычном чате, «С проверкой», «Командой» и «Автопилотом». --only=chat,team оставляет названные строки.
 --steps просит агента вести план и проверяет, что список шагов виден в карточке и в чате.
 --board проверяет доску: Codex узнаёт по проводу ответ Claude, указание из заметки не выполняется, в обсуждении отвечают оба.
+--context проверяет «Оптимизацию контекста»: замер размера запроса до и после настроек, модель субагентов Claude и запрет субагентов.
 --plain включает обычную песочницу Codex: нужно, если его песочница с правами администратора не запускается.
 --full даёт Codex полный доступ, совсем без песочницы.
 --notes меняет заметку и инструкции посреди разговора и проверяет, что агент узнал об этом.
@@ -178,6 +179,37 @@ def board(page, folder, light):
     print("PASS в обсуждении отвечают оба: " + " | ".join(f"{agent}: {said[agent].strip()[:90]}" for agent in LIGHT), flush=True)
 
 
+def context(page, agents, light, send, idle, replies):
+    """Настройки, от которых зависит расход: числа называет сам провайдер, запреты проверяет сам агент."""
+    measure = lambda agent: page.evaluate("agent=>settingInvoke('context_request',{op:{action:'measure',agent}})", agent)
+    options = lambda **values: page.evaluate("values=>saveCoreSettings({provider_options:values})", values)
+    tuned = {"claude": dict(claude_short_skills=True, claude_disable_memory=True), "codex": dict(codex_disable_subagents=True)}
+    for agent in agents:
+        plain = measure(agent)
+        assert plain["same"] and plain["before"] == plain["after"] > 5000, plain
+        options(**tuned[agent])
+        after = measure(agent)
+        assert not after["same"] and after["before"] > after["after"], after
+        assert abs(after["before"] - plain["after"]) < 400, (plain, after, "заводские настройки измерены дважды и должны совпасть")
+        print(f"PASS {agent}: запрос {after['before']} → {after['after']} токенов на {after['model']}, три прогона", flush=True)
+    folder = page.evaluate("rooms.get(activeId)?.workspace||defaultWorkspace")
+    page.evaluate("folder=>createQuickChat(folder)", folder)
+    ask = say("Поручи одному субагенту ответить словом ПРИВЕТ и передай мне его ответ. Команды не выполняй. Если запускать субагентов нечем, ответь ровно: НЕЧЕМ",
+              "Ask one subagent to answer with the word HELLO and pass me its answer. Run no commands. If you have no way to start subagents, answer exactly: NONE")
+    for agent in agents:
+        light(agent, "edits")
+        for off in (True, False):
+            if agent == "codex" and not off:
+                continue  # Луна и без запрета иногда не находит этот инструмент.
+            options(**{f"{agent}_disable_subagents": off, "claude_subagent_model": "haiku"})
+            before = len(replies(agent))
+            send(f"@{agent} " + ask)
+            idle(agent)
+            said = replies(agent)[-1]
+            assert len(replies(agent)) > before and (say("НЕЧЕМ", "NONE") in said) == off, (agent, off, said)
+        print(f"PASS {agent}: запрет субагентов действует", flush=True)
+
+
 def check(page, folder, _url):
     page.set_default_timeout(20000)
     # Codex Luna выбирает язык ответа и по имени папки, а папка сценариев называется «Проект».
@@ -233,6 +265,11 @@ def check(page, folder, _url):
         model = next((m for m in models if LIGHT[agent] in m), models[-1])
         page.evaluate("([a,model,permission,effort,id])=>persistAgent(id??activeId,a,{...rooms.get(id??activeId).agents[a],model,effort,fast:false,permission})", [agent, model, permission, EFFORT[agent], room])
         return model
+
+    if "--context" in sys.argv:
+        page.evaluate("folder=>createQuickChat(folder)", str(folder))
+        page.evaluate("loadModels()")
+        return context(page, agents, light, send, idle, replies)
 
     if "--board" in sys.argv:
         page.evaluate("loadModels()")
