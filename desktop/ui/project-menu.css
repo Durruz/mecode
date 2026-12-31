@@ -14,8 +14,9 @@
   & .project-menu-button:is(:hover, :focus-visible), & .project-menu-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
   &[data-compact] .project-menu-button > span:first-of-type { display: none; }
 }
-/* Действия второго ряда тоже лежат в меню: в заголовке чата остаётся название. */
-:root:has(.topbar[data-calm]) .header-actions > :is(#desk-open, #split-toggle) { display: none; }
+/* Действия второго ряда тоже лежат в меню: в заголовке чата остаётся название.
+   Не `:root:has(…)`: с ним любая мелочь в окне пересчитывает стили целиком, на медленной машине смена размера заметно отстаёт. */
+:root:not([data-toolbar=all]) .header-actions > :is(#desk-open, #split-toggle) { display: none; }
 /* Название чата в верхнем ряду (Clay): второй ряд не нужен. */
 :root[data-title-up] {
   & #topbar-title { display: block; flex: 0 1 320px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }

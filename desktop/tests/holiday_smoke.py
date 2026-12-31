@@ -23,7 +23,22 @@ SNOW = """()=>{const c=document.querySelector('main > .snowfall');if(!c.width)re
     for(let i=3;i<d.length;i+=4)if(d[i]){n++;sum=(sum*31+i)%1000000007}return {n,sum}}"""
 
 
+def settled(page, check):
+    """Окно перестраивается не мгновенно. На медленной машине важно, чем всё закончилось, а не середина движения."""
+    for left in range(30, -1, -1):
+        try:
+            return check()
+        except AssertionError:
+            if not left:
+                raise
+            page.wait_for_timeout(100)
+
+
 def on_shelf(page, title, own_spot=False):
+    settled(page, lambda: placed(page, title, own_spot))
+
+
+def placed(page, title, own_spot):
     at = page.evaluate(PLACE)
     field, cap, man, zoom = at["field"], at["cap"], at["man"], at["zoom"]
     assert abs(cap["left"] - field["left"]) < 4 * zoom and abs(cap["right"] - field["right"]) < 4 * zoom, (title, at)
@@ -106,7 +121,14 @@ def run(ui):
         assert stage.is_visible()
         page.screenshot(path=str(shots / "holiday-shed.png"))
         page.wait_for_timeout(2300)
-        assert page.evaluate(DEPTH) < 4 and stage.is_hidden(), page.evaluate(DEPTH)
+
+        def landed(low, high):
+            """Комья или снежок долетели и пропали, сугроб нужной высоты."""
+            def check():
+                depth = page.evaluate(DEPTH)
+                assert stage.is_hidden() and low < depth < high, (depth, stage.is_hidden())
+            settled(page, check)
+        landed(-1, 4)
         print("PASS снег копится и осыпается", flush=True)
 
         # Нажатие — снежок, перетаскивание — новое место, которое запоминается.
@@ -114,12 +136,19 @@ def run(ui):
         def middle():
             box = snowman.bounding_box()
             return box["x"] + box["width"] / 2, box["y"] + box["height"] * .72
+
+        def stands(left, room, title):
+            """Снеговик в итоге стоит там, куда его поставили."""
+            def check():
+                assert abs(middle()[0] - left) < room, (title, middle(), left)
+            settled(page, check)
+
         x, y = middle()
         page.mouse.click(x, y)
         page.wait_for_timeout(500)
         assert stage.is_visible(), "снежок летит"
         page.wait_for_timeout(2200)
-        assert stage.is_hidden() and page.evaluate(DEPTH) > 1.5
+        landed(1.5, 1000)
         assert page.evaluate("localStorage.getItem('mecode.holiday.snowman')") is None
         page.mouse.move(x, y)
         page.mouse.down()
@@ -134,7 +163,7 @@ def run(ui):
         on_shelf(page, "переставлен, окно уже", own_spot=True)
         page.set_viewport_size({"width": 1280, "height": 800})
         page.wait_for_timeout(300)
-        assert abs(middle()[0] - put[0]) < 3
+        stands(put[0], 3, "окно снова широкое")
         page.evaluate("localStorage.removeItem('mecode.holiday.snowman')")
         print("PASS снеговик кидает снежок и остаётся там, куда его поставили", flush=True)
 
@@ -156,7 +185,7 @@ def run(ui):
         page.mouse.move(x - 150, y - 40, steps=5)
         page.mouse.up()
         page.wait_for_timeout(1000)
-        assert abs(middle()[0] - x + 150) < 7, ("масштаб 125%", middle(), x)
+        stands(x - 150, 7, "масштаб 125%")
         page.evaluate("localStorage.removeItem('mecode.holiday.snowman')")
         page.evaluate("localStorage.removeItem('mecode.display.scale');applyDisplayOptions()")
         print("PASS сугроб и снеговик на месте во всех дизайнах", flush=True)
