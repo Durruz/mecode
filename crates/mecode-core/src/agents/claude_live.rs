@@ -544,7 +544,7 @@ impl Process {
 /// Команда, помощник или таймер, которые продолжат работу после ответа.
 fn starts_background(value: &Value) -> bool {
     match value["type"].as_str() {
-        Some("system") => value["subtype"] == "task_started" && value["is_backgrounded"] == true,
+        Some("system") => value["subtype"] == "task_started" && (value["is_backgrounded"] == true || value["task_type"] == super::running::CREW),
         Some("assistant") => value["message"]["content"].as_array().into_iter().flatten().any(|block| {
             block["type"] == "tool_use"
                 && (block["input"]["run_in_background"] == true

@@ -5,20 +5,27 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+/// Так Claude Code называет задачу, в которой работают помощники ультракода.
+pub(super) const CREW: &str = "local_workflow";
+
 #[derive(Default)]
-pub(super) struct Running(HashSet<String>);
+pub(super) struct Running {
+    tools: HashSet<String>,
+    /// Помощники ультракода. Они работают и после ответа Claude, поэтому конец хода их не снимает.
+    crews: HashSet<String>,
+}
 
 impl Running {
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.tools.is_empty() && self.crews.is_empty()
     }
 
     pub(super) fn set(&mut self, id: &Value, active: bool) {
         let Some(id) = id.as_str() else { return };
         if active {
-            self.0.insert(id.to_owned());
+            self.tools.insert(id.to_owned());
         } else {
-            self.0.remove(id);
+            self.tools.remove(id);
         }
     }
 
@@ -26,6 +33,13 @@ impl Running {
     pub(super) fn observe(&mut self, line: &Value) {
         let blocks = || line["message"]["content"].as_array().into_iter().flatten();
         match line["type"].as_str() {
+            Some("system") => if let Some(id) = line["task_id"].as_str() {
+                match line["subtype"].as_str() {
+                    Some("task_started") if line["task_type"] == CREW => { self.crews.insert(id.to_owned()); }
+                    Some("task_notification") => { self.crews.remove(id); }
+                    _ => {}
+                }
+            },
             Some("assistant") => {
                 for block in blocks().filter(|block| block["type"] == "tool_use") {
                     self.set(&block["id"], true);
@@ -41,7 +55,7 @@ impl Running {
             Some("shell_start") => self.set(&line["type"], true),
             Some("shell_end") => self.set(&Value::from("shell_start"), false),
             // Ход закончен: потерянное событие о завершении не должно отключить отсчёт навсегда.
-            Some("result" | "turn.completed" | "turn.failed") => self.0.clear(),
+            Some("result" | "turn.completed" | "turn.failed") => self.tools.clear(),
             _ => {}
         }
     }
@@ -105,6 +119,19 @@ mod tests {
             running.observe(&end);
             assert!(running.is_empty(), "{end}");
         }
+    }
+
+    #[test]
+    fn helpers_of_ultracode_outlive_the_answer() {
+        // Строки сняты с Claude Code 2.1.356: ответ приходит раньше, чем закончат помощники.
+        let mut running = Running::default();
+        running.observe(&json!({"type":"system","subtype":"task_started","task_id":"w","task_type":"local_workflow"}));
+        running.observe(&json!({"type":"result","subtype":"success"}));
+        assert!(!running.is_empty(), "помощники ещё работают, молчание не зависание");
+        running.observe(&json!({"type":"system","subtype":"task_notification","task_id":"w","status":"completed"}));
+        assert!(running.is_empty());
+        running.observe(&json!({"type":"system","subtype":"task_started","task_id":"b","task_type":"local_bash"}));
+        assert!(running.is_empty(), "за командой следит вызов инструмента");
     }
 
     #[test]

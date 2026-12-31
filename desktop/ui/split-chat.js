@@ -339,7 +339,8 @@ class SplitChat {
     const full = entry?.name || settings.model || tr("По умолчанию");
     name.textContent = providerInfo.get(agent)?.visible_models ? full.split("/").at(-1) : full;
     fast.hidden = !settings.fast || !canUseFast(agent, entry);
-    level.textContent = effortLabels[effort] || effort || tr("Авто");
+    const ultra = settings.ultracode && canUltracode(agent, entry) ? tr("Ультракод") : "";
+    level.textContent = [effortLabels[effort] || effort || tr("Авто"), ultra].filter(Boolean).join(" · ");
     // У модели без уровней выбирать нечего, слово «Авто» только сбивало бы.
     level.hidden = !effort && regularEfforts(entry).length < 2;
     const summary = [full, level.hidden ? "" : level.textContent, fast.hidden ? "" : tr("Ускорение")].filter(Boolean).join(" · ");

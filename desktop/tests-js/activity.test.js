@@ -276,6 +276,7 @@ test('Незнакомые прежде инструменты названы п
   const {describeActivity:d,activityPreview:p}=fixture();
   assert.equal(p('Agent: Проверить тесты').text,'Помощник: Проверить тесты');
   assert.equal(d('Agent: Проверить тесты').label,'Поручает помощнику');
+  assert.deepEqual([d('Workflow: Проверить правки').label,d('Workflow: Проверить правки').detail,d('Workflow: задача').detail],['Раздаёт работу помощникам','Проверить правки','']);
   assert.equal(p('Skill: pdf').text,'Навык pdf');
   assert.equal(p('mcp__claude_ai_Docs__search_files {"q":1}').text,'Инструмент search files · claude ai Docs');
   assert.equal(p('WebSearch: погода').text,'Поиск в интернете «погода»');

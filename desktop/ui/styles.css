@@ -374,6 +374,8 @@ h1 { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 5px; overf
 .fast-control[aria-pressed=true] { color: var(--fast); background: color-mix(in srgb, var(--fast) 14%, transparent); }
 .fast-control[aria-pressed=true] svg { fill: currentColor; }
 .fast-control:hover:enabled { border-color: var(--line-strong); }
+.ultra-control { --fast: light-dark(#a34a12, #ffb68a); }
+.ultra-control[aria-pressed=true] svg { fill: none; }
 .model-fast { flex: none; font-size: 12px; }
 .permission-control { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; padding: 0 5px; }
 .permission-control #permission-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

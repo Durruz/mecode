@@ -54,6 +54,11 @@ test("Ускорение доступно только подтверждённ�
   assert.equal(ui.canUseFast("claude", {fast:true}), true);
   assert.equal(ui.canUseFast("codex", {fast:true}), true);
   assert.equal(ui.canUseFast("claude", {fast:false}), false);
+  // «Ультракод» есть у Claude и только там, где есть уровень «Очень высокое».
+  assert.equal(ui.canUltracode("claude", {efforts:["low","xhigh","max"]}), true);
+  assert.equal(ui.canUltracode("claude", {efforts:["low","max"]}), false);
+  assert.equal(ui.canUltracode("codex", {efforts:["xhigh"]}), false);
+  assert.equal(ui.canUltracode("claude", null), false);
   assert.equal(ui.canUseFast("claude", null), false);
   assert.equal(ui.canUseFast("acp-1", {fast:true}), false);
   vm.runInContext("settingsPreferences.allowFast = false;", ui);

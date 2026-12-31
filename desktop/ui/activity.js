@@ -133,6 +133,7 @@ function describeActivity(raw, starting=false) {
   if (!first || first === coreThinking) return {label:tr("Обдумывает задачу"), detail:"", kind:"think"};
   if (parseChanges(value)) return {label:tr("Изменения файлов"),detail:first.replace(/^[^:]+: /,""),kind:"changes"};
   if (starting && progressPhases.has(value)) return {label:trCore(value),phase:value,detail:"",kind:"progress"};
+  if (starting && crewPhase.test(value)) return {label:trCore(value),phase:"crew",detail:"",kind:"progress"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
@@ -153,6 +154,9 @@ function describeActivity(raw, starting=false) {
   if (linked) return {label:tr("Читает связанное на доске"),detail:trCore(first).replace(/^[^:]+: /,""),kind:"linked"};
   const helper=first.match(/^(?:Agent|Task):\s*(.*)/);
   if (helper) return {label:tr("Поручает помощнику"),detail:helper[1],kind:"agent"};
+  // Ультракод: Claude раздал работу помощникам, их действия придут следом.
+  const crew=first.match(/^Workflow:\s*(.*)/);
+  if (crew) return {label:tr("Раздаёт работу помощникам"),detail:crew[1]==="задача"?"":crew[1],kind:"agent"}; // i18n: слово ядра
   const skill=first.match(/^Skill:\s*(.*)/);
   if (skill) return {label:tr("Открывает навык"),detail:skill[1],kind:"skill"};
   if (/^(?:Bash:|PowerShell:|\$ )/i.test(first)) {
@@ -175,8 +179,10 @@ function describeActivity(raw, starting=false) {
   return {label:tr("Действие агента"),detail:trCore(first.slice(0,240)),kind:"other"};
 }
 
+// Ультракод: сколько помощников уже закончили. Число меняется, фаза та же.
+const crewPhase=/^Помощники: готово \d+ из \d+$/; // i18n: слова ядра
 // Фазы, о которых сообщает ядро, пока действие ещё не началось.
-const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл", "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Обновляет план","Сжимает контекст","Сжимает контекст…"]); // i18n: слова ядра
+const progressPhases=new Set(["Готовит вызов инструмента","Выполняет инструмент","Выполняет команду","Ждёт ответа модели","Готовит команду","Пишет файл", "Готовит правку файла","Открывает файл","Ищет по проекту","Ищет в интернете","Готовит задание помощнику","Раздаёт задания помощникам","Обновляет план","Сжимает контекст","Сжимает контекст…"]); // i18n: слова ядра
 
 function activityBasename(value) {
   return String(value||"").trim().split(/[\\/]+/).filter(Boolean).pop()||"";

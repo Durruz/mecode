@@ -361,6 +361,9 @@ pub struct AgentSettings {
     pub permission: Permission,
     /// Fast is opt-in. The active CLI catalog must confirm support before dispatch.
     pub fast: bool,
+    /// «Ультракод»: Claude Code сам раскладывает задачу на помощников. Уровень рассуждения остаётся тем, что выбран.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ultracode: bool,
 }
 
 impl AgentSettings {

@@ -161,7 +161,7 @@ impl Hub {
             system: String::new(),
             inline_rules: false,
             pair_review: false,
-            settings: AgentSettings { model: judge.model, effort: judge.effort, permission: Permission::Read, fast: false },
+            settings: AgentSettings { model: judge.model, effort: judge.effort, permission: Permission::Read, ..Default::default() },
             images: Vec::new(),
             extra_dirs: Vec::new(),
             mcp_servers: Vec::new(),

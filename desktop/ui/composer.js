@@ -64,6 +64,14 @@ function fastText(agent, entry) {
     agent === "claude" ? tr("Возможна отдельная оплата кредитами") : tr("Повышенный расход лимита")];
 }
 
+// «Ультракод» есть только у самого Claude Code и у моделей с уровнем «Очень высокое».
+function canUltracode(agent, entry) {
+  return agent === "claude" && Boolean(entry?.efforts?.includes("xhigh"));
+}
+function ultracodeText(on) {
+  return tr("Ультракод") + (on ? tr(" включён") : "") + ". " + tr("Claude сам делит задачу между помощниками. Уровень рассуждения прежний, лимит тратится быстрее.");
+}
+
 function regularEfforts(entry) {
   return [...new Set(["", ...(entry?.efforts || []).filter(v => v !== "persistent")])];
 }
@@ -160,6 +168,11 @@ function renderComposerControls(room) {
   $("fast-toggle").disabled = !canEdit;
   $("fast-toggle").setAttribute("aria-pressed", String(fast));
   $("fast-toggle").title = `${speed}${fast ? tr(" включено") : ""}. ${cost}`;
+  const showUltra = Boolean(room && settings) && canUltracode(composerAgent, entry);
+  $("ultracode-toggle").hidden = !showUltra;
+  $("ultracode-toggle").disabled = !canEdit;
+  $("ultracode-toggle").setAttribute("aria-pressed", String(Boolean(showUltra && settings.ultracode)));
+  $("ultracode-toggle").title = ultracodeText(showUltra && settings.ultracode);
   $("permission-toggle").disabled = !canEdit || Boolean(room && !settings);
   $("permission-toggle").classList.toggle("full-access", effective === "full");
   writeText($("permission-current"), permissionLabel(composerAgent, effective));
@@ -946,7 +959,7 @@ function renderModelPicker() {
     item.append(check);
     item.addEventListener("click", () => {
       if (edit.model !== entry.id) {
-        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && canUseFast(edit.agent,entry)) }, item);
+        void changeModelSettings({ model: entry.id, effort: "", fast: Boolean(edit.fast && canUseFast(edit.agent,entry)), ultracode: Boolean(edit.ultracode && canUltracode(edit.agent,entry)) }, item);
       }
     });
     const row = node("div", "model-row");
@@ -969,6 +982,11 @@ function renderModelPicker() {
   const [speed, cost] = fastText(edit.agent, activeModel);
   $("fast-hint").firstElementChild.textContent = speed;
   $("fast-hint").lastElementChild.textContent = cost;
+  // Новому чату настройки достаются от этого: там кнопка только запутала бы.
+  const showUltra = !edit.handoff && canUltracode(edit.agent, activeModel);
+  $("ultracode-option").hidden = !showUltra;
+  $("ultracode-mode").disabled = busy || !showUltra;
+  $("ultracode-mode").setAttribute("aria-pressed", String(Boolean(showUltra && edit.ultracode)));
   $("persistent-option").hidden = !supportsPersistent;
   $("persistent-mode").disabled = busy || !supportsPersistent;
   $("persistent-mode").setAttribute("aria-pressed",String(persistent));
@@ -1025,7 +1043,7 @@ async function changeModelSettings(change, trigger) {
   renderModelPicker();
   try {
     await persistAgent(id, agent, {
-      ...current, model: edit.model, effort: edit.effort, fast: edit.fast
+      ...current, model: edit.model, effort: edit.effort, fast: edit.fast, ultracode: Boolean(edit.ultracode)
     });
   } catch (error) {
     Object.assign(edit, composerAgentSettings(rooms.get(id), agent) || current);
@@ -1039,15 +1057,15 @@ async function changeModelSettings(change, trigger) {
   }
 }
 
-// Кнопка у поля ввода: включает ускорение, не открывая список моделей.
-async function toggleFast() {
+// Кнопки у поля ввода: включают ускорение и ультракод, не открывая список моделей.
+async function toggleModelOption(key, can) {
   const id = activeId;
   const agent = composerAgent;
   const settings = composerAgentSettings(rooms.get(id), agent);
-  if (!settings || !connected || agentWritePending || !canUseFast(agent, modelEntry(agent, settings.model))) return;
+  if (!settings || !connected || agentWritePending || !can(agent, modelEntry(agent, settings.model))) return;
   agentWritePending = true;
   try {
-    await persistAgent(id, agent, { ...settings, fast: !settings.fast });
+    await persistAgent(id, agent, { ...settings, [key]: !settings[key] });
   } catch (error) {
     if (activeId === id) showError("inline-error", error);
   } finally {
@@ -1810,7 +1828,8 @@ function initializeComposer() {
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
     (options[next] || $("model-search")).focus();
   });
-  $("fast-toggle").addEventListener("click", () => { void toggleFast(); });
+  $("fast-toggle").addEventListener("click", () => { void toggleModelOption("fast", canUseFast); });
+  $("ultracode-toggle").addEventListener("click", () => { void toggleModelOption("ultracode", canUltracode); });
   // Claude и Codex сжимают свою сессию сами. Панель остаётся открытой: видно, сколько места освободилось.
   $("context-compact").addEventListener("click", () => {
     const id = activeId;
@@ -1824,6 +1843,10 @@ function initializeComposer() {
   $("fast-mode").addEventListener("click", (event) => {
     if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model,modelEdit.id))) return;
     void changeModelSettings({fast: !modelEdit.fast},event.currentTarget);
+  });
+  $("ultracode-mode").addEventListener("click", (event) => {
+    if (!modelEdit || !canUltracode(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model,modelEdit.id))) return;
+    void changeModelSettings({ultracode: !modelEdit.ultracode},event.currentTarget);
   });
   $("persistent-mode").addEventListener("click", (event) => {
     const edit = modelEdit;

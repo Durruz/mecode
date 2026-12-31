@@ -103,11 +103,15 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     cmd.envs(spec.env.iter().cloned());
     super::apply_account(&mut cmd, crate::AgentId::Claude, cfg.account_home.as_deref());
     let o = &spec.options;
+    // Вопросу в стороне список инструментов нужен тот же, что у чата: он стоит в начале запроса, и по нему работает кэш.
+    let crew = s.ultracode && spec.agent == crate::AgentId::Claude && !spec.pair_review && spec.task != super::Task::Probe;
+    let ultracode = crew && spec.task != super::Task::Aside;
     let mut denied = Vec::new();
-    if o.claude_disable_subagents {
+    // Без помощников ультракод не работает: выбор в самом чате важнее общей настройки.
+    if o.claude_disable_subagents && !crew {
         denied.extend(["Task", "Agent"]);
     }
-    if o.claude_disable_workflow {
+    if o.claude_disable_workflow && !crew {
         denied.push("Workflow");
     }
     if !denied.is_empty() {
@@ -117,12 +121,23 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if spec.task != super::Task::Aside || spec.session.is_some() {
         // О каждой программе на компьютере человека спрашивает сам Mecode, второй вопрос не нужен.
         let computer = spec.mcp_servers.iter().any(|server| server.name == crate::computer::SERVER).then_some("mcp__mecode_Computer");
-        cmd.args(["--allowedTools", &PLAN_TOOLS.iter().copied().chain(computer).collect::<Vec<_>>().join(",")]);
+        // Помощники работают с теми же правами, что и чат, а спросить о самом запуске здесь некого.
+        let flow = ultracode.then_some("Workflow");
+        cmd.args(["--allowedTools", &PLAN_TOOLS.iter().copied().chain(computer).chain(flow).collect::<Vec<_>>().join(",")]);
     }
     let empty_aside = spec.task == super::Task::Aside && spec.session.is_none();
     cmd.arg(if o.claude_chrome && !empty_aside { "--chrome" } else { "--no-chrome" });
     if spec.agent == crate::AgentId::Claude && s.fast {
         settings["fastMode"] = serde_json::json!(true);
+    }
+    if crew {
+        // На плане Pro сценарии для помощников по умолчанию выключены, и один ключ `ultracode` ничего не меняет (проверено на 2.1.356).
+        settings["enableWorkflows"] = serde_json::json!(true);
+    }
+    if ultracode {
+        settings["ultracode"] = serde_json::json!(true);
+        // Иначе Claude Code оборвёт помощников через десять минут после своего ответа.
+        cmd.env("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "0");
     }
     // В обычном Windows песочницы у Claude Code нет: параметр там ничего не меняет.
     if o.claude_sandbox && !cfg!(windows) && matches!(s.permission, Permission::Edits | Permission::Auto) {
@@ -221,6 +236,14 @@ pub(super) fn parse_line(v: &Value) -> Vec<AgentEvent> {
         Some("system") if v["subtype"] == "task_started" && v["task_type"] == "local_bash"
             && v["is_backgrounded"] == false => {
             out.push(AgentEvent::Progress("Выполняет команду".into()));
+        }
+        // Список помощников приходит целиком, но не в каждом событии.
+        Some("system") if v["subtype"] == "task_progress" => {
+            let crew: Vec<_> = v["workflow_progress"].as_array().into_iter().flatten().filter(|row| row["type"] == "workflow_agent").collect();
+            if !crew.is_empty() {
+                let done = crew.iter().filter(|row| row["state"] == "done").count();
+                out.push(AgentEvent::Progress(format!("Помощники: готово {done} из {}", crew.len())));
+            }
         }
         Some("stream_event") if !helper => {
             let ev = &v["event"];
@@ -431,14 +454,28 @@ fn preparing(tool: Option<&str>) -> &'static str {
         Some("Grep" | "Glob") => "Ищет по проекту",
         Some("WebSearch" | "WebFetch") => "Ищет в интернете",
         Some("Agent" | "Task") => "Готовит задание помощнику",
+        Some("Workflow") => "Раздаёт задания помощникам",
         Some("TaskCreate" | "TaskUpdate" | "TodoWrite") => "Обновляет план",
         _ => "Готовит вызов инструмента",
     }
 }
 
+/// О чём задание помощников: название или описание из начала сценария. Сам сценарий — код, в ленте он не нужен.
+fn crew_title(input: &Value) -> &str {
+    let quoted = || {
+        let rest = input["script"].as_str()?.split_once("description:")?.1.trim_start();
+        let quote = rest.chars().next().filter(|c| "'\"`".contains(*c))?;
+        rest[1..].split_once(quote).map(|(text, _)| text)
+    };
+    input["name"].as_str().or_else(quoted).unwrap_or("задача")
+}
+
 fn tool_summary(block: &Value) -> String {
     let name = block["name"].as_str().unwrap_or("tool");
     let input = &block["input"];
+    if name == "Workflow" {
+        return format!("Workflow: {}", clip(crew_title(input), 160).replace(['\r', '\n'], " "));
+    }
     let key = ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description", "skill"]
         .iter()
         // У поиска по проекту главное — что ищут, а не где.
@@ -590,6 +627,46 @@ mod tests {
         let (probe, _) = command(&cfg, &spec);
         let args: Vec<_> = probe.as_std().get_args().map(|a| a.to_str().unwrap()).collect();
         assert!(args.contains(&"--no-session-persistence") && !args.contains(&"--tools"), "замер идёт со всеми инструментами и не остаётся в истории");
+    }
+
+    #[test]
+    fn ultracode_reaches_claude_and_keeps_the_effort() {
+        let mut spec = TurnSpec {
+            inline_rules: false, pair_review: false, agent: crate::AgentId::Claude, task: Default::default(), workspace: ".".into(), session: Some("s".into()),
+            prompt: "привет".into(), system: String::new(),
+            settings: crate::AgentSettings { ultracode: true, effort: "low".into(), ..Default::default() }, images: vec![], extra_dirs: vec![], launch_retries: 0,
+            options: crate::model::ProviderOptions { claude_disable_subagents: true, claude_disable_workflow: true, ..Default::default() }, env: vec![], mcp_servers: vec![],
+        };
+        let sent = |spec: &TurnSpec| {
+            let (cmd, _) = command(&AgentConfig::default(), spec);
+            let args: Vec<_> = cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            let after = |flag: &str| args.iter().position(|a| a == flag).map(|at| args[at + 1].clone());
+            let settings: Value = after("--settings").map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
+            (settings["ultracode"] == true, settings["enableWorkflows"] == true, after("--allowedTools").unwrap_or_default().contains("Workflow"),
+                after("--disallowedTools").unwrap_or_default().contains("Workflow"), after("--effort"))
+        };
+        assert_eq!(sent(&spec), (true, true, true, false, Some("low".into())), "выбор в чате важнее общего запрета помощников");
+        spec.task = super::super::Task::Aside;
+        assert_eq!(sent(&spec), (false, true, false, false, Some("low".into())), "вопрос в сторону помощников не зовёт, но инструменты у него те же");
+        spec.task = super::super::Task::Reply;
+        spec.settings.ultracode = false;
+        assert_eq!(sent(&spec), (false, false, false, true, Some("low".into())));
+        spec.settings.ultracode = true;
+        spec.agent = crate::AgentId::AcpProfile(uuid::Uuid::nil());
+        assert!(!sent(&spec).0, "подключение по ключу про ультракод не знает");
+    }
+
+    #[test]
+    fn helpers_are_shown_by_task_and_count() {
+        let call = |input: Value| parse_line(&json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Workflow","input":input}]}}));
+        assert_eq!(call(json!({"script":"export const meta = {\n  name: 'review',\n  description: 'Проверить правки',\n}\nawait agent('a')"})),
+            [AgentEvent::Activity("Workflow: Проверить правки".into())]);
+        assert_eq!(call(json!({"name":"code-review"})), [AgentEvent::Activity("Workflow: code-review".into())]);
+        assert_eq!(call(json!({"script":"agent()"})), [AgentEvent::Activity("Workflow: задача".into())]);
+        let progress = json!({"type":"system","subtype":"task_progress","workflow_progress":[{"type":"workflow_phase"},
+            {"type":"workflow_agent","state":"done"},{"type":"workflow_agent","state":"start"}]});
+        assert_eq!(parse_line(&progress), [AgentEvent::Progress("Помощники: готово 1 из 2".into())]);
+        assert_eq!(parse_line(&json!({"type":"system","subtype":"task_progress"})), []);
     }
 
     #[test]

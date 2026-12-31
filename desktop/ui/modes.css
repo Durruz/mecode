@@ -77,7 +77,7 @@ button.mode-card:is(:hover, [aria-expanded=true]):enabled { border-color: color-
 /* ---- Настройка в поле ввода ---- */
 .mode-setup { margin: 2px 0 10px; }
 .mode-setup[hidden], .mode-runs[hidden], .mode-body[hidden] { display: none; }
-.composer.has-mode :is(.targets, #model-toggle, #fast-toggle, #permission-toggle, #context-toggle) { display: none; }
+.composer.has-mode :is(.targets, #model-toggle, #fast-toggle, #ultracode-toggle, #permission-toggle, #context-toggle) { display: none; }
 /* Во втором чате и в окне доски то же самое: получателя, модель и доступ задают карточки ролей. */
 .composer.has-mode :is(.split-recipient, .split-model-field, [data-part=split-model], [data-part=split-permission]), .canvas-window:has(.composer.has-mode) .cw-head [data-part=split-target] { display: none !important; }
 .mode-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; margin-top: 9px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }

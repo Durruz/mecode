@@ -273,6 +273,8 @@ impl Hub {
             && limit.strictness() < settings.permission.strictness() {
             settings.permission = limit;
         }
+        // Работу уже раздаёт команда: второй слой помощников только умножил бы расход.
+        settings.ultracode = false;
         let mut room = self.new_room(title, workspace)?;
         room.workflow = true;
         room.team_task = true;

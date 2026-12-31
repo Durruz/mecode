@@ -101,7 +101,7 @@ impl Hub {
         let spec = |options: ProviderOptions| TurnSpec {
             agent, options, task: Task::Probe, session: None, inline_rules: false, pair_review: false,
             prompt: say("Ответь одним словом: готово", "Answer with one word: done").into(), system: String::new(),
-            settings: AgentSettings { model: light.model.clone(), effort: light.effort.clone(), permission: Permission::Edits, fast: false },
+            settings: AgentSettings { model: light.model.clone(), effort: light.effort.clone(), permission: Permission::Edits, ..Default::default() },
             images: Vec::new(), extra_dirs: Vec::new(), launch_retries: 0, env: preferences.environment.for_workspace(&workspace),
             mcp_servers: preferences.mcp_servers.enabled_servers().into_iter().map(|s| s.into()).collect(), workspace: workspace.clone(),
         };
