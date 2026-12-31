@@ -13,7 +13,6 @@ window.mecodeViews = (() => {
   let current = "chat", roomId, workspace, expanded = false;
   const paths = {
     project: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M11 4v16",
-    minimal: "M4 9V5q0-1 1-1h4m6 0h4q1 0 1 1v4m0 6v4q0 1-1 1h-4m-6 0H5q-1 0-1-1v-4M9 12h6",
     browser: "M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M3 9h18M6 6.5h.3M9 6.5h.3",
     eye: "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
     expand: "M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5",
@@ -49,15 +48,12 @@ window.mecodeViews = (() => {
     buttons.set(id, b);
     options.append(b);
   }
-  const minimalButton = button("minimal", tr("Минимализм"), () => {
-    dismissMenu();
+  function toggleMinimal() {
     minimal = !minimal;
     localStorage.setItem(minimalKey, String(minimal));
     closeDrawers();
     layout();
-  }, true);
-  minimalButton.id = "minimal-toggle";
-  options.append(minimalButton);
+  }
   options.addEventListener("toggle", () => {
     if (options.matches(":popover-open")) buttons.get(current).focus();
   });
@@ -123,12 +119,11 @@ window.mecodeViews = (() => {
     shell.toggleAttribute("data-expanded", expanded || (open && !rooms.has(activeId)));
     document.documentElement.toggleAttribute("data-minimal", minimal);
     area.hidden = !open;
-    minimalButton.setAttribute("aria-pressed", String(minimal));
     for (const [id, b] of buttons) b.setAttribute("aria-pressed", String(current === id));
     const selected = views.find(([id]) => id === current);
     toggle.replaceChildren(glyph(selected[2]), node("span", "", selected[1]), glyph("down"));
     toggle.setAttribute("aria-label", tr("Вид рабочей области · ") + selected[1]);
-    toggle.setAttribute("data-active", String(current !== "chat" || minimal));
+    toggle.setAttribute("data-active", String(current !== "chat"));
     for (const b of tools.querySelectorAll("[data-tool]")) {
       if (buttons.has(b.dataset.tool)) b.setAttribute("aria-pressed", String(b.dataset.tool === current));
       else b.disabled = !rooms.has(activeId);
@@ -203,7 +198,7 @@ window.mecodeViews = (() => {
   }
   fit();
   layout();
-  return { sync, show, leaveCanvas, isOpen: () => !["chat", "canvas"].includes(current), // Проекты, Duet и Dot занимают место чата: список, из которого их открыли, не остаётся поверх.
+  return { sync, show, leaveCanvas, toggleMinimal, isMinimal: () => minimal, isOpen: () => !["chat", "canvas"].includes(current), // Проекты, Duet и Dot занимают место чата: список, из которого их открыли, не остаётся поверх.
     close: () => { if (current !== "chat") show("chat"); else closeDrawers(); },
     preview: path => show("project", path), revealChat };
 })();

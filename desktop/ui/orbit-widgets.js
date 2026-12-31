@@ -133,25 +133,9 @@ document.addEventListener("DOMContentLoaded", () => {
     more.append(entry);
     entries.push([action, entry]);
   }
-  // Кнопки, которые спокойная панель убирает целиком: выбор дизайна и шестерёнка из строки состояния.
-  const gear = $("sidebar-settings-toggle").querySelector("svg");
-  for (const [action, label] of [[bar.querySelector(".design-switch"), tr("Дизайн")], [$("settings-toggle"), tr("Настройки")]]) {
-    if (!action) continue;
-    const entry = document.createElement("button");
-    entry.type = "button";
-    entry.dataset.calm = "";
-    const icon = label === tr("Настройки") ? gear?.cloneNode(true) : inspectorGlyph("palette");
-    if (icon) entry.append(icon);
-    entry.append(label);
-    entry.onclick = () => { more.hidePopover(); action.click(); };
-    more.append(entry);
-    entries.push([action, entry]);
-  }
-  // Эти действия собраны в меню «Проект» рядом (project-menu.js).
-  const ofProject = new Set(["open-project-files", "open-preview", "open-run-review", "open-changes"]);
   function refreshMore() {
     for (const [action,entry] of entries) {
-      entry.hidden = action.checkVisibility() || (ofProject.has(action.id) && $("open-project-menu").checkVisibility()) || ("calm" in entry.dataset && !bar.hasAttribute("data-calm"));
+      entry.hidden = action.checkVisibility();
       entry.disabled = action.disabled;
     }
   }
@@ -176,14 +160,15 @@ document.addEventListener("DOMContentLoaded", () => {
   function fitToolbar(width) {
     const root = document.documentElement;
     const compact = width < 800 || root.hasAttribute("data-minimal");
-    // В Clay редкие инструменты всегда лежат в меню с подписями, если их не вернули в настройках.
-    const calm = root.dataset.design === "clay" && root.dataset.toolbar !== "all";
+    // Все действия лежат в меню «Проект» с подписями, если отдельные кнопки не вернули в настройках.
+    const calm = root.dataset.toolbar !== "all";
     bar.toggleAttribute("data-compact", compact);
     bar.toggleAttribute("data-calm", calm);
     bar.toggleAttribute("data-mini", width < 400);
-    moreTrigger.textContent = calm && !compact ? tr("Инструменты") : tr("Ещё");
+    // В Clay название чата стоит в верхнем ряду, и второй ряд не нужен.
+    root.toggleAttribute("data-title-up", calm && !compact && root.dataset.design === "clay");
     if (more.matches(":popover-open")) {
-      if (!compact && !calm) more.hidePopover();
+      if (!compact || calm) more.hidePopover();
       else refreshMore();
     }
   }

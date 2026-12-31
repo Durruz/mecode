@@ -115,18 +115,16 @@ window.mecodeDesk=(()=>{
       const main=node("div","desk-main");
       main.append(closeButton(close),status,area);
       modal.append(side,main);document.body.append(modal);
-      modal.onclose=()=>{area.replaceChildren();$("desk-open").focus({preventScroll:true});};
+      modal.onclose=()=>{area.replaceChildren();($("desk-open").checkVisibility()?$("desk-open"):$("open-project-menu")).focus({preventScroll:true});};
     }
     if(!pages.has(name))name="project";
     selected=name;
     status.textContent="";
-    const order=["project","tabs","live","search","events","system","view"];
+    const order=["project","tabs","system"];
     nav.replaceChildren();
     for(const [id,p] of [...pages].sort(([a],[b])=>order.indexOf(a)-order.indexOf(b))){
       const tab=button("",()=>open(id));
       tab.append(glyph(id),node("span","",p.label));
-      const count=id==="events"?notices.filter(n=>!n.read).length:id==="live"?[...rooms.values()].filter(r=>r.busy?.length||r.queued?.length).length:0;
-      if(count)tab.append(node("b","",count>99?"99+":String(count)));
       tab.dataset.page=id;tab.setAttribute("aria-pressed",String(name===id));nav.append(tab);
     }
     const root=node("section","desk-content"),page=pages.get(name),top=node("header","desk-top"),caption=node("div");

@@ -1858,6 +1858,8 @@ function renderControls() {
   const workspace = room?.workspace || newChatWorkspace || defaultWorkspace;
   const title = room?.title || tr("Чаты проекта");
   writeText($("room-title"), title);
+  writeText($("topbar-title"), room?.title || "");
+  $("topbar-title").title = room?.title || "";
   $("room-actions").hidden = !room;
   writeText($("project-name"), workspace?.replace(/^\\\\\?\\/, "").split(/[\\/]/).filter(Boolean).at(-1) || tr("Выбрать папку"));
   $("change-workspace").title = workspace ? tr`Рабочая папка: ${workspace}\nВыбрать папку для новых чатов` : tr("Выбрать папку для новых чатов");
@@ -3805,10 +3807,16 @@ function setPanelVisibility(drawer, open, trigger) {
 
 function setRoomMenu(open) {
   $("room-action-list").hidden = !open;
+  if (!open) unfoldRoomMenu(false);
   $("room-actions-toggle").setAttribute("aria-expanded", String(open));
 }
 
+function unfoldRoomMenu(open) {
+  $("room-actions-rest").hidden = !open;
+  $("room-actions-more").setAttribute("aria-expanded", String(open));
+}
 $("room-actions-toggle").addEventListener("click", () => setRoomMenu($("room-action-list").hidden));
+$("room-actions-more").addEventListener("click", () => unfoldRoomMenu($("room-actions-rest").hidden));
 $("worktree-room").addEventListener("click", () => {
   setRoomMenu(false);
   void createWorktreeChat(rooms.get(activeId));
@@ -3818,6 +3826,12 @@ $("continue-room").addEventListener("click", () => {
   void handoffComposer();
 });
 $("room-search").addEventListener("input", scheduleMessageSearch);
+// Поиск по всем перепискам живёт над списком чатов: сочетание клавиш открывает его там же.
+function searchMessagesEverywhere() {
+  setPanelVisibility($("sidebar"), true, $("navigation-toggle"));
+  if (!searchingMessages) $("message-search-toggle").click();
+  $("room-search").focus();
+}
 $("message-search-toggle").addEventListener("click", () => {
   searchingMessages = !searchingMessages;
   $("message-search-toggle").setAttribute("aria-pressed", String(searchingMessages));

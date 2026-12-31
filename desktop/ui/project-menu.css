@@ -1,0 +1,71 @@
+/* Верхний правый угол (project-menu.js): закреплённые пункты, «Проект», колокольчик и «⋯». Отдельные кнопки возвращает настройка «Один ряд кнопок». */
+.project-menu-button, #project-pins, .topbar:not([data-calm]) #project-menu, #topbar-title { display: none; }
+.topbar[data-calm] {
+  & .top-actions > :is(.workspace-launcher, .orbit-secondary, .orbit-more, #open-project-files, #open-monitor, #inspector-toggle), & .design-switch { display: none; }
+  & #project-pins { display: flex; gap: 2px; }
+  & #project-pins .icon-button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); }
+  & #project-pins .icon-button:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
+  & #project-pins svg { width: 18px; height: 18px; }
+  & .project-menu-button {
+    display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 0 10px;
+    border: 0; border-radius: 9px; background: transparent; color: var(--body); font: inherit; font-size: 13px; anchor-name: --project-menu;
+  }
+  & .project-menu-button svg { color: var(--muted); }
+  & .project-menu-button:is(:hover, :focus-visible), & .project-menu-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
+  &[data-compact] .project-menu-button > span:first-of-type { display: none; }
+}
+/* Действия второго ряда тоже лежат в меню: в заголовке чата остаётся название. */
+:root:has(.topbar[data-calm]) .header-actions > :is(#desk-open, #split-toggle) { display: none; }
+/* Название чата в верхнем ряду (Clay): второй ряд не нужен. */
+:root[data-title-up] {
+  & #topbar-title { display: block; flex: 0 1 320px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+  & #topbar-title:not(:empty)::before { content: "/"; margin-right: 9px; opacity: .45; }
+  & #chat-panes:not(.is-split) > main.conversation > .conversation-header { display: none; }
+}
+/* «⋯» чата. */
+.topbar .room-actions { position: relative; flex: none; }
+.topbar #room-actions-toggle { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: var(--body); }
+.topbar #room-actions-toggle:is(:hover, [aria-expanded=true]) { background: var(--hover); color: var(--text); }
+.topbar .room-action-list { z-index: 30; min-width: 230px; max-height: calc(100dvh - 70px); padding: 6px; border-radius: 12px; }
+.topbar .room-action-list button { min-height: 32px; padding: 6px 10px; border-radius: 8px; font-size: 13px; color: var(--text); }
+.topbar .room-action-list button:disabled { color: var(--muted); opacity: .6; }
+.topbar .room-action-list button:focus-visible { outline-offset: -2px; }
+#room-actions-more { display: flex; align-items: center; justify-content: space-between; color: var(--muted) !important; }
+#room-actions-more::after { content: ""; width: 11px; height: 11px; background: currentColor; mask: var(--i-chevron) center / contain no-repeat; transition: rotate 150ms ease; }
+#room-actions-more[aria-expanded=true]::after { rotate: 180deg; }
+#room-actions-rest:not([hidden]) { display: grid; margin-block: 2px 4px; padding-left: 8px; border-left: 2px solid var(--line); }
+.topbar .room-action-list #delete-room { margin-top: 5px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; color: var(--change-minus, #c4453c); }
+
+#project-menu:popover-open {
+  position: fixed; inset: var(--topbar-height) 8px auto auto; margin: 4px 0 0; width: min(580px, 96%); max-height: min(78dvh, 640px); overflow: auto; overscroll-behavior: contain;
+  display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text);
+  box-shadow: 0 14px 38px -12px #0007;
+}
+@supports (position-anchor: --project-menu) {
+  #project-menu:popover-open { position-anchor: --project-menu; top: calc(anchor(bottom) + 6px); right: max(8px, anchor(right)); }
+}
+.pm-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 6px 0; & strong { flex: none; max-width: 50%; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & small { min-width: 0; margin: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; unicode-bidi: plaintext; } }
+#project-menu .pm-search { box-sizing: border-box; width: 100%; height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--page); color: var(--text); font: inherit; font-size: 13px; }
+#project-menu .pm-search:focus { outline: 0; border-color: var(--line-strong); }
+.pm-groups { columns: 2; column-gap: 12px; }
+.pm-group { break-inside: avoid; padding-bottom: 6px; }
+.pm-group h3 { margin: 0; padding: 4px 8px 3px; color: var(--muted); font-size: 12px; font-weight: 500; line-height: 18px; }
+.pm-item { position: relative; display: flex; align-items: center; border-radius: 9px; }
+.pm-item:is(:hover, :focus-within) { background: var(--hover); }
+.pm-row, .pm-pin, .pm-app { border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; }
+.pm-row { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; padding: 4px 8px; text-align: left; & svg { flex: none; width: 17px; height: 17px; color: var(--muted); } & > svg:last-child:not(:first-child) { width: 15px; margin-left: auto; color: var(--accent); }
+  & kbd { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: var(--muted); font-family: inherit; font-size: 11.5px; font-weight: 400; } }
+.pm-text { display: flex; align-items: baseline; gap: 8px; min-width: 0; & strong { flex: none; font-size: 13px; font-weight: 450; } & small { min-width: 0; margin: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+.pm-row[aria-disabled=true] { cursor: default; & strong { color: var(--muted); } }
+:is(.pm-row, .pm-pin, .pm-app):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pm-pin, .pm-app { flex: none; display: grid; place-items: center; width: 26px; height: 28px; padding: 0; color: var(--muted); & svg { width: 14px; height: 14px; } }
+.pm-pin:hover, .pm-app:hover { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
+.pm-pin[aria-pressed=true] { color: var(--accent); }
+.pm-pin:not([aria-pressed=true], .pm-edit) { display: none; }
+.pm-item:is(:hover, :focus-within) .pm-pin { display: grid; }
+.pm-apps { display: flex; flex: none; }
+.pm-nothing { margin: 0; padding: 6px 8px 10px; color: var(--muted); font-size: 13px; }
+@media (max-width: 640px) { .pm-groups { columns: 1; } #project-menu:popover-open { left: 8px; right: 8px; width: auto; max-height: 82dvh; } .pm-row { min-height: 42px; } .pm-row kbd { display: none; } }
+@media (hover: none) { .pm-pin:not([aria-pressed=true], .pm-edit) { display: grid; opacity: .6; } }
+.project-site { & form { display: grid; gap: 12px; } & p { margin: 0; } & .bb-input { width: 100%; max-width: none; } }

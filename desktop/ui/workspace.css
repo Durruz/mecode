@@ -589,35 +589,3 @@
   .composer-footer #permission-toggle { min-width:0; flex:1 1 auto; }
   .composer-footer :is(#send,#voice-input,#context-toggle) { flex-shrink:0; }
 }
-/* Меню «Проект» (project-menu.js): одна кнопка вместо отдельных значков. Видна там, где значки убраны с панели. */
-.project-menu-button, .topbar:not([data-calm]) #project-menu { display: none; }
-.topbar[data-calm] {
-  & .workspace-launcher { display: none; }
-  & .project-menu-button {
-    display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 32px; padding: 0 10px;
-    border: 0; border-radius: 9px; background: transparent; color: var(--body); font: inherit; font-size: 13px; anchor-name: --project-menu;
-  }
-  & .project-menu-button svg { color: var(--muted); }
-  & .project-menu-button:is(:hover, :focus-visible), & .project-menu-button[aria-expanded=true] { background: var(--hover); color: var(--text); }
-  &[data-compact] .project-menu-button > span:first-of-type { display: none; }
-}
-#project-menu:popover-open {
-  position: fixed; inset: var(--topbar-height) 8px auto auto; margin: 4px 0 0; width: min(312px, 92%); max-height: 78dvh; overflow: auto;
-  display: grid; gap: 1px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text);
-  box-shadow: 0 14px 38px -12px #0007;
-}
-@supports (position-anchor: --project-menu) {
-  #project-menu:popover-open { position-anchor: --project-menu; top: calc(anchor(bottom) + 6px); right: max(8px, anchor(right)); }
-}
-.pm-head { display: grid; gap: 1px; padding: 7px 10px 9px; & strong { font-weight: 600; } & small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-.pm-row, .pm-edit, .pm-app { border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; }
-.pm-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 6px 10px; text-align: left; & svg { flex: none; width: 18px; height: 18px; color: var(--muted); } }
-.pm-text { display: grid; & strong { font-size: 13.5px; font-weight: 500; } & small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-:is(.pm-row, .pm-edit, .pm-app):is(:hover, :focus-visible):enabled { background: var(--hover); }
-:is(.pm-row, .pm-edit, .pm-app):focus-visible { outline-offset: -2px; }
-:is(.pm-row, .pm-app):disabled { opacity: .55; }
-.pm-site { display: flex; align-items: center; & .pm-row { flex: 1; min-width: 0; } }
-.pm-edit { flex: none; display: grid; place-items: center; width: 34px; height: 34px; & svg { width: 15px; height: 15px; color: var(--muted); } }
-.pm-apps { display: flex; align-items: center; gap: 2px; margin-top: 5px; padding: 7px 4px 2px 10px; border-top: 1px solid var(--line); & span:first-child { margin-right: auto; color: var(--muted); font-size: 12px; } }
-.pm-app { display: grid; place-items: center; width: 34px; height: 32px; }
-.project-site { & form { display: grid; gap: 12px; } & p { margin: 0; } & .bb-input { width: 100%; max-width: none; } }

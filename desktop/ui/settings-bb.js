@@ -204,9 +204,10 @@ function renderAppearanceSettings(page) {
       bbSelect("palette", tr("Палитра"), tr("Меняет акцент и цвета темы в классическом дизайне Mecode."), bbPalettes),
       bbSelect("theme", tr("Фон тёмной темы"), tr("Оттенок поверхностей, когда выбрана палитра «По умолчанию»."), [["graphite", tr("Графит")], ["slate", tr("Сланец")], ["warm", tr("Тёплая")]]),
       bbSelect("faviconColor", tr("Цвет значка"), tr("Красить значок вкладки, чтобы различать копии."), bbFaviconLabels),
-      bbToggle("toolbarMenu", tr("Инструменты в одном меню"), tr("Редкие кнопки вверху окна убираются в меню «Инструменты». Для дизайна Clay.")),
+      bbToggle("toolbarMenu", tr("Один ряд кнопок"), tr("Действия вверху окна собраны в меню «Проект». Выключите, чтобы вернуть отдельные кнопки.")),
       bbToggle("fadeInactive", tr("Затемнять неактивные панели"), tr("Цвета панелей без фокуса становятся менее насыщенными.")),
       bbSelect("textSize", tr("Размер текста"), tr("Размер шрифта в ленте чата."), [["normal", tr("Обычный")], ["large", tr("Крупный")]])));
+  if (window.mecodeStudio) page.append(window.mecodeStudio.lookCard());
 }
 
 function renderKeyboardSettings(page) {
@@ -1063,9 +1064,9 @@ const bbSettingsPages = [
 ];
 
 const bbShortcutDefs = [
-  { id: "workbench",group:0,label:tr("Рабочее пространство"),desc:tr("Проекты, агенты и проверки."),combo:"Ctrl+Shift+K",run:()=>window.mecodeDesk?.open() },
-  { id: "workSearch",group:0,label:tr("Поиск по перепискам"),desc:tr("Найти сообщение во всех чатах."),combo:"Ctrl+Shift+F",run:()=>window.mecodeDesk?.open("search") },
-  { id: "workEvents",group:0,label:tr("Центр уведомлений"),desc:tr("Открыть последние события."),combo:"Ctrl+Shift+J",run:()=>window.mecodeDesk?.open("events") },
+  { id: "workbench",group:0,label:tr("Рабочее пространство"),desc:tr("Проверки проекта, папки с чатами и нагрузка."),combo:"Ctrl+Shift+K",run:()=>window.mecodeDesk?.open() },
+  { id: "workSearch",group:0,label:tr("Поиск по перепискам"),desc:tr("Найти сообщение во всех чатах."),combo:"Ctrl+Shift+F",run:()=>searchMessagesEverywhere() },
+  { id: "workEvents",group:0,label:tr("Центр уведомлений"),desc:tr("Открыть последние события."),combo:"Ctrl+Shift+J",run:()=>openInbox() },
   { id: "cliAccounts", group: 3, label: tr("Сменить аккаунт"), desc: tr("Выбрать профиль Codex или Claude Code."), combo: "Ctrl+Shift+U", run: () => cliAccounts.open() },
   { id: "newChat", group: 0, label: tr("Новый чат"), desc: tr("Открыть черновик нового чата."), combo: "Ctrl+N", run: () => openNewChatDraft() },
   { id: "search", group: 0, label: tr("Поиск чатов"), desc: tr("Перейти к поиску в списке чатов."), combo: "Ctrl+K", run: () => {

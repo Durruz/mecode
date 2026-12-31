@@ -283,15 +283,14 @@
   & .topbar[data-compact] { gap:4px; padding-inline:8px; }
   & .topbar[data-compact] .brand { display:none; }
   & .topbar[data-compact] .top-actions { display:flex; flex:1; min-width:0; justify-content:flex-end; gap:2px; }
-  & .topbar:is([data-compact],[data-calm]) .top-actions > .orbit-secondary,
-  & .topbar[data-calm] .top-actions > :is(#open-project-files,#open-monitor),
+  & .topbar[data-compact] .top-actions > .orbit-secondary,
   & .topbar[data-mini] .top-actions > .orbit-extra { display:none; }
-  & .topbar:is([data-compact],[data-calm]) .orbit-more {
+  & .topbar[data-compact]:not([data-calm]) .orbit-more {
     flex:none; display:inline-flex; align-items:center; justify-content:center;
     min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:8px;
     color:var(--body); background:transparent; font:inherit;
   }
-  & .topbar:is([data-compact],[data-calm]) .orbit-more:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
+  & .topbar[data-compact] .orbit-more:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
   & #orbit-more-menu:popover-open {
     display:grid; gap:2px; position:fixed; inset:var(--topbar-height) 8px auto auto;
     margin:4px 0 0; min-width:min(200px,88%); max-width:90%; max-height:60dvh; overflow:auto;

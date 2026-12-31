@@ -1,0 +1,45 @@
+/* «Сейчас работают» (working.js): кнопка в боковой панели и короткий список рядом с ней. */
+.working-hub { anchor-name: --working; }
+.working-hub[hidden] { display: none !important; }
+.working-hub .hub-long { display: none; }
+.working-hub[data-waits] .nav-badge { background: var(--warning) !important; color: var(--page) !important; }
+:root[data-design=clay] {
+  & .working-hub .hub-long { display: inline; }
+  & .working-hub .hub-short, & #sidebar .working-hub .nav-badge { display: none; }
+  & #sidebar .working-hub { color: var(--text); font-weight: 500; }
+  & #sidebar .working-hub svg { color: var(--accent); }
+  & #sidebar .working-hub[data-waits] svg { color: var(--warning); }
+}
+#working-now:popover-open {
+  position: fixed; inset: 96px auto auto calc(var(--sidebar-width, 244px) + 10px); margin: 0; box-sizing: border-box; width: min(400px, calc(100vw - 16px)); max-height: min(70dvh, 520px);
+  display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text); box-shadow: 0 14px 38px -12px #0007;
+}
+@supports (position-anchor: --working) {
+  #working-now:popover-open { position-anchor: --working; top: calc(anchor(bottom) + 6px); left: max(8px, anchor(left)); }
+  /* В Clay кнопка стоит в столбик с другими: список открывается сбоку и ничего не закрывает. */
+  :root[data-design=clay] #working-now:popover-open { top: anchor(top); left: calc(anchor(right) + 10px); position-try-fallbacks: --working-below; }
+  @position-try --working-below { top: calc(anchor(bottom) + 6px); left: 8px; right: 8px; width: auto; }
+}
+#working-now h2 { margin: 0; padding: 0 4px 9px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.work-now-list { display: grid; gap: 6px; align-content: start; overflow: auto; overscroll-behavior: contain; }
+.work-now { display: grid; gap: 8px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 11px; background: var(--page); }
+.work-now[data-kind=ask] { border-color: color-mix(in srgb, var(--warning) 50%, var(--line)); }
+.work-now-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.work-now-head strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; }
+.work-now-head time { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.work-now-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: room-pulse 1.6s ease-in-out infinite; }
+.work-now[data-kind=ask] .work-now-dot { background: var(--warning); animation: none; }
+.work-now[data-kind=queue] .work-now-dot { background: none; border: 1.5px solid var(--muted); box-sizing: border-box; animation: none; }
+.work-now-lines { display: grid; gap: 2px; padding-left: 16px; }
+.work-now-lines p { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; line-height: 18px; }
+.work-now-lines b { color: var(--body); font-weight: 600; }
+.work-now-lines .is-warn { color: var(--warning); }
+.work-now-tools { display: flex; gap: 6px; padding-left: 16px; }
+.work-now-button { min-height: 28px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; font-size: 12.5px; }
+.work-now-button:hover:enabled { background: var(--hover); }
+.work-now-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-now-button.is-stop { border-color: transparent; background: none; color: var(--muted); }
+.work-now-button.is-stop:hover:enabled { background: var(--hover); color: var(--text); }
+:root:is([data-animations=false], [data-animations=off]) .work-now-dot { animation: none; }
+@media (prefers-reduced-motion: reduce) { .work-now-dot { animation: none; } }
+@media (hover: none) { .work-now-button { min-height: 40px; } }

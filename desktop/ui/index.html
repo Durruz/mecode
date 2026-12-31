@@ -112,6 +112,8 @@
   <script src="configs.js" defer></script>
   <script src="appearance.js" defer></script>
   <script src="plugins.js" defer></script>
+  <link rel="stylesheet" href="working.css">
+  <script src="working.js" defer></script>
   <script src="studio-workspace.js" defer></script>
   <link rel="stylesheet" href="studio-workspace.css">
   <link rel="stylesheet" href="model-viewer.css">
@@ -125,6 +127,7 @@
   <script src="model-viewer.js" defer></script>
   <script src="workspace-review.js" defer></script>
   <script src="project-preview.js" defer></script>
+  <link rel="stylesheet" href="project-menu.css">
   <script src="project-menu.js" defer></script>
   <script src="canvas-guide.js" defer></script>
   <link rel="stylesheet" href="canvas-replay.css">
@@ -138,6 +141,7 @@
   <header class="topbar">
     <button class="icon-button layout-toggle" id="navigation-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Чаты" title="Панель чатов"><span class="layout-icon" aria-hidden="true"></span></button>
     <div class="brand">Mecode</div>
+    <span id="topbar-title"></span>
     <div id="work-view-picker">
       <button id="work-view-toggle" type="button" popovertarget="work-view-options" aria-label="Вид рабочей области" title="Вид рабочей области"></button>
       <div id="work-view-options" role="group" aria-label="Вид рабочей области"></div>
@@ -150,7 +154,8 @@
         </div>
         <div class="launch-menu" id="launch-menu" role="group" aria-label="Открыть рабочую папку в приложении" hidden></div>
       </div>
-      <button id="open-project-menu" class="project-menu-button" type="button" popovertarget="project-menu" aria-haspopup="menu" aria-expanded="false" title="Файлы, изменения, план, сайт и GitHub"><svg class="line-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a1 1 0 011-1h5l3 3h8a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7Z"/></svg><span>Проект</span><span class="menu-chevron" aria-hidden="true"></span></button>
+      <div id="project-pins" role="group" aria-label="Закреплённые действия"></div>
+      <button id="open-project-menu" class="project-menu-button" type="button" popovertarget="project-menu" aria-haspopup="menu" aria-expanded="false" title="Папка, сайт, файлы, вид и инструменты"><svg class="line-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a1 1 0 011-1h5l3 3h8a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7Z"/></svg><span>Проект</span><span class="menu-chevron" aria-hidden="true"></span></button>
       <div id="project-menu" popover aria-label="Проект"></div>
       <button class="icon-button" id="open-cloud" type="button" aria-label="Облачные агенты" title="Облачные агенты · Dot и Claude Duet"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.02A4 4 0 0 1 17.5 19z"/></svg></button>
       <button class="icon-button" id="open-services" type="button" aria-label="Локальные сервисы" title="Локальные сервисы · модели, ComfyUI и whisper.cpp"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></button>
@@ -164,6 +169,27 @@
       <button type="button" class="orbit-more" popovertarget="orbit-more-menu">Ещё</button>
       <button class="icon-button layout-toggle" id="inspector-toggle" type="button" aria-controls="inspector" aria-expanded="false" aria-label="Контекст" title="Панель контекста"><span class="layout-icon layout-icon-end" aria-hidden="true"></span></button>
       <div id="orbit-more-menu" popover aria-label="Ещё"></div>
+      <div class="room-actions" id="room-actions" hidden>
+        <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом"><svg class="glyph glyph-more" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></svg></button>
+        <div class="room-action-list" id="room-action-list" hidden>
+          <button type="button" id="rename-room">Переименовать</button>
+          <button type="button" id="continue-room">Продолжить в новом чате</button>
+          <button type="button" id="compact-context">Сжать контекст (сводка)</button>
+          <button type="button" id="artifacts-open">Результаты</button>
+          <button type="button" id="token-report">Расход токенов</button>
+          <button type="button" id="archive-room">Архивировать</button>
+          <button type="button" class="fold-button" id="room-actions-more" aria-expanded="false" aria-controls="room-actions-rest">Ещё действия</button>
+          <div id="room-actions-rest" hidden>
+            <button type="button" id="worktree-room">Новый чат в отдельной ветке Git</button>
+            <button type="button" id="clear-context">Очистить контекст</button>
+            <button type="button" id="run-journal">Журнал запусков</button>
+            <button type="button" id="checkpoints-open">Снимки файлов</button>
+            <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
+            <button type="button" id="web-research">Веб-поиск с источниками</button>
+          </div>
+          <button type="button" id="delete-room">Удалить чат</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -246,24 +272,6 @@
           <button type="button" class="icon-button layout-toggle" id="split-toggle" aria-label="Открыть второй чат" title="Открыть второй чат" aria-expanded="false" aria-controls="split-chat" hidden>
             <svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>
           </button>
-          <div class="room-actions" id="room-actions" hidden>
-            <button class="icon-button" id="room-actions-toggle" type="button" aria-controls="room-action-list" aria-expanded="false" aria-label="Действия с чатом"><svg class="glyph glyph-more" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></svg></button>
-            <div class="room-action-list" id="room-action-list" hidden>
-              <button type="button" id="rename-room">Переименовать</button>
-              <button type="button" id="continue-room">Продолжить в новом чате</button>
-              <button type="button" id="worktree-room">Новый чат в отдельной ветке Git</button>
-              <button type="button" id="clear-context">Очистить контекст</button>
-              <button type="button" id="compact-context">Сжать контекст (сводка)</button>
-              <button type="button" id="token-report">Расход токенов</button>
-              <button type="button" id="code-mode">Code Mode (файлы и логи)</button>
-              <button type="button" id="run-journal">Журнал запусков</button>
-              <button type="button" id="artifacts-open">Результаты</button>
-              <button type="button" id="checkpoints-open">Снимки файлов</button>
-              <button type="button" id="web-research">Веб-поиск с источниками</button>
-              <button type="button" id="archive-room">Архивировать</button>
-              <button type="button" id="delete-room">Удалить чат</button>
-            </div>
-          </div>
         </div>
       </header>
 

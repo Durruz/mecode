@@ -60,12 +60,6 @@
   & .topbar .icon-button:hover:enabled, & .topbar .launch-split:hover { background: var(--hover); color: var(--text); }
   & .topbar .icon-button[aria-expanded=true] { background: var(--selected); color: var(--text); }
   & .topbar #navigation-toggle[aria-expanded=true] { background: transparent; color: var(--muted); }
-  & .topbar[data-calm] .design-switch { display: none; }
-  & .topbar[data-calm] .workspace-launcher { border-right-color: transparent; padding-right: 0; margin-right: 0; }
-  & .topbar[data-calm] .orbit-more { border-color: transparent; color: var(--body); font-size: 13px; }
-  & .topbar:has(#orbit-more-menu:popover-open) .orbit-more { background: var(--selected); color: var(--text); }
-  & #orbit-more-menu:popover-open { border-color: var(--line); border-radius: 14px; padding: 6px; box-shadow: var(--clay-float); }
-  & #orbit-more-menu button { border-radius: 8px; gap: 11px; min-height: 34px; font-size: 13.5px; color: var(--text); }
   & #work-view-options:not([popover]) { background: transparent; padding: 0; }
   & #work-view-options:not([popover]) .view-action { color: var(--muted); border-radius: 9px; padding-inline: 12px; }
   & #work-view-options:not([popover]) .view-action:hover { background: var(--hover); color: var(--text); }
@@ -156,7 +150,6 @@
   & .chat-panes:not(.is-split) > main.conversation:has(> .ms-tabs:not([hidden])) {
     & > .conversation-header { position: absolute; z-index: 3; top: 0; right: 0; width: auto; min-height: 0; padding: 5px 14px 5px 8px; background: transparent; border: 0; }
     & > .conversation-header .heading-group { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    & > .ms-tabs { padding-right: 0; margin-right: 134px; }
   }
   & main.conversation { position: relative; }
   /* Лента уходит под поле ввода плавно, а не обрезается по строке. */

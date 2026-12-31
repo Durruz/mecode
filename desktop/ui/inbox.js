@@ -83,51 +83,70 @@ const noticePlaces={
   "Аккаунты":[tr("Выбор профиля"),()=>cliAccounts.open()], // i18n: источник хранится в истории уведомлений
   "Программы":[tr("Обязательные программы"),()=>openSetupWizard("check",{only:true})] // i18n: источник хранится в истории уведомлений
 };
-function openInbox(){
-  const dialog=node("dialog","brain inbox-dialog");
-  dialog.id="inbox-dialog";
-  dialog.setAttribute("aria-label",tr("Центр уведомлений"));
-  const head=node("div","brain-head"),controls=node("div","inbox-toolbar"),list=node("div","brain-body");
-  const filter=settingsSelect([["",tr("Все")],["unread",tr("Непрочитанные")],["input",tr("Нужен ответ")],["error",tr("Ошибки")],["done",tr("Завершённые")],["stop",tr("Остановленные")]],"");
-  filter.setAttribute("aria-label",tr("Отбор уведомлений"));
-  const btn=(title,fn)=>settingsButton(title,fn,"bb-button");
-  const mark=btn(tr("Прочитать все"),()=>{for(const n of notices)n.read=true;saveInbox();});
-  controls.append(filter,mark);
-  head.append(node("h2","",tr("Уведомления")),closeButton(()=>dialog.close()));
-  dialog.append(head,controls,list);
-  document.body.append(dialog);
-  function draw(){
-    list.replaceChildren();
-    mark.disabled=!notices.some(n=>!n.read);
-    for(const n of notices){
-      if(filter.value && !(filter.value==="unread"?!n.read:filter.value===n.kind))continue;
-      const room=rooms.get(n.room);
-      const title=room?.title||noticePlaces[n.source]?.[0]||tr("Чат недоступен");
-      const item=settingsButton("",async()=>{
-        n.read=true;
-        const dest=rooms.get(n.room);
-        saveInbox();
-        if(!dest){if(noticePlaces[n.source]){dialog.close();noticePlaces[n.source][1]();}return;}
-        dialog.close();
-        await selectRoom(n.room);
-        window.mecodeViews?.revealChat();
-      },"inbox-row");
-      item.dataset.kind=n.kind;
-      item.classList.toggle("unread",!n.read);
-      const time=node("time","",new Date(n.at).toLocaleString(uiLocale,{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}));
-      item.append(node("strong","",(n.source?tr(n.source):names[n.agent]||tr("Агент"))+" · "+trCore(n.label)),time,node("span","",title));
-      list.append(item);
-    }
-    if(!list.childElementCount)list.append(node("p","brain-scope",tr("Уведомлений пока нет.")));
+const noticeKinds=[["",tr("Все")],["unread",tr("Новые")],["input",tr("Нужен ответ")],["error",tr("Ошибки")],["done",tr("Завершённые")]];
+let shownNotices="";
+function inboxMenu(){
+  let menu=$("inbox-dialog");
+  if(menu)return menu;
+  menu=node("div","inbox-menu");
+  menu.id="inbox-dialog";
+  menu.setAttribute("popover","auto");
+  menu.setAttribute("aria-label",tr("Уведомления"));
+  const head=node("div","inbox-head"),filter=node("div","inbox-filter"),list=node("div","inbox-list");
+  const mark=settingsButton(tr("Прочитать все"),()=>{for(const n of notices)n.read=true;saveInbox();},"inbox-read");
+  head.append(node("h2","",tr("Уведомления")),mark);
+  filter.setAttribute("role","group");filter.setAttribute("aria-label",tr("Отбор уведомлений"));
+  for(const [kind,label] of noticeKinds){
+    const chip=settingsButton(label,()=>{shownNotices=kind;draw();},"");
+    chip.dataset.kind=kind;filter.append(chip);
   }
-  dialog.onclose=()=>dialog.remove();
-  filter.onchange=draw;
-  dialog.addEventListener("inbox-change",draw);
-  draw();
-  dialog.showModal();
+  menu.append(head,filter,list);
+  document.body.append(menu);
+  const day=time=>{
+    const at=new Date(time),today=new Date();today.setHours(0,0,0,0);
+    const days=Math.round((today-new Date(time).setHours(0,0,0,0))/86400000);
+    return days===0?tr("Сегодня"):days===1?tr("Вчера"):at.toLocaleDateString(uiLocale,{weekday:"long",day:"numeric",month:"long"});
+  };
+  function draw(){
+    const focused=list.contains(document.activeElement)&&[...list.querySelectorAll(".inbox-row")].indexOf(document.activeElement);
+    mark.disabled=!notices.some(n=>!n.read);
+    for(const chip of filter.children)chip.setAttribute("aria-pressed",String(chip.dataset.kind===shownNotices));
+    list.replaceChildren();
+    let heading="",last=null;
+    for(const n of notices){
+      if(shownNotices&&!(shownNotices==="unread"?!n.read:shownNotices===n.kind))continue;
+      const when=day(n.at),room=rooms.get(n.room),key=[when,n.room,n.kind,n.source||n.agent,n.label].join("\n");
+      // Подряд одно и то же из одного чата: одна строка со счётчиком.
+      if(last?.key===key){last.same.push(n);last.badge.textContent="×"+last.same.length;last.badge.hidden=false;continue;}
+      if(when!==heading){heading=when;list.append(node("h3","",when));}
+      const same=[n],badge=node("b"),text=node("span"),row=settingsButton("",async()=>{
+        for(const one of same)one.read=true;
+        saveInbox();
+        const place=noticePlaces[n.source];
+        if(rooms.has(n.room)){menu.hidePopover();await selectRoom(n.room);window.mecodeViews?.revealChat();}
+        else if(place){menu.hidePopover();place[1]();}
+      },"inbox-row");
+      row.dataset.kind=n.kind;row.classList.toggle("unread",!n.read);badge.hidden=true;
+      text.append(node("strong","",(n.source?tr(n.source):names[n.agent]||tr("Агент"))+" · "+trCore(n.label)),
+        node("small","",room?roomTitle(room):noticePlaces[n.source]?.[0]||tr("Чат недоступен")));
+      row.append(node("i","inbox-dot"),text,badge,node("time","",new Date(n.at).toLocaleTimeString(uiLocale,{hour:"2-digit",minute:"2-digit"})));
+      list.append(row);last={key,badge,same};
+    }
+    if(!list.childElementCount)list.append(node("p","inbox-empty",notices.length?tr("Таких уведомлений нет."):tr("Здесь появятся ответы агентов, проверки и ошибки.")));
+    if(focused!==false&&focused>=0)list.querySelectorAll(".inbox-row")[focused]?.focus();
+  }
+  menu.addEventListener("inbox-change",()=>{if(menu.matches(":popover-open"))draw();});
+  menu.addEventListener("beforetoggle",event=>{if(event.newState==="open")draw();});
+  menu.addEventListener("toggle",event=>$("open-inbox").setAttribute("aria-expanded",String(event.newState==="open")));
+  return menu;
+}
+function openInbox(){
+  inboxMenu().togglePopover();
   scheduleInboxScan();
 }
 document.addEventListener("DOMContentLoaded",()=>{
-  $("open-inbox").onclick=openInbox;
+  // Кнопка — хозяин списка: повторное нажатие закрывает его, а не открывает снова.
+  $("open-inbox").popoverTargetElement=inboxMenu();
+  $("open-inbox").addEventListener("click",()=>scheduleInboxScan());
   saveInbox();
 });
