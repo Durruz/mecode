@@ -1941,8 +1941,8 @@ function usedContextAgents(room) {
   return messageAgents.filter((agent) => used.has(agent));
 }
 
-const toolTitles = {activity:tr('Активность'), workspace:tr('О чате'), changes:tr('Изменения Git'), files:tr('Открыть файл'),
-  terminal:tr('Терминал'), browse:tr('Просмотр'), plugins:tr('Плагины'), review:tr('Проверка'), preview:tr('Браузер проекта'),
+const toolTitles = {activity:tr('Активность'), workspace:tr('О чате'), changes:tr('Git и коммит'), files:tr('Открыть файл'),
+  terminal:tr('Терминал'), browse:tr('Просмотр'), plugins:tr('Плагины'), preview:tr('Браузер проекта'),
   tasks:tr('Задачи'), 'project-files':tr('Файлы проекта')};
 function renderContext() {
   const room = rooms.get(toolRoom());
@@ -1960,7 +1960,7 @@ function renderContext() {
   list.replaceChildren();
   const isViewer = panel.startsWith("viewer:") || panel === "browse";
   renderViewerTabs();
-  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins", "review", "preview", "tasks", "project-files"].includes(panel);
+  const isWorkspace = isViewer || ["workspace", "changes", "files", "terminal", "plugins", "preview", "tasks", "project-files"].includes(panel);
   $("agent-list-title").hidden = list.hidden = !used.length || isWorkspace;
   for (const agent of used) {
     const card = node("div", `agent-card ${agent}`);
@@ -1995,10 +1995,6 @@ function renderContext() {
   }
   if (panel === "plugins") {
     if (!content.querySelector("#plugin-status")) renderPluginsPanel(content);
-    return;
-  }
-  if (panel === "review") {
-    renderRunReview(content, room);
     return;
   }
   if (panel === "preview") {
@@ -3768,7 +3764,7 @@ function syncPanelLayout(drawer) {
   toggle.setAttribute("aria-label", label);
   toggle.title = label;
   if (drawer.id === "inspector") {
-    for (const [section,button] of Object.entries({changes:'open-changes',review:'open-run-review',preview:'open-preview',tasks:'open-tasks','project-files':'open-project-files'})) {
+    for (const [section,button] of Object.entries({changes:'open-changes',preview:'open-preview',tasks:'open-tasks','project-files':'open-project-files'})) {
       $(button).setAttribute('aria-expanded', String(open && panel === section));
     }
   }
@@ -3906,6 +3902,8 @@ syncEffectiveDrawerLayouts();
 requestAnimationFrame(() => document.querySelector(".shell").classList.add("panels-ready"));
 document.querySelector(".panel-close").addEventListener("click", () => setPanelVisibility($("inspector"), false));
 function selectPanel(next) {
+  // Проверка запуска живёт во вкладке «Изменения». Сохранённый раздел прежних версий ведёт туда же.
+  if (next === "review") return window.mecodeViews.show("review");
   if (panel === "plugins" && next !== "plugins") cleanupPluginFrames();
   if (panel === "preview" && next !== "preview") window.dispatchEvent(new Event("mecode-preview-panel-closed"));
   const switching = panel !== next;
@@ -3913,7 +3911,6 @@ function selectPanel(next) {
   panel = next;
   const shown = $("inspector-toggle").getAttribute("aria-expanded") === "true";
   $("open-changes").setAttribute("aria-expanded", String(shown && panel === "changes"));
-  $("open-run-review")?.setAttribute("aria-expanded", String(shown && panel === "review"));
   $("open-preview")?.setAttribute("aria-expanded", String(shown && panel === "preview"));
   $("open-tasks")?.setAttribute("aria-expanded", String(shown && panel === "tasks"));
   $("open-project-files")?.setAttribute("aria-expanded", String(shown && panel === "project-files"));

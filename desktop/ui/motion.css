@@ -9,7 +9,6 @@
   .profile-overflow[open] .profile-overflow-options {animation:panel-pop var(--ui-fast) var(--glide)}
   .room-menu,.room-action-list {transform-origin:top right}
   #limits-body:not([hidden]), #jump-latest:not([hidden]), .draft-bar:not([hidden]),
-  details.review-section[open] > :not(summary) {animation:ui-arrive var(--ui-fast) var(--glide)}
   :is(#sidebar .room-row, .model-row, .settings-nav-item, .top-actions .icon-button,
       .sidebar-top button, .composer-actions button, .workspace-toolbar button, .room-menu-item) {
     transition:background-color var(--ui-fast) ease-out,color var(--ui-fast) ease-out,border-color var(--ui-fast) ease-out;
@@ -83,7 +82,7 @@
   /* Отклик кнопок. */
   :root:not([data-motion-input=keyboard]) :is(.icon-button, .chat-tool, .view-action, .sidebar-nav-item, .setup-action, .desk-btn, .ca-button, .ms-tab-title, .targets label > span, .starters button, .design-choice, .room-button):active { scale: .97; }
   :is(.icon-button, .chat-tool, .view-action, .sidebar-nav-item, .setup-action, .desk-btn, .ca-button, .ms-tab-title, .starters button, .design-choice) { transition: scale 140ms var(--glide), background-color var(--ui-fast) ease-out, color var(--ui-fast) ease-out, border-color var(--ui-fast) ease-out, box-shadow var(--ui-fast) ease-out; }
-  .new-room svg, .glyph, .send svg, .menu-chevron, .fold::before, .reply-steps > summary::after, .review-section > summary::after, .monitor-row summary::after, #limits-collapse svg { transition: rotate 220ms var(--glide), translate 180ms var(--glide), scale 180ms var(--glide), transform 200ms var(--glide); }
+  .new-room svg, .glyph, .send svg, .menu-chevron, .fold::before, .reply-steps > summary::after, .monitor-row summary::after, #limits-collapse svg { transition: rotate 220ms var(--glide), translate 180ms var(--glide), scale 180ms var(--glide), transform 200ms var(--glide); }
   .new-room:enabled:hover svg, button:enabled:hover > .glyph-close { rotate: 90deg; }
   button:enabled:hover > .glyph-reload, #refresh-limits:enabled:hover svg { rotate: 60deg; }
   .send:enabled:hover svg, button:enabled:hover > .glyph-up { translate: 0 -1.5px; }

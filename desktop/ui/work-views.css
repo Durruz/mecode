@@ -45,8 +45,7 @@
   font-weight: 600;
   box-shadow: 0 1px 3px #0002;
 }
-#work-view-options:not([popover]) #minimal-toggle { padding-inline: 8px; }
-#work-view-picker:not([data-folded]) :is(#minimal-toggle span, #work-view-toggle),
+#work-view-picker:not([data-folded]) #work-view-toggle,
 #work-view-picker[data-small] #work-view-toggle span { display: none; }
 #work-view-picker[data-small] #work-view-toggle { padding-inline: 5px; gap: 3px; }
 #work-view-toggle { anchor-name: --view-toggle; }
@@ -73,20 +72,6 @@
     top: calc(anchor(bottom) + 6px);
     left: clamp(8px, anchor(left), 100% - 220px);
   }
-}
-#work-view-options[popover] #minimal-toggle { margin-top: 5px; }
-#work-view-options[popover] #minimal-toggle::after {
-  content: "";
-  width: 12px;
-  height: 12px;
-  margin-left: auto;
-  border: 1px solid var(--muted);
-  border-radius: 4px;
-}
-#work-view-options[popover] #minimal-toggle[aria-pressed=true]::after {
-  background: var(--accent);
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 2px var(--selected);
 }
 :root[data-minimal] .studio-rail { display: none; }
 :root[data-minimal] .shell { margin-inline-start: 0; }

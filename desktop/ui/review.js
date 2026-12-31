@@ -29,26 +29,38 @@ async function copyWorkspacePath(path) {
   }
 }
 
-function reviewPatch(lines) {
+// `pick` получает строку, к которой человек хочет написать замечание.
+function reviewPatch(lines, pick) {
   const block = node("pre", "review-patch");
   const rows = [];
   for (const [kind, before, after, line] of lines) {
+    // Имя файла уже стоит над правками: заголовки Git его только повторяют.
+    if (pick && kind === "meta" && !line.startsWith("@@")) continue;
     const row = node("span", `review-line review-${kind}`);
     const old = node("span", "review-number", before == null ? "" : String(before));
     const next = node("span", "review-number", after == null ? "" : String(after));
     old.setAttribute("aria-hidden", "true");
     next.setAttribute("aria-hidden", "true");
     row.append(old, next, node("span", "review-code", line));
+    const at = after ?? before;
+    if (pick && at != null) {
+      row.dataset.line = at;
+      const mark = settingsButton("", () => pick(at, line, row), "review-pick");
+      mark.title = tr("Замечание к этой строке");
+      mark.setAttribute("aria-label", tr`Замечание к строке ${at}`);
+      mark.append(icon("plus", 12));
+      row.prepend(mark);
+    }
     rows.push(row);
   }
   block.append(...rows);
   return block;
 }
 
-function fillReviewDiff(view, diff, combined) {
+function fillReviewDiff(view, diff, combined, pick) {
   view.replaceChildren();
-  if (diff.staged) view.append(node("h4", "", combined ? tr("Изменения") : tr("В индексе")), reviewPatch(diff.staged));
-  if (diff.unstaged) view.append(node("h4", "", diff.untracked ? tr("Новый файл") : tr("В рабочей копии")), reviewPatch(diff.unstaged));
+  if (diff.staged) view.append(node("h4", "", combined ? tr("Изменения") : tr("В индексе")), reviewPatch(diff.staged, pick));
+  if (diff.unstaged) view.append(node("h4", "", diff.untracked ? tr("Новый файл") : tr("В рабочей копии")), reviewPatch(diff.unstaged, pick));
   if (diff.message || diff.binary || diff.truncated || (!diff.staged && !diff.unstaged)) {
     const message = diff.message || (diff.binary ? tr("Двоичный файл") : diff.truncated ? tr("Показана часть изменений") : tr("Текстовый diff недоступен."));
     view.append(node("p", "empty-panel", message));

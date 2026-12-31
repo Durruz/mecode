@@ -6,7 +6,7 @@ window.mecodeViews = (() => {
   const bar = document.querySelector(".topbar");
   const picker = $("work-view-picker"), options = $("work-view-options"), toggle = $("work-view-toggle");
   const area = $("work-view"), tools = $("work-view-tools"), content = $("work-view-content");
-  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Файлы"), "project"], ["review", tr("Ревью"), "check"], ["canvas", tr("Доска¦холст"), "canvas"]];
+  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Файлы"), "project"], ["review", tr("Изменения"), "changes"], ["canvas", tr("Доска¦холст"), "canvas"]];
   const buttons = new Map();
   const minimalKey = "mecode.minimal";
   let minimal = localStorage.getItem(minimalKey) === "true";
@@ -97,14 +97,13 @@ window.mecodeViews = (() => {
     selectPanel(section);
   }
   const tabs = [
-    ["project", "eye", tr("Просмотр")], ["review", "changes", tr("Изменения")],
-    ["preview", "browser", tr("Сайт")], ["review-run", "plan", tr("Проверка")], ["terminal", "terminal", tr("Терминал")]
+    ["project", "eye", tr("Просмотр")], ["preview", "browser", tr("Сайт")], ["terminal", "terminal", tr("Терминал")]
   ];
   for (const [id, icon, label] of tabs) {
     const b = button(icon, label, () => {
       if (buttons.has(id)) show(id);
       else if (id === "preview") void projectMenu.site();
-      else inspector(id === "review-run" ? "review" : id, b);
+      else inspector(id, b);
     }, true);
     b.dataset.tool = id;
     tools.append(b);
@@ -125,6 +124,8 @@ window.mecodeViews = (() => {
     toggle.setAttribute("aria-label", tr("Вид рабочей области · ") + selected[1]);
     toggle.setAttribute("data-active", String(current !== "chat"));
     for (const b of tools.querySelectorAll("[data-tool]")) {
+      // Эти кнопки относятся к файлам: у «Изменений» свои действия.
+      b.hidden = current !== "project";
       if (buttons.has(b.dataset.tool)) b.setAttribute("aria-pressed", String(b.dataset.tool === current));
       else b.disabled = !rooms.has(activeId);
     }
@@ -191,6 +192,7 @@ window.mecodeViews = (() => {
     layout();
   }
   function sync() {
+    if (current === "review") content.firstElementChild?.sync?.();
     if (["chat", "canvas"].includes(current) || (activeId === roomId && workspace === rooms.get(activeId)?.workspace)) return;
     if (!activeId) return show("chat");
     layout();

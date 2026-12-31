@@ -209,7 +209,7 @@ window.mecodeDesk=(()=>{
   add("project",tr("Проект"),async(root,room)=>{
     if(!room?.workspace){root.append(empty("project",tr("Нет открытого чата"),tr("Откройте чат с рабочей папкой.")));return;}
     const tiles=node("div","desk-tiles");
-    tiles.append(tile("changes",tr("Изменения"),tr("Что изменилось в Git"),()=>panelGo("changes")),tile("plan",tr("План и проверка"),tr("Задача, правки и проверки перед коммитом"),()=>panelGo("review")),
+    tiles.append(tile("changes",tr("Изменения"),tr("Итог запуска, правки и замечания"),()=>{close();window.mecodeViews.show("review");}),tile("plan",tr("Git и коммит"),tr("Коммит, ветки и отправка"),()=>panelGo("changes")),
       tile("restore",tr("Сравнить и вернуть файлы"),tr("Снимки папки и возврат к ним"),()=>{close();return openCheckpoints();}),tile("journal",tr("Журнал запусков"),tr("Кто, когда и чем закончил"),()=>{close();return openRunJournal();}));
     const where=node("div","desk-where");
     where.append(node("strong","",room.title),node("small","",room.workspace.replace(/^\\\\\?\\/,"")));

@@ -98,6 +98,41 @@ fn current_plan(all: &[Message]) -> (Option<&Message>, bool) {
     (answer, answer.is_none())
 }
 
+/// Команда из ленты: запись действия, как её хранит история.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RanCommand {
+    pub text: String,
+    pub failed: bool,
+    /// Тесты, сборка, проверка кода: по ним судят о результате.
+    pub check: bool,
+}
+
+fn ran_commands(all: &[Message]) -> Vec<RanCommand> {
+    const CHECKS: [&str; 17] = ["test", "tests", "pytest", "unittest", "ctest", "jest", "vitest", "lint", "eslint", "clippy", "ruff", "mypy", "tsc", "typecheck", "build", "check", "fmt"];
+    let start = all.iter().rposition(|m| m.kind == MessageKind::Chat && m.author == Author::User).map_or(0, |at| at + 1);
+    let mut commands: Vec<RanCommand> = Vec::new();
+    for message in all[start..].iter().filter(|m| m.kind == MessageKind::Activity) {
+        let text = message.text.trim_start_matches(crate::agents::claude::HELPER);
+        if let Some(call) = text.strip_prefix(crate::agents::claude::FAILED) {
+            let call = call.lines().next().unwrap_or_default().trim_end_matches('…');
+            if let Some(command) = commands.iter_mut().rev().find(|command| !command.failed && command.text.starts_with(call)) {
+                command.failed = true;
+            }
+            continue;
+        }
+        let Some(line) = ["Bash: ", "PowerShell: ", "$ "].iter().find_map(|shell| text.strip_prefix(shell)).and_then(|rest| rest.lines().next()) else { continue };
+        let code = line.rsplit_once(" → ").and_then(|(_, code)| code.parse::<i64>().ok());
+        // Поиск без совпадений заканчивается кодом 1. Это ответ, а не ошибка.
+        let search = code == Some(1) && ["rg ", "grep ", "findstr ", "git grep ", "git diff "].iter().any(|name| line.starts_with(name));
+        commands.push(RanCommand {
+            failed: code.is_some_and(|code| code != 0) && !search,
+            check: line.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| CHECKS.contains(&word.to_ascii_lowercase().as_str())),
+            text: text.to_owned(),
+        });
+    }
+    commands
+}
+
 impl Hub {
     /// Снимок для подписки на чат, который открыли посреди ответа.
     pub fn room_previews(&self, id: &str) -> Option<HashMap<AgentId, Preview>> {
@@ -117,6 +152,12 @@ impl Hub {
         let messages = rooms.get(id)?.messages.read();
         let (plan, _) = current_plan(&messages);
         plan.map(|m| (m.seq, m.text.clone()))
+    }
+
+    /// Команды после последнего сообщения человека и чем они закончились.
+    pub fn last_commands(&self, id: &str) -> Vec<RanCommand> {
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(id).map(|st| ran_commands(&st.messages.read())).unwrap_or_default()
     }
 
     pub fn history_page(
@@ -294,6 +335,30 @@ mod tests {
         assert!(pending && reply.is_none());
         all[9999].author = Author::Codex;
         assert_eq!(current_plan(&all).0.unwrap().seq, 20000);
+    }
+
+    #[test]
+    fn the_last_run_is_judged_by_its_commands() {
+        let mut seq = 0;
+        let mut row = |author: Author, kind: MessageKind, text: &str| {
+            seq += 1;
+            Message { seq, ts: Utc::now(), author, kind, text: text.into(), attachments: vec![], plan: false, read_only: false, to: Vec::new() }
+        };
+        let rows = vec![
+            row(Author::User, MessageKind::Chat, "раньше"),
+            row(Author::Codex, MessageKind::Activity, "$ cargo test → 0"),
+            row(Author::User, MessageKind::Chat, "почини"),
+            row(Author::Claude, MessageKind::Activity, "Bash: cargo test --workspace\nПрогнать тесты"),
+            row(Author::Claude, MessageKind::Activity, "Edit: src/a.rs\n+1"),
+            row(Author::Claude, MessageKind::Activity, "Не удалось: Bash: cargo test --workspace"),
+            row(Author::Claude, MessageKind::Activity, "↳ PowerShell: npm run lint"),
+            row(Author::Claude, MessageKind::Activity, "$ rg latest → 1"),
+            row(Author::Claude, MessageKind::Activity, "$ python fix.py → 2"),
+        ];
+        let commands: Vec<_> = ran_commands(&rows).into_iter().map(|command| (command.text.lines().next().unwrap().to_owned(), command.failed, command.check)).collect();
+        assert_eq!(commands, [("Bash: cargo test --workspace".into(), true, true), ("PowerShell: npm run lint".into(), false, true),
+            ("$ rg latest → 1".into(), false, false), ("$ python fix.py → 2".into(), true, false)]);
+        assert!(ran_commands(&[]).is_empty());
     }
 
     #[test]

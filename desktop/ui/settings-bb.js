@@ -1117,7 +1117,7 @@ const bbShortcutDefs = [
   { id: "toggleArchive", group: 3, label: tr("Список или архив чатов"), desc: tr("Переключить список чатов между обычным видом и архивом."), combo: "Ctrl+Alt+A", run: () => $("archive-toggle").click() },
   { id: "viewChat", group: 1, label: tr("Диалог"), desc: tr("Вернуться к переписке."), combo: "Alt+1", run: () => window.mecodeViews?.revealChat(true) },
   { id: "viewProject", group: 1, label: tr("Файлы"), desc: tr("Посмотреть файлы текущего чата."), combo: "Alt+2", run: () => window.mecodeViews?.show("project") },
-  { id: "viewReview", group: 1, label: tr("Ревью"), desc: tr("Проверить изменения Git."), combo: "Alt+3", run: () => window.mecodeViews?.show("review") },
+  { id: "viewReview", group: 1, label: tr("Изменения"), desc: tr("Итог запуска, правки файлов и замечания."), combo: "Alt+3", run: () => window.mecodeViews?.show("review") },
   { id: "viewCanvas", group: 1, label: tr("Доска¦холст"), desc: tr("Чаты, заметки и сайты на одном холсте."), combo: "Alt+4", run: () => window.mecodeViews?.show("canvas") }
 ];
 

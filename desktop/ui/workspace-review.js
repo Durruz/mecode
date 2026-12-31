@@ -1,8 +1,24 @@
 "use strict";
 
-// Keep unsubmitted notes when changing files, rooms or workspace views.
+// Вкладка «Изменения»: итог последнего запуска, правки файлов, замечания и решение человека.
+// Замечания и их отправку агенту ведёт приложение (run_review.rs), здесь только показ и нажатия.
+
+// Недописанное замечание переживает смену файла, чата и вкладки. До 0.16 так лежали и сами замечания к файлам.
 const workspaceReviewNotes = textDrafts("mecode.review.note.v1.");
 const workspaceReviewPaths = new Map();
+
+function reviewRunStatus(run) {
+  if (!run) return tr("Запусков ещё не было");
+  return {running: tr("Агент работает"), ok: tr("Последний запуск прошёл успешно"), failed: tr("Последний запуск закончился ошибкой"),
+    canceled: tr("Последний запуск остановлен")}[run.status] || tr("Последний запуск прерван");
+}
+// О каком месте замечание: к строке, к файлу, к шагу плана или ко всей работе.
+function reviewPlace(note) {
+  if (note.target.startsWith("step:")) return tr`Шаг плана ${note.target.slice(5)}`;
+  if (!note.target.startsWith("file:")) return tr("Общее");
+  const [, path, line] = /^file:(.*?)(?::(\d+))?$/.exec(note.target);
+  return note.line ? tr`${note.target.slice(5)}, строка ${note.line}` : line ? tr`${path}, около строки ${line}` : path;
+}
 
 function forgetReviewNotes(roomId) {
   const prefix = JSON.stringify([roomId]).slice(0, -1) + ",";
@@ -15,13 +31,10 @@ function renderWorkspaceReview(container, roomId) {
   const workspace = rooms.get(roomId)?.workspace;
   const roomKey = JSON.stringify([roomId, workspace]);
   const notePrefix = roomKey + "/";
-  const noteFiles = () => [...workspaceReviewNotes.keys()]
-    .filter(key => key?.startsWith(notePrefix))
-    .map(key => ({ path: key.slice(notePrefix.length), status: "✎" }));
-  if (container.firstElementChild?.dataset.reviewRoom === roomKey) return;
+  if (container.firstElementChild?.dataset.reviewRoom === roomKey) return container.firstElementChild.sync();
   const root = node("section", "workspace-review");
   root.dataset.reviewRoom = roomKey;
-  root.setAttribute("aria-label", tr("Ревью изменений"));
+  root.setAttribute("aria-label", tr("Изменения"));
   container.replaceChildren(root);
   const status = (text) => {
     const message = node("p", "wr-status", text);
@@ -29,34 +42,231 @@ function renderWorkspaceReview(container, roomId) {
     return message;
   };
   if (!workspace) {
+    root.sync = () => {};
     root.append(status(tr("Выберите чат с рабочей папкой для ревью.")));
     return;
   }
 
+  const outcome = node("div", "wr-run");
   const toolbar = node("div", "wr-bar");
   const branch = node("span", "wr-branch");
   const scope = node("select", "wr-scope");
   scope.setAttribute("aria-label", tr("Набор изменений"));
   scope.hidden = true;
-  const refresh = workspaceButton("", load, "wr-tool");
+  const commitButton = workspaceButton(tr("Коммит…"), openCommit, "wr-tool");
+  commitButton.title = tr("Сохранить правки в Git и отправить ветку");
+  const refresh = workspaceButton("", () => { void load(); void loadRun(); }, "wr-tool");
   refresh.title = tr("Обновить изменения");
   refresh.setAttribute("aria-label", refresh.title);
   refresh.append(inspectorGlyph("reload"));
-  const body = node("div", "wr-body");
-  toolbar.append(inspectorGlyph("changes"), branch, scope, refresh);
-  root.append(toolbar, body);
+  const body = node("div", "wr-body"), panel = node("div", "wr-panel");
+  toolbar.append(inspectorGlyph("changes"), branch, scope, commitButton, refresh);
+  root.append(outcome, toolbar, body, panel);
+  function openCommit() {
+    setPanelVisibility($("inspector"), true, commitButton);
+    selectPanel("changes");
+  }
+
+  // ---- Итог последнего запуска: тесты и команды, ошибки, время. План раскрывается по нажатию.
+  const here = () => root.isConnected && activeId === roomId && rooms.get(roomId)?.workspace === workspace;
+  const runId = () => context?.run?.id || null;
+  let context = null, contextTicket = 0, planOpen = false, selected = null, onNotes = () => {};
+  async function loadRun() {
+    const ticket = ++contextTicket;
+    try {
+      const next = await settingInvoke("run_review_context", {roomId});
+      if (ticket !== contextTicket || !here()) return;
+      context = next;
+      if (await adoptDrafts()) return loadRun();
+      paintRun();
+      paintPanel();
+      onNotes();
+    } catch (error) {
+      if (ticket === contextTicket && here()) outcome.replaceChildren(status(errorText(error)));
+    }
+  }
+  function paintRun() {
+    const {run, commands, steps, hasPlan} = context, live = Boolean(rooms.get(roomId)?.busy?.length);
+    outcome.dataset.status = live ? "running" : run?.status || "idle";
+    const line = node("div", "wr-run-line"), checks = commands.filter(command => command.check), failed = commands.filter(command => command.failed).length;
+    line.append(node("i", "wr-run-dot"), node("strong", "", live ? tr("Агент работает") : reviewRunStatus(run)));
+    const facts = [run && (names[run.agent] || run.agent), run?.duration_ms != null && formatElapsed(run.duration_ms),
+      commands.length && `${commands.length} ${tr.count(commands.length, "команда|команды|команд")}`, failed && `${failed} ${tr.count(failed, "ошибка|ошибки|ошибок")}`].filter(Boolean);
+    if (facts.length) line.append(node("span", "wr-run-facts", facts.join(" · ")));
+    if (steps.length) {
+      const plan = workspaceButton(tr`План · ${steps.length}`, () => { planOpen = !planOpen; paintRun(); outcome.querySelector(".wr-plan-toggle").focus(); }, "wr-tool wr-plan-toggle");
+      plan.setAttribute("aria-expanded", String(planOpen));
+      line.append(plan);
+    }
+    outcome.replaceChildren(line);
+    // Проверки важнее остальных команд: по ним судят, можно ли принимать.
+    const shown = [...new Map([...checks, ...commands.filter(command => command.failed && !command.check)].map(command => [command.text, command])).values()];
+    if (shown.length) {
+      const list = node("ul", "wr-checks");
+      for (const command of shown.slice(-6)) {
+        const item = node("li", command.failed ? "is-failed" : "", activityPreview(command.text).text);
+        item.title = activityRaw(command.text);
+        list.append(item);
+      }
+      outcome.append(list);
+    } else if (run && !live) outcome.append(node("p", "wr-run-note", tr("Тесты и сборку в этом запуске не запускали.")));
+    if (run?.error) outcome.append(node("p", "wr-run-error", trCore(run.error)));
+    if (planOpen && steps.length) {
+      const list = node("ol", "wr-plan");
+      for (const step of steps) list.append(node("li", step.verification ? "is-check" : "", step.text));
+      outcome.append(list);
+    } else if (hasPlan && !steps.length) outcome.append(node("p", "wr-run-note", tr("В ответе нет шагов плана.")));
+  }
+
+  // ---- Замечания и решение
+  // Раньше эта вкладка держала замечания к файлам у себя. Переносим их к остальным.
+  async function adoptDrafts() {
+    const old = [...workspaceReviewNotes.keys()].filter(key => key?.startsWith(notePrefix) && key !== notePrefix);
+    for (const key of old) {
+      const text = workspaceReviewNotes.get(key)?.trim();
+      if (text) await saveNote("file:" + key.slice(notePrefix.length), text);
+      workspaceReviewNotes.delete(key);
+    }
+    return old.length > 0;
+  }
+  function saveNote(target, text, extra = {}) {
+    return settingInvoke("run_review_note", {roomId, runId: runId(), note: {id: crypto.randomUUID(), target, text: text.slice(0, 4000), plan_version: context?.planVersion || "",
+      diff_version: "", created_at: new Date().toISOString(), resolved: false, ...extra}});
+  }
+  const list = node("ul", "wr-notes"), compose = node("div", "wr-footer"), decide = node("div", "wr-decide");
+  const target = node("select", "wr-target"), note = node("textarea", "wr-note"), feedback = status("");
+  target.setAttribute("aria-label", tr("К чему относится замечание"));
+  note.rows = 1;
+  note.placeholder = tr("Замечание: что исправить?");
+  note.setAttribute("aria-label", tr("Текст замечания"));
+  const add = workspaceButton(tr("Добавить"), addNote, "wr-add");
+  add.title = tr("Добавить замечание (Ctrl+Enter)");
+  add.setAttribute("aria-keyshortcuts", "Control+Enter");
+  compose.append(target, note, add);
+  const request = workspaceButton(tr("Запросить правки"), () => attempt(requestChanges), "wr-request"), accept = workspaceButton(tr("Принять"), () => attempt(() => setDecision("accepted")), "wr-accept");
+  decide.append(feedback, request, accept);
+  panel.append(list, compose, decide);
+  let line = null; // строка, к которой пишут замечание
+  feedback.hidden = true;
+  note.value = workspaceReviewNotes.get(notePrefix) || "";
+  function say(text) { feedback.textContent = text; feedback.hidden = !text; }
+  async function attempt(run) {
+    request.disabled = accept.disabled = true;
+    try { await run(); } catch (error) { say(errorText(error)); }
+    finally { request.disabled = accept.disabled = false; paintDecision(); }
+  }
+  function paintTargets() {
+    const before = target.value;
+    target.replaceChildren();
+    if (line) addOption(target, "line", tr`К строке ${line.at}`);
+    if (selected) addOption(target, "file", tr`К файлу ${selected.path.split("/").at(-1)}`);
+    addOption(target, "overall", tr("Общее"));
+    for (const [index, step] of (context?.steps || []).entries()) addOption(target, `step:${index + 1}`, tr`Шаг ${index + 1}: ${step.text.slice(0, 60)}`);
+    target.value = line ? "line" : [...target.options].some(option => option.value === before) && before !== "line" ? before : selected ? "file" : "overall";
+  }
+  function paintPanel() {
+    const open = context.notes, sent = context.sent;
+    list.replaceChildren(...open.map(item => noteRow(item)));
+    if (sent.length) {
+      const fold = node("details", "wr-sent"), box = node("ul", "wr-notes");
+      fold.append(node("summary", "", tr`Уже отправлены агенту · ${sent.length}`), box);
+      box.append(...sent.slice().reverse().map(item => noteRow(item, true)));
+      const row = node("li", "wr-sent-row");
+      row.append(fold);
+      list.append(row);
+    }
+    list.hidden = !open.length && !sent.length;
+    paintTargets();
+    paintDecision();
+    syncAdd();
+  }
+  function noteRow(item, sent = false) {
+    const row = node("li", "wr-note-row"), place = node("strong", "", reviewPlace(item));
+    if (item.quote) place.title = item.quote;
+    row.append(place, node("span", "", item.text));
+    if (!sent) {
+      const remove = workspaceButton("", () => attempt(async () => { await settingInvoke("run_review_note_remove", {roomId, id: item.id}); await loadRun(); }), "wr-tool wr-note-remove");
+      remove.title = tr("Удалить замечание");
+      remove.setAttribute("aria-label", `${remove.title}: ${reviewPlace(item)}`);
+      remove.append(icon("close", 12));
+      row.append(remove);
+    }
+    return row;
+  }
+  function paintDecision() {
+    const open = context?.notes.length || 0, accepted = context?.decision === "accepted";
+    setLabel(request, open ? tr`Запросить правки · ${open}` : tr("Запросить правки"));
+    request.title = open ? tr("Отправить агенту все замечания") : tr("Сначала добавьте замечание");
+    accept.setAttribute("aria-pressed", String(accepted));
+    setLabel(accept, accepted ? tr("Принято") : tr("Принять"));
+    accept.title = accepted ? tr("Снять отметку") : tr("Отметить, что правки вас устраивают. В Git ничего не отправляется.");
+  }
+  async function setDecision(value) {
+    const next = context?.decision === value ? null : value;
+    await settingInvoke("run_review_decide", {roomId, runId: runId(), decision: next});
+    await loadRun();
+    say(next ? tr("Принято. Правки можно сохранить кнопкой «Коммит…» сверху.") : "");
+  }
+  async function requestChanges() {
+    if (note.value.trim()) await addNote();
+    if (!context?.notes.length) {
+      say(tr("Сначала добавьте замечание: к строке, к файлу или общее."));
+      note.focus();
+      return;
+    }
+    const sent = await settingInvoke("run_review_request", {roomId, runId: runId()});
+    await loadRun();
+    say(tr`${sent.agent} получил замечания: ${sent.count}. Новые правки появятся здесь.`);
+  }
+  async function addNote() {
+    const text = note.value.trim();
+    if (!text) return;
+    add.disabled = true;
+    try {
+      const kind = target.value;
+      await saveNote(kind === "line" || kind === "file" ? "file:" + (kind === "line" ? line.path : selected.path) : kind, text, kind === "line" ? {line: line.at, quote: line.text} : {});
+      note.value = "";
+      workspaceReviewNotes.delete(notePrefix);
+      line = null;
+      say("");
+      await loadRun();
+    } catch (error) { say(errorText(error)); }
+    syncAdd();
+  }
+  function syncAdd() { add.disabled = !note.value.trim(); }
+  // Первый знак строки ставит Git: плюс, минус или пробел.
+  const lineText = text => text.slice(1, 201);
+  function pickLine(at, text) {
+    line = {at, text: lineText(text), path: selected.path};
+    paintTargets();
+    note.focus();
+  }
+  note.oninput = () => {
+    if (note.value) workspaceReviewNotes.set(notePrefix, note.value); else workspaceReviewNotes.delete(notePrefix);
+    say("");
+    syncAdd();
+  };
+  note.onkeydown = event => {
+    if (event.ctrlKey && event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      void addNote();
+    }
+  };
+  target.onchange = () => { if (target.value !== "line") line = null; };
+  syncAdd();
+
+  // Агент закончил — показываем свежие правки сами.
+  let wasBusy = Boolean(rooms.get(roomId)?.busy?.length);
+  root.sync = () => {
+    const busy = Boolean(rooms.get(roomId)?.busy?.length);
+    if (busy === wasBusy) return;
+    wasBusy = busy;
+    void loadRun();
+    if (!busy) void load();
+  };
 
   let generation = 0;
   let overview;
-  // An agent may commit, rename or delete a file while its note is still a draft.
-  function syncNotesOption() {
-    const count = noteFiles().length;
-    const option = scope.querySelector('option[value="notes"]');
-    const label = tr("Мои замечания · ") + count;
-    if (!option && count) addOption(scope, "notes", label);
-    if (option && !count && scope.value !== "notes") option.remove();
-    else if (option) option.textContent = label;
-  }
   const current = (id) => generation === id && root.isConnected && activeId === roomId
     && rooms.get(roomId)?.workspace === workspace;
 
@@ -71,6 +281,7 @@ function renderWorkspaceReview(container, roomId) {
       if (!current(id)) return;
       if (!overview.repository || !overview.working || (overview.message && !overview.head && !overview.working.count)) {
         body.replaceChildren(status(trCore(overview.message) || tr("Для сравнения файлов откройте папку с репозиторием Git.")));
+        commitButton.hidden = true;
         return;
       }
       branch.textContent = overview.branch || overview.head?.slice(0, 8) || "Git";
@@ -82,7 +293,6 @@ function renderWorkspaceReview(container, roomId) {
       addOption(scope, "all", tr("Все изменения"));
       if (overview.comparison) addOption(scope, "committed", tr("Изменения в коммитах"));
       for (const commit of overview.commits) addOption(scope, commit.id, `${commit.short} · ${commit.subject}`);
-      syncNotesOption();
       scope.value = previous || "";
       if (!scope.value) scope.value = overview.working.count || !overview.comparison ? "working" : "all";
       scope.hidden = false;
@@ -97,19 +307,13 @@ function renderWorkspaceReview(container, roomId) {
   async function selectScope() {
     const id = ++generation;
     const key = scope.value;
-    const notesOnly = key === "notes";
-    if (!notesOnly) reviewScopes.set(roomId, key);
-    syncNotesOption();
+    reviewScopes.set(roomId, key);
     const includeWorking = key === "working" || key === "all";
-    const commit = !notesOnly && !includeWorking && key !== "committed";
+    const commit = !includeWorking && key !== "committed";
     const revision = commit ? key : key === "working" ? null : overview.comparison;
     const scopeKey = JSON.stringify([roomKey, key]);
     scope.title = scope.selectedOptions[0].textContent;
     let group = key === "all" ? overview.all || overview.working : overview[key];
-    if (notesOnly) {
-      const files = noteFiles();
-      group = { files, count: files.length };
-    }
     if (commit) {
       body.replaceChildren(status(tr("Читаем коммит…")));
       try {
@@ -121,7 +325,8 @@ function renderWorkspaceReview(container, roomId) {
       if (!current(id)) return;
     }
     if (!group?.files.length) {
-      if (notesOnly) return body.replaceChildren(status(tr("Замечаний нет.")));
+      selected = null;
+      paintTargets();
       const empty = key === "working" ? tr("В рабочей копии нет изменений.") : tr("В этом сравнении нет изменений.");
       const another = overview.commits.length || overview.all?.count || overview.working.count || overview.committed?.count;
       body.replaceChildren(status(trCore(overview.message) || (another ? empty + tr(" Выберите другой набор в списке сверху.") : empty)));
@@ -150,8 +355,7 @@ function renderWorkspaceReview(container, roomId) {
       wrap.setAttribute("aria-pressed", String(reviewDisplay.wrap));
       try { localStorage.setItem("mecode.review.display", JSON.stringify(reviewDisplay)); }
       catch {
-        feedback.textContent = tr("Настройка сохранена до закрытия приложения.");
-        feedback.hidden = false;
+        say(tr("Настройка сохранена до закрытия приложения."));
       }
     }, "wr-tool");
     wrap.setAttribute("aria-pressed", String(reviewDisplay.wrap));
@@ -160,30 +364,28 @@ function renderWorkspaceReview(container, roomId) {
     seen.append(inspectorGlyph("accept"), node("span", "", tr("Просмотрено")));
     seen.setAttribute("aria-label", tr("Просмотрено"));
     fileBar.append(path, picker, wrap, seen);
-    wrap.hidden = seen.hidden = notesOnly;
     const diff = node("div", "wr-diff");
     diff.classList.toggle("review-wrap", reviewDisplay.wrap);
     diff.classList.toggle("review-hide-numbers", !reviewDisplay.numbers);
     diff.classList.toggle("review-hide-context", !reviewDisplay.context);
     diff.tabIndex = 0;
     diff.setAttribute("role", "region");
-    const footer = node("div", "wr-footer");
-    const note = node("textarea", "wr-note");
-    note.rows = 1;
-    note.placeholder = tr("Замечание к файлу");
-    note.setAttribute("aria-label", note.placeholder);
-    const add = workspaceButton(tr("В черновик"), addNote, "wr-add");
-    add.title = tr("Добавить замечание в черновик чата (Ctrl+Enter)");
-    add.setAttribute("aria-keyshortcuts", "Control+Enter");
-    const feedback = status("");
-    feedback.hidden = true;
-    footer.append(note, add);
-    code.append(fileBar, diff, feedback, footer);
+    code.append(fileBar, diff);
     body.replaceChildren(files, code);
 
-    let selected;
-    let noteKey;
     let requestId = 0;
+    // У строк и файлов с замечаниями стоит метка.
+    onNotes = () => {
+      const notes = context?.notes || [];
+      for (const [file, button] of buttons) button.classList.toggle("has-notes", notes.some(item => item.target === "file:" + file.path || item.target.startsWith(`file:${file.path}:`)));
+      // Удалённая и новая строка бывают с одним номером: различает их текст.
+      const lines = new Map(notes.filter(item => selected && item.line && item.target === "file:" + selected.path).map(item => [item.line + "\n" + (item.quote || ""), item.text]));
+      for (const row of diff.querySelectorAll("[data-line]")) {
+        const text = lines.get(row.dataset.line + "\n" + lineText(row.querySelector(".review-code").textContent));
+        row.classList.toggle("has-note", Boolean(text));
+        if (text) row.title = text; else row.removeAttribute("title");
+      }
+    };
     const buttons = new Map();
     const folders = new Map();
     for (const file of group.files) {
@@ -239,22 +441,17 @@ function renderWorkspaceReview(container, roomId) {
       path.replaceChildren(node("span", "", file.path.slice(0, start)), node("span", "", file.path.slice(start)));
       path.title = picker.title = file.path;
       updateSeenButton();
-      noteKey = notePrefix + file.path;
-      note.value = workspaceReviewNotes.get(noteKey) || "";
-      add.disabled = !note.value.trim();
-      feedback.hidden = true;
+      if (line?.path !== file.path) line = null;
+      paintTargets();
       diff.setAttribute("aria-label", tr`Изменения в ${file.path}`);
       diff.replaceChildren(status(tr("Читаем файл…")));
       diff.scrollTop = diff.scrollLeft = 0;
-      if (notesOnly) {
-        diff.replaceChildren(status(tr("Здесь можно изменить замечание или перенести его в черновик чата.")));
-        return;
-      }
       const compare = file.status === "?" ? null : revision;
       try {
         const result = await settingInvoke("workspace_git_diff", {roomId, path: file.path, revision: compare, commit, includeWorking, review:true});
         if (!current(id) || ticket !== requestId) return;
-        fillReviewDiff(diff, result, Boolean(compare));
+        fillReviewDiff(diff, result, Boolean(compare), pickLine);
+        onNotes();
       } catch (error) {
         if (current(id) && ticket === requestId) diff.replaceChildren(status(errorText(error)));
       }
@@ -269,43 +466,10 @@ function renderWorkspaceReview(container, roomId) {
       updateSeenButton();
       try { localStorage.setItem("mecode.review.viewed", JSON.stringify([...viewedChanges])); }
       catch {
-        feedback.textContent = tr("Отметка сохранена до закрытия приложения.");
-        feedback.hidden = false;
+        say(tr("Отметка сохранена до закрытия приложения."));
       }
     }
 
-    function addNote() {
-      if (!current(id) || !note.value.trim()) return;
-      if (draft.disabled) {
-        feedback.textContent = tr("В этом чате ввод сообщений недоступен. Замечание осталось у файла.");
-        feedback.hidden = false;
-        return;
-      }
-      const where = commit ? ` (${key.slice(0, 8)})` : "";
-      const comment = tr`Замечание к файлу ${selected.path}${where}\n${note.value.trim()}`;
-      draft.value = [draft.value, comment].filter(Boolean).join("\n\n");
-      draft.dispatchEvent(new Event("input", {bubbles: true}));
-      note.value = "";
-      workspaceReviewNotes.delete(noteKey);
-      syncNotesOption();
-      add.disabled = true;
-      feedback.textContent = tr("Замечание добавлено в черновик чата.");
-      feedback.hidden = false;
-      window.mecodeViews?.revealChat();
-    }
-    note.oninput = () => {
-      add.disabled = !note.value.trim();
-      feedback.hidden = true;
-      if (note.value) workspaceReviewNotes.set(noteKey, note.value);
-      else workspaceReviewNotes.delete(noteKey);
-      syncNotesOption();
-    };
-    note.onkeydown = event => {
-      if (event.ctrlKey && event.key === "Enter" && !event.isComposing) {
-        event.preventDefault();
-        addNote();
-      }
-    };
     picker.onchange = () => selectFile(group.files[picker.selectedIndex]);
     const previousPath = workspaceReviewPaths.get(scopeKey);
     void selectFile(group.files.find(file => file.path === previousPath) || group.files[0]);
@@ -313,4 +477,7 @@ function renderWorkspaceReview(container, roomId) {
 
   scope.onchange = selectScope;
   void load();
+  void loadRun();
 }
+
+$("open-run-review")?.addEventListener("click", () => window.mecodeViews.show("review"));

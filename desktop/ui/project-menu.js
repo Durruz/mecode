@@ -11,6 +11,7 @@ const projectMenu = (() => {
   const trigger = $("open-project-menu"), menu = $("project-menu");
   const icons = {files: "M3 7V5a1 1 0 011-1h5l3 3h8a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7ZM3 10h18",
     changes: "M6 3v12M6 15a3 3 0 100 6 3 3 0 000-6ZM18 3a3 3 0 100 6 3 3 0 000-6ZM18 9q0 7-9 9",
+    commit: "M12 8.500a3.500 3.500 0 100 7 3.500 3.500 0 000-7ZM12 2.500v6M12 15.500v6",
     plan: "M9 5H5q-1 0-1 1v14q0 1 1 1h14q1 0 1-1V6q0-1-1-1h-4M9 3h6v4H9zM8 13l3 3 5-5",
     site: "M12 3a9 9 0 100 18 9 9 0 000-18ZM3 12h18M12 3q5 5 0 18M12 3q-5 5 0 18",
     github: "M9 19c-4 1.300-4-2-6-2.500M15 21v-3.500c0-1 .1-1.400-.5-2 2.800-.3 5.500-1.400 5.500-6a4.600 4.600 0 00-1.300-3.200 4.200 4.200 0 00-.1-3.200s-1.100-.3-3.500 1.300a12 12 0 00-6.200 0C6.500 2.800 5.400 3.100 5.400 3.100a4.200 4.200 0 00-.1 3.200A4.600 4.600 0 004 9.500c0 4.600 2.700 5.700 5.500 6-.6.6-.6 1.200-.5 2V21",
@@ -109,7 +110,7 @@ const projectMenu = (() => {
     github: {name: "GitHub", run: () => openGithub()},
     files: {name: tr("Файлы"), key: "viewProject", run: () => window.mecodeViews.show("project"), why: needsRoom},
     changes: {name: tr("Изменения"), key: "viewReview", run: () => window.mecodeViews.show("review"), why: needsRoom},
-    plan: {name: tr("План и проверка"), run: press("open-run-review"), why: needsRoom},
+    commit: {name: tr("Git и коммит"), run: press("open-changes"), why: needsRoom},
     tasks: {name: tr("Задачи проекта"), run: press("open-tasks")},
     browser: {name: tr("Браузер проекта"), run: press("open-preview")},
     terminal: {name: tr("Терминал"), key: "openTerminal", run: () => openTerminalPanel(), why: needsRoom, skip: () => window.MECODE_PHONE},
@@ -122,7 +123,7 @@ const projectMenu = (() => {
     services: {name: tr("Локальные сервисы"), run: press("open-services")},
     cloud: {name: tr("Облачные агенты"), run: press("open-cloud"), skip: () => $("open-cloud").hidden}
   };
-  const groups = [[tr("Открыть"), ["folder", "site", "github"]], [tr("Посмотреть"), ["files", "changes", "plan", "tasks", "browser", "terminal"]],
+  const groups = [[tr("Открыть"), ["folder", "site", "github"]], [tr("Посмотреть"), ["files", "changes", "commit", "tasks", "browser", "terminal"]],
     [tr("Вид"), ["split", "desk", "panel", "minimal", "design"]], [tr("Инструменты"), ["monitor", "services", "cloud"]]];
   const shortcut = action => action.key && settingsPreferences.shortcuts ? bbShortcutOf(action.key) : "";
 

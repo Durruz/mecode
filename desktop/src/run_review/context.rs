@@ -1,22 +1,25 @@
-//! Один снимок данных для проверки запуска. За планом не нужно загружать
-//! отдельную страницу истории в окно.
-use super::{run_review_get, ReviewRecord, ReviewStore};
-use crate::workspace::{workspace_git_status, GitStatus};
-use mecode_core::{runs::RunRecord, Hub};
+//! Один снимок для вкладки «Изменения»: итог последнего запуска, его команды, план и замечания.
+//! Сами правки вкладка берёт из Git отдельно.
+use super::{notes_of, review_key, Decision, ReviewNote, ReviewStore};
+use mecode_core::{hub::history::RanCommand, runs::RunRecord, Hub};
 use serde::Serialize;
 use std::sync::Arc;
 use tauri::State;
+
+/// Отправленных замечаний показываем немного: это память о разговоре, а не список дел.
+const MAX_SENT: usize = 20;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewContext {
     run: Option<RunRecord>,
-    record: ReviewRecord,
-    git: Option<GitStatus>,
+    commands: Vec<RanCommand>,
     steps: Vec<Step>,
     has_plan: bool,
     plan_version: String,
-    diff_version: String,
+    decision: Option<Decision>,
+    notes: Vec<ReviewNote>,
+    sent: Vec<ReviewNote>,
 }
 
 #[derive(Serialize)]
@@ -91,48 +94,27 @@ fn plan_steps(text: &str) -> Vec<Step> {
 }
 
 #[tauri::command]
-pub async fn run_review_context(
-    hub: State<'_, Arc<Hub>>,
-    store: State<'_, ReviewStore>,
-    room_id: String,
-) -> Result<ReviewContext, String> {
+pub fn run_review_context(hub: State<'_, Arc<Hub>>, store: State<'_, ReviewStore>, room_id: String) -> Result<ReviewContext, String> {
+    super::checked_room(&room_id)?;
     let run = hub.runs(Some(&room_id), 1).pop();
-    let run_id = run.as_ref().map(|r| r.id.clone());
-    let mut record = run_review_get(store, room_id.clone(), run_id.clone())?;
     let plan = hub.review_plan(&room_id);
-    let steps = plan
-        .as_ref()
-        .map(|(_, text)| plan_steps(text))
-        .unwrap_or_default();
+    let steps = plan.as_ref().map(|(_, text)| plan_steps(text)).unwrap_or_default();
     let plan_version = match &plan {
         Some((seq, text)) if !steps.is_empty() => version(&format!("{seq}:{text}")),
         _ => "no-plan".into(),
     };
-    let git = workspace_git_status(hub, room_id).await.ok();
-    let changes = git
-        .iter()
-        .flat_map(GitStatus::review_paths)
-        .map(|(path, status)| format!("{path}:{status}"))
-        .collect::<Vec<_>>()
-        .join("|");
-    let diff_version = version(&format!(
-        "{}:{changes}",
-        run_id.as_deref().unwrap_or("no-run")
-    ));
-    // Версии внутри уже сохранённых замечаний не меняются.
-    if let Some(id) = run_id {
-        record.run_id = id;
-    }
-    record.plan_version = plan_version.clone();
-    record.diff_version = diff_version.clone();
+    let file = {
+        let _lock = store.lock.lock().map_err(|_| "Хранилище решений занято".to_string())?;
+        store.read()?
+    };
+    let key = review_key(&room_id, run.as_ref().map_or("", |run| run.id.as_str()));
+    let (mut sent, notes): (Vec<_>, Vec<_>) = notes_of(&file, &room_id).into_iter().partition(|note| note.resolved);
+    sent.drain(..sent.len().saturating_sub(MAX_SENT));
     Ok(ReviewContext {
-        run,
-        record,
-        git,
-        steps,
+        decision: file.rooms.get(&key).and_then(|record| record.decision.clone()),
+        commands: hub.last_commands(&room_id),
         has_plan: plan.is_some(),
-        plan_version,
-        diff_version,
+        run, steps, plan_version, notes, sent,
     })
 }
 

@@ -25,7 +25,7 @@ function syncInspectorSection(current) {
   const host = $('inspector');
   const dropdown = $('inspector-section');
   if (!dropdown.options.length) {
-    for (const [title,views] of [[tr('Проект'),['project-files','tasks','preview','review','changes']],[tr('Инструменты'),['activity','workspace','files','terminal','browse','plugins']]]) {
+    for (const [title,views] of [[tr('Проект'),['project-files','tasks','preview','changes']],[tr('Инструменты'),['activity','workspace','files','terminal','browse','plugins']]]) {
       const group = node('optgroup');group.label=title;
       for(const id of views) group.append(new Option(toolTitles[id],id));
       dropdown.append(group);
@@ -38,7 +38,7 @@ function syncInspectorSection(current) {
   if (host.dataset.section === view) return;
   host.dataset.section = view;
   dropdown.value = view;
-  const id = {review:'open-run-review',preview:'open-preview','project-files':'open-project-files',tasks:'open-tasks'}[view];
+  const id = {preview:'open-preview','project-files':'open-project-files',tasks:'open-tasks'}[view];
   const glyph = document.querySelector(id ? `#${id} svg` : `.workspace-toolbar [data-panel="${view}"] svg`);
   $('inspector-symbol').replaceChildren(glyph ? glyph.cloneNode(true) : inspectorGlyph('check'));
 }

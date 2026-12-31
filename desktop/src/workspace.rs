@@ -637,11 +637,6 @@ pub struct GitStatus {
 }
 
 impl GitStatus {
-    pub(crate) fn review_paths(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.changes.iter().filter(|_| self.repository)
-            .map(|c| (c.path.as_str(), c.status.as_str()))
-    }
-
     pub(crate) fn branch_name(&self) -> Option<&str> {
         self.branch.as_deref()
     }

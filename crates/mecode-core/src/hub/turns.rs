@@ -53,6 +53,11 @@ impl Hub {
         self.deliver(room_id, text, opts, None)
     }
 
+    /// Сообщение одному агенту: имена через «@» в тексте адресата не меняют.
+    pub fn send_to(self: &Arc<Self>, room_id: &str, text: &str, agent: AgentId) -> anyhow::Result<Message> {
+        self.deliver(room_id, text, SendOptions::default(), Some(agent))
+    }
+
     /// `only` — единственный адресат, что бы ни было написано в тексте.
     pub(super) fn deliver(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions, only: Option<AgentId>) -> anyhow::Result<Message> {
         let text = text.trim();

@@ -32,18 +32,17 @@
 #inspector .workspace-toolbar .icon-button[aria-pressed=true] {background:var(--selected);color:var(--accent);box-shadow:0 0 0 1px var(--ins-focus) inset}
 #inspector .inspector-body {padding:4px 14px 22px;min-width:0;overflow-wrap:break-word}
 #inspector .panel-content {padding:0;min-width:0;color:var(--body)}
-#inspector :is(.panel-content,.tasks-panel,.project-files-panel,.bb-row-text,.workspace-panel,.workspace-section,.review-section,.ins-card,.plan-board,.plugin-panel-card) > * {min-width:0;max-width:100%}
+#inspector :is(.panel-content,.tasks-panel,.project-files-panel,.bb-row-text,.workspace-panel,.workspace-section,.ins-card,.plan-board,.plugin-panel-card) > * {min-width:0;max-width:100%}
 #inspector :is(.panel-content,.agent-list) :is(h3,h4,p,ol,ul,summary,strong,small,code) {overflow-wrap:anywhere;word-break:normal}
 #inspector .panel-content :is(h3,h4) {font-size:13px;line-height:1.45;font-weight:620;color:var(--text);margin:0}
-#inspector :is(.run-review,.preview-panel,.tasks-panel,.project-files-panel,.workspace-panel,.change-review) {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#inspector :is(.preview-panel,.tasks-panel,.project-files-panel,.workspace-panel,.change-review) {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 #inspector :is(.ins-card,.agent-card,.workspace-section,.workspace-details,.review-card,.plan-board,.runs,.task-fold,.project-files-panel>.bb-card,.plugin-panel-card) {padding:13px;border:1px solid var(--ins-hair);border-radius:13px;background:var(--ins-card);margin:0;box-shadow:0 2px 6px -5px #0007}
 #inspector :is(.ins-help,.ins-hint,.empty-panel,.settings-note,.metric-sub) {margin:0;color:var(--ins-sub);font-size:12px;line-height:1.55}
 #inspector .ins-heading,.ins-heading h3 {display:flex;align-items:center;flex-wrap:wrap;gap:7px}
-#inspector .ins-heading>svg,.review-section summary>svg {color:var(--accent);flex:none}
 .ins-count {margin-left:auto;border-radius:6px;min-width:21px;padding:1px 5px;text-align:center;background:var(--hover);font:600 11px/1.6 'Segoe UI',sans-serif;color:var(--ins-sub)}
-#inspector .panel-content :is(.settings-status,.review-feedback,.run-review-status,.task-error) {margin:0;line-height:1.5;font-size:12px;overflow-wrap:anywhere}
-#inspector .panel-content :is(.settings-status,.run-review-status):not(:empty) {padding:9px;border-radius:9px;color:var(--body);background:var(--selected)}
-#inspector :is(.bb-card-body,.ins-count,.run-review-status,.settings-status,.run-review-notes,.task-error,.workspace-section):empty {display:none}
+#inspector .panel-content :is(.settings-status,.review-feedback,.task-error) {margin:0;line-height:1.5;font-size:12px;overflow-wrap:anywhere}
+#inspector .panel-content :is(.settings-status):not(:empty) {padding:9px;border-radius:9px;color:var(--body);background:var(--selected)}
+#inspector :is(.bb-card-body,.ins-count,.settings-status,.task-error,.workspace-section):empty {display:none}
 #inspector #panel-content :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea,select) {border:1px solid var(--ins-hair);background:var(--ins-fill);color:var(--text);border-radius:8px;padding:8px 10px;font:400 13px/1.45 'Segoe UI',sans-serif;min-height:36px;max-width:100%;min-width:0}
 #inspector #panel-content :is(input:not([type=checkbox]),textarea,select):focus {outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--ins-focus)}
 #inspector #panel-content :is(input,textarea)::placeholder {color:var(--muted);opacity:.86}
@@ -59,41 +58,6 @@
 #inspector .bb-row-text strong {font-size:13px;font-weight:600;line-height:1.4}
 #inspector .bb-row-text small {display:block;margin-top:3px;line-height:1.55;overflow-wrap:anywhere}
 /* Check a run: compact overview, always reachable editor and scoped decisions. */
-#inspector .ins-card.review-overview {padding:0;overflow:hidden}
-#inspector .run-review-header {display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap;padding:13px}
-.run-review-header strong {font-size:13px;font-weight:640;color:var(--text)}
-.review-branch {display:block;margin:-6px 13px 11px;color:var(--ins-sub);font-size:12px}
-.review-decision {font-size:11px;font-weight:550;padding:2px 8px;border-radius:12px;color:var(--ins-sub);background:var(--hover)}
-.review-decision[data-value=accepted],.review-section[data-status=ok] .review-section-meta {color:var(--ins-good)}
-.review-decision[data-value=changes_requested],.review-section[data-status=running] .review-section-meta {color:var(--accent)}
-.review-section[data-status=failed] .review-section-meta,#inspector .panel-content .run-review-error {color:var(--ins-bad)}
-.review-section {border-top:1px solid var(--line);padding:0 13px}
-.review-section[open] {padding-bottom:12px}
-.review-section>summary {display:flex;align-items:center;cursor:pointer;gap:8px;list-style:none;padding:11px 13px;margin:0 -13px;outline-offset:-3px}
-.review-section>summary:hover {background:var(--hover)}
-.review-section>summary strong {font-weight:550;font-size:12.5px;color:var(--body)}
-.review-section>summary::after {content:'';flex:none;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 2px}
-.review-section[open]>summary::after {transform:rotate(45deg) translateY(-2px)}
-.review-section-meta {margin-left:auto;color:var(--ins-sub);font-size:11.5px;text-align:right;overflow-wrap:normal}
-#inspector .review-section :is(.run-review-plan,.settings-list) {font-size:12px;line-height:1.55;margin:5px 0}
-#inspector .review-section .run-review-step-status {font-size:11px}
-#inspector .run-review-step {flex-wrap:wrap}
-#inspector .run-review-step-text {flex:1 1 110px}
-#inspector .run-review-file {flex-wrap:wrap}
-#inspector .run-review-file-button {flex:1 1 100px;min-width:0;overflow-wrap:anywhere;font-size:12px}
-#inspector .run-review-file .bb-button {min-height:28px;padding:4px 7px;font-size:11px}
-#inspector .run-review-diff-header {flex-wrap:wrap;background:var(--raised)}
-#inspector .review-compose {display:grid;gap:9px;grid-template-columns:minmax(0,1fr)}
-#inspector .review-compose .ins-heading {margin-bottom:3px}
-#inspector .review-compose :is(select,textarea,.bb-button) {width:100%}
-#inspector .review-compose .run-review-note-text {min-height:82px;resize:vertical}
-#inspector .run-review-note {border:1px solid var(--selected-border);padding:7px 9px;background:var(--ins-fill);border-radius:8px;overflow-wrap:anywhere}
-#inspector .run-review-notes {gap:9px;margin:0;grid-template-columns:minmax(0,1fr)}
-#inspector .run-review-note .bb-button {width:auto;min-height:26px;padding:3px 6px;color:var(--ins-bad);font-size:11px}
-#inspector .run-review-actions {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);gap:8px}
-#inspector #panel-content .run-review-actions .bb-button {padding-inline:6px}
-#inspector #panel-content .run-review-actions .review-reset {grid-column:1/-1;background:transparent;border:0;color:var(--muted);font-size:11.5px;min-height:25px;padding:2px}
-#inspector #panel-content .run-review-actions .review-reset:hover {color:var(--ins-bad)}
 /* Local preview */
 #inspector .preview-launch,.preview-output {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 #inspector .preview-launch .ins-heading {justify-content:space-between}
@@ -157,11 +121,7 @@
   #inspector-symbol {width:24px;height:24px}
   #inspector .preview-endpoint {grid-template-columns:minmax(0,1fr)}
   #inspector .preview-actions {grid-auto-flow:row}
-  #inspector .review-section {padding-inline:10px}
-  #inspector .review-section summary {margin-inline:-10px;padding-inline:10px}
   #inspector .preview-launch .ins-heading {gap:5px}
-  #inspector .review-section-meta {font-size:11px}
-  #inspector .review-section>summary {gap:6px}
 }
 @container inspector (min-width:480px) {
   #inspector :is(.inspector-dock,.inspector-body) {padding-inline:19px}
@@ -171,8 +131,4 @@
   #inspector .project-file .bb-row-text {grid-column:auto}
   #inspector .workspace-details {grid-template-columns:minmax(95px,.75fr) minmax(0,2fr);gap:12px}
   #inspector .workspace-details dd:not(:last-child) {padding:0;border:0;margin:0}
-  #inspector .review-compose {grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center}
-  #inspector .review-compose :is(.run-review-note-text,.run-review-notes,.bb-button) {grid-column:1/-1}
-  #inspector .review-compose>.bb-button {width:auto;justify-self:end}
-  #inspector .review-section>summary {padding-block:13px}
 }
