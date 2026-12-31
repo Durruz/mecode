@@ -145,13 +145,6 @@ def main():
                 print("--- output of the window\n" + (SHOTS / "log.txt").read_text(errors="replace")[-6000:], flush=True)
                 raise
             finally:
-                if os.environ.get("MECODE_SHOW"):
-                    import base64
-                    for shot in sorted(SHOTS.glob("*.png")):
-                        small = subprocess.run(["convert", str(shot), "-resize", "1000x", "-quality", "55", "jpg:-"], capture_output=True, check=False).stdout
-                        text = base64.b64encode(small).decode()
-                        for at in range(0, len(text), 3000):
-                            print(f"PIC {shot.stem} {at} {text[at:at + 3000]}")
                 for process in reversed(started):
                     process.terminate()
                 subprocess.run(["pulseaudio", "--kill"], check=False)
