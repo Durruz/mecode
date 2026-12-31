@@ -27,6 +27,7 @@ cp "$app/mecode.png" "$share/icons/hicolor/1024x1024/apps/"
 cp "$app/mecode.desktop" "$share/applications/"
 cp LICENSE "$libs/"
 cp "$5" "$app/usr/bin/whisper-cli"
+[ -z "$7" ] || cp "$7" "$app/usr/bin/whisper-cli-avx2"
 cp "$6" "$libs/LICENSE-whisper.cpp"
 for file in desktop/freehand/LICENSE desktop/freehand/THIRD_PARTY_NOTICES.md \
     desktop/freehand/*.py desktop/freehand/freehand/*.py desktop/freehand/freehand/prompt.md \

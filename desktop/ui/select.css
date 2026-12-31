@@ -70,3 +70,15 @@
     @starting-style { :root:not([data-motion-input=keyboard], [data-animations=false], [data-animations=off]) ::picker(select):popover-open { opacity: 0; translate: 0 -5px; } }
   }
 }
+
+/* Движок окна в Linux и Safari в iPhone такого вида не умеют: открытый список рисует система, а поле остаётся нашим. */
+@supports not (appearance: base-select) {
+  select:not([multiple], [size], .context-compact-at) {
+    padding-inline-end: 23px !important;
+    appearance: none !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b8a83' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") !important;
+    background-position: right 7px center !important;
+    background-size: 11px !important;
+    background-repeat: no-repeat !important;
+  }
+}

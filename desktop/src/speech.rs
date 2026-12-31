@@ -30,7 +30,15 @@ const CLI: &str = if cfg!(target_os = "linux") { "whisper-cli" } else { "whisper
 fn engine_path(root: &Path) -> PathBuf {
     #[cfg(target_os = "linux")]
     {
-        if let Some(bundled) = std::env::current_exe().ok().and_then(|p| p.parent().map(|dir| dir.join(CLI))) {
+        // Рядом с программой лежат две сборки: обычная и для процессоров с AVX2, она в несколько раз быстрее.
+        #[cfg(target_arch = "x86_64")]
+        let fast = std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c") && std::is_x86_feature_detected!("bmi2");
+        #[cfg(not(target_arch = "x86_64"))]
+        let fast = false;
+        let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned)).unwrap_or_default();
+        for name in [fast.then_some("whisper-cli-avx2"), Some(CLI)].into_iter().flatten() {
+            let bundled = beside.join(name);
             if crate::setup::executable(&bundled) { return bundled; }
         }
         if let Some(found) = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())

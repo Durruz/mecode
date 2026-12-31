@@ -222,7 +222,10 @@ def check(window, project, recording):
 
     window.run("mecodeViews.show('canvas')")
     window.wait("mecodeCanvas.isOpen()")
-    window.run("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Got it')?.click()")
+    # The first time the canvas explains itself in a dialog.
+    window.wait("document.querySelector('dialog.canvas-guide[open]')&&1")
+    window.run("[...document.querySelectorAll('dialog.canvas-guide button')].find(b=>b.textContent.trim()==='Got it').click()")
+    window.wait("!document.querySelector('dialog[open]')")
     window.run("mecodeCanvas.show(args[0])", window.run("return [...rooms.keys()][0]"))
     window.wait("document.querySelector('.canvas-window .cw-body')")
     picture("board")
