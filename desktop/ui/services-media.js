@@ -43,7 +43,8 @@ async function speechWave(sound){
   source.start();
   return encodeWave((await mono.startRendering()).getChannelData(0));
 }
-// Движок окна в Linux не умеет MediaRecorder. Там запись собирается из самих отсчётов, кодеки системы не нужны.
+// Движок окна в Linux не умеет MediaRecorder: создать его можно, а запись не начнётся. Там она собирается из самих
+// отсчётов, и кодеки системы не нужны.
 class WaveRecorder{
   state="inactive";mimeType=readyWave;parts=[];
   constructor(stream){this.stream=stream;}
@@ -69,10 +70,7 @@ class WaveRecorder{
     this.onstop?.();
   }
 }
-function voiceRecorder(stream){
-  try{return new MediaRecorder(stream);}
-  catch{return new WaveRecorder(stream);}
-}
+const voiceRecorder=stream=>globalThis.MECODE_OS==="linux"?new WaveRecorder(stream):new MediaRecorder(stream);
 async function prepareSpeech(blob){
   if(!blob || !blob.size || blob.size>40*1024*1024)throw Error(tr("Выберите непустое аудио до 40 МБ."));
   let wav=blob;

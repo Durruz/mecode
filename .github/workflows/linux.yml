@@ -45,8 +45,8 @@ jobs:
           sudo apt-get install -y -qq webkit2gtk-driver patchelf
           mkdir -p dist/driver
           cp /usr/bin/WebKitWebDriver dist/driver/
-          # Only ICU, every system has its own version of it. An old copy of a common library would break the driver there.
-          ldd dist/driver/WebKitWebDriver | awk '$1 ~ /^libicu/ {print $3}' | xargs -I{} cp {} dist/driver/
+          # Only what other systems lack: each has its own version of ICU. An old copy of a common library would break the driver.
+          ldd dist/driver/WebKitWebDriver | awk '$1 ~ /^lib(icu|atomic)/ {print $3}' | xargs -I{} cp {} dist/driver/
           patchelf --force-rpath --set-rpath '$ORIGIN' dist/driver/WebKitWebDriver
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

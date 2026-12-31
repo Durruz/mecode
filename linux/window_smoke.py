@@ -75,6 +75,11 @@ class Window:
             time.sleep(every)
         raise AssertionError(f"not in {seconds} s: {expression}\n" + self.run("return document.body.innerText.slice(-1500)"))
 
+    def click(self, selector):
+        """A real click: sound does not start without one."""
+        found = self.send("POST", self.session + "/element", {"using": "css selector", "value": selector})
+        self.send("POST", f"{self.session}/element/{next(iter(found.values()))}/click", {}, 30)
+
     def close(self):
         self.send("DELETE", self.session)
 
@@ -213,7 +218,7 @@ def check(window, project, recording):
     window.wait("activeId && !$('draft').disabled")
     window.run("settingInvoke('speech_install',{model:'small'}).catch(e=>{window.speechProblem=String(e)});return 1")
     window.wait("(()=>{if(window.speechProblem)throw Error(speechProblem);return settingInvoke('speech_status').then(s=>s.models[0].installed)})()", 180, 1)
-    window.run("$('voice-input').click()")
+    window.click("#voice-input")
     # GTK asks once per window: Alt+Y is «Yes».
     time.sleep(1.5)
     picture("question")
@@ -222,7 +227,7 @@ def check(window, project, recording):
     subprocess.run(["paplay", "--device=voice", str(recording)], check=True)
     picture("voice")
     spoken = time.monotonic()
-    window.run("$('voice-input').click()")
+    window.click("#voice-input")
     text = window.wait("(()=>{const e=$('inline-error');if(e&&!e.hidden&&e.textContent)throw Error(e.textContent);return $('draft').value})()", 220, 0.5)
     picture("dictated")
     assert "country" in text.lower(), text

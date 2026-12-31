@@ -40,13 +40,12 @@ test("Speech PCM16 header, signed samples and clipping",()=>{
   assert.deepEqual(Array.from({length:6},(_,i)=>buf.readInt16LE(44+2*i)),[-32768,-32768,0,16384,32767,32767]);
 });
 
-test("without MediaRecorder the voice is collected from samples and needs no codecs", async () => {
-  // Так ведёт себя окно в Linux: MediaRecorder есть, но создать его нельзя.
+test("on Linux the voice is collected from samples and needs no codecs", async () => {
   let tap;
   const node = {connect() {}};
   Object.assign(media, {
-    Blob, queueMicrotask,
-    MediaRecorder: class { constructor() { throw Error("unsupported"); } },
+    Blob, MECODE_OS: "linux",
+    MediaRecorder: class { start() { throw Error("The MediaRecorder is unsupported on this platform"); } },
     AudioContext: class { sampleRate = 48000; destination = node; createMediaStreamSource() { return node; } createScriptProcessor() { return tap = {connect() {}}; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } },
     AudioBuffer: class { constructor({length, sampleRate}) { this.data = new Float32Array(length); this.duration = length / sampleRate; } copyToChannel(part, _, at) { this.data.set(part, at); } },
     OfflineAudioContext: class {
