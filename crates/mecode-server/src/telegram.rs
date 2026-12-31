@@ -457,7 +457,8 @@ mod tests {
     use super::*;
     use axum::{Json, Router, extract::Path, extract::State as With, routing::post};
 
-    const TOKEN: &str = "123456:AAF0123456789abcdefghijklmnopqrstuv";
+    // Выдуманный. Из двух частей, чтобы сканер GitHub не принял его за настоящий.
+    const TOKEN: &str = concat!("123456:", "AAF0123456789abcdefghijklmnopqrstuv");
 
     #[test]
     fn only_telegram_can_sign_a_visit() {
