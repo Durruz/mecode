@@ -2497,8 +2497,10 @@ function applyEvent(event) {
   } else if(event.type==="agent_progress" && room?.busy.includes(event.agent)){
     const entry=turnEntry(id,event.agent,true);
     entry.last=Date.now();
+    const stuck=entry.stuck||0;
     rememberAction(entry,event.text,true);
     refreshLiveTurns();
+    if(stuck!==entry.stuck)renderControls();
     if (activeId === id) renderContextPopover(room);
   } else if (event.type === "agent_plan" && room) {
     const entry = turnEntry(id, event.agent, true);

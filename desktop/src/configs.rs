@@ -556,7 +556,7 @@ mod tests {
                 },
                 claude_api: None,
                 chat_api: None,
-                freehand_source: None,
+                freehand_source: None, pace: None,
                 archived: false,
             },
         );
@@ -587,7 +587,7 @@ mod tests {
                 },
                 claude_api: None,
                 chat_api: None,
-                freehand_source: None,
+                freehand_source: None, pace: None,
                 archived: false,
             },
         );

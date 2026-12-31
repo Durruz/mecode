@@ -1,7 +1,7 @@
 //! OpenAI-compatible profiles. Workspace tools require explicit per-room opt-in.
 pub(crate) mod project;
 use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_identified}};
-use crate::{AgentId, AgentSettings, Message, tokens::TurnUsage};
+use crate::{AgentId, AgentSettings, Message, pace::{Gate, Queue, unexplained}, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -190,6 +190,7 @@ impl ChatApi {
         &self,
         spec: TurnSpec,
         key: Option<String>,
+        gate: &Gate,
         tx: Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<()> {
@@ -202,10 +203,11 @@ impl ChatApi {
         let messages =
             json!([{"role":"system","content":system},{"role":"user","content":spec.prompt}]);
         let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
+        let queue = Queue::new(gate, &tx);
         let result = tokio::select! {
             biased;
             _=cancel.cancelled()=>bail!("Запрос остановлен"),
-            data=complete(&self.base_url,key.as_deref(),model,messages,self.generation.as_ref())=>data?,
+            data=complete(&self.base_url,key.as_deref(),model,messages,self.generation.as_ref(),Some(&queue))=>data?,
         };
         if let Some(usage) = usage(&result, model) {
             let _ = tx.send(AgentEvent::Usage(usage)).await;
@@ -243,7 +245,7 @@ fn validate_key(s: &str) -> Result<()> {
 
 pub(crate) const MODEL_NOT_READY: &str = "Локальная модель не готова (HTTP 400). Проверьте выбранную модель, дождитесь загрузки на сервере и повторите запрос.";
 
-async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<Value> {
+async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Option<&Queue<'_>>) -> Result<Value> {
     let base = endpoint(base)?;
     let seconds = if body.is_some() { 300 } else { 15 };
     let mut builder = reqwest::Client::builder()
@@ -283,29 +285,39 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
         },
         &host_name,
     );
-    // Retry a failed connection before submission. A lost POST response may
-    // have already incurred usage, so never replay it after transmission.
-    let first = send().await;
-    let retry = match &first {
-        Err(e) => e.downcast_ref::<reqwest::Error>().is_some_and(|err| err.is_connect()),
-        Ok(response) => body.is_none() && matches!(response.status, 502..=504),
-    };
-    let identified = if retry {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        send().await
-    } else {
-        first
-    }
-    .map_err(|e| {
-        if e.is::<super::claude_api::ResponseTooLarge>() {
-            e
-        } else if e.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_timeout()) {
-            anyhow::anyhow!("Время ожидания API истекло")
+    let bytes = body.as_ref().map_or(0, |body| body.to_string().len());
+    let identified = loop {
+        if let Some(queue) = queue { queue.enter(bytes).await?; }
+        // Retry a failed connection before submission. A lost POST response may
+        // have already incurred usage, so never replay it after transmission.
+        let first = send().await;
+        let retry = match &first {
+            Err(e) => e.downcast_ref::<reqwest::Error>().is_some_and(|err| err.is_connect()),
+            Ok(response) => body.is_none() && matches!(response.status, 502..=504),
+        };
+        let answer = if retry {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send().await
         } else {
-            anyhow::anyhow!("Не удалось подключиться. Проверьте адрес, запуск сервера и TLS.")
+            first
         }
-    })?;
+        .map_err(|e| {
+            if e.is::<super::claude_api::ResponseTooLarge>() {
+                e
+            } else if e.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_timeout()) {
+                anyhow::anyhow!("Время ожидания API истекло")
+            } else {
+                anyhow::anyhow!("Не удалось подключиться. Проверьте адрес, запуск сервера и TLS.")
+            }
+        })?;
+        // Отказ по частоте и отказ без объяснения модель не запускали: повтор ничего не удвоит.
+        if let Some(queue) = queue && queue.again(answer.status, &answer.body, answer.retry_after).await { continue; }
+        break answer;
+    };
     let status = identified.status;
+    if status == 400 && identified.body.trim().is_empty() && let Some(body) = &body {
+        bail!("{}", unexplained(body["model"].as_str().unwrap_or_default(), bytes, &identified.request_id));
+    }
     if !(200..=299).contains(&status) {
         if status == 400 && ClaudeApi::loopback(&host)
             && identified.body.to_ascii_lowercase().contains("this model is not ready") {
@@ -327,12 +339,16 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>) -> Result<V
         };
         bail!("HTTP {}. {reason}", status);
     }
-    serde_json::from_str(&identified.body)
-        .map_err(|_| anyhow::anyhow!("Сервер не вернул JSON. Проверьте базовый URL API."))
+    let value: Value = serde_json::from_str(&identified.body)
+        .map_err(|_| anyhow::anyhow!("Сервер не вернул JSON. Проверьте базовый URL API."))?;
+    if let Some(queue) = queue {
+        queue.answered(usage(&value, "").map_or(0, |usage| usage.input_tokens + usage.output_tokens)).await;
+    }
+    Ok(value)
 }
 
 pub async fn catalog(base: &str, key: Option<&str>) -> Result<Vec<String>> {
-    let value = request(base, key, None).await?;
+    let value = request(base, key, None, None).await?;
     let list = value["data"]
         .as_array()
         .or_else(|| value["models"].as_array())
@@ -363,20 +379,21 @@ async fn complete(
     model: &str,
     messages: Value,
     generation: Option<&Generation>,
+    queue: Option<&Queue<'_>>,
 ) -> Result<Value> {
     ensure!(valid_model(model), "Укажите ID модели");
     let mut body = json!({"model":model,"messages":messages,"stream":false});
     if let Some(g) = generation {
         g.apply(&mut body)?;
     }
-    request(base, key, Some(body)).await
+    request(base, key, Some(body), queue).await
 }
 
 pub async fn probe(base: &str, key: Option<&str>, model: &str) -> anyhow::Result<String> {
     let ping = serde_json::json!([{"role": "user", "content": "Reply with OK only."}]);
     let first = tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        complete(base, key, model, ping, None),
+        complete(base, key, model, ping, None, None),
     )
     .await
     .context("Первый запрос проверки не завершился за 25 секунд.")??;
@@ -401,7 +418,7 @@ pub async fn probe(base: &str, key: Option<&str>, model: &str) -> anyhow::Result
     });
     let second = tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        request(base, key, Some(body)),
+        request(base, key, Some(body), None),
     )
     .await;
     match second {

@@ -134,6 +134,8 @@ function describeActivity(raw, starting=false) {
   if (parseChanges(value)) return {label:tr("Изменения файлов"),detail:first.replace(/^[^:]+: /,""),kind:"changes"};
   if (starting && progressPhases.has(value)) return {label:trCore(value),phase:value,detail:"",kind:"progress"};
   if (starting && crewPhase.test(value)) return {label:trCore(value),phase:"crew",detail:"",kind:"progress"};
+  const wait=starting && paceWait.exec(value);
+  if (wait) return {label:tr("Ждёт лимит"),until:Number(wait[1]),refused:Number(wait[2]||0),detail:"",kind:"pace"};
   const file=first.match(/^(Read|NotebookRead|Edit|MultiEdit|NotebookEdit|Write|файлы):\s*(.*)/i);
   if (file) {
     const read=/read/i.test(file[1]);
@@ -179,6 +181,9 @@ function describeActivity(raw, starting=false) {
   return {label:tr("Действие агента"),detail:trCore(first.slice(0,240)),kind:"other"};
 }
 
+// Очередь к сервису: до какого времени ждать и сколько раз подряд он отказал (pace.rs). Секунды считает окно.
+const paceWait=/^Ждёт лимит до (\d+)(?:, отказ (\d+))?$/; // i18n: слова ядра
+const paceLeft=(action,now)=>action.until>now?tr`Ждёт лимит, ${formatElapsed(Math.ceil((action.until-now)/1000)*1000)}`:action.label;
 // Ультракод: сколько помощников уже закончили. Число меняется, фаза та же.
 const crewPhase=/^Помощники: готово \d+ из \d+$/; // i18n: слова ядра
 // Фазы, о которых сообщает ядро, пока действие ещё не началось.
@@ -320,7 +325,7 @@ function liveTurn(room, agent, now=Date.now()) {
   const waiting=phase.shell && idle>=STALL_SECONDS;
   // Пока модель рассуждает, событий нет: несколько минут тишины здесь обычное дело.
   const warn=idle>=(phase.kind==="think"?THINK_SECONDS:STALL_SECONDS);
-  return {...phase,context:entry?.writing?"":activityContext(action),elapsed:entry?formatElapsed(now-entry.start):"",warn,
+  return {...phase,label:phase.kind==="pace"?paceLeft(phase,now):phase.label,context:entry?.writing?"":activityContext(action),elapsed:entry&&phase.kind!=="pace"?formatElapsed(now-entry.start):"",warn,
     warning:waiting?tr("Ждём результат команды · без обновлений ")+formatElapsed(now-entry.last):warn?tr("Нет новых событий ")+idle+tr(" с"):""};
 }
 
@@ -343,6 +348,8 @@ function rememberAction(entry,text,starting,now=Date.now()) {
   entry.lastAction=(entry.lastAction||0)+1;
   entry.action=describeActivity(text,starting);
   const event=entry.action;
+  // Ждать дольше минуты или сервис отказал снова: окно предложит не ждать (pace.js). Число — сколько отказов.
+  entry.stuck=event.kind!=="pace"?0:event.refused>1?event.refused:entry.stuck||Number(event.until-now>60000);
   const recent=entry.recent ||= [];
   const prev=recent.at(-1);
   // Следующее событие означает, что прежний шаг закончен.

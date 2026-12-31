@@ -291,3 +291,4 @@ button.mode-file:hover { border-color: var(--line-strong); color: var(--text); }
 .mode-trouble pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--page); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .mode-result .mode-trouble { margin: 10px 0 0; }
 .team-swap { max-width: 420px; margin-top: 6px; }
+.pace-offer > .team-swap { flex: 1 1 100%; margin-top: 0; }

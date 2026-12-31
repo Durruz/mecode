@@ -248,7 +248,8 @@ function appendIssueActions(card, issue, message) {
     return [[tr("Продолжить"), () => goOn(null), checking],
       waits ? [tr("Не продолжать"), () => wait(false)] : reset && [tr`Продолжить ${resumeTime(reset * 1000)}`, () => wait(true)],
       other && [tr`Продолжить с ${names[other]}`, () => handOver(roomId, agent, other)],
-      own && [tr("Аккаунты"), () => cliAccounts.open(agent)], !waits && retry];
+      own && [tr("Аккаунты"), () => cliAccounts.open(agent)],
+      providerInfo.get(agent)?.visible_models?.length > 1 && [tr("Другая модель"), () => openModelPicker(agent, roomId)], !waits && retry];
   };
   const plain = own && [tr("Включить обычную"), async () => {
     await saveCoreSettings({provider_options: {codex_plain_sandbox: true}});

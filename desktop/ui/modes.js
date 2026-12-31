@@ -286,6 +286,7 @@ function renderModes(place) {
   if (oldModes.size && connected) moveOldModes();
   renderAutoOffer(place);
   renderReturnOffer(place);
+  renderPaceOffer(place);
   renderComputerAsk(place);
   const room = rooms.get(place.id), mode = room || place === mainPlace ? shownMode(room) : "";
   const held = Object.values(modes).find(item => item.holds?.(room)), holding = Boolean(held), choosing = composerPanel === "mode-role" && composerPlace === place;
@@ -338,7 +339,7 @@ function paintModeSetup(box, room, view, place) {
       fix.dataset.key = "gap";
       fix.addEventListener("click", async () => {
         fix.disabled = true;
-        try { await setModeAccess(room.id, view.gap.agent, view.gap.access); }
+        try { await (view.gap.run ? view.gap.run() : setModeAccess(room.id, view.gap.agent, view.gap.access)); }
         catch (error) { showChatError(room.id, error); renderControls(); }
       });
       warn.append(" ", fix);

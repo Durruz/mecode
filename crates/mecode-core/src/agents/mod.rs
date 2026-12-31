@@ -391,6 +391,7 @@ pub(crate) async fn run_claude_api_turn(
     spec: TurnSpec,
     api: &claude_api::ClaudeApi,
     key: &str,
+    gate: &crate::pace::Gate,
     live: Option<ApiSeat<'_>>,
     tx: Sender<AgentEvent>,
     cancel: CancellationToken,
@@ -408,7 +409,7 @@ pub(crate) async fn run_claude_api_turn(
         tracing::info!(
             "CCode: CLI не найден или принудительно отключён — ход идёт нативным agent_turn"
         );
-        return api.agent_turn(&spec, key, &tx, cancel).await;
+        return api.agent_turn(&spec, key, gate, &tx, cancel).await;
     }
     let base = api.gateway_base()?;
     let (pool, room, mut inbox) = live.map_or((None, "", None), |seat| (Some(seat.pool), seat.room, seat.inbox));

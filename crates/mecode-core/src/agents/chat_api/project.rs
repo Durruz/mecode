@@ -226,6 +226,7 @@ impl ChatApi {
         &self,
         spec: TurnSpec,
         key: Option<String>,
+        gate: &Gate,
         tx: Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Result<()> {
@@ -266,12 +267,13 @@ impl ChatApi {
             ..Default::default()
         });
         let counts = &totals;
+        let queue = &Queue::new(gate, &tx);
         let send = |mut body: Value| async move {
             body["stream"] = json!(false);
             if let Some(g) = &self.generation {
                 g.apply(&mut body)?;
             }
-            let response = request(&self.base_url, key, Some(body)).await?;
+            let response = request(&self.base_url, key, Some(body), Some(queue)).await?;
             if let Some(u) = usage(&response, model) {
                 let mut total = counts.lock().unwrap();
                 total.input_tokens = total.input_tokens.saturating_add(u.input_tokens);

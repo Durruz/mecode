@@ -28,7 +28,7 @@ function modesContext({agents = ["claude", "codex", "acp-deep"], ...extra} = {})
     roomPath: (id, tail = "") => "/api/rooms/" + id + tail, request: async (path, method, body) => { asked.push([method, path, body]); },
     localStorage: {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)}, ...extra
   });
-  for (const file of ["modes.js", "pair.js", "team.js", "pilot.js"]) vm.runInContext(ui(file), ctx);
+  for (const file of ["modes.js", "pair.js", "team.js", "pilot.js", "pace.js"]) vm.runInContext(ui(file), ctx);
   /** Всё, что ушло в ядро, и то же самое после перезапуска окна: чаты хранят выбор сами. */
   return {ctx, saved, asked, get: name => vm.runInContext(name, ctx)};
 }

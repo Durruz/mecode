@@ -71,7 +71,7 @@ async fn query(mut cmd: Command, seconds: u64) -> anyhow::Result<Value> {
 }
 
 pub(crate) async fn run(
-    data: &Path, models: &[String], spec: TurnSpec, tx: Sender<AgentEvent>, cancel: CancellationToken,
+    data: &Path, models: &[String], spec: TurnSpec, gate: &crate::pace::Gate, tx: Sender<AgentEvent>, cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     ensure!(spec.settings.permission == Permission::Full,
         "FreeHand выполняет команды без песочницы. Для доверенного проекта выберите «Полный доступ» в чате. В режиме плана запуск недоступен.");
@@ -82,7 +82,7 @@ pub(crate) async fn run(
         &spec.settings.model
     };
     let request = json!({
-        "mcp": bridge::mcp(&spec.mcp_servers),
+        "mcp": bridge::mcp(&spec.mcp_servers), "pace": gate.request(),
         "plan_window": bridge::plan_window(model),
         "workspace": std::path::absolute(&spec.workspace)?, "session": spec.session, "model": model, "effort": spec.settings.effort,
         "prompt": format!("{}\n\n{}", spec.system, spec.prompt), "images": spec.images,
@@ -103,6 +103,7 @@ fn events(event: Value) -> Vec<AgentEvent> {
         Some("session") => event["id"].as_str().map(|id| AgentEvent::Session(id.into())).into_iter().collect(),
         Some("tool_start") => bridge::tool_start(&event),
         Some("shell_end") => vec![bridge::shell_end(event["text"].as_str().unwrap_or_default())],
+        Some("pace") => vec![crate::pace::waiting(count("until"), count("refused"))],
         Some("retry") => {
             let wait = event["wait_s"].as_f64().unwrap_or_default();
             vec![AgentEvent::Activity(format!("FreeHand: повтор запроса через {wait:.1} с"))]

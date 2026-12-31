@@ -99,6 +99,8 @@ struct WorkflowSignals {
     started: Option<oneshot::Sender<()>>,
     outcome: oneshot::Sender<WorkflowOutcome>,
     failure: Option<String>,
+    /// Лимит сервиса занят надолго: часть возьмёт запасное подключение, ждать не нужно.
+    leaves: bool,
 }
 
 impl RoomState {
@@ -151,6 +153,9 @@ pub struct ProviderInfo {
     pub claude_api: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_names: BTreeMap<String, String>,
+    /// Предел запросов в минуту и счётчик, в который они идут.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<crate::pace::Limit>,
     pub capabilities: Capabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visible_models: Option<Vec<String>>,
@@ -858,6 +863,7 @@ impl Hub {
                 chat_api: chat.is_some(),
                 claude_api: profile.is_some_and(|entry| entry.claude_api.is_some()),
                 model_names: chat.map(|api| api.model_names()).unwrap_or_default(),
+                limit: preferences.acp_profiles.limit(id).filter(|limit| limit.requests > 0 || limit.tokens > 0),
                 capabilities,
                 visible_models,
             }

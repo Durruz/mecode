@@ -186,6 +186,10 @@ class Agents:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if (Path(home) / "refuse").exists():  # сервис перегружен: 429 без Retry-After и без объяснения
+                    self.send_response(429)
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
                 tools = [tool["function"]["name"] for tool in body.get("tools", [])]
                 prompt, used = body["messages"][1]["content"], sum(m["role"] == "tool" for m in body["messages"])
                 files = []
@@ -224,6 +228,11 @@ class Agents:
         for name in ("claude", "codex", "api"):
             path = self.home / f"hold-{name}"
             path.touch() if name in who else path.unlink(missing_ok=True)
+
+    def refuse(self, on=True):
+        """Модель через API отвечает «слишком много запросов», пока не разрешат."""
+        path = self.home / "refuse"
+        path.touch() if on else path.unlink(missing_ok=True)
 
     def asked(self):
         return [json.loads(path.read_text("utf8")) for path in sorted(self.home.glob("asked-*.json"))]

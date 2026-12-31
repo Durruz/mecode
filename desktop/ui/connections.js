@@ -70,6 +70,9 @@ async function renderConnections(page,localOnly=false) {
     const api=p.chat_api || p.claude_api;
     const protocol=p.chat_api?"OpenAI Chat Completions":"Anthropic Messages";
     info.append(el("strong","",p.name+" · @"+p.alias),hint(protocol+" · "+(api.model || api.models?.[0] || "")+" · "+api.base_url));
+    // Предел запросов есть у платных сервисов, в окне локальных серверов он не нужен.
+    const pace=localOnly||!globalThis.paceSummary?"":paceSummary(id,profiles);
+    if(pace)info.append(hint(pace));
     const state=el("span","cx-state",p.archived?tr("Отключён"):tr("Включён"));
     state.classList.toggle("enabled",!p.archived);
     const toggle=button(p.archived?tr("Включить"):tr("Отключить"),async()=>{
@@ -112,7 +115,7 @@ async function renderConnections(page,localOnly=false) {
   function show(id=null) {
     const prior=profiles[id], api=prior?.chat_api;
     if(prior?.claude_api){
-      editor.replaceChildren(editClaudeApiProfile(id,prior,"connections"));
+      editor.replaceChildren(editClaudeApiProfile(id,prior,"connections"),paceCard(id,profiles,()=>openSettingsSection("connections")));
       editor.scrollIntoView({block:"start"});
       return;
     }
@@ -156,6 +159,7 @@ async function renderConnections(page,localOnly=false) {
     const limit=number(tr("Лимит токенов ответа"),1,131072,api?.generation?.max_tokens??2048);
     enabled.onchange=()=>{for(const f of [temp,top,limit])f.disabled=!enabled.checked;};
     generation.append(el("summary","",tr("Параметры генерации")),generationLabel,options,hint(tr("Если выключено, используются настройки сервера. Проверочный запрос выполняется без этих параметров.")));
+    const pace=localOnly?null:paceFields(id,profiles,()=>base.value.trim());
     const remove=el("input");remove.type="checkbox";
     const forget=el("label","cx-forget");
     forget.append(remove,document.createTextNode(tr("Удалить сохранённый ключ при сохранении")));
@@ -227,6 +231,7 @@ async function renderConnections(page,localOnly=false) {
     let anthropicBase, effective;
     function syncFormat(){
       if(!unified)return;
+      pace?.paint();
       const auto=format.value==="auto";
       const endpoint=connectionEndpoint(base.value,auto?"":format.value);
       effective=endpoint.format;
@@ -321,7 +326,7 @@ async function renderConnections(page,localOnly=false) {
       if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error(tr("Укажите название и псевдоним строчными латинскими буквами без @."));
       const models=connectionModels(model.value,available);
       if(remove.checked && !await confirmChatAction(tr("Удалить ключ?"),tr("Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново."),tr("Удалить")))return;
-      if(enabled.checked && ![temp,top,limit].every(f=>f.reportValidity()))return;
+      if(enabled.checked && ![temp,top,limit].every(f=>f.reportValidity()) || pace && !pace.valid())return;
       const params=enabled.checked?{temperature_percent:Math.round(temp.valueAsNumber*100),top_p_percent:Math.round(top.valueAsNumber*100),max_tokens:limit.valueAsNumber}:null;
       form.disabled=true;
       const savedId=await settingInvoke("chat_save",{connection:{
@@ -330,6 +335,7 @@ async function renderConnections(page,localOnly=false) {
       }});
       key.value="";
       if(!savedId)return;
+      if(pace)await savePace(savedId,pace.value(),prior?.pace);
       try {await loadAcpProfiles();} catch {report(tr("Профиль сохранён. Откройте настройки заново для обновления списка."));return;}
       if(page.isConnected)await openSettingsSection("connections");
     }),"send");
@@ -358,7 +364,9 @@ async function renderConnections(page,localOnly=false) {
         ? tr("Для сохранения ключа нужна системная связка ключей и secret-tool. В конфигурацию ключ не записывается.")
         : tr("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается.")));
     if(api?.keyed)form.append(forget);
-    form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,generation,status,actions);
+    form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,generation);
+    if(pace)form.append(pace.node);
+    form.append(status,actions);
     card.append(title);
     if(unified)card.append(controls);
     card.append(form);

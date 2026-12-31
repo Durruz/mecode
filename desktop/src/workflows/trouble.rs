@@ -3,7 +3,7 @@
 use super::crew::worker_settings;
 use super::team::{listed, planned_files, TeamTask, MAX_INSTRUCTION};
 use super::*;
-use mecode_core::issue::{classify, Issue};
+use mecode_core::issue::{classify, Issue, Kind};
 use mecode_core::{say_format, words::say, AgentSettings, Permission};
 use serde_json::Value;
 
@@ -66,13 +66,23 @@ impl TeamPlan {
         });
     }
 
-    /// Запасная модель включена: первый сбой повторяет тот же исполнитель, после второго часть берёт запасной. `true` — шаг начнётся сам.
+    /// Запасное подключение исполнителя: его выбирают в карточке подключения на случай занятого лимита.
+    pub(super) fn stand_in(&self, hub: &Hub, i: usize) -> Option<AgentId> {
+        if self.autopilot || self.read_only_step(i) || self.tasks[i].spare { return None; }
+        let checker = self.review.then(|| self.tasks[self.worker_end()].target);
+        hub.spare_connection(self.tasks[i].target).filter(|spare| Some(*spare) != checker)
+    }
+
+    /// Запасная модель включена: первый сбой повторяет тот же исполнитель, после второго часть берёт запасной. Лимит сервиса занят
+    /// надолго — запасное подключение берёт часть сразу. `true` — шаг начнётся сам.
     pub(super) fn rescue(&mut self, hub: &Hub, room: &str, i: usize) -> bool {
-        let Some(spare) = self.spare.filter(|_| !self.read_only_step(i) && self.turns < self.limit()) else { return false };
+        let limited = self.tasks[i].trouble.as_ref().is_some_and(|known| known.issue.is_some_and(|issue| issue.id == Kind::Limit));
+        let stand_in = self.stand_in(hub, i).filter(|_| limited);
+        let Some(spare) = stand_in.or(self.spare).filter(|_| !self.read_only_step(i) && self.turns < self.limit()) else { return false };
         if self.max_tokens > 0 && self.tokens >= self.max_tokens { return false; }
         let task = &self.tasks[i];
         let times = task.trouble.as_ref().map_or(0, |known| known.times);
-        if times < PATIENCE {
+        if stand_in.is_none() && times < PATIENCE {
             self.note(format!("{}: сбой, пробуем ещё раз", self.tasks[i].role));
             return true;
         }
@@ -82,13 +92,14 @@ impl TeamPlan {
         let Ok(own) = worker_settings(hub, room, spare) else { return false };
         let task = &mut self.tasks[i];
         (task.target, task.settings, task.spare) = (spare, Some(own), true);
-        let text = format!("{}: второй сбой подряд, часть берёт запасная модель ({})", task.role, spare.name());
+        let text = if stand_in.is_some() { format!("{}: лимит сервиса занят, часть берёт запасное подключение ({})", task.role, spare.name()) }
+            else { format!("{}: второй сбой подряд, часть берёт запасная модель ({})", task.role, spare.name()) };
         self.note(text);
         true
     }
 
-    /// Человек выбрал другую модель. Роль, задание и файлы остаются прежними, доступ — как у любого на этом месте.
-    pub(super) fn replace(&mut self, hub: &Hub, room: &str, i: usize, payload: &Value) -> Result<(), String> {
+    /// Кого человек поставил на это место: модель и доступ, как у любого здесь.
+    pub(super) fn successor(&self, hub: &Hub, room: &str, i: usize, payload: &Value) -> Result<(AgentId, AgentSettings), String> {
         let target: AgentId = serde_json::from_value(payload["target"].clone()).map_err(|_| "Выберите модель")?;
         if !hub.providers().iter().any(|p| p.id == target && p.enabled) { return Err("Агент недоступен".into()); }
         let reading = self.read_only_step(i);
@@ -98,12 +109,23 @@ impl TeamPlan {
         own.validate().map_err(|e| e.to_string())?;
         let end = self.worker_end();
         if !reading && self.review && self.tasks[end].target == target { return Err("Этот агент сверяет итог: свою работу он проверять не может. Выберите другого.".into()); }
+        Ok((target, own))
+    }
+
+    /// Человек выбрал другую модель. Роль, задание и файлы остаются прежними.
+    pub(super) fn replace(&mut self, i: usize, (target, own): (AgentId, AgentSettings)) {
         let task = &mut self.tasks[i];
-        (task.target, task.settings, task.spare) = (target, Some(own), false);
+        (task.target, task.settings, task.spare, task.next) = (target, Some(own), false, None);
         if let Some(trouble) = &mut task.trouble { trouble.times = 0; }
         let text = format!("{}: модель сменил человек ({})", task.role, target.name());
         self.note(text);
-        Ok(())
+    }
+
+    /// Исполнитель ждал лимит, и человек выбрал ему замену: он остановился, часть берёт выбранный.
+    pub(super) fn relieve(&mut self, i: usize) -> bool {
+        let Some(next) = self.tasks[i].next.take() else { return false };
+        self.replace(i, next);
+        true
     }
 
     /// Кому можно отдать часть: исполнители команды и запасной, кроме сорвавшегося и проверяющего.
@@ -305,8 +327,9 @@ mod tests {
             state.steps[1].status = StepStatus::Failed;
             let team = state.team.as_mut().unwrap();
             team.stumble(1, "HTTP 400: no details");
-            team.replace(&shop.hub, &shop.room, 1, &serde_json::json!({"target": "acp"})).unwrap();
-            assert!(team.replace(&shop.hub, &shop.room, 2, &serde_json::json!({"target": "claude"})).is_err(), "проверяющий свою работу не делает");
+            let chosen = team.successor(&shop.hub, &shop.room, 1, &serde_json::json!({"target": "acp"})).unwrap();
+            team.replace(1, chosen);
+            assert!(team.successor(&shop.hub, &shop.room, 2, &serde_json::json!({"target": "claude"})).is_err(), "проверяющий свою работу не делает");
             let active = Arc::new(Mutex::new(state));
             for i in [0, 1, 3] {
                 let revision = active.lock().unwrap().team.as_ref().unwrap().revision;
@@ -356,12 +379,39 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_limit_gives_the_part_to_the_spare_connection_at_once() {
+        let shop = shop();
+        tauri::async_runtime::block_on(async {
+            let id = |n: u128| AgentId::AcpProfile(uuid::Uuid::from_u128(n));
+            for (n, alias, pace) in [(1, "one", serde_json::json!({"requests": 60, "spare": id(2)})), (2, "two", serde_json::json!({"requests": 60}))] {
+                shop.hub.patch_preferences(serde_json::json!({"acp_profiles": {"entries": {id(n).name(): {"name": alias, "alias": alias, "launch": {"bin": "", "args": []},
+                    "chat_api": {"base_url": "https://example.org/v1", "models": ["m"], "keyed": false}, "pace": pace}}}})).unwrap();
+            }
+            let mut state = run(&shop, r#","in_turn":true"#);
+            let team = state.team.as_mut().unwrap();
+            assert_eq!(team.batch(&state.steps).unwrap(), [1], "у исполнителей один лимит: работают по очереди");
+            team.tasks[1].target = id(1);
+            assert_eq!([0, 1, 2, 3].map(|i| team.stand_in(&shop.hub, i)), [None, Some(id(2)), None, None]);
+            team.stumble(1, "HTTP 400");
+            assert!(!team.rescue(&shop.hub, &shop.room, 1), "другой сбой: решает человек");
+            team.stumble(1, "api.example.org is limiting requests from this account (HTTP 429)");
+            assert!(team.rescue(&shop.hub, &shop.room, 1) && team.tasks[1].target == id(2) && team.tasks[1].spare);
+            assert_eq!(team.stand_in(&shop.hub, 1), None, "второй раз часть сама не переходит");
+        });
+    }
+
+    #[test]
     fn the_spare_model_steps_in_after_the_second_failure() {
         let shop = shop();
         let mut state = run(&shop, "");
         let team = state.team.as_mut().unwrap();
         team.stumble(1, "сбой");
         assert!(!team.rescue(&shop.hub, &shop.room, 1), "запасную модель человек не выбирал");
+        // Человек выбрал замену, пока исполнитель ждал: сорвавшийся шаг сразу достаётся выбранному, и отсчёт сбоев начинается заново.
+        let chosen = team.successor(&shop.hub, &shop.room, 1, &serde_json::json!({"target": "acp"})).unwrap();
+        team.tasks[1].next = Some(chosen);
+        assert!(team.relieve(1) && !team.relieve(1));
+        assert_eq!((team.tasks[1].target, team.tasks[1].trouble.as_ref().unwrap().times), (AgentId::Acp, 0));
         let mut state = run(&shop, r#","spare":"acp""#);
         // Вторая часть уже готова: замена её не касается.
         (state.steps[2].status, state.completed_steps) = (StepStatus::Completed, 2);

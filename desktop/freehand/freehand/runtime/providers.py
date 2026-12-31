@@ -146,9 +146,18 @@ def check_json_reply(data: Any, complete: Callable[[dict[str, Any]], bool]) -> d
 class HTTPStatusError(Exception):
     """An API answered with an error status. call_model turns it into a ModelError and decides on retries."""
 
-    def __init__(self, status: int, body: str, retry_after: float | None = None) -> None:
+    def __init__(self, status: int, body: str, retry_after: float | None = None, request_id: str = "") -> None:
         super().__init__(f"HTTP {status}")
-        self.status, self.body, self.retry_after = status, body, retry_after
+        self.status, self.body, self.retry_after, self.request_id = status, body, retry_after, request_id
+
+
+def _request_id(headers: Any) -> str:
+    """The service's own number for a request: with it their support finds a refusal that gives no reason."""
+    for name in ("x-request-id", "request-id", "x-amzn-requestid", "x-correlation-id", "x-trace-id", "cf-ray"):
+        value = str(headers.get(name) or "") if headers else ""
+        if value:
+            return re.sub(r"[^\x21-\x7e]", "", value)[:100]
+    return ""
 
 
 def _retry_after(headers: Any) -> float | None:
@@ -734,7 +743,8 @@ def _post(agent: Any, url: str, headers: dict[str, str], body: dict[str, Any], r
                 finally:
                     agent._resp = None
     except urllib.error.HTTPError as exc:
-        raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers)) from None
+        raise HTTPStatusError(exc.code, exc.read().decode("utf-8", "replace"), _retry_after(exc.headers),
+                              _request_id(exc.headers)) from None
 
 
 # ----------------------------------------------------------------------------------------------------------------- #

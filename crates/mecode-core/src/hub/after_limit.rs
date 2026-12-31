@@ -44,6 +44,34 @@ impl Hub {
         st.room.resume = Some(Resume { agent, at });
     }
 
+    /// Подключение, которое человек заранее выбрал запасным. Работает, только если его не отключили и общего лимита у них нет.
+    pub fn spare_connection(&self, agent: AgentId) -> Option<AgentId> {
+        let preferences = self.preferences();
+        preferences.acp_profiles.spare(agent).filter(|spare| self.agent_enabled(&preferences, *spare))
+    }
+
+    /// Кому чат перейдёт сам, если лимит сервиса занят надолго. Режимы держат своих агентов, их шаг ждёт до конца.
+    /// Обратно к тому, от кого только что ушли, чат сам не возвращается.
+    pub(super) fn next_connection(&self, st: &RoomState, agent: AgentId) -> Option<AgentId> {
+        let room = &st.room;
+        let held = room.workflow || room.archived || room.cycle_ask.is_some() || room.cycle.as_ref().is_some_and(|run| run.pair.active()) || room.pair.as_ref().is_some_and(PairRun::active)
+            || room.persistent.as_ref().is_some_and(|run| run.active() || run.hold);
+        self.spare_connection(agent).filter(|spare| !held && room.moved_from != Some(*spare))
+    }
+
+    /// То же, что кнопка «Продолжить с …»: получатель меняется целиком, потом уходит просьба продолжить.
+    pub(super) fn hand_over(self: &Arc<Self>, room_id: &str, from: AgentId, to: AgentId) {
+        let name = |agent: AgentId, profiles: &crate::preferences::AcpProfiles| profiles.get(agent).map_or_else(|| (agent.display().to_owned(), agent.name()), |profile| (profile.name.clone(), profile.alias.clone()));
+        let profiles = self.preferences().acp_profiles;
+        let ((old, _), (_, alias)) = (name(from, &profiles), name(to, &profiles));
+        let moved = self.move_target(room_id, to.into(), Some(from)).and_then(|()| {
+            self.send(room_id, &say_format!("@{alias} продолжи задачу: {old} упёрся в лимит.", "@{alias} continue the task: {old} has hit its limit."), SendOptions::default())
+        });
+        if let Err(error) = moved && let Some(st) = self.rooms.lock().unwrap().get_mut(room_id) {
+            self.push(st, Author::System, MessageKind::Chat, format!("Не удалось перейти на запасное подключение: {error}"));
+        }
+    }
+
     /// Человек сам попросил продолжить этот чат, когда обновится лимит, или передумал.
     pub fn set_resume(self: &Arc<Self>, room_id: &str, agent: AgentId, wait: bool) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
@@ -269,6 +297,37 @@ mod tests {
             desk.hub.set_target(&desk.rooms[0], Target::Claude)?;
             assert_eq!(desk.hub.room(&desk.rooms[0])?.room.moved_from, None);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_busy_connection_gives_the_chat_to_the_spare_one() -> anyhow::Result<()> {
+        let desk = desk(true);
+        let id = |n: u128| AgentId::AcpProfile(uuid::Uuid::from_u128(n));
+        let save = |n: u128, alias: &str, pace: serde_json::Value| desk.hub.patch_preferences(json!({"acp_profiles": {"entries": {id(n).name(): {
+            "name": alias, "alias": alias, "launch": {"bin": "", "args": []}, "chat_api": {"base_url": "https://example.org/v1", "models": ["m"], "keyed": false}, "pace": pace}}}})).unwrap();
+        save(1, "one", json!({"requests": 60, "spare": id(2)}));
+        save(2, "two", json!({"requests": 60, "spare": id(1)}));
+        let state = || { let view = desk.hub.room(&desk.rooms[0]).unwrap(); (view.room.default_target.agent(), view.room.moved_from, view.queued, view.room.resume.is_some()) };
+        desk.hub.set_target(&desk.rooms[0], id(1).into())?;
+        fail(&desk, 0, id(1), "HTTP 429. Лимит подключения занят дольше минуты");
+        assert_eq!(state(), (Some(id(2)), Some(id(1)), vec![id(2)], false), "чат перешёл сам, прежнее подключение больше не отвечает");
+        assert!(desk.hub.messages(&desk.rooms[0])?.last().unwrap().text.starts_with("@two продолжи задачу: one"));
+        // Запасное тоже занято: по кругу чат не прыгает, дальше обычное ожидание.
+        desk.hub.turns.lock().unwrap().cancel_waiting(&desk.rooms[0]);
+        fail(&desk, 0, id(2), "HTTP 429");
+        assert_eq!((state().0, state().3), (Some(id(2)), true));
+        // Идущий режим держит своего агента, а с общим счётчиком запасное ждало бы так же.
+        desk.hub.set_target(&desk.rooms[1], id(1).into())?;
+        let next = |desk: &Desk| { let rooms = desk.hub.rooms.lock().unwrap(); desk.hub.next_connection(&rooms[&desk.rooms[1]], id(1)) };
+        assert_eq!(next(&desk), Some(id(2)));
+        desk.hub.set_agent(&desk.rooms[1], id(1), crate::AgentSettings { permission: Permission::Edits, ..Default::default() })?;
+        desk.hub.rooms.lock().unwrap().get_mut(&desk.rooms[1]).unwrap().room.chat_tools.push(id(1));
+        desk.hub.start_persistent(&desk.rooms[1], serde_json::from_value(json!({"objective": "Построй кольца", "agent": id(1).name()}))?)?;
+        assert_eq!(next(&desk), None);
+        desk.hub.stop(&desk.rooms[1])?;
+        save(2, "two", json!({"group": id(1).name()}));
+        assert_eq!(next(&desk), None);
         Ok(())
     }
 

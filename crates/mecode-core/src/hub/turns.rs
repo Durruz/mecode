@@ -22,6 +22,8 @@ pub(super) struct TurnProvider {
     inbox: Option<agents::door::Inbox>,
     /// Модель ещё не выбрана: что оценить перед запуском.
     wish: Option<auto_pick::Wish>,
+    /// Сколько запросов в минуту пропускает сервис.
+    gate: crate::pace::Gate,
 }
 
 impl TurnProvider {
@@ -204,11 +206,12 @@ impl Hub {
         text: &str,
         agent: AgentId,
     ) -> anyhow::Result<WorkflowTurn> {
-        self.send_team_step(room_id, text, agent, Vec::new())
+        self.send_team_step(room_id, text, agent, Vec::new(), false)
     }
 
     /// То же для участника команды: к заданию приложены файлы человека.
-    pub fn send_team_step(self: &Arc<Self>, room_id: &str, text: &str, agent: AgentId, attachments: Vec<Attachment>) -> anyhow::Result<WorkflowTurn> {
+    /// `leaves` — лимит сервиса занят надолго: не ждать, часть сразу возьмёт запасное подключение.
+    pub fn send_team_step(self: &Arc<Self>, room_id: &str, text: &str, agent: AgentId, attachments: Vec<Attachment>, leaves: bool) -> anyhow::Result<WorkflowTurn> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "пустой шаг сценария");
         anyhow::ensure!(self.agent_enabled(&self.preferences(), agent), "агент отключён или не настроен");
@@ -233,6 +236,7 @@ impl Hub {
             started: Some(start_tx),
             outcome: outcome_tx,
             failure: None,
+            leaves,
         });
         let mut turns = self.turns.lock().unwrap();
         self.queue_turn(&mut turns, room_id, agent);
@@ -971,7 +975,9 @@ impl Hub {
         let room_id = st.room.id.clone();
         let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish };
+        let leaves = st.workflow_turn.as_ref().map_or_else(|| self.next_connection(st, agent).is_some(), |signals| signals.leaves);
+        let gate = crate::pace::Gate::of(preferences, &self.data_dir, agent, leaves);
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish, gate };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -985,7 +991,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, prompt_counts, sections, prompt_state, keep_open, mut inbox, wish } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, prompt_counts, sections, prompt_state, keep_open, mut inbox, wish, gate } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let pair_review = spec.pair_review;
@@ -1058,18 +1064,18 @@ impl Hub {
             }
             if let Some(api) = chat {
                 if project_files {
-                    return api.run_project(spec, credential?, etx, tok).await;
+                    return api.run_project(spec, credential?, &gate, etx, tok).await;
                 }
-                return api.run(spec, credential?, etx, tok).await;
+                return api.run(spec, credential?, &gate, etx, tok).await;
             }
             if let Some(api) = claude_api {
                 let key = credential?.context("API-ключ не найден")?;
                 return match claude_mode {
-                    ClaudeMode::Text => api.text_turn(&spec, &key, &etx, tok).await,
-                    ClaudeMode::Files => api.project_turn(&spec, &key, &etx, tok).await,
+                    ClaudeMode::Text => api.text_turn(&spec, &key, &gate, &etx, tok).await,
+                    ClaudeMode::Files => api.project_turn(&spec, &key, &gate, &etx, tok).await,
                     ClaudeMode::Full => {
                         let live = keep_open.then_some(agents::ApiSeat { pool: &hub.claude_live, room: &room, inbox });
-                        agents::run_claude_api_turn(&cfg, spec, &api, &key, live, etx, tok).await
+                        agents::run_claude_api_turn(&cfg, spec, &api, &key, &gate, live, etx, tok).await
                     }
                 };
             }
@@ -1083,7 +1089,7 @@ impl Hub {
                     spec.env.push(("MECODE_FREEHAND_CHAT_URL".into(), api.base_url));
                     spec.env.push(("MECODE_FREEHAND_CONNECTION_KEY".into(), credential?.unwrap_or_default()));
                 }
-                return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, etx, tok).await;
+                return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, &gate, etx, tok).await;
             }
             let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
             if cfg!(any(windows, target_os = "linux")) && spec.agent == AgentId::Codex
@@ -1479,13 +1485,15 @@ impl Hub {
         let mut stumbled = false;
         let limited = status == crate::runs::RunStatus::Failed
             && [&outcome.failure, &error_only].into_iter().flatten().any(|text| after_limit::spent(text));
+        let next = rooms.get(room_id).filter(|_| limited).and_then(|st| self.next_connection(st, agent));
         if limited {
             self.refuse_account(agent, room_id);
             self.recheck_accounts(agent);
         }
         if let Some(st) = rooms.get_mut(room_id) {
             // Решаем до разбора хода: режимам нужно знать, что их шаг повторится сам.
-            if limited { self.wait_for_limit(st, agent); } else if status == crate::runs::RunStatus::Ok { st.limit_tries.remove(&agent); }
+            if next.is_some() { self.drop_waiting(st, &mut turns, agent); }
+            if limited && next.is_none() { self.wait_for_limit(st, agent); } else if status == crate::runs::RunStatus::Ok { st.limit_tries.remove(&agent); }
             if !self.finish_room_turn(st, &mut turns, agent, outcome) {
                 turns.halt(room_id, Some(agent));
                 stumbled = true;
@@ -1496,7 +1504,7 @@ impl Hub {
         }
         // Автопилот повторит шаг сам, команда работает отдельно от чата, а прерванному ходу человек уже отправил замену:
         // соседи их дождутся.
-        let goes_on = turns.waiting.iter().any(|(id, next)| id == room_id && *next == agent)
+        let goes_on = next.is_some() || turns.waiting.iter().any(|(id, next)| id == room_id && *next == agent)
             || rooms.get(room_id).is_some_and(|st| !st.room.teams.is_empty() || st.room.resume.is_some()
                 || st.room.persistent.as_ref().is_some_and(crate::persistent::PersistentRun::retrying));
         if matches!(status, crate::runs::RunStatus::Failed | crate::runs::RunStatus::Canceled) && !goes_on {
@@ -1505,6 +1513,7 @@ impl Hub {
         if stumbled && !goes_on { self.hold_cycle(&mut rooms, &mut turns, room_id, agent, status, limited); }
         // Удалённый чат тоже освобождает слот, когда его процесс остановился.
         self.pass_on(rooms, turns, room_id);
+        if let Some(next) = next { self.hand_over(room_id, agent, next); }
     }
 
     /// `true` — агент ответил или режим продолжает работу сам. `false` — дальше чату нужен человек.

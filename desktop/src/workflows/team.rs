@@ -81,6 +81,9 @@ pub(super) struct TeamTask {
     /// Часть делает запасная модель.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) spare: bool,
+    /// Кто возьмёт часть, как только остановится нынешний: он ждал лимит, и человек выбрал ему замену.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) next: Option<(AgentId, AgentSettings)>,
     /// Руководитель делит заново эту сорвавшуюся часть.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) part: Option<String>,
@@ -93,7 +96,7 @@ pub(super) struct TeamTask {
 
 impl TeamTask {
     pub(super) fn empty(target: AgentId) -> Self {
-        Self { role: String::new(), target, instruction: String::new(), settings: None, files: Vec::new(), fix: false, plan: false, round: 0, seat: 0, level: None, trouble: None, access: None, spare: false, part: None, fresh: false, result: TaskResult::default() }
+        Self { role: String::new(), target, instruction: String::new(), settings: None, files: Vec::new(), fix: false, plan: false, round: 0, seat: 0, level: None, trouble: None, access: None, spare: false, next: None, part: None, fresh: false, result: TaskResult::default() }
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -213,7 +216,7 @@ fn path_key(path: &str) -> Result<String, String> {
 impl TeamPlan {
     /// Состав, который человек выбрал в чате. Модель и рассуждение каждого берутся из настроек этого чата.
     pub(super) fn chosen(hub: &Hub, room_id: &str, goal: String, mode: Option<&ChatMode>) -> Result<Self, String> {
-        let Some(ChatMode::Team { lead, workers, reviewer, turns, tokens, crew, access, spare }) = mode else { return Err("Выберите в чате режим «Команда»".into()) };
+        let Some(ChatMode::Team { lead, workers, reviewer, turns, tokens, crew, access, spare, in_turn }) = mode else { return Err("Выберите в чате режим «Команда»".into()) };
         let workspace = hub.room(room_id).map_err(|e| e.to_string())?.room.workspace;
         let member = |target: AgentId, role: String, seen: Option<Option<Permission>>| {
             let mut settings = hub.agent_settings(room_id, target).map_err(|e| e.to_string())?;
@@ -235,7 +238,7 @@ impl TeamPlan {
         // Исполнителей для работы до цели назовёт сам руководитель.
         for (i, worker) in workers.iter().enumerate().filter(|_| crew.is_none()) { tasks.push(member(*worker, say_format!("Часть {}", "Part {}", i + 1), None)?); }
         tasks.push(member(*reviewer, say("Проверяющий", "Reviewer").into(), Some(access.map(|own| own.reviewer)))?);
-        Ok(Self { goal, tasks, isolated: true, parallel: true, leader: true, review: true, max_turns: *turns, max_tokens: *tokens, minutes: 30, crew, spare: spare.filter(|agent| agent != reviewer), ..Self::default() })
+        Ok(Self { goal, tasks, isolated: true, parallel: !in_turn, leader: true, review: true, max_turns: *turns, max_tokens: *tokens, minutes: 30, crew, spare: spare.filter(|agent| agent != reviewer), ..Self::default() })
     }
 
     /// Правки сделаны в копии проекта и ждут, когда человек их перенесёт.
@@ -759,6 +762,7 @@ impl WorkflowRuns {
         {
             return Ok(None);
         }
+        let leaves = run.team.as_ref().is_some_and(|team| team.stand_in(hub, i).is_some());
         let review_of_crew = run.team.as_ref().is_some_and(|team| team.crew.is_some() && i == team.worker_end());
         let child = hub
             .create_team_task(
@@ -806,7 +810,7 @@ impl WorkflowRuns {
             ),
         );
         let turn = hub
-            .send_team_step(&child.id, &prompt, task.target, attachments)
+            .send_team_step(&child.id, &prompt, task.target, attachments, leaves)
             .map_err(|e| e.to_string())?;
         Ok(Some((child.id, turn, minutes)))
     }
@@ -939,17 +943,19 @@ impl WorkflowRuns {
                 match status {
                     Ok(false) => run.steps[i].status = StepStatus::Queued,
                     Ok(true) => {
+                        run.team.as_mut().unwrap().tasks[i].next = None;
                         run.steps[i].status = StepStatus::Completed;
                         run.completed_steps += 1;
                     }
                     Err(e) => {
+                        let e = if run.team.as_ref().is_some_and(|team| team.tasks[i].next.is_some()) { "Лимит сервиса был занят, исполнителя сменил пользователь".into() } else { e };
                         let source = hub.room(&run.room_id).ok().and_then(|room| room.room.parent_id).unwrap_or_else(|| run.room_id.clone());
                         let (workspace, team) = (run.workspace.clone(), run.team.as_mut().unwrap());
                         let stopped = team.tasks[i].result.stopped;
                         team.note(format!("Шаг {}: {e}", i + 1));
                         team.stumble(i, &e);
                         self.keep_edits(&workspace, team, i);
-                        let rescued = !stopped && team.rescue(hub, &source, i);
+                        let rescued = team.relieve(i) || !stopped && team.rescue(hub, &source, i);
                         run.steps[i].status = if rescued { StepStatus::Queued } else if stopped { StepStatus::Canceled } else { StepStatus::Failed };
                         run.steps[i].error = (!rescued).then_some(e);
                         broken.insert(i);
@@ -1271,6 +1277,14 @@ impl WorkflowRuns {
                 team.awaiting = false;
                 team.note("Уточнение сохранено. Для повтора шага нажмите «Продолжить».".into());
             }
+            // Исполнитель ждёт лимит сервиса, и человек выбрал ему замену. Он остановится, и часть сразу возьмёт выбранный.
+            "replace" if !team.autopilot && run.status.active() && index.and_then(|i| run.steps.get(i)).is_some_and(|step| step.status == StepStatus::Running) => {
+                let i = index.ok_or("Выберите участника")?;
+                let source = hub.room(&run.room_id).map_err(|e| e.to_string())?.room.parent_id.unwrap_or_else(|| run.room_id.clone());
+                team.tasks[i].next = Some(team.successor(hub, &source, i, &payload)?);
+                team.max_turns = team.limit().max(team.turns + 2).min(40);
+                hub.stop(&team.tasks[i].result.room).map_err(|e| e.to_string())?;
+            }
             // Сбой исполнителя. Готовые части и те, кто ещё работает, остаются как есть.
             "retry" | "replace" | "share" => {
                 let i = index.ok_or("Выберите участника")?;
@@ -1281,7 +1295,7 @@ impl WorkflowRuns {
                 team.max_turns = team.limit().max(team.turns + 2).min(40);
                 let mut queued = true;
                 match action {
-                    "replace" => team.replace(hub, &source, i, &payload)?,
+                    "replace" => { let next = team.successor(hub, &source, i, &payload)?; team.replace(i, next); }
                     "share" if run.status.active() => {
                         // Остальные ещё работают: руководитель возьмётся, когда они закончат, и номера шагов под ними не сдвинутся.
                         if !team.leader || team.read_only_step(i) || team.others(i).is_empty() { return Err("Отдать некому: других исполнителей в команде нет. Смените модель.".into()); }

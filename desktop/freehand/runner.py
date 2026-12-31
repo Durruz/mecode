@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT))  # python -I: never import modules from the projec
 from freehand import __version__
 from mcp_tools import McpTools
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, image_part, write_json
+from freehand.runtime.agent import image_part, write_json
+from pace import Gate, PacedAgent
 
 
 def emit(kind, **fields):
@@ -92,7 +93,7 @@ def run(request):
         image = Path(path)
         if image.stat().st_size <= 4_000_000 and (part := image_part(image.read_bytes())):
             images.append(part)
-    agent = Agent(folder)
+    agent = PacedAgent(folder, Gate(request.get('pace')), lambda until, refused: emit('pace', until=until, refused=refused))
     agent.log_to_stderr = False
     agent.login_hint = 'Настройки → Экспериментальные функции → Войти через ChatGPT'
     agent.observer = observe

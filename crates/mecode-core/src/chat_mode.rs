@@ -28,6 +28,9 @@ pub enum ChatMode {
         /// Кто берёт часть исполнителя после двух сбоев подряд.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spare: Option<AgentId>,
+        /// Исполнители работают по одному: у них общий предел запросов в минуту.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_turn: bool,
     },
     /// «Автопилот».
     Autopilot {

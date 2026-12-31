@@ -7,6 +7,7 @@ use url::Url;
 
 use super::{AgentEvent, TurnSpec, clip};
 use crate::model::{AgentId, Permission};
+use crate::pace::{Gate, Queue, unexplained};
 
 /// Какие лимиты/баланс умеет отдавать провайдер профиля.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +150,24 @@ pub(crate) fn ccode_client_header(host: &str) -> Option<(&'static str, &'static 
 pub(crate) struct Identified {
     pub status: u16,
     pub body: String,
+    /// Сколько секунд сервис просит подождать.
+    pub retry_after: Option<f64>,
+    /// Номер запроса у сервиса: по нему найдут отказ, который он не объяснил.
+    pub request_id: String,
+}
+
+impl Identified {
+    async fn read(response: reqwest::Response) -> anyhow::Result<Self> {
+        let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::trim).filter(|value| !value.is_empty());
+        let status = response.status().as_u16();
+        let retry_after = header("retry-after").and_then(|value| value.parse::<f64>().ok().or_else(|| {
+            let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+            Some((at.to_utc() - chrono::Utc::now()).as_seconds_f64())
+        })).filter(|seconds| seconds.is_finite()).map(|seconds| seconds.max(0.0));
+        let request_id = ["x-request-id", "request-id", "x-amzn-requestid", "x-correlation-id", "x-trace-id", "cf-ray"].into_iter()
+            .find_map(header).map(|id| clip(id, 100)).unwrap_or_default();
+        Ok(Self { status, body: read_api_body(response).await?, retry_after, request_id })
+    }
 }
 
 const MAX_API_BYTES: usize = 8 * 1024 * 1024;
@@ -191,35 +210,29 @@ where
     F: Fn(Option<&'static str>) -> reqwest::RequestBuilder,
 {
     let Some(list) = ccode_clients(host) else {
-        let response = build(None).send().await?;
-        let status = response.status().as_u16();
-        let body = read_api_body(response).await?;
-        return Ok(Identified { status, body });
+        return Identified::read(build(None).send().await?).await;
     };
     let start = ccode_index(host);
     let mut last = None;
     for step in 0..list.len() {
         let value = list[(start + step) % list.len()];
-        let response = build(Some(value)).send().await?;
-        let status = response.status().as_u16();
-        if status != 403 {
+        let answer = Identified::read(build(Some(value)).send().await?).await?;
+        if answer.status != 403 {
             ccode_remember(host, value);
-            let body = read_api_body(response).await?;
-            return Ok(Identified { status, body });
+            return Ok(answer);
         }
         // 403 бывает двух видов: отказ идентификатора (plan_required — пробуем
         // следующий вариант) и отказ плана/модели (иное — одинаков для всех).
-        let body = read_api_body(response).await?;
-        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_default();
         let code = parsed["error"]["code"].as_str()
             .or_else(|| parsed["error"]["type"].as_str())
             .unwrap_or("");
         if code == "plan_required" {
-            last = Some(Identified { status, body });
+            last = Some(answer);
             continue;
         }
         ccode_remember(host, value);
-        return Ok(Identified { status, body });
+        return Ok(answer);
     }
     Ok(last.expect("CCode clients are not empty"))
 }
@@ -239,30 +252,43 @@ fn agent_tools(permission: Permission) -> Vec<serde_json::Value> {
 
 /// Запрос к Anthropic Messages через send_identified: перебор идентификаторов
 /// CCode работает одинаково для текста, файловых инструментов и полного доступа.
+/// Ждёт своей очереди у сервиса и повторяет, если он просит подождать.
 async fn message_request(
     client: &reqwest::Client,
     url: &str,
     host: &str,
     key: &str,
     body: serde_json::Value,
+    queue: &Queue<'_>,
 ) -> anyhow::Result<(u16, String)> {
-    let identified = send_identified(
-        |value| {
-            let mut request = client
-                .post(url)
-                .bearer_auth(key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&body);
-            if let Some(value) = value {
-                request = request.header("x-ccode-client", value);
-            }
-            request
-        },
-        host,
-    )
-    .await
-    .context("Не удалось связаться с API")?;
-    Ok((identified.status, identified.body))
+    let bytes = body.to_string().len();
+    loop {
+        queue.enter(bytes).await?;
+        let answer = send_identified(
+            |value| {
+                let mut request = client
+                    .post(url)
+                    .bearer_auth(key)
+                    .header("anthropic-version", "2023-06-01")
+                    .json(&body);
+                if let Some(value) = value {
+                    request = request.header("x-ccode-client", value);
+                }
+                request
+            },
+            host,
+        )
+        .await
+        .context("Не удалось связаться с API")?;
+        if queue.again(answer.status, &answer.body, answer.retry_after).await { continue; }
+        if answer.status == 400 && answer.body.trim().is_empty() {
+            bail!("{}", unexplained(body["model"].as_str().unwrap_or_default(), bytes, &answer.request_id));
+        }
+        let payload: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_default();
+        let count = |name: &str| payload["usage"][name].as_u64().unwrap_or(0);
+        queue.answered(count("input_tokens") + count("cache_creation_input_tokens") + count("output_tokens")).await;
+        return Ok((answer.status, answer.body));
+    }
 }
 
 /// Точный usage ответа Anthropic Messages. `input_tokens` не включает кэш.
@@ -597,10 +623,11 @@ impl ClaudeApi {
 
     /// Ход «Только текст» для Anthropic-профиля: один запрос без инструментов.
     /// Модель не видит файлов и не запускает команд.
-    pub async fn text_turn(
+    pub(crate) async fn text_turn(
         &self,
         spec: &TurnSpec,
         key: &str,
+        gate: &Gate,
         tx: &Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> anyhow::Result<()> {
@@ -629,10 +656,11 @@ impl ClaudeApi {
             "messages": [{ "role": "user", "content": spec.prompt }],
         });
         let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
+        let queue = Queue::new(gate, tx);
         let (status, text) = tokio::select! {
             biased;
             _ = cancel.cancelled() => bail!("Запрос остановлен"),
-            result = message_request(&client, &url, &host, key, body) => result?,
+            result = message_request(&client, &url, &host, key, body, &queue) => result?,
         };
         let payload = checked_message(status, &text, &model, &url)?;
         if let Some(usage) = anthropic_usage(&payload, &model) {
@@ -655,10 +683,11 @@ impl ClaudeApi {
     /// «Только чтение» — list_files/read_file, «Разрешать правки» — плюс
     /// write_file, «Автопроверка» — плюс проверенные pwd, ls, cat, wc -l.
     /// Команды оболочки и MCP в этих режимах недоступны.
-    pub async fn project_turn(
+    pub(crate) async fn project_turn(
         &self,
         spec: &TurnSpec,
         key: &str,
+        gate: &Gate,
         tx: &Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> anyhow::Result<()> {
@@ -694,6 +723,7 @@ impl ClaudeApi {
         let counts = &totals;
         let events = tx;
         let key = key.to_owned();
+        let queue = &Queue::new(gate, tx);
         let outcome = tokio::select! {
             biased;
             _ = cancel.cancelled() => bail!("Запрос остановлен"),
@@ -705,7 +735,7 @@ impl ClaudeApi {
                     let model = model.clone();
                     let key = key.clone();
                     async move {
-                        let (status, text) = message_request(&client, &url, &host, &key, body).await?;
+                        let (status, text) = message_request(&client, &url, &host, &key, body, queue).await?;
                         let payload = checked_message(status, &text, &model, &url)?;
                         if let Some(usage) = anthropic_usage(&payload, &model) {
                             let mut total = counts.lock().unwrap();
@@ -739,10 +769,11 @@ impl ClaudeApi {
     /// на Free-тарифе: API отдаёт tool_use, команды исполняются локально,
     /// результаты уходят tool_result'ами). Запросы идут через send_identified,
     /// поэтому перебор идентификаторов CCode работает и здесь.
-    pub async fn agent_turn(
+    pub(crate) async fn agent_turn(
         &self,
         spec: &TurnSpec,
         key: &str,
+        gate: &Gate,
         tx: &Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> anyhow::Result<()> {
@@ -762,6 +793,7 @@ impl ClaudeApi {
             .map_err(|_| anyhow::anyhow!("Ошибка настройки HTTP"))?;
         let exec = super::tool_loop::LocalShell::new(&spec.workspace).with_terminal(tx);
         let system = (!spec.system.trim().is_empty()).then_some(spec.system.as_str());
+        let queue = &Queue::new(gate, tx);
         let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
         let outcome = tokio::select! {
             biased;
@@ -775,24 +807,7 @@ impl ClaudeApi {
                     let host = host.clone();
                     let model = model.clone();
                     async move {
-                        let identified = send_identified(
-                            |value| {
-                                let mut request = client
-                                    .post(url.as_str())
-                                    .bearer_auth(key)
-                                    .header("anthropic-version", "2023-06-01")
-                                    .json(&body);
-                                if let Some(value) = value {
-                                    request = request.header("x-ccode-client", value);
-                                }
-                                request
-                            },
-                            &host,
-                        )
-                        .await
-                        .context("Не удалось связаться с API")?;
-                        let status = identified.status;
-                        let text = identified.body;
+                        let (status, text) = message_request(&client, &url, &host, key, body, queue).await?;
                         if !(200..=299).contains(&status) {
                             // Тело отказа нужно для диагностики: отказ параметра tools
                             // или shell выглядит иначе, чем plan_required тарифа.
@@ -1826,7 +1841,7 @@ pub(crate) mod tests {
             mcp_servers: vec![],
         };
         let (tx, mut rx) = tokio::sync::mpsc::channel(256);
-        api.agent_turn(&spec, "test-key", &tx, CancellationToken::new()).await.unwrap();
+        api.agent_turn(&spec, "test-key", &Gate::default(), &tx, CancellationToken::new()).await.unwrap();
         let mut texts = Vec::new();
         while let Ok(event) = rx.try_recv() {
             if let AgentEvent::Text(text) = event {
@@ -1886,7 +1901,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&workspace).unwrap();
         let spec = turn_spec(workspace.clone(), Permission::Read, "m");
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        api.text_turn(&spec, "test-key", &tx, CancellationToken::new()).await.unwrap();
+        api.text_turn(&spec, "test-key", &Gate::default(), &tx, CancellationToken::new()).await.unwrap();
         let mut texts = Vec::new();
         let mut usage = 0;
         while let Ok(event) = rx.try_recv() {
@@ -1904,6 +1919,29 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&workspace).ok();
     }
 
+    /// Отказ по частоте ждут, пустой код 400 повторяют. Не помогло — в ошибке всё, чтобы сервис нашёл запрос у себя.
+    #[tokio::test]
+    async fn a_busy_service_does_not_end_the_turn() {
+        const REPLY: &str = r#"{"content":[{"type":"text","text":"Привет."}],"stop_reason":"end_turn","usage":{"input_tokens":12,"output_tokens":3}}"#;
+        let ask = async |responses: Vec<(u16, &'static str)>| {
+            let server = mock_server(responses).await;
+            let api = ClaudeApi { base_url: server.base.clone(), model: "m".into(), ..Default::default() };
+            let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+            let spec = turn_spec(std::env::temp_dir(), Permission::Read, "m");
+            let result = api.text_turn(&spec, "test-key", &crate::pace::tests::quick(), &tx, CancellationToken::new()).await;
+            let mut events = Vec::new();
+            while let Ok(event) = rx.try_recv() { events.push(event); }
+            (result.map_err(|error| error.to_string()), events)
+        };
+        let (result, events) = ask(vec![(429, ""), (400, ""), (429, ""), (200, REPLY)]).await;
+        assert!(result.is_ok() && events.contains(&AgentEvent::Text("Привет.".into())), "{result:?} {events:?}");
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::Progress(text) if text.contains(", отказ 2"))), "{events:?}");
+        let (result, _) = ask(vec![(400, ""); 3]).await;
+        let error = result.unwrap_err();
+        assert!(error.starts_with("HTTP 400.") && error.contains("Модель: m, размер запроса: ") && error.contains("сервис не прислал") && !error.contains("test-key"), "{error}");
+        assert!(ask(vec![(429, r#"{"error":{"message":"Your credit balance is too low"}}"#)]).await.0.is_err(), "закончились деньги: ждать нечего");
+    }
+
     #[tokio::test]
     async fn project_turn_reads_files_and_blocks_writes_in_read_mode() {
         let server = mock_server(vec![
@@ -1918,7 +1956,7 @@ pub(crate) mod tests {
         std::fs::write(workspace.join("note.txt"), "секрет").unwrap();
         let spec = turn_spec(workspace.clone(), Permission::Read, "m");
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        api.project_turn(&spec, "test-key", &tx, CancellationToken::new()).await.unwrap();
+        api.project_turn(&spec, "test-key", &Gate::default(), &tx, CancellationToken::new()).await.unwrap();
         let mut texts = Vec::new();
         while let Ok(event) = rx.try_recv() {
             if let AgentEvent::Text(text) = event {

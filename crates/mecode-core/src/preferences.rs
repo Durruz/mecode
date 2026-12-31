@@ -105,6 +105,9 @@ pub struct AcpProfile {
     pub chat_api: Option<crate::agents::chat_api::ChatApi>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub freehand_source: Option<AgentId>,
+    /// Сколько запросов и токенов в минуту пропускает сервис.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<crate::pace::Pace>,
     #[serde(default)]
     pub archived: bool,
 }
@@ -137,6 +140,7 @@ impl AcpProfiles {
             );
             anyhow::ensure!(profile.archived || aliases.insert(alias), "псевдоним @{alias} уже используется");
             profile.launch.validate()?;
+            if let Some(pace) = &profile.pace { pace.validate(*id)?; }
             if profile.launch.bin.trim() == crate::agents::freehand::PROFILE {
                 anyhow::ensure!(profile.launch.bin == crate::agents::freehand::PROFILE
                     && (profile.freehand_source.is_some() || !profile.launch.args.is_empty()),
@@ -554,7 +558,7 @@ mod tests {
         assert!(name.chars().count() <= 100 && name.len() > 100, "имя длиннее 100 байт, но короче 100 символов");
         prefs.acp_profiles.entries.insert(
             AgentId::AcpProfile(uuid::Uuid::new_v4()),
-            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, freehand_source: None, archived: false },
+            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, freehand_source: None, pace: None, archived: false },
         );
         assert!(prefs.validate().is_ok(), "кириллическое имя до 100 символов допустимо");
     }
