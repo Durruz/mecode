@@ -264,18 +264,21 @@ function stepsSummary(texts) {
   }
   // Файл, который потом правили, ещё раз среди прочитанных не называем.
   for (const id of [...changed.keys(),...created.keys()]) read.delete(id);
-  const amount=(count,forms)=>`${count} ${tr.count(count,forms)}`;
-  const files=(map,one,forms)=>map.size&&(map.size===1?one([...map.values()][0]):`${tr.count(map.size,forms)} ${amount(map.size,"файл|файла|файлов")}`);
+  const say=(n,word)=>n?`${n} ${word}`:"";
+  // Единственный файл назван по имени, несколько — числом.
+  const files=(map,one,verb)=>map.size&&(map.size===1?one([...map.values()][0]):`${verb} ${say(map.size,tr.count(map.size,"файл|файла|файлов"))}`);
   const parts=[
-    count.command&&`${tr.count(count.command,"выполнена|выполнено|выполнено")} ${amount(count.command,"команда|команды|команд")}`,
-    files(changed,name=>tr`изменён ${name}`,"изменён|изменено|изменено"), files(created,name=>tr`создан ${name}`,"создан|создано|создано"),
-    files(deleted,name=>tr`удалён ${name}`,"удалён|удалено|удалено"), files(read,name=>tr`прочитан ${name}`,"прочитан|прочитано|прочитано"),
-    count.search&&amount(count.search,"поиск|поиска|поисков"),
-    skills.size&&(skills.size===1?tr`навык ${[...skills][0]}`:amount(skills.size,"навык|навыка|навыков")),
-    count.agent&&amount(count.agent,"задача помощнику|задачи помощникам|задач помощникам"),
-    count.tool&&amount(count.tool,"вызов инструмента|вызова инструментов|вызовов инструментов"),
-    count.other&&amount(count.other,"действие|действия|действий"),
-    failures&&amount(failures,"ошибка|ошибки|ошибок")
+    count.command&&`${tr.count(count.command,"выполнена|выполнено|выполнено")} ${say(count.command,tr.count(count.command,"команда|команды|команд"))}`,
+    files(changed,name=>tr`изменён ${name}`,tr.count(changed.size,"изменён|изменено|изменено")),
+    files(created,name=>tr`создан ${name}`,tr.count(created.size,"создан|создано|создано")),
+    files(deleted,name=>tr`удалён ${name}`,tr.count(deleted.size,"удалён|удалено|удалено")),
+    files(read,name=>tr`прочитан ${name}`,tr.count(read.size,"прочитан|прочитано|прочитано")),
+    say(count.search,tr.count(count.search,"поиск|поиска|поисков")),
+    skills.size===1?tr`навык ${[...skills][0]}`:say(skills.size,tr.count(skills.size,"навык|навыка|навыков")),
+    say(count.agent,tr.count(count.agent,"задача помощнику|задачи помощникам|задач помощникам")),
+    say(count.tool,tr.count(count.tool,"вызов инструмента|вызова инструментов|вызовов инструментов")),
+    say(count.other,tr.count(count.other,"действие|действия|действий")),
+    say(failures,tr.count(failures,"ошибка|ошибки|ошибок"))
   ].filter(Boolean);
   const text=parts.join(", ")||(thoughts&&!linked.size?tr("Размышление"):"");
   // Что агент получил по проводам доски, видно и в свёрнутой строке.

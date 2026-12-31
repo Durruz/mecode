@@ -171,6 +171,12 @@ def serve_ui(page, ui):
     page.reload()
 
 
+def project_menu(page, item):
+    """Действие из меню «Проект» в верхнем ряду окна."""
+    page.locator("#open-project-menu").click()
+    page.locator(f"#project-menu [data-item={item}] .pm-row").click()
+
+
 def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server=False, real_agents=False, executable=None, language="ru"):
     executable = executable or os.environ.get("MECODE_TEST_EXE", "desktop/target/release/mecode.exe")
     with socket.socket() as sock:

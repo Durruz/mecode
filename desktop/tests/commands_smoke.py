@@ -249,7 +249,7 @@ def check(page, folder, _url):
     print("PASS streamed question during a build and ordinary follow-up in queue", flush=True)
 
     # Второй чат рядом: своя карточка и своё поле.
-    page.locator("#split-toggle").click()
+    browser_smoke.project_menu(page, "split")
     wait("splitChat.id && !splitChat.pending")
     split = page.locator("#split-draft")
     page.evaluate("async()=>{await request(roomPath(splitChat.id,'/messages'),'POST',{text:'@claude второй чат'})}")

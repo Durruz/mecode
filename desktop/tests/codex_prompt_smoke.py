@@ -72,7 +72,7 @@ def check(page, folder, _url):
         delivered+=1
         return actual
     def settings(mode):
-        page.evaluate("openSettings('codex-provider')")
+        page.evaluate("openSettings('context')")
         select=page.locator("#codex-prompt-mode")
         select.wait_for()
         select.select_option(mode)
@@ -107,8 +107,8 @@ def check(page, folder, _url):
     page.screenshot(path="target/codex-preview.png")
     page.keyboard.press("Escape")
     assert page.locator("#draft").input_value()=="Проверь, что изменилось в проекте"
-    page.evaluate("openSettings('codex-provider')")
-    page.locator(".cp-periods").wait_for()
+    page.evaluate("openSettings('context')")
+    page.locator(".cx-saved [role=row]").nth(2).wait_for()
     page.screenshot(path="target/codex-settings.png")
     budget=page.locator("#handoff-budget")
     assert budget.input_value()=="4000"
@@ -119,7 +119,7 @@ def check(page, folder, _url):
     original=page.evaluate("({width:innerWidth,height:innerHeight})")
     page.set_viewport_size({"width":640,"height":540})
     page.wait_for_timeout(240)
-    assert page.locator(".cp-stats").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    assert page.locator(".cx-saved").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
     page.set_viewport_size(original)
     page.keyboard.press("Escape")
     page.locator("#settings-dialog").wait_for(state="hidden")
@@ -174,9 +174,9 @@ def check(page, folder, _url):
     for i in range(1,51):
         text="Проверка "+str(i).zfill(2)
         assert send(text)==text
-    stats=page.evaluate("settingInvoke('codex_request',{op:{action:'stats'}})")
-    for turns,original,sent in stats:
-        assert turns==delivered-1 and original>sent,(stats,delivered)
+    stats=page.evaluate("settingInvoke('context_request',{op:{action:'savings'}})")["codex"]
+    for turns,spared,sent in stats:
+        assert turns==delivered-1 and spared>sent>0,(stats,delivered)
     page.evaluate("""async()=>{
       const msg=Array.from(messagesFor(activeId).values()).findLast(m=>m.kind==="chat" && m.author==="user");
       const op=enabled=>settingInvoke("codex_request",{op:{action:"pin",id:activeId,seq:msg.seq,enabled}});

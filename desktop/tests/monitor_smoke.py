@@ -29,8 +29,7 @@ def check(page, folder, _url):
             if agent == "codex":
                 entry.update(exact=True,input_tokens=90000,cache_read_tokens=10000,output_tokens=500)
             f.write(json.dumps(entry)+"\n")
-    page.locator(".topbar .orbit-more").click()
-    page.locator("#orbit-more-menu").get_by_role("button",name="Ресурсы и расходы").click()
+    browser_smoke.project_menu(page,"monitor")
     panel=page.locator("#monitor")
     wait("document.querySelectorAll('.monitor-row').length===2 && document.querySelectorAll('.monitor-tile').length>=4")
     assert panel.locator("progress:visible").count()>=2,panel.inner_text()
@@ -57,8 +56,7 @@ def check(page, folder, _url):
     panel.get_by_role("button",name="Закрыть").click()
     page.reload()
     wait("typeof connected!=='undefined' && connected")
-    page.locator(".topbar .orbit-more").click()
-    page.locator("#orbit-more-menu").get_by_role("button",name="Ресурсы и расходы").click()
+    browser_smoke.project_menu(page,"monitor")
     wait("document.querySelector('.monitor-total')?.innerText.includes('0,195') && !document.querySelector('.monitor-flex input').disabled")
     assert limit.input_value()=="1"
     panel.get_by_text("Сегодня",exact=True).click()

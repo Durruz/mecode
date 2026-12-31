@@ -282,15 +282,15 @@ def check(page, folder, _url):
     agent_hidden(page)
     page.evaluate("$('settings-dialog').close()")
     agent_fits(page)
-    page.locator("#inspector-toggle").click()
+    browser_smoke.project_menu(page, "panel")
     page.wait_for_timeout(500)
     agent_fits(page)
-    page.locator("#inspector-toggle").click()
+    browser_smoke.project_menu(page, "panel")
     print("PASS Duet hides under dialogs and follows the panels")
     # In the minimal layout the chat list lies over the page. It closes once an agent is chosen from it,
     # and opened later it leaves the site the space beside it.
     drawer = "$('sidebar').classList.contains('is-open')"
-    page.evaluate("$('minimal-toggle').click()")
+    page.evaluate("mecodeViews.toggleMinimal()")
     for button, name in (("nav-dot", "Dot"), ("nav-duet", "Claude Duet")):
         page.locator("#navigation-toggle").click()
         page.wait_for_function(drawer)
@@ -310,7 +310,7 @@ def check(page, folder, _url):
     page.locator("#nav-projects").click()
     agent_hidden(page)
     assert not page.evaluate(drawer) and page.locator("#projects-view").is_visible()
-    page.evaluate("$('minimal-toggle').click()")
+    page.evaluate("mecodeViews.toggleMinimal()")
     page.locator("#nav-duet").click()
     agent_fits(page)
     print("PASS the chat list does not hide Dot and Duet in the minimal layout")

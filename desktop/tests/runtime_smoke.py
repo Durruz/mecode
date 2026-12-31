@@ -38,8 +38,7 @@ def check(page, folder, _url):
     wait_for(page,"typeof connected!=='undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить",exact=True).click()
     assert page.evaluate("folder=>createQuickChat(folder)",str(folder))
-    page.locator(".topbar .orbit-more").click()
-    page.locator("#orbit-more-menu").get_by_role("button",name="Локальные сервисы").click()
+    browser_smoke.project_menu(page,"services")
     for _ in range(120):
         tabs=[p for ctx in page.context.browser.contexts for p in ctx.pages if "services.html" in p.url]
         if tabs:

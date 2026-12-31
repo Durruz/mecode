@@ -160,7 +160,7 @@ window.contextSettings = (() => {
     if (found.length) slot.replaceChildren(bbCard(tr`Инструкции проекта «${workspaceName(rooms.get(activeId).workspace)}»`, ...found));
   }
 
-  function sharedCard(options, policy = {}) {
+  function sharedCard(options, policy) {
     const budget = [...new Set([0, 1000, 2000, 4000, 8000, 16000, 32000, options.handoff_chars ?? 4000])].sort((a, b) => a - b)
       .map(n => [String(n), n ? tr`${contextCount.format(n)} симв.` : tr("Полный текст")]);
     options.handoff_chars ??= 4000;
@@ -174,7 +174,9 @@ window.contextSettings = (() => {
     auto.onchange = async () => {
       auto.disabled = true;
       try {
-        await saveCoreSettings({context_compaction: {...policy, safety_gate: auto.value !== "off", auto_percent: auto.value === "off" ? null : Number(auto.value)}});
+        const next = {...policy, safety_gate: auto.value !== "off", auto_percent: auto.value === "off" ? null : Number(auto.value)};
+        await saveCoreSettings({context_compaction: next});
+        Object.assign(policy, next);
         kept = auto.value;
       } catch (error) { auto.value = kept; showError("settings-error", error); }
       finally { auto.disabled = false; }
@@ -183,23 +185,33 @@ window.contextSettings = (() => {
       bbRow(tr("Автосжатие во всех чатах"), tr("При заполнении окна Mecode сохранит сводку. Значок булавки у сообщения сохранит его текст. Полная история останется в чате."), auto));
   }
 
-  async function render(page) {
-    const config = await request("/api/settings");
-    if (!page.isConnected) return;
-    const options = {...(config.provider_options || {})};
-    const sizes = Object.keys(agents).map(agent => measureRow(agent, options));
-    const files = node("div", "cx-slot");
+  function controlCards(options, policy) {
     const helper = choice(options, "claude_subagent_model", tr("Модель субагентов"),
       tr("Кому Claude поручает поиск и чтение файлов. В замере Sonnet с субагентом на Haiku справился так же полно, а задача стоила в 2,3 раза меньше."),
       [["", tr("Как у главного агента")], ["haiku", "Haiku"], ["sonnet", "Sonnet"]]);
-    page.append(
-      bbCard(tr("Сколько занимает один запрос"), ...sizes),
-      savingsCard(), files,
-      window.mecodeStudio.profilesCard(() => { page.replaceChildren(); void render(page); }),
-      sharedCard(options, config.context_compaction),
+    return [sharedCard(options, policy),
       bbCard("Claude Code", claudeCompactRow(options), toggle(options, rows.claude[0]), helper, ...rows.claude.slice(1).map(row => toggle(options, row))),
-      bbCard("Codex", window.codexPrompt.modeRow(options), ...rows.codex.map(row => toggle(options, row)), window.codexPrompt.previewRow()));
-    page.addEventListener("context-saved", () => sizes.forEach(row => row.paint()));
+      bbCard("Codex", window.codexPrompt.modeRow(options), ...rows.codex.map(row => toggle(options, row)), window.codexPrompt.previewRow())];
+  }
+  async function render(page) {
+    const config = await request("/api/settings");
+    if (!page.isConnected) return;
+    const options = {...config.provider_options}, policy = {...config.context_compaction};
+    const root = node("div", "cx-page"), controls = node("div", "cx-page"), files = node("div", "cx-slot");
+    const sizes = Object.keys(agents).map(agent => measureRow(agent, options));
+    const repaint = () => sizes.forEach(row => row.paint());
+    controls.append(...controlCards(options, policy));
+    // Профиль меняет несколько настроек сразу: показываем их новые значения.
+    const profiles = window.mecodeStudio.profilesCard(async () => {
+      const fresh = await request("/api/settings");
+      Object.assign(options, fresh.provider_options);
+      Object.assign(policy, fresh.context_compaction);
+      controls.replaceChildren(...controlCards(options, policy));
+      repaint();
+    });
+    root.addEventListener("context-saved", repaint);
+    root.append(bbCard(tr("Сколько занимает один запрос"), ...sizes), savingsCard(), files, profiles, controls);
+    page.append(root);
     await filesCard(files);
   }
   return {render, toggle};

@@ -163,6 +163,7 @@ def check(page, folder, _url):
 
     page.evaluate("settingsPreferences.colorMode = 'dark'; applyColorMode()")
     page.keyboard.press("Alt+3")
+    page.locator(".wr-run-line strong").filter(has_text="Последний запуск прошёл успешно").wait_for()
     page.locator(".wr-file").filter(has_text="readme#1.log").click()
     wait("document.querySelector('.wr-diff')?.innerText.includes('Новый файл')")
     page.locator(".wr-note").fill("Оставить до коммита")
@@ -172,30 +173,56 @@ def check(page, folder, _url):
     assert page.locator("#draft").input_value() == "Мой черновик"
     git("add", "C#")
     git("commit", "-m", "Новая папка")
+    # Замечание прежней версии лежало в самом окне и не должно пропасть.
+    page.evaluate("()=>localStorage.setItem('mecode.review.note.v1.'+JSON.stringify([activeId,rooms.get(activeId).workspace])+'/README.md','Замечание из 0.15')")
     page.reload()
     wait("typeof connected !== 'undefined' && connected && window.mecodeViews !== undefined && !!activeId")
     page.keyboard.press("Alt+3")
-    page.locator(".wr-scope").select_option("notes")
-    assert page.locator(".wr-note").input_value() == "Оставить до коммита"
-    page.locator(".wr-note").fill("")
-    page.locator(".wr-scope").select_option("working")
+    rows = page.locator(".wr-panel > .wr-notes > .wr-note-row")
+    rows.filter(has_text="Замечание из 0.15").wait_for()
+    assert "README.md" in rows.first.inner_text()
+    assert page.locator(".wr-note").input_value() == "Оставить до коммита", "недописанное замечание переживает перезапуск"
     page.locator(".wr-file").filter(has_text="theme.js").click()
     wait("document.querySelector('.wr-diff')?.innerText.includes('light')")
     page.locator(".wr-seen").click()
+    # Замечание к строке: плюс у строки, метка после сохранения.
+    line = page.locator(".wr-diff .review-line").filter(has_text="light")
+    line.hover()
+    line.locator(".review-pick").click()
+    assert page.locator(".wr-target").input_value() == "line"
     page.locator(".wr-note").fill("Сохрани выбор при перезапуске")
+    page.locator(".wr-note").press("Control+Enter")
+    rows.filter(has_text="src/theme.js, строка 1").wait_for()
+    assert line.evaluate("row=>row.classList.contains('has-note')") and page.locator(".wr-file.has-notes").count() == 2
+    page.locator(".wr-target").select_option("overall")
+    page.locator(".wr-note").fill("Лишнее")
+    page.locator(".wr-add").click()
+    rows.filter(has_text="Лишнее").locator(".wr-note-remove").click()
+    wait("document.querySelectorAll('.wr-panel > .wr-notes > .wr-note-row').length===2")
     check_layout()
     page.screenshot(path="target/work-review.png", animations="disabled")
     page.locator("#feed [data-workspace-path]").click()
     wait("document.querySelector('.pp-stage pre')?.textContent.includes('light')")
     assert page.locator(".pp-path").inner_text() == "src/theme.js"
+    assert page.locator('#work-view-tools [data-tool="terminal"]').is_visible()
     view("review")
     wait("document.querySelector('.wr-seen')?.getAttribute('aria-pressed') === 'true'")
-    assert page.locator(".wr-note").input_value() == "Сохрани выбор при перезапуске"
-    page.locator(".wr-note").press("Control+Enter")
-    expected = "Мой черновик\n\nЗамечание к файлу src/theme.js\nСохрани выбор при перезапуске"
-    assert page.locator("#draft").input_value() == expected
-    assert page.locator("#work-view").is_visible()
-    print("PASS Git diff, reviewed marker and note into existing draft", flush=True)
+    # «Запросить правки» отправляет все замечания агенту сразу, черновик человека не трогает.
+    before_answers = page.evaluate("[...messagesFor(activeId).values()].filter(m=>m.author==='codex').length")
+    page.locator(".wr-request").filter(has_text="2").click()
+    page.locator(".wr-sent summary").filter(has_text="2").wait_for()
+    asked = page.evaluate("[...messagesFor(activeId).values()].filter(m=>m.author==='user').at(-1).text")
+    assert all(part in asked for part in ("README.md", "Замечание из 0.15", "src/theme.js, строка 1", "Сохрани выбор при перезапуске")) and "Лишнее" not in asked, asked
+    wait(f"[...messagesFor(activeId).values()].filter(m=>m.author==='codex').length>{before_answers}&&!rooms.get(activeId).busy.length")
+    assert page.locator("#draft").input_value() == "Мой черновик" and page.locator("#work-view").is_visible()
+    page.locator(".wr-request").click()
+    page.locator(".wr-decide .wr-status").filter(has_text="Сначала добавьте замечание").wait_for()
+    page.locator(".wr-accept").click()
+    page.locator(".wr-accept[aria-pressed=true]").wait_for()
+    # Прежняя кнопка «План и проверка» и сохранённый раздел ведут сюда же.
+    page.evaluate("mecodeViews.show('chat'); selectPanel('review')")
+    page.locator(".wr-accept[aria-pressed=true]").wait_for()
+    print("PASS run summary, line notes, request changes and accept in one tab", flush=True)
 
     other = folder.parent / "Второй проект"
     other.mkdir()
@@ -206,17 +233,17 @@ def check(page, folder, _url):
     wait("document.querySelector('.pp-stage pre')?.textContent.includes('Другой проект')")
     page.evaluate("id => selectRoom(id)", first)
     wait("document.querySelector('.pp-stage pre')?.textContent.includes('light')")
-    assert page.locator("#draft").input_value() == expected
+    assert page.locator("#draft").input_value() == "Мой черновик"
     print("PASS room switching, separate paths and drafts", flush=True)
 
     page.keyboard.press("Alt+1")
     wait("!$('work-view').getClientRects().length")
-    page.locator("#minimal-toggle").click()
+    browser_smoke.project_menu(page, "minimal")
     wait("$('sidebar').inert && $('inspector').inert")
     page.locator("#navigation-toggle").click()
     wait("!$('sidebar').inert")
     page.keyboard.press("Escape")
-    page.locator("#minimal-toggle").click()
+    browser_smoke.project_menu(page, "minimal")
     assert page.evaluate(saved_layout) == before
     view("review")
     page.locator(".wr-note").wait_for()
@@ -230,10 +257,6 @@ def check(page, folder, _url):
             check_layout()
             assert page.locator(".wr-add").is_visible()
             assert page.locator("#draft").is_hidden() == (width / zoom < 900)
-    page.locator(".wr-note").fill("Проверь ещё раз")
-    page.locator(".wr-add").click()
-    assert page.locator("#work-view").is_hidden()
-    assert page.locator("#draft").input_value().endswith("Проверь ещё раз")
     view("project")
     page.locator(".pp-stage pre").wait_for()
     page.evaluate("window.MECODE_OPEN_ROOM = activeId; window.dispatchEvent(new Event('mecode-open-room'))")
@@ -245,14 +268,13 @@ def check(page, folder, _url):
     }""")
     page.locator('.inbox-row').filter(has_text='Тест перехода').click()
     page.locator('#draft').wait_for()
-    page.evaluate("() => {mecodeViews.show('review'); mecodeDesk.open('search')}")
-    page.locator('.ms-query').fill('Проверь переключение темы')
-    page.locator('.ms-result').first.click()
+    page.evaluate("document.documentElement.style.zoom = 1")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.evaluate("() => {mecodeViews.show('review'); searchMessagesEverywhere()}")
+    page.keyboard.type("Проверь переключение темы")
+    page.locator('#room-list button[data-seq]').first.click()
     page.locator('#draft').wait_for()
-    page.evaluate("() => {mecodeViews.show('project'); mecodeDesk.open('events')}")
-    page.locator('.ms-event').filter(has_text='Тест перехода').click()
-    page.locator('#draft').wait_for()
-    print("PASS inbox, search and event list reveal the chat", flush=True)
+    print("PASS inbox and search reveal the chat", flush=True)
     assert not errors, errors
     print("PASS minimal layout, narrow menu, themes and zoom", flush=True)
 

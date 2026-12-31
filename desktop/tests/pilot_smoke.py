@@ -112,7 +112,8 @@ def check(w):
     page.locator(".inbox-row[data-kind=done]").first.wait_for()
     rows = page.locator(".inbox-row").all_inner_texts()
     assert any("Цель достигнута" in row for row in rows), rows
-    page.locator("#inbox-dialog").get_by_role("button", name="Закрыть").click()
+    page.keyboard.press("Escape")
+    page.locator("#inbox-dialog").wait_for(state="hidden")
     print("PASS an API model, the queue, the limit and the inbox", flush=True)
 
 

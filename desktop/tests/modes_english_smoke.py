@@ -108,7 +108,8 @@ def check(w):
     look("pilot-stopped")
     page.locator("#open-inbox").click()
     look("inbox")
-    page.locator("#inbox-dialog").get_by_role("button", name="Close").click()
+    page.keyboard.press("Escape")
+    page.locator("#inbox-dialog").wait_for(state="hidden")
     w.clean()
 
     russian = {ask["who"]: ask for ask in agents.asked() if any("а" <= letter.lower() <= "я" for letter in ask["system"] + ask["prompt"])}

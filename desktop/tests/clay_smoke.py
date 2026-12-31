@@ -66,37 +66,49 @@ def check(page, folder, _url):
     page.set_viewport_size({"width": 1440, "height": 900})
     page.evaluate("chooseDesign('clay')")
 
-    # Редкие кнопки убраны с панели, но каждая есть в меню с подписью.
-    bar, menu = page.locator(".topbar"), page.locator("#orbit-more-menu")
-    hidden = ["open-cloud", "open-services", "open-monitor", "open-project-files", "open-tasks", "open-preview", "open-run-review", "open-changes"]
-    trigger = bar.locator(".orbit-more")
-    assert trigger.inner_text() == "Инструменты"
+    # Верхний ряд один: «Проект», колокольчик и «⋯» чата. Каждая прежняя кнопка осталась пунктом меню с подписью.
+    bar, about, switch = page.locator(".topbar"), page.locator("#project-menu"), page.locator("#open-project-menu")
+    hidden = {"open-cloud": "cloud", "open-services": "services", "open-monitor": "monitor", "open-project-files": "files", "open-tasks": "tasks",
+              "open-preview": "browser", "open-run-review": "changes", "open-changes": "commit", "split-toggle": "split", "inspector-toggle": "panel"}
+    rows = lambda: about.locator(".pm-item:visible").evaluate_all("rows=>rows.map(row=>row.dataset.item)")
     assert not any(page.locator("#" + key).is_visible() for key in hidden)
-    assert page.locator("#open-inbox").is_visible() and page.locator("#inspector-toggle").is_visible()
-    trigger.click()
-    labels = menu.locator("button:visible").all_inner_texts()
-    project = ["open-project-files", "open-preview", "open-run-review", "open-changes"]
-    expected = [page.locator("#" + key).get_attribute("aria-label") for key in hidden if key not in project] + ["Дизайн", "Настройки"]
-    assert sorted(labels) == sorted(expected), (labels, expected)
+    assert page.locator("#open-inbox").is_visible() and switch.is_visible()
+    switch.click()
+    everything = rows()
+    assert set(hidden.values()) | {"folder", "site", "github", "terminal", "desk", "minimal", "design"} == set(everything), everything
+    assert not about.locator(".pm-row strong").filter(has_text="undefined").count()
     page.screenshot(path=str(shots / "clay-tools.png"), animations="disabled")
-    menu.get_by_role("button", name="Ресурсы и расходы").click()
+    # Поиск по названию, Enter открывает первое найденное.
+    page.keyboard.type("ресурс")
+    assert rows() == ["monitor"], rows()
+    page.keyboard.press("Enter")
     page.locator("#monitor").get_by_role("button", name="Закрыть").click()
-    trigger.click()
-    menu.get_by_role("button", name="Настройки").click()
+    # Рядом с кнопкой помещаются два любимых пункта, третий вытесняет первый.
+    switch.click()
+    for item in ("monitor", "services", "design"):
+        about.locator(f"[data-item={item}]").hover()
+        about.locator(f"[data-item={item}] .pm-pin:not(.pm-edit)").click()
+    page.keyboard.press("Escape")
+    pins = page.locator("#project-pins button")
+    assert pins.evaluate_all("buttons=>buttons.map(b=>b.dataset.pin)") == ["services", "design"]
+    pins.last.click()
     page.locator("#settings-dialog").wait_for()
     page.locator("#settings-close").click()
+    # Недоступное объясняет себя, а не молчит.
+    switch.click()
+    assert "Сначала откройте чат" in about.locator("[data-item=files]").inner_text()
+    page.keyboard.press("Escape")
     # Всё о папке чата собрано в меню «Проект»: GitHub берётся из папки, сайт спрашивается один раз.
     for args in (["init", "-q"], ["remote", "add", "origin", "https://github.com/me/shop.git"]):
         subprocess.run(["git", *args], cwd=folder, check=True)
     room = page.evaluate("folder=>createQuickChat(folder)", str(folder))
     page.evaluate("""()=>{window.opened=[];const native=settingInvoke;
         settingInvoke=(name,args)=>name==='settings_open_url'?(window.opened.push(args.url),Promise.resolve()):native(name,args)}""")
-    about, switch = page.locator("#project-menu"), page.locator("#open-project-menu")
     switch.click()
-    about.locator("[data-item=github]", has_text="me/shop").click()
+    about.locator("[data-item=github] .pm-row", has_text="me/shop").click()
     about.wait_for(state="hidden")
     switch.click()
-    about.locator("[data-item=site]", has_text="Указать адрес").click()
+    about.locator("[data-item=site] .pm-row", has_text="Указать адрес").click()
     asked = page.locator("dialog.project-site")
     asked.locator("input").fill("javascript:alert(1)")
     asked.get_by_role("button", name="Открыть сайт").click()
@@ -105,30 +117,32 @@ def check(page, folder, _url):
     asked.get_by_role("button", name="Открыть сайт").click()
     asked.wait_for(state="detached")
     switch.click()
-    about.locator("[data-item=site]", has_text="shop.example.com").click()
+    about.locator("[data-item=site] .pm-row", has_text="shop.example.com").click()
     # Перед открытием окно спрашивает, не запущен ли у проекта свой сервер.
     wait("opened.length===3")
     assert page.evaluate("opened") == ["https://github.com/me/shop", "https://shop.example.com/", "https://shop.example.com/"]
     switch.click()
     page.screenshot(path=str(shots / "clay-project.png"), animations="disabled")
-    about.locator("[data-item=files]").click()
+    about.locator("[data-item=files] .pm-row").click()
     page.locator(".project-preview").wait_for()
     page.evaluate("mecodeViews.close()")
     page.evaluate("id=>request(roomPath(id),'DELETE')", room)
     wait("!activeId || !rooms.size")
     # Кто привык к кнопкам, возвращает их в настройках.
     page.evaluate("openSettings('appearance')")
-    toggle = page.locator("#settings-dialog .bb-row", has_text="Инструменты в одном меню").locator("input")
+    toggle = page.locator("#settings-dialog .bb-row", has_text="Один ряд кнопок").locator("input")
     toggle.click()
     page.locator("#settings-close").click()
-    assert all(page.locator("#" + key).is_visible() for key in hidden) and trigger.is_hidden()
+    # Второй чат стоит в шапке чата, а чат сейчас не открыт.
+    lost = [key for key in hidden if key != "split-toggle" and not page.locator("#" + key).is_visible()]
+    assert not lost, lost
     page.evaluate("setDesktopPreference('toolbarMenu',true)")
     wait("document.querySelector('.topbar').hasAttribute('data-calm')")
     page.evaluate("chooseDesign('orbit')")
-    wait("!document.querySelector('.topbar').hasAttribute('data-calm')")
-    assert page.locator("#open-monitor").is_visible() and page.locator(".statusbar").is_visible()
+    page.wait_for_timeout(200)
+    assert page.locator("#open-monitor").is_hidden() and switch.is_visible() and page.locator(".statusbar").is_visible(), "ряд один во всех дизайнах"
     page.evaluate("chooseDesign('clay')")
-    print("PASS tools live in one labelled menu and can come back", flush=True)
+    print("PASS one row: labelled menu with search and pins, separate buttons can come back", flush=True)
 
     # Строка состояния нужна, только когда связи нет.
     status = page.locator(".statusbar")
@@ -148,7 +162,9 @@ def check(page, folder, _url):
     draft.fill("Первая задача")
     draft.press("Enter")
     wait(ended)
-    assert page.locator(".ms-tabs").is_hidden() and page.locator("#room-title").is_visible()
+    # Название чата стоит в верхнем ряду, второго ряда нет.
+    assert page.locator(".ms-tabs").is_hidden() and page.locator("#topbar-title").inner_text() == "Первая задача"
+    assert page.locator("main.conversation .conversation-header").is_hidden()
     wait(gap + "<2")
     go.unlink()
     draft.fill("Вторая задача")
@@ -190,7 +206,7 @@ def check(page, folder, _url):
         fits = page.evaluate("""()=>{const strip=document.querySelector('.ms-tabs').getBoundingClientRect(),
           tab=document.querySelector('.ms-tab:has([aria-current])').getBoundingClientRect(),
           actions=document.querySelector('main.conversation .header-actions').getBoundingClientRect();
-          return [tab.left-strip.left, Math.min(tab.width,strip.width)-(Math.min(tab.right,strip.right)-Math.max(tab.left,strip.left)), actions.left-strip.right,
+          return [tab.left-strip.left, Math.min(tab.width,strip.width)-(Math.min(tab.right,strip.right)-Math.max(tab.left,strip.left)), (actions.width?actions.left:innerWidth)-strip.right,
             document.documentElement.scrollWidth-innerWidth]}""")
         assert fits[0] > -2 and fits[1] < 2 and fits[2] >= -1 and fits[3] <= 0, (width, fits)
         page.screenshot(path=str(shots / f"clay-tabs-{width}.png"), animations="disabled")

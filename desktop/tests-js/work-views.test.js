@@ -31,7 +31,7 @@ function notes(store, full = false) {
     document: {addEventListener() {}}, window: {addEventListener() {}}});
   vm.runInContext(read('chat-tools.js').split('function rememberDraftsRow')[0], ctx);
   vm.runInContext(read('workspace-review.js'), ctx);
-  return vm.runInContext('({data:workspaceReviewNotes, forgetReviewNotes})', ctx);
+  return vm.runInContext('({data:workspaceReviewNotes, forgetReviewNotes, reviewPlace})', ctx);
 }
 
 test('Замечания переживают обновление, удаление чата очищает только его записи', () => {
@@ -59,4 +59,13 @@ test('При переполненном хранилище обновление 
   const {data} = notes(new Map(), true);
   data.set('["room","D:/project"]/a.js', 'важно');
   assert.throws(() => data.beforeUpdate(), /Обновление отложено/);
+});
+
+test('У замечания названо место: строка, файл, шаг плана или вся работа', () => {
+  const {reviewPlace} = notes(new Map());
+  assert.equal(reviewPlace({target: 'file:src/a.js', line: 4}), 'src/a.js, строка 4');
+  assert.equal(reviewPlace({target: 'file:src/a.js'}), 'src/a.js');
+  assert.equal(reviewPlace({target: 'file:src/a.js:12'}), 'src/a.js, около строки 12', 'запись прежних версий');
+  assert.equal(reviewPlace({target: 'step:2'}), 'Шаг плана 2');
+  assert.equal(reviewPlace({target: 'general'}), 'Общее');
 });

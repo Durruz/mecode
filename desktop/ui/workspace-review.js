@@ -479,5 +479,3 @@ function renderWorkspaceReview(container, roomId) {
   void load();
   void loadRun();
 }
-
-$("open-run-review")?.addEventListener("click", () => window.mecodeViews.show("review"));

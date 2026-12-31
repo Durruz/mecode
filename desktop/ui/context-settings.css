@@ -1,4 +1,5 @@
 /* Раздел настроек «Оптимизация контекста» */
+.cx-page { display: contents; }
 .cx-slot:empty { display: none; }
 .cx-bars { display: grid; gap: 5px; margin: 7px 0 5px; }
 .cx-bars:empty { display: none; }

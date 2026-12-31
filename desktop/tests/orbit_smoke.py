@@ -129,18 +129,20 @@ def check(page, folder, _url):
         if width == 390:
             row = page.locator("#orbit-recent .orbit-recent-row").first.bounding_box()
             assert row and row["y"] + row["height"] <= height, row
-            more_trigger = page.locator(".topbar [popovertarget=orbit-more-menu]")
-            more_trigger.focus()
-            more_trigger.press("Enter")
-            entries = page.locator("#orbit-more-menu button:visible:enabled")
-            assert entries.count() > 0
-            wait("document.activeElement?.parentElement?.id === 'orbit-more-menu'")
+            # Меню «Проект» целиком доступно с клавиатуры и на узком экране.
+            menu_trigger = page.locator("#open-project-menu")
+            menu_trigger.focus()
+            menu_trigger.press("Enter")
+            entries = page.locator("#project-menu .pm-item:visible .pm-row")
+            wait("document.activeElement.matches('#project-menu .pm-search')")
+            page.keyboard.press("ArrowDown")
+            assert entries.first.evaluate("e => e === document.activeElement")
             page.keyboard.press("End")
             assert entries.last.evaluate("e => e === document.activeElement")
             page.keyboard.press("ArrowDown")
             assert entries.first.evaluate("e => e === document.activeElement")
             page.keyboard.press("Escape")
-            assert not page.locator("#orbit-more-menu").is_visible()
+            assert not page.locator("#project-menu").is_visible()
         page.screenshot(path=f"target/orbit-{width}.png", animations="disabled")
         assert page.evaluate("""() => {
             const pane = document.querySelector('main.conversation');

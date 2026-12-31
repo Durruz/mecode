@@ -181,7 +181,7 @@ def check(page, folder, _url):
     page.set_viewport_size({"width": 1280, "height": 860})
 
     # Порог сжатия Claude: по умолчанию 600 тыс., выбор сохраняется.
-    page.evaluate("()=>{const d=document.createElement('div');d.id='probe';d.className='settings-page';document.body.append(d);d.style.cssText='position:fixed;inset:40px;overflow:auto;background:var(--page);z-index:9999;padding:20px';return renderProviderOptions(d,'claude')}")
+    page.evaluate("()=>{const d=document.createElement('div');d.id='probe';d.className='settings-page';document.body.append(d);d.style.cssText='position:fixed;inset:40px;overflow:auto;background:var(--page);z-index:9999;padding:20px';return contextSettings.render(d)}")
     choice = page.get_by_label("Сжимать контекст Claude Code")
     assert choice.input_value() == "600000", choice.input_value()
     page.screenshot(path=str(shots / "compact.png"))

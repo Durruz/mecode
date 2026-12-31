@@ -49,7 +49,7 @@ def check(page, folder, _url):
         await changeComposerTarget(profile);
         return {left, profile};
     }""", [str(folder), f"http://127.0.0.1:{server.server_port}/v1"])
-    page.locator("#split-toggle").click()
+    browser_smoke.project_menu(page, "split")
     wait("splitChat.id && !splitChat.pending")
     ids["right"] = page.locator("#split-room").input_value()
     assert ids["left"] != ids["right"]
@@ -100,7 +100,7 @@ def check(page, folder, _url):
         {"name": "right.txt", "mimeType": "text/plain", "buffer": b"right"})
     page.evaluate("""() => appendDraftItems(activeId, [new File(['left'], 'left.txt')])""")
     page.locator("#split-close").click()
-    page.locator("#split-toggle").click()
+    browser_smoke.project_menu(page, "split")
     wait("!splitChat.pending")
     assert left.input_value() == "Задача слева" and right.input_value() == "Задача справа"
     assert page.locator("#split-files .file-name").all_text_contents() == ["right.txt"]
@@ -175,7 +175,7 @@ def check(page, folder, _url):
     page.locator("#split-close").click()
     wait("!$('sidebar').inert && document.activeElement === $('draft')")
     assert page.evaluate("localStorage.getItem(layoutKey('sidebar'))") == pref
-    page.locator("#split-toggle").click()
+    browser_smoke.project_menu(page, "split")
     wait("!splitChat.pending && $('sidebar').inert && document.activeElement === $('split-draft')")
     assert right.input_value() == "Проверь результат"
     page.evaluate("chooseDesign('classic')")

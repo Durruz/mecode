@@ -47,25 +47,6 @@ test('Ответ Git для задач не перезаписывает отк�
   assert.equal(content.current, activity);
 });
 
-test('Ошибка старого запроса ревью не меняет новую панель', async () => {
-  const {context, content} = panelHost();
-  context.panel = 'review';
-  vm.runInContext(ui('run-review.js'), context);
-  const loading = Promise.withResolvers();
-  context.settingInvoke = (name, args) => {
-    assert.equal(name, 'run_review_context');
-    assert.equal(args.roomId, 'room');
-    return loading.promise;
-  };
-  const rendering = context.renderRunReview(content, {id: 'room'});
-  context.panel = 'tasks';
-  const tasks = {};
-  content.replaceChildren(tasks);
-  loading.reject(new Error('stale'));
-  await rendering;
-  assert.equal(content.current, tasks);
-});
-
 test('Плагин выбирает действие по ID манифеста, неизвестные и слишком длинные запросы игнорируются', async () => {
   const context = vm.createContext({window: {addEventListener() {}}, $: () => null, settingInvoke: async () => ({installed: []})});
   vm.runInContext(ui('plugins.js'), context);
