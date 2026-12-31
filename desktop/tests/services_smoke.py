@@ -111,7 +111,7 @@ def check(page, folder, _url):
         assert not calls
         url.fill(root+"/v1")
         child.get_by_text("Загрузить модели",exact=True).click()
-        child.get_by_text("local-model",exact=True).wait_for()
+        child.locator(".cx-catalog").get_by_text("local-model",exact=True).wait_for()
         snap("models")
         child.get_by_text("Сохранить профиль",exact=True).click()
         child.get_by_text("Отключить",exact=True).wait_for()

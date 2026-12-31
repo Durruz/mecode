@@ -63,8 +63,9 @@ def check(page, folder, _url):
     model.click()
     panel.wait_for()
     assert page.locator("#split-form #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_hidden()
-    assert page.locator("#reasoning-slider").is_disabled() and model.locator(".model-level").is_hidden(), "без полного доступа уровней у этой модели нет"
-    assert page.locator("#reasoning-note").inner_text() == "Уровни у этой модели появятся с полным доступом."
+    page.locator("#reasoning-slider:enabled").wait_for()  # уровни есть в любом режиме
+    assert model.locator(".model-level").inner_text() == "Авто"
+    assert page.locator("#tune-model").is_visible(), "остальная настройка модели — в карточке подключения"
     panel.locator('.model-option[data-model="Beta"]').click()
     wait("!agentWritePending")
     page.keyboard.press("Escape")
@@ -82,13 +83,12 @@ def check(page, folder, _url):
     wait("!splitChat.writing.size")
     assert page.locator("#split-permission").input_value() == "read"
     assert page.locator("#permission-current").inner_text() == "Только текст"
-    # С полным доступом у модели появляются уровни рассуждений, и у каждого чата свой.
+    # Уровень рассуждения у каждого чата свой.
     page.evaluate("([id,agent])=>persistAgent(id,agent,{...rooms.get(id).agents[agent],permission:'full',enable_files:true})", [ids["right"], ids["profile"]])
     model.click()
     page.locator("#reasoning-slider").focus()
     page.keyboard.press("End")
     wait("!agentWritePending && $('reasoning-current').textContent==='Высокое'")
-    assert page.locator("#reasoning-note").is_hidden()
     page.keyboard.press("Escape")
     assert model.locator(".model-level").inner_text() == "Высокое"
     assert page.evaluate("([left,right,agent])=>[left,right].map(id=>rooms.get(id).agents[agent]?.effort||'')", [ids["left"], ids["right"], ids["profile"]]) == ["", "high"]

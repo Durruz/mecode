@@ -39,6 +39,8 @@ class Chat(BaseHTTPRequestHandler):
         calls.append((self.path,self.headers.get("Authorization"),payload))
         if self.path != "/v1/chat/completions" or payload["model"] not in ("Qwen Local","provider/demo:free"):
             return self.send({},404)
+        if payload["model"]=="Qwen Local" and payload.get("reasoning_effort")=="none":
+            return self.send({"error":{"message":"This model always reasons"}},400)
         # Участник команды видит и чужие части: своя стоит выше.
         text=payload["messages"][-1]["content"].split("Это делают другие")[0]
         if "Reply with OK only" in text:
@@ -51,8 +53,17 @@ class Chat(BaseHTTPRequestHandler):
             answer="HAS_CONTEXT" if "FIRST_ANSWER" in text and "TEST_FIRST" in text else "NO_CONTEXT"
         else:
             answer="FIRST_ANSWER"
-        self.send({"choices":[{"message":{"role":"assistant","content":answer},"finish_reason":"stop"}],
-                   "usage":{"prompt_tokens":50,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":30}}})
+        usage={"prompt_tokens":50,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":30}}
+        if not payload.get("stream"):
+            return self.send({"choices":[{"message":{"role":"assistant","content":answer},"finish_reason":"stop"}],"usage":usage})
+        # Настоящий поток: ответ приходит по кускам, расход — последним.
+        parts=[{"choices":[{"delta":{"content":answer[:3]}}]},{"choices":[{"delta":{"content":answer[3:]},"finish_reason":"stop"}]},{"choices":[],"usage":usage}]
+        raw="".join(f"data: {json.dumps(part)}\n\n" for part in parts).encode()+b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type","text/event-stream")
+        self.send_header("Content-Length",str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
 
 def check(page, folder, _url):
@@ -91,10 +102,25 @@ def check(page, folder, _url):
     page.locator(".chat-confirm .send").click()
     pane.get_by_text("Модель ответила",exact=False).wait_for()
     page.locator("#settings-dialog").screenshot(path="target/connections096.png")
-    pane.locator(".cx-generation summary").click()
-    pane.locator(".cx-generation input[type=checkbox]").check()
-    pane.get_by_label("Температура").fill("0.45")
-    pane.get_by_label("Лимит токенов ответа").fill("128")
+    # Общая настройка и своя у второй модели. Что модель не принимает, видно сразу после проверки.
+    tuning=pane.locator(".cx-tuning")
+    tuning.locator("summary").click()
+    tuning.get_by_label("Температура").fill("0.45")
+    tuning.get_by_label("Рассуждение").select_option("none")
+    tuning.get_by_text("Проверить настройку",exact=True).click()
+    page.locator(".chat-confirm .send").click()
+    pane.get_by_text("Qwen Local не принимает: Рассуждение",exact=False).wait_for()
+    assert "This model always reasons" in pane.locator(".cx-status").inner_text()
+    assert tuning.locator(".is-refused").evaluate_all("rows=>rows.map(row=>row.dataset.field)")==["reasoning"]
+    tuning.screenshot(path="target/window-tests/connections-tuning.png")
+    tuning.get_by_label("Рассуждение").select_option("")
+    assert not tuning.locator(".is-refused").count()
+    tuning.get_by_label("Для какой модели").select_option("provider/demo:free")
+    assert tuning.get_by_label("Температура").input_value()=="0.45","своя настройка начинается с общей"
+    for label,value in [("Лимит токенов ответа","308546"),("Top P","0.95"),("Frequency penalty","-0.5"),("Seed","1234"),("Стоп-последовательности","END\n\\n\\n"),("Инструкция для модели","Отвечай кратко.")]:
+        tuning.get_by_label(label).fill(value)
+    tuning.get_by_label("Рассуждение").select_option("none")
+    del calls[3:]
     pane.get_by_text("Сохранить профиль",exact=True).click()
     pane.get_by_text("Отключить",exact=True).click()
     pane.get_by_text("Включить",exact=True).click()
@@ -104,12 +130,13 @@ def check(page, folder, _url):
     pid=profile["id"]
     assert page.evaluate("""async ([id,baseUrl])=>{try{await settingInvoke('chat_catalog',{id,baseUrl,key:null});return false}
         catch(e){return String(e).includes("другого адреса")}}""",[pid,root+"/wrong"])
-    # Проверка модели шлёт два запроса: обычный ответ и вызов инструмента.
-    assert len(calls)==5 and all(c[2]["model"]=="Qwen Local" for c in calls[-2:]),calls
+    # Проверка модели шлёт два запроса: обычный ответ и вызов инструмента. Дальше шла проверка настройки.
+    assert len(calls)==3,calls
     print("PASS catalog, probe, profile toggle, address binding and text-only access",flush=True)
-    saved=page.evaluate("async id=>(await request('/api/settings')).acp_profiles.entries[id].chat_api",pid)
-    assert saved["generation"]=={"max_tokens":128,"temperature_percent":45,"top_p_percent":95}
-    temporary={"generation":saved["generation"],"id":pid,"base_url":root+"/v1","name":"llama.cpp","alias":"llama",
+    saved=page.evaluate("async id=>(await request('/api/settings')).acp_profiles.entries[id]",pid)
+    own={"temperature":45,"max_tokens":308546,"top_p":95,"frequency":-50,"seed":1234,"stop":["END","\n\n"],"system":"Отвечай кратко.","reasoning":"none"}
+    assert saved["tuning"]=={"":{"temperature":45},"provider/demo:free":own} and "generation" not in saved["chat_api"],saved
+    temporary={"id":pid,"base_url":root+"/v1","name":"llama.cpp","alias":"llama",
                "models":["Qwen Local","provider/demo:free"],"key":demo_token}
     page.evaluate("connection=>settingInvoke('chat_save',{connection})",temporary)
     try:
@@ -128,14 +155,20 @@ def check(page, folder, _url):
     page.locator("#model-toggle").click()
     page.locator(".model-option[data-model='provider/demo:free']").click()
     wait("rooms.get(activeId).agents[composerAgent]?.model==='provider/demo:free'")
-    page.evaluate("closeComposerPopover()")
+    page.locator("#tune-model").click()
+    tuning.locator("summary").wait_for()
+    assert tuning.get_by_label("Для какой модели").input_value()=="provider/demo:free" and tuning.get_by_label("Seed").input_value()=="1234"
+    page.evaluate("document.getElementById('settings-dialog').close()")
     for query,answer in [("TEST_FIRST","FIRST_ANSWER"),("SECOND","HAS_CONTEXT")]:
         page.locator("#draft").fill(query)
         page.locator("#send").click()
         wait("!rooms.get(activeId).busy.length && document.querySelector('#feed').innerText.includes('"+answer+"')")
     assert calls[-1][2]["model"]=="provider/demo:free"
-    assert calls[-1][2]["max_tokens"]==128 and calls[-1][2]["temperature"]==.45 and calls[-1][2]["top_p"]==.95
-    print("PASS saved sampling options delivered to Chat Completions")
+    sent=calls[-1][2]
+    assert {name:sent.get(name) for name in ("temperature","top_p","max_tokens","frequency_penalty","presence_penalty","seed","stop","reasoning_effort","stream","stream_options")}=={
+        "temperature":.45,"top_p":.95,"max_tokens":308546,"frequency_penalty":-.5,"presence_penalty":None,"seed":1234,"stop":["END","\n\n"],"reasoning_effort":"none","stream":True,"stream_options":{"include_usage":True}},sent
+    assert "Отвечай кратко." in sent["messages"][0]["content"]
+    print("PASS model settings delivered to Chat Completions, streamed answer",flush=True)
     log=folder.parent/"profile"/"tokens.jsonl"
     entries=[json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
     assert len(entries)==2 and all(t["profile"]==pid and t["exact"] and t["input_tokens"]==20

@@ -10,7 +10,7 @@ const ui = path.join(__dirname, '..', 'ui');
 test('Бесконечные анимации меняют только transform и opacity', () => {
   const css = fs.readdirSync(ui).filter(name => name.endsWith('.css')).map(name => fs.readFileSync(path.join(ui, name), 'utf8')).join('\n');
   const names = new Set([...css.matchAll(/animation:\s*([\w-]+)[^;}]*\binfinite\b/g)].map(([, name]) => name));
-  assert.ok(names.has('ui-shimmer') && names.has('agent-spin') && names.size >= 6, [...names].join());
+  assert.ok(names.has('turn-dot') && names.has('agent-spin') && names.size >= 6, [...names].join());
   for (const name of names) {
     const start = css.indexOf(`@keyframes ${name}`);
     assert.ok(start >= 0, `нет описания ${name}`);

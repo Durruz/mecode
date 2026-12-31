@@ -18,6 +18,7 @@ mod running;
 mod secret_service;
 mod shell;
 pub mod tool_loop;
+pub mod tuning;
 
 /// Scope only the child process, never the environment of Mecode or another agent.
 pub(crate) fn apply_account(cmd: &mut tokio::process::Command, agent: crate::AgentId, home: Option<&std::path::Path>) {
@@ -386,6 +387,7 @@ pub(crate) struct ApiSeat<'a> {
     pub(crate) inbox: Option<door::Inbox>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_claude_api_turn(
     cfg: &Config,
     spec: TurnSpec,

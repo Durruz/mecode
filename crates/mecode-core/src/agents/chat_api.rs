@@ -1,6 +1,7 @@
 //! OpenAI-compatible profiles. Workspace tools require explicit per-room opt-in.
 pub(crate) mod project;
-use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_identified}};
+pub(super) mod stream;
+use super::{AgentEvent, TurnSpec, claude_api::{ClaudeApi, send_watched}, tuning::Tuning};
 use crate::{AgentId, AgentSettings, Message, pace::{Gate, Queue, unexplained}, tokens::TurnUsage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ pub struct ChatApi {
     pub base_url: String,
     pub models: Vec<String>,
     pub keyed: bool,
+    /// Настройка прежних версий, одна на все модели. Новая лежит в `AcpProfile::tuning`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<Generation>,
 }
@@ -31,17 +33,8 @@ pub struct Generation {
     pub max_tokens: u32,
 }
 impl Generation {
-    fn apply(&self, body: &mut Value) -> Result<()> {
-        ensure!(
-            self.temperature_percent <= 200
-                && (1..=100).contains(&self.top_p_percent)
-                && (1..=131072).contains(&self.max_tokens),
-            "Проверьте параметры генерации"
-        );
-        body["temperature"] = json!(f64::from(self.temperature_percent) / 100.);
-        body["top_p"] = json!(f64::from(self.top_p_percent) / 100.);
-        body["max_tokens"] = json!(self.max_tokens);
-        Ok(())
+    pub(crate) fn tuning(&self) -> Tuning {
+        Tuning { temperature: Some(self.temperature_percent.into()), top_p: Some(self.top_p_percent.into()), max_tokens: Some(self.max_tokens), ..Default::default() }
     }
 }
 
@@ -99,9 +92,6 @@ impl ChatApi {
             (1..=2048).contains(&self.models.len()),
             "Выберите от 1 до 2048 моделей"
         );
-        if let Some(g) = &self.generation {
-            g.apply(&mut json!({}))?;
-        }
         let mut seen = HashSet::new();
         ensure!(
             self.models.iter().all(|m| valid_model(m) && seen.insert(m)),
@@ -190,6 +180,7 @@ impl ChatApi {
         &self,
         spec: TurnSpec,
         key: Option<String>,
+        tuning: &Tuning,
         gate: &Gate,
         tx: Sender<AgentEvent>,
         cancel: CancellationToken,
@@ -204,15 +195,17 @@ impl ChatApi {
             json!([{"role":"system","content":system},{"role":"user","content":spec.prompt}]);
         let _ = tx.send(AgentEvent::Progress(format!("Ожидание ответа · {model}"))).await;
         let queue = Queue::new(gate, &tx);
+        let mut body = json!({"model":model,"messages":messages});
+        tuning.apply(&mut body);
         let result = tokio::select! {
             biased;
             _=cancel.cancelled()=>bail!("Запрос остановлен"),
-            data=complete(&self.base_url,key.as_deref(),model,messages,self.generation.as_ref(),Some(&queue))=>data?,
+            data=answer(&self.base_url,key.as_deref(),body,!tuning.whole,&queue,&tx)=>data?,
         };
         if let Some(usage) = usage(&result, model) {
             let _ = tx.send(AgentEvent::Usage(usage)).await;
         }
-        if result["choices"][0]["finish_reason"] == "length"
+        if result["choices"][0]["finish_reason"] == "length" && result["streamed"] != true
             && let Some(text) = result["choices"][0]["message"]["content"].as_str()
             && !text.is_empty()
         {
@@ -245,13 +238,14 @@ fn validate_key(s: &str) -> Result<()> {
 
 pub(crate) const MODEL_NOT_READY: &str = "Локальная модель не готова (HTTP 400). Проверьте выбранную модель, дождитесь загрузки на сервере и повторите запрос.";
 
-async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Option<&Queue<'_>>) -> Result<Value> {
+/// `live` — куда печатать ответ по мере прихода. Длинный ответ идёт дольше пяти минут, поэтому там ограничена только тишина.
+async fn request(base: &str, key: Option<&str>, mut body: Option<Value>, queue: Option<&Queue<'_>>, live: Option<&Sender<AgentEvent>>) -> Result<Value> {
     let base = endpoint(base)?;
-    let seconds = if body.is_some() { 300 } else { 15 };
+    let limit = Duration::from_secs(if body.is_some() { 300 } else { 15 });
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(seconds))
         .redirect(reqwest::redirect::Policy::none());
+    builder = if live.is_some() { builder.read_timeout(limit) } else { builder.timeout(limit) };
     let host = url::Url::parse(&base)?;
     if matches!(host.host(),Some(url::Host::Ipv4(ip)) if ip.is_loopback())
         || matches!(host.host(),Some(url::Host::Ipv6(ip)) if ip.is_loopback())
@@ -268,9 +262,9 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Opti
     // CCode отвечает 403 plan_required Free-ключу отвергнутому идентификатору;
     // send_identified перебирает варианты x-ccode-client и запоминает прошедший.
     let host_name = host.host_str().unwrap_or_default().to_ascii_lowercase();
-    let send = || send_identified(
-        |value| {
-            let mut req = if let Some(payload) = &body {
+    let send = async |body: &Option<Value>| {
+        let build = |value: Option<&'static str>| {
+            let mut req = if let Some(payload) = body {
                 client.post(format!("{base}/chat/completions")).json(payload)
             } else {
                 client.get(format!("{base}/models"))
@@ -282,22 +276,22 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Opti
                 req = req.header("x-ccode-client", value);
             }
             req
-        },
-        &host_name,
-    );
+        };
+        send_watched(build, &host_name, live).await
+    };
     let bytes = body.as_ref().map_or(0, |body| body.to_string().len());
     let identified = loop {
         if let Some(queue) = queue { queue.enter(bytes).await?; }
         // Retry a failed connection before submission. A lost POST response may
         // have already incurred usage, so never replay it after transmission.
-        let first = send().await;
+        let first = send(&body).await;
         let retry = match &first {
             Err(e) => e.downcast_ref::<reqwest::Error>().is_some_and(|err| err.is_connect()),
             Ok(response) => body.is_none() && matches!(response.status, 502..=504),
         };
         let answer = if retry {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            send().await
+            send(&body).await
         } else {
             first
         }
@@ -312,6 +306,9 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Opti
         })?;
         // Отказ по частоте и отказ без объяснения модель не запускали: повтор ничего не удвоит.
         if let Some(queue) = queue && queue.again(answer.status, &answer.body, answer.retry_after).await { continue; }
+        // Не каждый сервис умеет присылать расход вместе с потоком.
+        if matches!(answer.status, 400 | 422) && answer.body.contains("stream_options")
+            && body.as_mut().and_then(Value::as_object_mut).is_some_and(|body| body.remove("stream_options").is_some()) { continue; }
         break answer;
     };
     let status = identified.status;
@@ -337,30 +334,66 @@ async fn request(base: &str, key: Option<&str>, body: Option<Value>, queue: Opti
             s if (300..400).contains(&s) => "Перенаправление запрещено. Проверьте базовый URL.",
             _ => "Неизвестная ошибка провайдера.",
         };
-        bail!("HTTP {}. {reason}", status);
+        // Слова сервиса нужны, когда дело в самом запросе. В отказах о ключе они могут его повторять.
+        let said = if matches!(status, 400 | 404 | 413 | 422) { said(&identified.body, key) } else { String::new() };
+        bail!("HTTP {status}. {reason}{said}");
     }
     let value: Value = serde_json::from_str(&identified.body)
         .map_err(|_| anyhow::anyhow!("Сервер не вернул JSON. Проверьте базовый URL API."))?;
+    // Расход прислали не все: тогда в счётчике остаётся прикидка по размеру.
     if let Some(queue) = queue {
-        queue.answered(usage(&value, "").map_or(0, |usage| usage.input_tokens + usage.output_tokens)).await;
+        queue.answered(usage(&value, "").map_or(bytes as u64 / 5, |usage| usage.input_tokens + usage.output_tokens)).await;
     }
     Ok(value)
 }
 
-pub async fn catalog(base: &str, key: Option<&str>) -> Result<Vec<String>> {
-    let value = request(base, key, None, None).await?;
+/// Объяснение из ответа сервиса: `{"error": {"message"}}`, `{"message"}` или `{"detail"}`.
+fn said(body: &str, key: Option<&str>) -> String {
+    let data: Value = serde_json::from_str(body).unwrap_or_default();
+    let text = [&data["error"]["message"], &data["error"], &data["message"], &data["detail"]].into_iter().find_map(Value::as_str).unwrap_or_default();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = key.filter(|key| !key.is_empty()).map_or(text.clone(), |key| text.replace(key, "•••"));
+    if text.is_empty() { String::new() } else { format!(" Ответ сервиса: {}", super::clip(&text, 400)) }
+}
+
+/// Что сервис рассказал о модели в каталоге. Большинство не говорит ничего.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Ability {
+    /// Имена параметров запроса, которые модель принимает.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supported: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Catalog {
+    pub models: Vec<String>,
+    pub abilities: BTreeMap<String, Ability>,
+}
+
+fn ability(model: &Value) -> Option<Ability> {
+    let supported = model["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).take(100).map(|name| super::clip(name, 60)).collect();
+    let max_tokens = [&model["top_provider"]["max_completion_tokens"], &model["max_completion_tokens"], &model["max_output_tokens"]].into_iter().find_map(Value::as_u64);
+    Some(Ability { supported, max_tokens }).filter(|ability| *ability != Ability::default())
+}
+
+pub async fn catalog(base: &str, key: Option<&str>) -> Result<Catalog> {
+    let value = request(base, key, None, None, None).await?;
     let list = value["data"]
         .as_array()
         .or_else(|| value["models"].as_array())
         .context("В ответе нет каталога моделей")?;
     let mut seen = HashSet::new();
     let mut models = Vec::new();
+    let mut abilities = BTreeMap::new();
     for m in list {
         if let Some(name) = m["id"].as_str().or_else(|| m["name"].as_str())
             && valid_model(name)
             && seen.insert(name)
         {
             models.push(name.to_owned());
+            if let Some(ability) = ability(m) { abilities.insert(name.to_owned(), ability); }
             if models.len() == 2048 {
                 break;
             }
@@ -370,30 +403,49 @@ pub async fn catalog(base: &str, key: Option<&str>) -> Result<Vec<String>> {
         !models.is_empty(),
         "Каталог пуст. Загрузите модель на сервере или введите ID вручную."
     );
-    Ok(models)
+    Ok(Catalog { models, abilities })
 }
 
-async fn complete(
-    base: &str,
-    key: Option<&str>,
-    model: &str,
-    messages: Value,
-    generation: Option<&Generation>,
-    queue: Option<&Queue<'_>>,
-) -> Result<Value> {
+/// Один ответ модели. Со `stream` он печатается по мере прихода и собирается в тот же вид, что и без него.
+async fn answer(base: &str, key: Option<&str>, mut body: Value, stream: bool, queue: &Queue<'_>, tx: &Sender<AgentEvent>) -> Result<Value> {
+    ensure!(body["model"].as_str().is_some_and(valid_model), "Укажите ID модели");
+    body["stream"] = json!(stream);
+    if stream { body["stream_options"] = json!({"include_usage": true}); }
+    request(base, key, Some(body), Some(queue), stream.then_some(tx)).await
+}
+
+fn ping(model: &str) -> Value {
+    json!({"model": model, "messages": [{"role": "user", "content": "Reply with OK only."}], "stream": false})
+}
+
+/// Принимает ли модель эту настройку. Сервисы редко сообщают это сами, поэтому спрашиваем коротким запросом: сначала со всем сразу,
+/// а после отказа по одному. Возвращает имена полей, от которых модель отказалась, и её слова.
+pub async fn check(base: &str, key: Option<&str>, model: &str, tuning: &Tuning) -> Result<Vec<(String, String)>> {
     ensure!(valid_model(model), "Укажите ID модели");
-    let mut body = json!({"model":model,"messages":messages,"stream":false});
-    if let Some(g) = generation {
-        g.apply(&mut body)?;
+    let ask = async |fields: Vec<(String, Value)>| {
+        let mut body = ping(model);
+        for (name, value) in fields { body[name] = value; }
+        tokio::time::timeout(Duration::from_secs(60), request(base, key, Some(body), None, None)).await.context("Модель не ответила за минуту.")?
+    };
+    let fields: Vec<(String, Value)> = tuning.fields().into_iter().collect();
+    let Err(together) = ask(fields.clone()).await else { return Ok(Vec::new()) };
+    // Дело может быть не в настройке: без неё модель тоже должна ответить.
+    if fields.is_empty() { return Err(together); }
+    ask(Vec::new()).await?;
+    let mut refused = Vec::new();
+    for field in fields {
+        let name = field.0.clone();
+        if let Err(error) = ask(vec![field]).await { refused.push((name, error.to_string())); }
     }
-    request(base, key, Some(body), queue).await
+    if refused.is_empty() { refused.push((String::new(), together.to_string())); }
+    Ok(refused)
 }
 
 pub async fn probe(base: &str, key: Option<&str>, model: &str) -> anyhow::Result<String> {
-    let ping = serde_json::json!([{"role": "user", "content": "Reply with OK only."}]);
+    ensure!(valid_model(model), "Укажите ID модели");
     let first = tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        complete(base, key, model, ping, None, None),
+        request(base, key, Some(ping(model)), None, None),
     )
     .await
     .context("Первый запрос проверки не завершился за 25 секунд.")??;
@@ -418,7 +470,7 @@ pub async fn probe(base: &str, key: Option<&str>, model: &str) -> anyhow::Result
     });
     let second = tokio::time::timeout(
         std::time::Duration::from_secs(25),
-        request(base, key, Some(body), None),
+        request(base, key, Some(body), None, None),
     )
     .await;
     match second {
@@ -514,20 +566,23 @@ mod tests {
         assert!(api.select("unknown").is_err());
     }
     #[test]
-    fn generation_ranges() {
-        let mut params = Generation {
-            temperature_percent: 65,
-            top_p_percent: 90,
-            max_tokens: 100,
-        };
-        let mut body = json!({});
-        params.apply(&mut body).unwrap();
-        assert_eq!(
-            body,
-            json!({"temperature":0.65,"top_p":0.9,"max_tokens":100})
-        );
-        params.max_tokens = 0;
-        assert!(params.apply(&mut body).is_err());
+    fn settings_of_earlier_versions_still_work() {
+        let profile: crate::preferences::AcpProfile = serde_json::from_value(json!({"name": "V", "alias": "v", "launch": {"bin": "", "args": []},
+            "chat_api": {"base_url": "https://example.org/v1", "models": ["a", "b"], "keyed": false, "generation": {"temperature_percent": 65, "top_p_percent": 90, "max_tokens": 100}}})).unwrap();
+        assert_eq!(profile.tuning("a").fields(), *json!({"temperature": 0.65, "top_p": 0.9, "max_tokens": 100}).as_object().unwrap());
+        // Своя настройка модели заменяет общую целиком.
+        let own = |reasoning: &str| Tuning { reasoning: Some(reasoning.into()), ..Default::default() };
+        let profile = crate::preferences::AcpProfile { tuning: [(String::new(), own("low")), ("a".into(), own("none"))].into(), ..profile };
+        assert_eq!([profile.tuning("a"), profile.tuning("b")], [own("none"), own("low")]);
+    }
+
+    #[test]
+    fn the_catalog_tells_what_a_model_accepts() {
+        let told = ability(&json!({"id": "m", "supported_parameters": ["temperature", "seed"], "top_provider": {"max_completion_tokens": 64000}})).unwrap();
+        assert_eq!((told.supported, told.max_tokens), (vec!["temperature".to_owned(), "seed".into()], Some(64000)));
+        assert_eq!(ability(&json!({"id": "m", "object": "model"})), None);
+        assert_eq!(said(r#"{"error":{"message":"level  none\nfor secret-key"}}"#, Some("secret-key")), " Ответ сервиса: level none for •••");
+        assert_eq!(said("<html>", None), "");
     }
     #[test]
     fn usage_cache_and_interrupted_output() {

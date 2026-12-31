@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
+use crate::agents::tuning::{Tuning, Tunings};
 use crate::config::Config;
 use crate::model::{AgentId, AgentSettings, EnvironmentVars, Permission, ProviderOptions, Retention, Target};
 
@@ -108,6 +109,9 @@ pub struct AcpProfile {
     /// Сколько запросов и токенов в минуту пропускает сервис.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::pace::Pace>,
+    /// Настройка моделей: общая и своя у каждой.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tuning: Tunings,
     #[serde(default)]
     pub archived: bool,
 }
@@ -141,6 +145,7 @@ impl AcpProfiles {
             anyhow::ensure!(profile.archived || aliases.insert(alias), "псевдоним @{alias} уже используется");
             profile.launch.validate()?;
             if let Some(pace) = &profile.pace { pace.validate(*id)?; }
+            crate::agents::tuning::validate(&profile.tuning)?;
             if profile.launch.bin.trim() == crate::agents::freehand::PROFILE {
                 anyhow::ensure!(profile.launch.bin == crate::agents::freehand::PROFILE
                     && (profile.freehand_source.is_some() || !profile.launch.args.is_empty()),
@@ -170,6 +175,14 @@ impl AcpProfiles {
             }
         }
         Ok(())
+    }
+}
+
+impl AcpProfile {
+    /// Настройка этой модели, а если своей нет — общая. До версии с отдельной настройкой она лежала в самом подключении.
+    pub(crate) fn tuning(&self, model: &str) -> Tuning {
+        self.tuning.get(model).or_else(|| self.tuning.get("")).cloned()
+            .or_else(|| self.chat_api.as_ref()?.generation.as_ref().map(crate::agents::chat_api::Generation::tuning)).unwrap_or_default()
     }
 }
 
@@ -558,7 +571,7 @@ mod tests {
         assert!(name.chars().count() <= 100 && name.len() > 100, "имя длиннее 100 байт, но короче 100 символов");
         prefs.acp_profiles.entries.insert(
             AgentId::AcpProfile(uuid::Uuid::new_v4()),
-            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, freehand_source: None, pace: None, archived: false },
+            AcpProfile { name, alias: "longname".into(), launch: AcpLaunch { bin: "node".into(), args: vec![] }, claude_api: None, chat_api: None, freehand_source: None, pace: None, tuning: Default::default(), archived: false },
         );
         assert!(prefs.validate().is_ok(), "кириллическое имя до 100 символов допустимо");
     }

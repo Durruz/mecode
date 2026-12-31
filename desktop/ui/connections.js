@@ -50,6 +50,7 @@ function connectionEndpoint(raw, override = "") {
   return { format, base: url.origin + basePath };
 }
 
+let connectionToTune = null; // {id, model}
 async function renderConnections(page,localOnly=false) {
   const config=await request("/api/settings");
   const profiles=config.acp_profiles?.entries || {};
@@ -142,23 +143,6 @@ async function renderConnections(page,localOnly=false) {
     base.readOnly=!!prior;
     const key=input(tr("API-ключ"),api?.keyed?tr("Ключ сохранён. Введите новый для замены"):tr("Для локального сервера обычно не нужен"),"password");
     key.autocomplete="new-password";
-    const generation=el("details","cx-generation");
-    const enabled=el("input");enabled.type="checkbox";
-    enabled.checked=!!api?.generation;
-    const generationLabel=el("label","cx-forget");
-    generationLabel.append(enabled,document.createTextNode(tr("Передавать параметры серверу")));
-    const options=el("div","cx-pair");
-    function number(label,min,max,value,step=1){
-      const field=input(label,"","number");
-      Object.assign(field,{min,max,value,step,required:true,disabled:!enabled.checked});
-      options.append(settingsField(label,field));
-      return field;
-    }
-    const temp=number(tr("Температура"),0,2,(api?.generation?.temperature_percent??70)/100,0.01);
-    const top=number("Top P",0.01,1,(api?.generation?.top_p_percent??95)/100,0.01);
-    const limit=number(tr("Лимит токенов ответа"),1,131072,api?.generation?.max_tokens??2048);
-    enabled.onchange=()=>{for(const f of [temp,top,limit])f.disabled=!enabled.checked;};
-    generation.append(el("summary","",tr("Параметры генерации")),generationLabel,options,hint(tr("Если выключено, используются настройки сервера. Проверочный запрос выполняется без этих параметров.")));
     const pace=localOnly?null:paceFields(id,profiles,()=>base.value.trim());
     const remove=el("input");remove.type="checkbox";
     const forget=el("label","cx-forget");
@@ -174,6 +158,8 @@ async function renderConnections(page,localOnly=false) {
       status.classList.toggle("failed",error);
       status.textContent=text;
     }
+    const tuning=modelTuning({saved:prior?.tuning,old:api?.generation,models:()=>[...new Set([model.value.trim(),...available].filter(Boolean))],
+      run:fn=>task(fn),report,check:(id,value)=>settingInvoke("chat_check",{...args(),model:id,tuning:value})});
     function drawCatalog(){
       const q=model.value.trim().toLowerCase();
       const items=!q || available.includes(model.value) ? available : available.filter(m=>m.toLowerCase().includes(q));
@@ -188,7 +174,7 @@ async function renderConnections(page,localOnly=false) {
       if(items.length>100) result.append(hint(tr("Уточните поиск в поле модели. Показаны первые 100.")));
     }
     function resetCatalog(){
-      available=[];model.value="";drawCatalog();report("");
+      available=[];model.value="";drawCatalog();tuning.refresh({});report("");
     }
     const ports=el("div","cx-ports");
     for(let port=8080;port<=8084;port++){
@@ -267,6 +253,7 @@ async function renderConnections(page,localOnly=false) {
     if(api){
       name.value=prior.name;alias.value=prior.alias;base.value=api.base_url;model.value=available[0];
       drawCatalog();
+      tuning.refresh();
     }else{
       (localOnly?modelServices.slice(0,4):modelServices).forEach(([label],i)=>{
         const tab=button(label,()=>choose(i));
@@ -284,6 +271,7 @@ async function renderConnections(page,localOnly=false) {
       syncFormat();
     };
     model.oninput=()=>{drawCatalog();report("");};
+    model.onchange=()=>tuning.refresh();
     key.oninput=()=>report("");
     function args(){
       if(!base.value.trim()||!base.reportValidity())throw Error(tr("Укажите базовый URL API."));
@@ -306,10 +294,11 @@ async function renderConnections(page,localOnly=false) {
       const data=args();
       form.disabled=true;
       report(tr("Загружаю список моделей…"));
-      const models=await settingInvoke("chat_catalog",data);
-      available=models;
+      const catalog=await settingInvoke("chat_catalog",data);
+      available=catalog.models;
       if(!available.includes(model.value))model.value=available[0];
       drawCatalog();
+      tuning.refresh(catalog.abilities);
       report(tr("Каталог получен. Для проверки ответа нажмите «Проверить модель»."));
     }));
     const probe=button(tr("Проверить модель"),()=>task(async()=>{
@@ -326,12 +315,11 @@ async function renderConnections(page,localOnly=false) {
       if(!name.value.trim()||!alias.value.trim()||!alias.reportValidity())throw Error(tr("Укажите название и псевдоним строчными латинскими буквами без @."));
       const models=connectionModels(model.value,available);
       if(remove.checked && !await confirmChatAction(tr("Удалить ключ?"),tr("Профиль сохранится без ключа. Для повторного подключения его нужно будет ввести заново."),tr("Удалить")))return;
-      if(enabled.checked && ![temp,top,limit].every(f=>f.reportValidity()) || pace && !pace.valid())return;
-      const params=enabled.checked?{temperature_percent:Math.round(temp.valueAsNumber*100),top_p_percent:Math.round(top.valueAsNumber*100),max_tokens:limit.valueAsNumber}:null;
+      if(!tuning.valid() || pace && !pace.valid())return;
       form.disabled=true;
       const savedId=await settingInvoke("chat_save",{connection:{
         id,name:name.value.trim(),alias:alias.value.trim(),base_url:data.baseUrl,
-        models,generation:params,key:data.key,remove_key:remove.checked
+        models,tuning:tuning.value(),key:data.key,remove_key:remove.checked
       }});
       key.value="";
       if(!savedId)return;
@@ -364,7 +352,7 @@ async function renderConnections(page,localOnly=false) {
         ? tr("Для сохранения ключа нужна системная связка ключей и secret-tool. В конфигурацию ключ не записывается.")
         : tr("Ключ хранится в диспетчере учётных данных Windows. В конфигурацию он не записывается.")));
     if(api?.keyed)form.append(forget);
-    form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,generation);
+    form.append(tools,settingsField(tr("Модель по умолчанию"),model),result,tuning.node);
     if(pace)form.append(pace.node);
     form.append(status,actions);
     card.append(title);
@@ -373,5 +361,9 @@ async function renderConnections(page,localOnly=false) {
     if(unified)card.append(anthropic);
     editor.replaceChildren(card);
     if(saved.length)card.scrollIntoView({block:"start"});
+    return tuning;
   }
+  // Кнопка «Настройка модели» в чате ведёт сразу к нужной модели.
+  if(connectionToTune && profiles[connectionToTune.id]?.chat_api)show(connectionToTune.id).show(connectionToTune.model);
+  connectionToTune=null;
 }

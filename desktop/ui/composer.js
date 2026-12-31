@@ -31,8 +31,8 @@ function modelEntries(agent, roomId = activeId) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
   if (provider?.chat_api || provider?.claude_api) {
-    const room = rooms.get(roomId);
-    const efforts = room?.chat_tools?.includes(agent) && room.agents?.[agent]?.permission === "full" && !provider?.claude_api ? ["low", "medium", "high"] : [];
+    // Уровень уходит в запрос в любом режиме. Остальные уровни и параметры — в настройке модели у подключения.
+    const efforts = provider.chat_api ? ["low", "medium", "high"] : [];
     return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
   }
   if (provider?.freehand) {
@@ -132,7 +132,7 @@ function composerAgentSettings(room, agent = composerAgent) {
     const enabled = !!room.chat_tools?.includes(agent);
     const full = enabled && settings.permission === "full";
     const access = providerPermissions(agent).includes("edits") ? {enable_files:enabled} : {};
-    return {...settings, ...access, model:selected?settings.model:visible[0], effort:full?settings.effort||"":"", permission:enabled?settings.permission:"read", fast:false};
+    return {...settings, ...access, model:selected?settings.model:visible[0], effort:full||provider.chat_api?settings.effort||"":"", permission:enabled?settings.permission:"read", fast:false};
   }
   return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
@@ -997,8 +997,12 @@ function renderModelPicker() {
   slider.value = persistent ? slider.max : Math.max(0, allEfforts.indexOf(edit.effort));
   const automatic = edit.model === AUTO_MODEL;
   slider.disabled = busy || persistent || automatic || allEfforts.length < 2;
-  // Уровнями модели через API управляет FreeHand, а он работает только с полным доступом.
-  $("reasoning-note").hidden = allEfforts.length > 1 || !provider?.chat_api || effectivePermission(composerAgentSettings(rooms.get(edit.id), edit.agent), rooms.get(edit.id), edit.agent) === "full";
+  // Температура, длина ответа и остальное — в карточке подключения, у каждой модели своё.
+  $("tune-model").hidden = !provider?.chat_api || !desktopWindow();
+  $("tune-model").onclick = () => {
+    connectionToTune = {id: edit.agent, model: provider.model_names?.[edit.model] || edit.model || provider.visible_models?.[0]};
+    openSettingsPage("connections", tr("Подключения недоступны"));
+  };
   const currentLbl = $("reasoning-current");
   // Деления шкалы стоят ровно на уровнях выбранной модели.
   levels.style.setProperty("--effort-steps", String(Math.max(1, allEfforts.length - 1)));

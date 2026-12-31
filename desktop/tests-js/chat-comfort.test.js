@@ -30,11 +30,10 @@ test('Один профиль Chat Completions переключается меж
   vm.runInContext(code.slice(code.indexOf('function modelEntries('),code.indexOf('function renderComposerControls(')),ctx);
   assert.equal(ctx.modelEntries('api')[0].id,'qwen-3.8-27b');
   assert.equal(ctx.composerAgentSettings(room,'api').permission,'read');
-  assert.equal(ctx.modelEntries('api')[0].efforts.length,0);
+  assert.equal(ctx.modelEntries('api')[0].efforts.length,3,'уровень рассуждения есть и без инструментов');
   room.chat_tools=['api'];
   assert.equal(ctx.composerAgentSettings(room,'api').model,'qwen-3.8-27b');
   assert.equal(ctx.composerAgentSettings(room,'api').permission,'full');
-  assert.equal(ctx.modelEntries('api')[0].efforts.length,3);
   assert.equal(ctx.permissionLabel('api','read'),'Только текст');
   assert.equal(ctx.permissionLabel('api','full'),'Полный доступ');
 });

@@ -71,7 +71,7 @@ async fn query(mut cmd: Command, seconds: u64) -> anyhow::Result<Value> {
 }
 
 pub(crate) async fn run(
-    data: &Path, models: &[String], spec: TurnSpec, gate: &crate::pace::Gate, tx: Sender<AgentEvent>, cancel: CancellationToken,
+    data: &Path, models: &[String], spec: TurnSpec, tuning: &super::tuning::Tuning, gate: &crate::pace::Gate, tx: Sender<AgentEvent>, cancel: CancellationToken,
 ) -> anyhow::Result<()> {
     ensure!(spec.settings.permission == Permission::Full,
         "FreeHand выполняет команды без песочницы. Для доверенного проекта выберите «Полный доступ» в чате. В режиме плана запуск недоступен.");
@@ -82,7 +82,7 @@ pub(crate) async fn run(
         &spec.settings.model
     };
     let request = json!({
-        "mcp": bridge::mcp(&spec.mcp_servers), "pace": gate.request(),
+        "mcp": bridge::mcp(&spec.mcp_servers), "pace": gate.request(), "tuning": tuning.request(),
         "plan_window": bridge::plan_window(model),
         "workspace": std::path::absolute(&spec.workspace)?, "session": spec.session, "model": model, "effort": spec.settings.effort,
         "prompt": format!("{}\n\n{}", spec.system, spec.prompt), "images": spec.images,

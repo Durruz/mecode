@@ -637,6 +637,21 @@ impl Hub {
         Ok(next)
     }
 
+    /// Настройка моделей подключения меняется целиком: слияние оставило бы то, что человек убрал.
+    pub fn tune_connection(&self, id: AgentId, tuning: agents::tuning::Tunings) -> anyhow::Result<()> {
+        let mut current = self.preferences.lock().unwrap();
+        let mut next = current.clone();
+        let profile = next.acp_profiles.entries.get_mut(&id).context("Подключение не найдено")?;
+        if let Some(api) = &mut profile.chat_api { api.generation = None; }
+        profile.tuning = tuning;
+        next.acp_profiles.validate()?;
+        next.save(&self.data_dir)?;
+        *current = next;
+        drop(current);
+        self.emit(Event::AcpProfilesChanged);
+        Ok(())
+    }
+
     /// Удаление доступно только для API-подключений. Старые чаты сохраняют ID
     /// получателя до явного выбора другого, чтобы не переслать туда историю случайно.
     pub fn delete_connection(&self, id: AgentId) -> anyhow::Result<()> {

@@ -226,6 +226,7 @@ impl ChatApi {
         &self,
         spec: TurnSpec,
         key: Option<String>,
+        tuning: &Tuning,
         gate: &Gate,
         tx: Sender<AgentEvent>,
         cancel: CancellationToken,
@@ -269,11 +270,8 @@ impl ChatApi {
         let counts = &totals;
         let queue = &Queue::new(gate, &tx);
         let send = |mut body: Value| async move {
-            body["stream"] = json!(false);
-            if let Some(g) = &self.generation {
-                g.apply(&mut body)?;
-            }
-            let response = request(&self.base_url, key, Some(body), Some(queue)).await?;
+            tuning.apply(&mut body);
+            let response = answer(&self.base_url, key, body, !tuning.whole, queue, events).await?;
             if let Some(u) = usage(&response, model) {
                 let mut total = counts.lock().unwrap();
                 total.input_tokens = total.input_tokens.saturating_add(u.input_tokens);
@@ -283,12 +281,17 @@ impl ChatApi {
                 let _ = events.try_send(AgentEvent::Usage(total.clone()));
             }
             if response["choices"][0]["finish_reason"] == "length" {
-                if let Some(s) = response["choices"][0]["message"]["content"].as_str() {
+                if let Some(s) = response["choices"][0]["message"]["content"].as_str().filter(|_| response["streamed"] != true) {
                     let _ = events
                         .send(AgentEvent::Delta(crate::agents::clip(s, 2_097_152)))
                         .await;
                 }
                 bail!("Ответ оборван лимитом генерации");
+            }
+            // Слова перед инструментом уже напечатаны: следующие начнутся с новой строки.
+            let message = &response["choices"][0]["message"];
+            if response["streamed"] == true && message["tool_calls"].is_array() && message["content"] != "" {
+                let _ = events.send(AgentEvent::Delta("\n\n".into())).await;
             }
             Ok(response)
         };

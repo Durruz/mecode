@@ -73,6 +73,8 @@ pub fn classify(text: &str, author: Option<AgentId>) -> Option<Issue> {
     if has(&["песочница codex не запустилась"]) { // i18n: слова ядра
         return Some(Issue { id: Kind::Sandbox, agent: None });
     }
+    // Здесь причина и совет уже в самом тексте, общая карточка спрятала бы их в подробности.
+    if text.starts_with("локальная модель не готова") { return None; } // i18n: слова ядра
     if let Some(program) = program(&text) {
         // Своя команда запуска ничего не говорит об агенте, его называет автор сообщения.
         let agent = program_agent(program).or(author.filter(|agent| matches!(agent, AgentId::Claude | AgentId::Codex)));
@@ -156,7 +158,8 @@ mod tests {
         for (id, texts) in cases {
             for text in *texts { assert_eq!(kind(text), Some(*id), "{text}"); }
         }
-        for text in ["Файл длиннее 500 строк", "HTTP 14290", "hit your target. No limit", "Prompt is too long: context limit", "error 5000"] {
+        assert_eq!(kind("HTTP 400. Сервис отказал и не назвал причину."), Some(Kind::Rejected));
+        for text in ["Локальная модель не готова (HTTP 400). Проверьте выбранную модель", "Файл длиннее 500 строк", "HTTP 14290", "hit your target. No limit", "Prompt is too long: context limit", "error 5000"] {
             assert_eq!(kind(text), None, "{text}");
         }
     }

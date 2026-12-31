@@ -1,5 +1,5 @@
 use mecode_core::{
-    agents::chat_api::{self, ChatApi},
+    agents::{chat_api::{self, ChatApi}, tuning::{Tuning, Tunings}},
     AgentId, Hub,
 };
 use std::sync::Arc;
@@ -40,16 +40,32 @@ pub async fn chat_catalog(
     id: Option<AgentId>,
     base_url: String,
     key: Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<chat_api::Catalog, String> {
     let base = chat_api::endpoint(&base_url).map_err(|e| e.to_string())?;
     let key = resolve(&hub, id, &base, key)?;
     let mut list = chat_api::catalog(&base, key.as_deref())
         .await
         .map_err(|e| e.to_string())?;
     if let Some(k) = key {
-        list.retain(|name| !name.contains(&k));
+        list.models.retain(|name| !name.contains(&k));
+        list.abilities.retain(|name, _| !name.contains(&k));
     }
     Ok(list)
+}
+
+/// Какие поля настройки модель не приняла: имя поля и ответ сервиса. Пусто — приняла всё.
+#[tauri::command]
+pub async fn chat_check(
+    hub: State<'_, Arc<Hub>>,
+    id: Option<AgentId>,
+    base_url: String,
+    key: Option<String>,
+    model: String,
+    tuning: Tuning,
+) -> Result<Vec<(String, String)>, String> {
+    let base = chat_api::endpoint(&base_url).map_err(|e| e.to_string())?;
+    let key = resolve(&hub, id, &base, key)?;
+    chat_api::check(&base, key.as_deref(), &model, &tuning).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -78,7 +94,8 @@ pub struct Connection {
     key: Option<String>,
     #[serde(default)]
     remove_key: bool,
-    generation: Option<chat_api::Generation>,
+    /// Настройка моделей: общая под пустым именем и своя у каждой. Не прислали — остаётся прежняя.
+    tuning: Option<Tunings>,
 }
 
 #[tauri::command]
@@ -91,7 +108,7 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
         alias,
         key,
         remove_key,
-        generation,
+        tuning,
     } = connection;
     let base_url = chat_api::endpoint(&base_url).map_err(|e| e.to_string())?;
     let old = id.map(|id| saved(&hub, id, &base_url)).transpose()?;
@@ -103,7 +120,7 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
     let api = ChatApi {
         base_url,
         models,
-        generation,
+        generation: None,
         keyed: !remove_key && (keyed || key.is_some()),
     };
     api.validate().map_err(|e| e.to_string())?;
@@ -135,6 +152,9 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
             api.forget_key(id);
         }
         return Err(e.to_string());
+    }
+    if let Some(tuning) = tuning {
+        hub.tune_connection(id, tuning).map_err(|e| e.to_string())?;
     }
     if remove_key && keyed {
         api.forget_key(id);

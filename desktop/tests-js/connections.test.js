@@ -84,10 +84,10 @@ test("В чате доступны имена с пробелами и текс�
   vm.runInContext(code.slice(code.indexOf("function modelEntries("),code.indexOf("function renderComposerControls(")),c);
   assert.equal(c.modelLabel("claude","auto"),"Подобрать самому");
   assert.equal(c.modelLabel("p","ref"),"Qwen Local");
-  assert.equal(c.modelEntries("p")[0].efforts.length,0);
+  assert.equal(c.modelEntries("p")[0].efforts.length,3,"уровень рассуждения уходит в запрос в любом режиме");
   assert.equal(c.permissionLabel("p","read"),"Только текст");
   const cfg=c.composerAgentSettings({agents:{p:{permission:"full",model:"demo",fast:true,effort:"high"}}},"p");
-  assert.deepEqual([cfg.permission,cfg.model,cfg.fast,cfg.effort],["read","demo",false,""]);
+  assert.deepEqual([cfg.permission,cfg.model,cfg.fast,cfg.effort],["read","demo",false,"high"]);
 });
 
 test("Кнопка CCode использует Anthropic Messages",()=>{

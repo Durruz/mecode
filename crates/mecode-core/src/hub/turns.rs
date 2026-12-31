@@ -24,6 +24,8 @@ pub(super) struct TurnProvider {
     wish: Option<auto_pick::Wish>,
     /// Сколько запросов в минуту пропускает сервис.
     gate: crate::pace::Gate,
+    /// Настройка модели из карточки подключения.
+    tuning: agents::tuning::Tuning,
 }
 
 impl TurnProvider {
@@ -947,7 +949,7 @@ impl Hub {
         if let Some(api) = &claude_api {
             settings.model = api.selected_model(&settings.model);
         }
-        let spec = TurnSpec {
+        let mut spec = TurnSpec {
             inline_rules, pair_review,
             agent,
             task: Task::Reply,
@@ -977,7 +979,13 @@ impl Hub {
         let cfg = self.room_config(&room_id,preferences,agent);
         let leaves = st.workflow_turn.as_ref().map_or_else(|| self.next_connection(st, agent).is_some(), |signals| signals.leaves);
         let gate = crate::pace::Gate::of(preferences, &self.data_dir, agent, leaves);
-        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish, gate };
+        let mut tuning = chat.as_ref().or(chat_tools.as_ref()).and_then(|api| {
+            Some(preferences.acp_profiles.get(agent)?.tuning(api.select(&spec.settings.model).ok()?))
+        }).unwrap_or_default();
+        // Уровень, выбранный в чате, важнее того, что стоит в карточке подключения.
+        if agents::tuning::LEVELS.contains(&spec.settings.effort.as_str()) { tuning.reasoning = Some(spec.settings.effort.clone()); }
+        if !tuning.system.trim().is_empty() { spec.system.push_str(&format!("\n\n{}", tuning.system.trim())); }
+        let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish, gate, tuning };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
         true
     }
@@ -991,7 +999,7 @@ impl Hub {
         cfg: Config,
         provider: TurnProvider,
     ) {
-        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, prompt_counts, sections, prompt_state, keep_open, mut inbox, wish, gate } = provider;
+        let TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt, prompt_counts, sections, prompt_state, keep_open, mut inbox, wish, gate, tuning } = provider;
         let agent = spec.agent;
         let compacting = spec.task == Task::Compact;
         let pair_review = spec.pair_review;
@@ -1064,9 +1072,9 @@ impl Hub {
             }
             if let Some(api) = chat {
                 if project_files {
-                    return api.run_project(spec, credential?, &gate, etx, tok).await;
+                    return api.run_project(spec, credential?, &tuning, &gate, etx, tok).await;
                 }
-                return api.run(spec, credential?, &gate, etx, tok).await;
+                return api.run(spec, credential?, &tuning, &gate, etx, tok).await;
             }
             if let Some(api) = claude_api {
                 let key = credential?.context("API-ключ не найден")?;
@@ -1089,7 +1097,7 @@ impl Hub {
                     spec.env.push(("MECODE_FREEHAND_CHAT_URL".into(), api.base_url));
                     spec.env.push(("MECODE_FREEHAND_CONNECTION_KEY".into(), credential?.unwrap_or_default()));
                 }
-                return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, &gate, etx, tok).await;
+                return agents::freehand::run(hub.data_dir(), &cfg.acp.extra_args, spec, &tuning, &gate, etx, tok).await;
             }
             let own_session = spec.task != Task::Reply && spec.agent == AgentId::Codex;
             if cfg!(any(windows, target_os = "linux")) && spec.agent == AgentId::Codex

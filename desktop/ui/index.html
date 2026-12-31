@@ -29,6 +29,7 @@
   <script src="setup.js" defer></script>
   <script src="layouts.js" defer></script>
   <script src="freehand.js" defer></script>
+  <script src="model-tuning.js" defer></script>
   <script src="connections.js" defer></script>
   <script src="pace.js" defer></script>
   <link rel="stylesheet" href="connections.css">
@@ -410,7 +411,7 @@
                 <output id="reasoning-current" for="reasoning-slider">Авто</output>
                 <button type="button" class="reasoning-reset" id="reset-effort" hidden>Вернуть «Авто»</button>
               </div>
-              <p class="reasoning-note" id="reasoning-note" hidden>Уровни у этой модели появятся с полным доступом.</p>
+              <button type="button" class="reasoning-tune" id="tune-model" title="Температура, длина ответа, рассуждение и другие параметры этой модели" hidden>Настройка модели</button>
               <div class="reasoning-controls">
                 <span class="reasoning-action" id="fast-option" hidden>
                   <button type="button" class="reasoning-button" id="fast-mode" aria-label="Ускорение" aria-pressed="false" aria-describedby="fast-hint">

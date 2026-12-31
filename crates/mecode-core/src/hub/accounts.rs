@@ -886,8 +886,8 @@ impl Hub {
         if ids.is_empty() { return; }
         for group in ids.chunks(together.max(1)) {
             let mut probes = tokio::task::JoinSet::new();
-            for id in group.iter().cloned() {
-                let hub = Arc::clone(self);
+            for id in group {
+                let (hub, id) = (Arc::clone(self), id.clone());
                 probes.spawn(async move {
                     match hub.probe_account(agent, &id, free).await {
                         Ok(fresh) => hub.keep_measured(agent, &id, fresh),
@@ -1239,7 +1239,8 @@ pub(super) mod tests {
     const CODEX: AgentId = AgentId::Codex;
 
     /// Что ответит проверка лимитов вместо настоящего CLI: папка данных и аккаунт → остаток за 5 часов и за неделю.
-    static MEASURED: Mutex<Vec<(PathBuf, String, Option<(f64, f64)>)>> = Mutex::new(Vec::new());
+    static MEASURED: Mutex<Vec<Measured>> = Mutex::new(Vec::new());
+    type Measured = (PathBuf, String, Option<(f64, f64)>);
 
     pub(in crate::hub) fn measured(dir: &Path, id: &str) -> Option<Result<Limits>> {
         MEASURED.lock().unwrap().iter().rev().find(|(home, account, _)| home == dir && account == id)

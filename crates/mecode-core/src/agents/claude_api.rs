@@ -157,7 +157,8 @@ pub(crate) struct Identified {
 }
 
 impl Identified {
-    async fn read(response: reqwest::Response) -> anyhow::Result<Self> {
+    /// `live` — ответ просили потоком: он печатается сразу. Отказ и ответ одним JSON читаются как обычно.
+    async fn read(response: reqwest::Response, live: Option<&Sender<AgentEvent>>) -> anyhow::Result<Self> {
         let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::trim).filter(|value| !value.is_empty());
         let status = response.status().as_u16();
         let retry_after = header("retry-after").and_then(|value| value.parse::<f64>().ok().or_else(|| {
@@ -166,7 +167,12 @@ impl Identified {
         })).filter(|seconds| seconds.is_finite()).map(|seconds| seconds.max(0.0));
         let request_id = ["x-request-id", "request-id", "x-amzn-requestid", "x-correlation-id", "x-trace-id", "cf-ray"].into_iter()
             .find_map(header).map(|id| clip(id, 100)).unwrap_or_default();
-        Ok(Self { status, body: read_api_body(response).await?, retry_after, request_id })
+        let flows = (200..=299).contains(&status) && header("content-type").is_some_and(|kind| kind.contains("event-stream"));
+        let (status, body) = match live.filter(|_| flows) {
+            Some(live) => super::chat_api::stream::read(response, live).await?,
+            None => (status, read_api_body(response).await?),
+        };
+        Ok(Self { status, body, retry_after, request_id })
     }
 }
 
@@ -209,14 +215,22 @@ pub(crate) async fn send_identified<F>(build: F, host: &str) -> anyhow::Result<I
 where
     F: Fn(Option<&'static str>) -> reqwest::RequestBuilder,
 {
+    send_watched(build, host, None).await
+}
+
+/// То же самое, но ответ, который просили потоком, печатается по мере прихода.
+pub(crate) async fn send_watched<F>(build: F, host: &str, live: Option<&Sender<AgentEvent>>) -> anyhow::Result<Identified>
+where
+    F: Fn(Option<&'static str>) -> reqwest::RequestBuilder,
+{
     let Some(list) = ccode_clients(host) else {
-        return Identified::read(build(None).send().await?).await;
+        return Identified::read(build(None).send().await?, live).await;
     };
     let start = ccode_index(host);
     let mut last = None;
     for step in 0..list.len() {
         let value = list[(start + step) % list.len()];
-        let answer = Identified::read(build(Some(value)).send().await?).await?;
+        let answer = Identified::read(build(Some(value)).send().await?, live).await?;
         if answer.status != 403 {
             ccode_remember(host, value);
             return Ok(answer);

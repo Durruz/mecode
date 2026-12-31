@@ -5,9 +5,17 @@
 [data-pane=connections] .cx-heading h4 {margin:0;font-size:14px;font-weight:600}
 [data-pane=connections] .cx-submit {display:flex;flex-wrap:wrap;gap:8px}
 [data-pane=connections] .cx-ports:not([hidden]) {display:flex;gap:6px;flex-wrap:wrap}
-[data-pane=connections] :is(.cx-generation,.cx-pace) {font-size:13px}
-[data-pane=connections] :is(.cx-generation,.cx-pace) summary {cursor:pointer;color:var(--body)}
-[data-pane=connections] :is(.cx-generation,.cx-pace)>*+* {margin-top:10px}
+[data-pane=connections] :is(.cx-tuning,.cx-pace) {font-size:13px}
+[data-pane=connections] :is(.cx-tuning,.cx-pace) summary {cursor:pointer;color:var(--body)}
+[data-pane=connections] :is(.cx-tuning,.cx-pace)>*+* {margin-top:10px}
+[data-pane=connections] .cx-tuning .cx-pair {align-items:end}
+[data-pane=connections] .cx-tuning .cx-actions {justify-content:flex-start;margin-left:0}
+[data-pane=connections] .cx-tuning label[hidden] {display:none}
+[data-pane=connections] .cx-tuning textarea {resize:vertical;font:inherit;line-height:1.45}
+[data-pane=connections] .cx-range {display:flex;justify-content:space-between;gap:8px}
+[data-pane=connections] .cx-range small {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+[data-pane=connections] .is-refused .bb-input {border-color:var(--danger,#c8453a)}
+[data-pane=connections] .is-refused .cx-range {color:var(--danger,#c8453a)}
 [data-pane=connections] .cx-list {display:grid;gap:9px}
 [data-pane=connections] .cx-list:empty,[data-pane=connections] .cx-editor:empty,[data-pane=connections] .cx-catalog:empty,[data-pane=connections] .cx-status:empty {display:none}
 [data-pane=connections] .cx-saved,[data-pane=connections] .cx-card {background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:15px}

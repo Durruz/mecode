@@ -242,6 +242,7 @@ fn main() {
             updates::updates_control,
             chat_api::chat_catalog,
             chat_api::chat_probe,
+            chat_api::chat_check,
             chat_api::chat_save,
             settings::freehand_setup,
             settings::freehand_models,

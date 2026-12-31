@@ -37,6 +37,7 @@ class Service(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers['content-length'])))
         server, task = self.server, str(data['messages'][1]['content'])
+        server.bodies.append(data)
         with server.guard:
             now = time.time()
             server.seen = [at for at in server.seen if at > now - MINUTE]
@@ -66,15 +67,15 @@ class Pace(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Service)
-        self.server.guard, self.server.seen, self.server.log, self.server.script, self.server.limit = threading.Lock(), [], [], [], 60
+        self.server.guard, self.server.seen, self.server.log, self.server.script, self.server.bodies, self.server.limit = threading.Lock(), [], [], [], [], 60
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = dict(os.environ, FREEHAND_HOME=str(self.root / 'home'),
                         MECODE_FREEHAND_CHAT_URL=f'http://127.0.0.1:{self.server.server_port}/v1', MECODE_FREEHAND_CONNECTION_KEY='not-a-real-key')
 
-    def start(self, steps, **pace):
-        request = dict(workspace=str(self.root), session=None, model='demo', prompt=f'шагов {steps}', effort='medium', images=[],
+    def start(self, steps, tuning=None, effort='', **pace):
+        request = dict(workspace=str(self.root), session=None, model='deepseek-v4' if tuning else 'demo', prompt=f'шагов {steps}', effort=effort, images=[], tuning=tuning,
                        pace=dict(file=str(self.root / 'pace/one.json'), minute=MINUTE + .2, **pace))
         process = subprocess.Popen(COMMAND, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         process.stdin.write(json.dumps(request).encode())
@@ -125,6 +126,16 @@ class Pace(unittest.TestCase):
         events = self.finish(self.start(0))
         self.assertEqual((events[-1]['type'], len(self.server.log)), ('error', 1))
         self.assertIn('unsupported reasoning level', events[-1]['text'])
+
+    def test_model_settings_reach_the_service_as_chosen(self):
+        # Уровень из карточки подключения уходит как есть. Уровень, выбранный в чате, важнее, и FreeHand пишет его словами сервиса.
+        body = {'temperature': .7, 'max_tokens': 308546, 'seed': 1234, 'reasoning_effort': 'none'}
+        self.assertEqual(self.finish(self.start(0, tuning={'body': body, 'whole': True}))[-1]['type'], 'text')
+        sent = self.server.bodies[-1]
+        self.assertEqual({name: sent.get(name) for name in ('stream', 'thinking', *body)}, {'stream': False, 'thinking': None, **body})
+        self.finish(self.start(0, tuning={'body': body}, effort='high'))
+        sent = self.server.bodies[-1]
+        self.assertEqual((sent['reasoning_effort'], sent['stream'], sent['seed']), ('high', True, 1234))
 
     def test_a_spare_connection_takes_over_and_quota_is_not_waited_for(self):
         self.server.script = [(429, b'')] * 2

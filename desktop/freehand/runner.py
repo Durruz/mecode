@@ -74,6 +74,14 @@ def run(request):
     config = dict(workdir=str(cwd), model=request['model'], reasoning_effort=request['effort'] or 'high',
                   shell_environment_policy={'ignore_default_excludes': False}, unbounded_connection_retries=False)
     if chat_url:
+        # Настройка модели из карточки подключения. Поля уже готовы, уровень рассуждения уходит ровно тем, какой выбрали.
+        tuning = request.get('tuning') or {}
+        body = dict(tuning.get('body') or {})
+        if body.get('reasoning_effort') and not request['effort']:
+            config['reasoning_effort'] = None
+        else:
+            body.pop('reasoning_effort', None)
+        config.update(max_output_tokens=body.pop('max_tokens', None), request_extra=body or None, stream=not tuning.get('whole'))
         key_env = ('MECODE_FREEHAND_CONNECTION_KEY' if 'MECODE_FREEHAND_CONNECTION_KEY' in os.environ
                    else 'MECODE_FREEHAND_API_KEY')
         config.update(provider='openai-chat', api_base=chat_url.rstrip('/'), api_key_env=key_env)
