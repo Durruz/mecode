@@ -34,7 +34,8 @@ import browser_smoke
 LIGHT = {"claude": "haiku", "codex": "luna"}
 PERMISSION = {"claude": "full", "codex": "full" if "--full" in sys.argv else "auto"}
 # На низком рассуждении Luna иногда выдумывает ответ, не открывая файл.
-EFFORT = {"claude": "low", "codex": "medium"}
+# Haiku на низком список задач не ведёт (0 из 3 в самом CLI), на среднем ведёт всегда (3 из 3).
+EFFORT = {"claude": "medium" if "--steps" in sys.argv else "low", "codex": "medium"}
 ENGLISH = "--english" in sys.argv
 FAKE = "--fake-codex" in sys.argv
 # Исполнитель для «--pair --swap»: сначала пишет код с ошибкой, после замечаний исправляет её.
@@ -293,9 +294,10 @@ def check(page, folder, _url):
         assert not any(said.lstrip().startswith("{") for said in replies(reviewer)), replies(reviewer)
         # «Файлы открыл» — слова агента. Чтение видно по его действиям до первого вывода.
         rows = page.evaluate("a=>[...messagesFor(activeId).values()].filter(m=>m.author===a).map(m=>[m.kind,m.text.split('\\n')[0]])", reviewer)
-        first = next(i for i, row in enumerate(rows) if row[0] == "chat")
-        print("Действия до первого вывода:", rows[:first], flush=True)
-        assert any("total.js" in text for kind, text in rows[:first] if kind == "activity"), rows
+        # Сначала проверяющий может сказать, что собирается сделать. Важно, что файл открыт до самого вывода.
+        verdict = max(i for i, row in enumerate(rows) if row[0] == "chat")
+        print("Действия до вывода:", rows[:verdict], flush=True)
+        assert any("total.js" in text for kind, text in rows[:verdict] if kind == "activity"), rows
         assert not any("StructuredOutput" in text for _, text in rows), rows
         english()
         print("Вывод проверяющего:", *(said.split("```")[0].strip() for said in replies(reviewer)), sep="\n  ", flush=True)
