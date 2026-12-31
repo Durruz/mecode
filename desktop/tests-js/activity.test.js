@@ -209,9 +209,9 @@ test('Строка между репликами называет сделанн
 });
 test('Карточка изменений: запись ядра разбирается целиком или не разбирается вовсе',()=>{
   const {parseChanges,changesOrder,changesBar}=fixture(), tree='a'.repeat(40);
-  const text=`Изменения: +130 −22\n@ ${tree} ${tree} 2 C:/Base Me/app\nM 120 0 src/my file.rs\nD 0 22 old.rs\n@ ${tree} ${tree} 1 C:/Base Me/site\nA - - logo.png`;
+  const text=`Изменения: +130 −22\n@ ${tree} ${tree} 2 C:/My work/app\nM 120 0 src/my file.rs\nD 0 22 old.rs\n@ ${tree} ${tree} 1 C:/My work/site\nA - - logo.png`;
   const data=JSON.parse(JSON.stringify(parseChanges(text)));
-  assert.deepEqual([data.added,data.removed,data.total,data.parts],[130,22,3,['C:/Base Me/app','C:/Base Me/site']]);
+  assert.deepEqual([data.added,data.removed,data.total,data.parts],[130,22,3,['C:/My work/app','C:/My work/site']]);
   assert.deepEqual(data.files.map(file=>[file.kind,file.added,file.path,file.part]),[['M',120,'src/my file.rs',0],['D',0,'old.rs',0],['A',null,'logo.png',1]]);
   assert.deepEqual([...changesOrder(data.files)].map(file=>file.path),['src/my file.rs','old.rs','logo.png']);
   for(const bad of ['Изменения','Изменения: +1 −0',`Изменения: +1 −0\nM 1 0 a`,`Изменения: +1 −0\n@ ${tree} ${tree} 1 C:/a\nчто-то ещё`]) assert.equal(parseChanges(bad),null,bad);
