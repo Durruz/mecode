@@ -6,7 +6,7 @@
 
 <a href="https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_x64-setup.exe"><img src="docs/download-en.svg" width="384" alt="Download Mecode 0.15.5 for Windows x64"></a>
 
-**Linux:** [x86_64](https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_x86_64.AppImage) · [ARM](https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_aarch64.AppImage) · [how to start it](docs/LINUX.md) (in Russian)
+**Linux (still 0.15.2):** [x86_64](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x86_64.AppImage) · [ARM](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_aarch64.AppImage) · [how to start it](docs/LINUX.md) (in Russian)
 
 [![main checks](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 

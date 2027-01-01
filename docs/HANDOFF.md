@@ -4,7 +4,7 @@
 
 Прежняя веб-версия (`crates/mecode-server/web`) **на паузе**: её показывает только сервер для Linux без экрана. Серверный API развивается вместе с окном.
 
-## Mecode 0.15.5 для Windows и Linux
+## Mecode 0.15.5 для Windows
 
 [Что нового](RELEASE-0.15.5.md) · [Сборка и подпись](WINDOWS-RELEASE.md) · [Штаб](SHTAB.md)
 

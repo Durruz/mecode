@@ -783,7 +783,6 @@ impl Hub {
         } else {
             (api, None)
         };
-        let mut fresh = fresh;
         let local = matches!(agent, AgentId::Codex | AgentId::Claude);
         if let Some(run) = &st.room.persistent
             && run.inflight && run.agent == agent && run.rounds > 1

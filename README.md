@@ -8,7 +8,7 @@
 
 <a href="https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_x64-setup.exe"><img src="docs/download.svg" width="376" alt="Скачать Mecode 0.15.5 для Windows x64"></a>
 
-**Linux:** [для обычного ПК](https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_x86_64.AppImage) · [для ARM](https://github.com/Durruz/mecode/releases/download/v0.15.5/Mecode_0.15.5_aarch64.AppImage) · [как запустить](docs/LINUX.md)
+**Linux (пока 0.15.2):** [для обычного ПК](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x86_64.AppImage) · [для ARM](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_aarch64.AppImage) · [как запустить](docs/LINUX.md)
 
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
