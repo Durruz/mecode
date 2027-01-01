@@ -9,6 +9,7 @@ python desktop/tests/shtab_view_smoke.py
 обрезаны ни на одном кадре, картинки загрузились, такт стоит в скрытом окне, листание комнат переживает снимок.
 """
 from datetime import datetime, timedelta, timezone
+import os
 import http.server
 import socketserver
 import threading
@@ -549,7 +550,7 @@ def main():
     server, url = serve()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(channel=os.environ.get("MECODE_TEST_BROWSER", "chrome"), headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page_errors = []
             page.on("pageerror", lambda exc: page_errors.append(str(exc)[:240]))
