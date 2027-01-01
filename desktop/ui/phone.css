@@ -4,7 +4,7 @@ body { height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-rig
 /* iOS увеличивает страницу, если в поле буквы мельче 16 пикселей. */
 :is(input:not([type=checkbox], [type=radio], [type=range]), textarea, select) { font-size: 16px !important; }
 /* Клавиш на телефоне нет, а терминал, соседние программы и облачные панели остаются на компьютере. */
-:is(#sidebar-new-key, #composer-key-hint, #nav-duet, #nav-dot, #open-cloud, #open-services, #open-preview, #attach-folder,
+:is(#sidebar-new-key, #composer-key-hint, #open-services, #open-preview, #attach-folder,
   #open-speech, #open-plugins, #preview-codex, #toggle-split, .panel-resizer, .pm-row[data-item=site], .pane-divider) { display: none !important; }
 :is(.icon-button, .sidebar-nav-item, .room-action-list button, .tools-popover > button) { min-height: 42px; }
 .icon-button { min-width: 42px; }

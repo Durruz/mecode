@@ -39,6 +39,18 @@ You change the theme under **Settings → Appearance**: the first click selects 
 
 Click **Settings** at the bottom left. **Ctrl+F** jumps to the section search: type `FreeHand` or `MCP` and press Enter. In a narrow window use the drop-down list. **Mecode help** has its own search over 12 answers with links to the settings. [All sections](SETTINGS.md)
 
+## Shtab
+
+The **Shtab** tile in the left sidebar opens Shtab in place of the chat: three rooms, Mecode chats, Dot and Claude Duet. Its badge shows how many agents are waiting for an answer. Closing keeps the draft, scroll position and selected chat.
+
+Add as many Dots and Duets as you need, each with its own sign-in. Select an agent to open its card: chat, prompt, connections and tasks. In the main window, the Dot or Duet site opens inside Shtab.
+
+Write a task once under **What needs doing?** and choose one or more agents. Memory, files and the calendar are shared. You approve events and memory lines suggested by agents.
+
+Select Dot or Claude Duet. In the main window, **Open site** shows the agent in place of the chat. **In browser** opens the site in your browser. If you have a draft, choose **Copy draft** to paste it on the site. Your chat and project files are never sent automatically. Embedded agents stay open in the background when you return to your chat.
+
+**Open in separate window** moves the screen to the second window while chats stay in the main one. **Return to main window** closes the second window and brings the screen back to the main one. Choosing a chat, Dot or Claude Duet in the second window opens it in the main window. Closing the main window closes the second one too; a separate window never reopens by itself after a restart.
+
 ## Working with several agents
 
 Click **Remember** below a message and keep only the part you need, without secrets. Under **+ → Memory and project map** you can pin a note, see which notes match the draft and save a map of the working folder. When you hand a task to another agent, send the history or edit the summary.

@@ -210,7 +210,9 @@ def run(*, codex_fixture=None, claude_fixture=None, codex_cli=None, codex_server
         if codex_cli:
             (data/"main").mkdir()
             env["CODEX_HOME"] = str(data/"main")
+        global test_pid
         proc=subprocess.Popen([str(Path(executable).resolve()),"--data-dir",str(data)],env=env)
+        test_pid = proc.pid
         try:
             with sync_playwright() as pw:
                 for _ in range(60):

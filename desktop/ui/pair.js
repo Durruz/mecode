@@ -17,11 +17,16 @@ function pairSetup(enabled, saved = {}, preferred = "") {
 function pairChoice(id = mainPlace.id) { return pairSetup(modeAgents(), modeChoice(id, "pair"), modePlace(id).agent); }
 function pairRunning(room) { return Boolean(room?.pair) && !["done", "stopped"].includes(room.pair.stage); }
 function pairPick(values, id = mainPlace.id) {
-  const choice = pairChoice(id), next = {...choice, ...values};
+  const choice = pairChoice(id);
+  if (!choice) return;
+  const next = {...choice, ...values};
   // Выбрали того же агента на вторую роль: меняем их местами.
   if (next.doer === next.reviewer) {
     if (values.doer) next.reviewer = choice.doer; else next.doer = choice.reviewer;
   }
+  // Пока меню было открыто, агента могли отключить в другом окне.
+  const enabled = modeAgents();
+  if (!enabled.includes(next.doer) || !enabled.includes(next.reviewer) || !pairCanReview(next.reviewer)) return;
   keepModeChoice(id, "pair", next);
 }
 const pairFindings = count => `${count} ${tr.count(count, "замечание|замечания|замечаний")}`;

@@ -127,23 +127,55 @@ def check(page, folder, _url):
     assert page.locator(".reasoning-controls").evaluate("el=>el.scrollWidth <= el.clientWidth+1")
     assert page.locator(".reasoning-options").evaluate("el=>getComputedStyle(el).transitionDuration")== "0s"
     assert page.locator("#composer-model-panel").evaluate("el=>el.getBoundingClientRect().right<=innerWidth+1")
+    # Проверяем все три подсказки в узком окне. Ультракод обычно доступен только у Claude.
+    panel=page.locator("#composer-model-panel")
+    page.evaluate("document.getElementById('ultracode-option').hidden=false;document.getElementById('ultracode-mode').disabled=false")
+    try:
+        actions=panel.locator(".reasoning-controls .reasoning-action")
+        assert actions.count()==3
+        for action in actions.all():
+            button=action.locator("button")
+            if page.evaluate("matchMedia('(hover:hover)').matches"):
+                button.hover(timeout=2500)
+            else:
+                page.keyboard.press("Tab")
+                button.focus(timeout=2500)
+            hint=action.locator(".reasoning-hint")
+            hint.wait_for(state="visible",timeout=2500)
+            box,frame=hint.bounding_box(),panel.bounding_box()
+            for axis,size in (("x","width"),("y","height")):
+                assert box[axis]>=frame[axis]-1 and box[axis]+box[size]<=frame[axis]+frame[size]+1,(box,frame)
+            assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1"),"панель прокручивается вбок"
+    finally:
+        page.mouse.move(8,8)
+        page.evaluate("renderModelPicker()")
     persistent.click()
     ready()
     assert state()["effort"]=="persistent"
     close_model()
     def account(action,**fields):
-        return page.evaluate("op=>settingInvoke('cli_accounts',{provider:'codex',op})",dict(action=action,**fields))
+        # На ожидание Promise в evaluate тайм-аут Playwright не распространяется.
+        return page.evaluate("""async op=>{
+            let timer;
+            const timeout = new Promise((_,reject)=>{
+                timer=setTimeout(()=>reject(Error("cli_accounts: "+op.action)),15000);
+            });
+            try {
+                const request = op.action==="sync" ? cliAccounts.sync("codex") : settingInvoke("cli_accounts",{provider:"codex",op});
+                return await Promise.race([request,timeout]);
+            } finally { clearTimeout(timer); }
+        }""",dict(action=action,**fields))
     profile=account("add",name="Другой")["created"]
     account("login",id=profile)
     account("select",id=profile)
-    page.evaluate("cliAccounts.sync('codex')")
+    assert account("sync")["active"]==profile
     open_model()
     assert fast.is_hidden() and persistent.is_hidden()
     page.click("#reset-effort")
     ready()
     assert state()["effort"]=="" and not state()["fast"]
     assert not errors,errors
-    print("Codex only: star slider, fast tiers, persistent toggle & restore, CLI flags, model change, 640x540, reduced motion OK")
+    print("Codex only: star slider, fast tiers, persistent toggle & restore, CLI flags, model change, 640x540, reduced motion, hint inside panel OK")
 if __name__=="__main__":
     browser_smoke.check=check
     browser_smoke.run(codex_cli=FIXTURE, executable=os.environ["MECODE_TEST_EXE"])

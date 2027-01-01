@@ -54,7 +54,7 @@ impl Hub {
     /// Обратно к тому, от кого только что ушли, чат сам не возвращается.
     pub(super) fn next_connection(&self, st: &RoomState, agent: AgentId) -> Option<AgentId> {
         let room = &st.room;
-        let held = room.workflow || room.archived || room.cycle_ask.is_some() || room.cycle.as_ref().is_some_and(|run| run.pair.active()) || room.pair.as_ref().is_some_and(PairRun::active)
+        let held = room.workflow || room.archived || room.shtab_direct.is_some() || room.cycle_ask.is_some() || room.cycle.as_ref().is_some_and(|run| run.pair.active()) || room.pair.as_ref().is_some_and(PairRun::active)
             || room.persistent.as_ref().is_some_and(|run| run.active() || run.hold);
         self.spare_connection(agent).filter(|spare| !held && room.moved_from != Some(*spare))
     }
@@ -117,8 +117,8 @@ impl Hub {
         for agent in [AgentId::Claude, AgentId::Codex] {
             if due.iter().any(|(room, waiting)| *waiting == agent && self.spare_accounts(agent, room))
                 && let Err(error) = self.auto_account(agent).await {
-                    tracing::warn!("свободный аккаунт не выбран: {error:#}");
-                }
+                tracing::warn!("свободный аккаунт не выбран: {error:#}");
+            }
         }
         for (room, agent) in due {
             if let Err(error) = self.continue_room(&room, agent)
@@ -161,7 +161,7 @@ impl Hub {
         self.deliver(room_id, say("Продолжай с того места, на котором остановился.", "Continue from where you stopped."), SendOptions::default(), Some(agent)).map(drop)
     }
 
-    /// Проверка и исправление начинаются заново с той же просьбой: она лежит в чате.
+    /// Проверка и исправления начинаются заново с той же просьбой: она лежит в чате.
     fn repeat_pair_step(self: &Arc<Self>, room_id: &str, agent: AgentId) -> anyhow::Result<()> {
         let mut rooms = self.rooms.lock().unwrap();
         let mut turns = self.turns.lock().unwrap();
@@ -216,6 +216,14 @@ mod tests {
     fn reset(desk: &Desk, room: usize, agent: AgentId) {
         windows(desk, agent, -1);
         desk.hub.rooms.lock().unwrap().get_mut(&desk.rooms[room]).unwrap().room.resume.as_mut().unwrap().at = Utc::now();
+    }
+
+    /// Что ушло в чат и кто встал в очередь: сообщение человека отменяет ожидание лимита.
+    fn ask(desk: &Desk, room: usize, text: &str) -> Vec<AgentId> {
+        desk.hub.turns.lock().unwrap().cancel_waiting(&desk.rooms[room]);
+        desk.hub.rooms.lock().unwrap().get_mut(&desk.rooms[room]).unwrap().room.queued.clear();
+        desk.hub.send(&desk.rooms[room], text, SendOptions::default()).unwrap();
+        desk.hub.room(&desk.rooms[room]).unwrap().queued
     }
 
     #[test]
@@ -297,6 +305,57 @@ mod tests {
             desk.hub.set_target(&desk.rooms[0], Target::Claude)?;
             assert_eq!(desk.hub.room(&desk.rooms[0])?.room.moved_from, None);
         }
+        Ok(())
+    }
+
+    /// «С проверкой», оборванная лимитом, остаётся у нового агента: прежний не отвечает и сам не продолжает.
+    #[tokio::test]
+    async fn a_review_cut_by_the_limit_stays_with_the_new_agent() -> anyhow::Result<()> {
+        let desk = desk(true);
+        desk.hub.set_target(&desk.rooms[0], Target::Claude)?;
+        desk.hub.start_pair(&desk.rooms[0], serde_json::from_value(json!({"task": "Построй кольца", "doer": "claude", "reviewer": "codex"}))?).await?;
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            turns.cancel_waiting(&desk.rooms[0]);
+            let st = rooms.get_mut(&desk.rooms[0]).unwrap();
+            st.room.queued.clear();
+            desk.hub.begin_pair_turn(st, AgentId::Claude);
+        }
+        fail(&desk, 0, AgentId::Claude, HIT);
+        let pair = || desk.hub.room(&desk.rooms[0]).unwrap().room.pair.clone().unwrap();
+        assert!(pair().active() && pair().hold && resume(&desk, 0).is_some(), "проверка не сорвана, а ждёт лимита");
+        desk.hub.move_target(&desk.rooms[0], Target::Codex, Some(AgentId::Claude))?;
+        assert_eq!(ask(&desk, 0, "@codex продолжи"), [AgentId::Codex]);
+        assert_eq!(resume(&desk, 0), None, "ожидание лимита отменено");
+        assert!(!desk.hub.room(&desk.rooms[0])?.room.pair.as_ref().is_some_and(PairRun::active), "проверка больше не идёт");
+        assert_eq!(ask(&desk, 0, "кодекс продолжай"), [AgentId::Codex], "сообщение без адреса получает только Codex");
+        Ok(())
+    }
+
+    /// «Автопилот», оборванный лимитом, остаётся у нового агента.
+    #[tokio::test]
+    async fn an_autopilot_cut_by_the_limit_stays_with_the_new_agent() -> anyhow::Result<()> {
+        let desk = desk(true);
+        desk.hub.set_target(&desk.rooms[0], Target::Claude)?;
+        desk.hub.start_persistent(&desk.rooms[0], serde_json::from_value(json!({"objective": "Построй кольца", "agent": "claude"}))?)?;
+        {
+            let mut rooms = desk.hub.rooms.lock().unwrap();
+            let mut turns = desk.hub.turns.lock().unwrap();
+            turns.cancel_waiting(&desk.rooms[0]);
+            let st = rooms.get_mut(&desk.rooms[0]).unwrap();
+            st.room.queued.clear();
+            assert!(desk.hub.begin_persistent_turn(st, AgentId::Claude));
+        }
+        fail(&desk, 0, AgentId::Claude, HIT);
+        let run = || desk.hub.persistent_status(&desk.rooms[0]).unwrap().unwrap();
+        assert_eq!((run().status, run().reason.as_deref()), (PersistentStatus::Paused, Some(REASON)), "автопилот ждёт лимита");
+        assert!(resume(&desk, 0).is_some());
+        desk.hub.move_target(&desk.rooms[0], Target::Codex, Some(AgentId::Claude))?;
+        assert_eq!(ask(&desk, 0, "@codex продолжи"), [AgentId::Codex]);
+        assert_eq!(resume(&desk, 0), None, "ожидание лимита отменено");
+        assert!(!run().active(), "автопилот больше не работает");
+        assert_eq!(ask(&desk, 0, "кодекс продолжай"), [AgentId::Codex], "сообщение без адреса получает только Codex");
         Ok(())
     }
 
@@ -403,6 +462,21 @@ mod tests {
         reset(&desk, 0, AgentId::Claude);
         desk.hub.resume_after_limits().await;
         assert!(run().active() && run().pending_seq.is_some());
+        Ok(())
+    }
+
+    /// Человек сам просит прежнего агента продолжить: чат уже у другого, но просьба уходит тому, кого звали.
+    #[tokio::test]
+    async fn the_person_can_continue_with_the_previous_agent() -> anyhow::Result<()> {
+        let desk = desk(true);
+        windows(&desk, AgentId::Claude, 40);
+        fail(&desk, 0, AgentId::Claude, HIT);
+        desk.hub.move_target(&desk.rooms[0], Target::Codex, Some(AgentId::Claude))?;
+        windows(&desk, AgentId::Claude, -1);
+        desk.hub.proceed(&desk.rooms[0], AgentId::Claude)?;
+        let view = desk.hub.room(&desk.rooms[0])?;
+        assert!(view.queued.contains(&AgentId::Claude), "просьба человека ушла");
+        assert_eq!(view.room.default_target, Target::Codex, "получатель прежний");
         Ok(())
     }
 }

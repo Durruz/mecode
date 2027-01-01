@@ -249,12 +249,23 @@ impl Repo {
 
     /// Правки для чтения. Строки с паролями и ключами закрыты: этот же текст получает проверяющий.
     pub(super) fn preview(&self, base: &str, end: &str) -> Result<Preview> {
+        self.preview_up_to(base, end, MAX_PREVIEW)
+    }
+
+    /// Правки для проверяющего: начало идёт в запрос, а всё целиком, когда не поместилось, — отдельным текстом для файла.
+    pub(super) fn for_review(&self, base: &str, end: &str, room: usize) -> Result<(String, Option<String>)> {
+        let all = self.preview_up_to(base, end, MAX_PATCH)?.text;
+        if all.len() <= room { return Ok((all, None)); }
+        Ok((all[..all.floor_char_boundary(room)].to_owned(), Some(all)))
+    }
+
+    fn preview_up_to(&self, base: &str, end: &str, max: usize) -> Result<Preview> {
         let bytes = self.git(None, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", oid(base)?, oid(end)?, "--"], None)?;
         let source = String::from_utf8_lossy(&bytes);
         let mut out = Preview::default();
         let mut secret = false;
         for line in source.lines() {
-            if out.text.len() > MAX_PREVIEW {
+            if out.text.len() > max {
                 out.cut = true;
                 break;
             }
@@ -492,6 +503,21 @@ mod tests {
             snapshot(&copy, &p.copies, &base).unwrap()
         }).collect();
         assert!(matches!(repo.combine(&p.copies, &ends[0], &base, &ends[1]).unwrap(), Merge::Conflict(files) if files == "a.txt"));
+    }
+
+    #[test]
+    fn a_big_change_reaches_the_reviewer_whole() {
+        let p = place(true);
+        let repo = Repo::open(&p.project, &p.stores).unwrap();
+        let base = repo.base(&p.copies).unwrap();
+        let copy = repo.checkout(&p.copies, &base).unwrap();
+        fs::write(copy.join("big.txt"), format!("{}ПОСЛЕДНЯЯ\npassword = qwerty123\n", "строка правки\n".repeat(40_000))).unwrap();
+        let end = snapshot(&copy, &p.copies, &base).unwrap();
+        let (start, all) = repo.for_review(&base, &end, 32_000).unwrap();
+        let all = all.unwrap();
+        assert!(start.len() <= 32_000 && all.starts_with(&start) && all.len() > MAX_PREVIEW);
+        assert!(all.contains("+ПОСЛЕДНЯЯ") && !all.contains("qwerty123"));
+        assert!(repo.for_review(&base, &base, 32_000).unwrap().1.is_none());
     }
 
     #[test]

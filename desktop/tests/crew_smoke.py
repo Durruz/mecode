@@ -23,6 +23,21 @@ def check(w):
     win.locator(".chat-mode-button").click()
     page.locator("#chat-mode-menu [data-mode=team]").click()
 
+    def team_mode():
+        """Пока команда идёт, в окне доски стоит «Команда», режим не выбрать, а писать можно."""
+        button = win.locator(".chat-mode-button")
+        win.locator(".chat-mode-button[data-mode=team]:disabled").wait_for(state="visible", timeout=5000)
+        assert button.inner_text().strip() == "Команда", button.inner_text()
+        assert button.is_disabled(), "пока идёт команда, режим не переключают"
+        assert win.locator("[data-part=split-draft]").is_enabled(), "сообщения агенту принимаются"
+
+    def plain_mode():
+        """После переноса правок режим снова обычный, и его можно выбрать."""
+        button = win.locator(".chat-mode-button")
+        win.locator(".chat-mode-button:not([data-mode=team]):enabled").wait_for(state="visible", timeout=5000)
+        assert button.inner_text().strip() == "Режим", button.inner_text()
+        assert button.is_enabled(), "режим снова можно выбрать"
+
     # На доске состав сразу подбирает главный. Чем проверяется цель, говорит человек.
     cards = lambda place: win.locator(f"{place} .mode-card").evaluate_all("cards=>cards.map(card=>card.querySelector('strong').textContent+' '+card.querySelector('small').textContent)")
     assert win.locator(".mode-limit[data-key=workers]").input_value() == "crew"
@@ -55,6 +70,8 @@ def check(w):
     ask = next(ask for ask in agents.asked() if ask["who"] == "claude")
     assert "сумма пустого списка равна нулю" in ask["prompt"] and "check.py" in ask["prompt"] and "одно из: codex" in ask["prompt"], ask["prompt"]
     w.shot("plan")
+    # Пока команда идёт, в окне доски стоит «Команда»: режим не переключают, а писать можно.
+    team_mode()
     win.get_by_role("button", name="Начать работу", exact=True).click()
 
     # Круг первый: проверка не прошла, главный раздаёт исправление той же ветке. Круг второй: цель подтверждена.
@@ -64,6 +81,7 @@ def check(w):
     w.wait("document.querySelector('.canvas-zoom').textContent!=='100 %' && document.querySelectorAll('.canvas-window').length>=3")
     page.wait_for_timeout(400)
     page.evaluate("id=>mecodeCanvas.show(id)", lead)
+    team_mode()
     result = win.locator(".mode-result")
     result.wait_for(timeout=30000)
     text = result.inner_text()
@@ -130,8 +148,12 @@ def check(w):
     result.get_by_role("button", name="Перенести в проект", exact=True).click()
     w.wait("id=>rooms.get(id) && [...document.querySelectorAll('.mode-result')].some(card=>card.textContent.includes('Изменения уже в проекте'))", lead)
     assert (project / "a.js").read_text("utf8").strip() == "fixed" and (project / "b.js").read_text("utf8").strip() == "draft"
+    # Правки перенесены — команда больше не держит чат, режим снова можно выбрать.
+    plain_mode()
     page.reload()
     w.wait("typeof connected !== 'undefined' && connected && document.querySelectorAll('.canvas-window').length===4")
+    page.evaluate("id=>mecodeCanvas.show(id)", lead)
+    plain_mode()
     print("PASS главный собрал команду, проверка вернула её на второй круг, цель подтверждена", flush=True)
 
     # Обычная цепочка по проводу: второй чат сорвался. Запись открывается на месте поломки, повтор начинает с него.

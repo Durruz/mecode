@@ -56,7 +56,7 @@ pub(super) struct PromptMetrics {
 impl Hub {
     /// Сообщение пользователя в чат.
     pub fn send(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions) -> anyhow::Result<Message> {
-        self.deliver(room_id, text, opts, None)
+        self.deliver_desk(room_id, text, opts, None, desk_turns::Source::User)
     }
 
     /// Сообщение одному агенту: имена через «@» в тексте адресата не меняют.
@@ -66,6 +66,10 @@ impl Hub {
 
     /// `only` — единственный адресат, что бы ни было написано в тексте.
     pub(super) fn deliver(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions, only: Option<AgentId>) -> anyhow::Result<Message> {
+        self.deliver_desk(room_id, text, opts, only, desk_turns::Source::Other)
+    }
+
+    pub(super) fn deliver_desk(self: &Arc<Self>, room_id: &str, text: &str, opts: SendOptions, only: Option<AgentId>, source: desk_turns::Source<'_>) -> anyhow::Result<Message> {
         let text = text.trim();
         if text.is_empty() && opts.attachments.is_empty() {
             bail!("пустое сообщение");
@@ -73,6 +77,11 @@ impl Hub {
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
         anyhow::ensure!(!st.room.workflow, "в чате сценария сообщения отправляет сам запуск");
+        if let Some(peer) = st.room.shtab_direct {
+            anyhow::ensure!(only.is_none_or(|agent| agent == peer),
+                "{}", crate::words::say("В личном чате нельзя сменить собеседника.", "You can't change the recipient in a direct chat."));
+        }
+        let only = only.or(st.room.shtab_direct);
         if let Some(agent @ AgentId::AcpProfile(_)) = st.room.default_target.agent() {
             anyhow::ensure!(self.preferences.lock().unwrap().acp_profiles.get(agent).is_some(),
                 "Подключение удалено. Выберите получателя сообщения.");
@@ -94,6 +103,10 @@ impl Hub {
         for (agent, pick) in &mut st.room.auto {
             pick.offer = only.is_none() && targets.contains(agent) && pick.next.is_some() && crate::auto_model::unhappy(text);
         }
+        let binding = self.desk_binding(st, source, &targets)?;
+        // Пока в очереди есть поручение, нужен адресат и у следующей обычной
+        // реплики: она получит отдельный ход только у того, кому её отправили.
+        let routed = binding.is_some() || (!st.room.queued.is_empty() && self.desk_queued(room_id, None));
         let attachments = st.take_uploads(&opts.attachments)?;
         let msg = Message {
             seq: st.next_seq(),
@@ -104,7 +117,7 @@ impl Hub {
             attachments,
             plan: opts.plan,
             read_only: opts.read_only,
-            to: if opts.plan || opts.read_only { targets.clone() } else { Vec::new() },
+            to: if routed || opts.plan || opts.read_only { targets.clone() } else { Vec::new() },
         };
         self.store
             .append_message(&st.room.id, &msg)
@@ -114,6 +127,10 @@ impl Hub {
         }
         self.maybe_title_room(st, &msg);
         self.record_message(st, msg.clone());
+        // Записываем номер до запуска. Даже мгновенный ответ попадёт к своему заказчику.
+        if let Some(binding) = binding {
+            self.attach_desk_turn(room_id, &targets, msg.seq, binding)?;
+        }
         st.hops = 0;
         // Работа пошла дальше: ждать обновления лимита больше незачем.
         st.room.resume = None;
@@ -129,6 +146,8 @@ impl Hub {
         }
         if opts.steer {
             targets.retain(|&agent| {
+                // Вместе с уточнением в текущий ход ушло бы и непрочитанное поручение.
+                if self.desk_queued(room_id, Some(agent)) { return true; }
                 let passed = self.pass_to_running(st, agent, &preferences);
                 if passed != Passed::Taken {
                     self.stop_pair(st, &mut turns, "Получено новое сообщение пользователя");
@@ -432,6 +451,9 @@ impl Hub {
             st.room.queued.retain(|a| *a != agent);
             let pending: Vec<_> = turns.waiting.iter().filter_map(|(id, agent)| (id == &room_id).then_some(*agent)).collect();
             if self.start_turn(st, agent, &preferences, &pending, links) {
+                if st.room.queued.contains(&agent) {
+                    self.queue_turn(turns, &room_id, agent);
+                }
                 turns.running += 1;
                 continue;
             }
@@ -608,6 +630,7 @@ impl Hub {
             run.clone()
         };
         crate::runs::append(&self.data_dir.join("runs.jsonl"), &snapshot);
+        self.finish_desk_run(st, &snapshot);
         self.emit(Event::RunUpdated { run: snapshot });
     }
 }
@@ -710,8 +733,11 @@ impl Hub {
     }
 
     pub(crate) fn start_turn(self: &Arc<Self>, st: &mut RoomState, agent: AgentId, preferences: &Preferences, pending: &[AgentId], links: Option<canvas::Links>) -> bool {
+        // Повтор из журнала и остальные источники очереди тоже обязаны соблюдать адресата.
+        if st.room.shtab_direct.is_some_and(|peer| peer != agent) { return false; }
         // Snapshot unread messages before compaction advances room cursors.
-        let (cursor, fresh) = codex_prompt::fresh_messages(st,agent);
+        let (cursor, mut fresh) = codex_prompt::fresh_messages(st,agent);
+        let (request, more) = self.desk_segment(st, agent, &mut fresh);
         if fresh.is_empty() {
             return false;
         }
@@ -725,7 +751,13 @@ impl Hub {
         if !self.begin_persistent_turn(st, agent) { return false; }
         self.begin_pair_turn(st, agent);
         self.maybe_auto_compact(st, agent, preferences, pending);
-        let last = st.messages.last().map_or(0, |m| m.seq);
+        // Очередь чата объединяет соседние сообщения. У каждого поручения свой ход.
+        let last = if more {
+            st.room.queued.push(agent);
+            fresh.last().expect("непустой ход").seq
+        } else {
+            st.messages.last().map_or(0, |m| m.seq)
+        };
         let api = preferences.acp_profiles.get(agent).and_then(|p| p.chat_api.clone());
         let plan = fresh.iter().any(|m| m.plans(agent));
         let chosen = Self::turn_settings(st, agent, preferences);
@@ -795,6 +827,17 @@ impl Hub {
         {
             query.push(task);
         }
+        // Per-room instructions go through the same provider-specific change tracking as global ones.
+        let local_instructions = self.shtab.lock().unwrap().shared.prompts.get(&st.room.id).cloned();
+        let scoped;
+        let preferences = if let Some(extra) = local_instructions.filter(|p| !p.trim().is_empty() && !pair_review) {
+            scoped = { let mut p = preferences.clone();
+                p.custom_instructions.push_str("\n\n");
+                p.custom_instructions.push_str(&extra);
+                p
+            };
+            &scoped
+        } else { preferences };
         let (project, notes, current) = codex_prompt::project_context(&st.room,preferences,&query);
         let links = links.and_then(|l| l.unseen(session.is_some()));
         // Эти агенты работают через Claude Code: правила он помнит с начала разговора.
@@ -896,7 +939,10 @@ impl Hub {
         let _ = self.store.save_room(&st.room);
         // Запись запуска открывается до старта процесса: оборванный ход виден в журнале.
         let retry_of = st.retry.remove(&agent);
-        self.begin_run(st, agent, cursor, retry_of);
+        let run = self.begin_run(st, agent, cursor, retry_of);
+        if let Some(seq) = request {
+            self.bind_desk_run(&st.room.id, agent, seq, &run);
+        }
         self.show_links(st, agent, links);
 
         let note_ids: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
@@ -975,15 +1021,17 @@ impl Hub {
 
         let hub = Arc::clone(self);
         let room_id = st.room.id.clone();
-        let cursors = (cursor, st.room.cursors.get(&agent).copied().unwrap_or(0));
+        // Сбой запуска поручения возвращается в его карточку. Следующий ход не
+        // должен получить и это поручение заново вместе со своим вопросом.
+        let cursors = (request.unwrap_or(cursor), st.room.cursors.get(&agent).copied().unwrap_or(0));
         let cfg = self.room_config(&room_id,preferences,agent);
         let leaves = st.workflow_turn.as_ref().map_or_else(|| self.next_connection(st, agent).is_some(), |signals| signals.leaves);
         let gate = crate::pace::Gate::of(preferences, &self.data_dir, agent, leaves);
-        let mut tuning = chat.as_ref().or(chat_tools.as_ref()).and_then(|api| {
-            Some(preferences.acp_profiles.get(agent)?.tuning(api.select(&spec.settings.model).ok()?))
+        let tuning = chat.as_ref().or(chat_tools.as_ref()).and_then(|api| {
+            let name = api.select(&spec.settings.model).ok()?;
+            let saved = preferences.acp_profiles.get(agent)?.tuning(name);
+            Some(api.turn_tuning(name, saved, &mut spec.settings.effort))
         }).unwrap_or_default();
-        // Уровень, выбранный в чате, важнее того, что стоит в карточке подключения.
-        if agents::tuning::LEVELS.contains(&spec.settings.effort.as_str()) { tuning.reasoning = Some(spec.settings.effort.clone()); }
         if !tuning.system.trim().is_empty() { spec.system.push_str(&format!("\n\n{}", tuning.system.trim())); }
         let provider = TurnProvider { api: claude_api, chat, chat_tools, project_files, claude_mode, name: provider_name, codex_receipt: receipt, prompt_counts, sections: Some(sections), prompt_state, keep_open, inbox, wish, gate, tuning };
         tokio::spawn(async move { hub.run(room_id, spec, token, cursors, cfg, provider).await });
@@ -1035,6 +1083,7 @@ impl Hub {
             spec.settings.drop_auto();
         }
         // Место у компьютера держится до конца хода: функция закончится, и его займёт другой чат.
+        if spec.task==Task::Reply && !pair_review {self.attach_hq(&room_id,&mut spec);}
         let computer = (spec.task == Task::Reply && !pair_review && self.rooms.lock().unwrap().get(&room_id).is_some_and(|st| st.room.computer))
             .then(|| self.sit_at_computer(&room_id, &mut spec, agent == AgentId::Codex && cfg!(windows) && agents::codex::own_computer(&cfg.codex), &token))
             .flatten();
@@ -1585,7 +1634,8 @@ impl Hub {
 
         let preferences = self.preferences();
         let max_agent_hops = preferences.max_agent_hops;
-        for other in router::agent_targets(agent, &said, &preferences.acp_profiles).into_iter().filter(|&other| self.agent_enabled(&preferences, other)) {
+        for other in router::agent_targets(agent, &said, &preferences.acp_profiles).into_iter()
+            .filter(|&other| st.room.shtab_direct.is_none() && self.agent_enabled(&preferences, other)) {
             if st.hops >= max_agent_hops {
                 self.push(
                     st,

@@ -96,7 +96,8 @@ pub fn computer_bridge() -> i32 {
 fn forward(address: &str, key: &str, body: &str) -> Option<String> {
     let send = || -> std::io::Result<(String, String)> {
         let mut stream = std::net::TcpStream::connect(address)?;
-        write!(stream, "POST {PATH} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n{KEY_HEADER}: {key}\r\n\
+        let path=if key.starts_with("hq-"){"/api/shtab/mcp"}else{PATH};
+        write!(stream, "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n{KEY_HEADER}: {key}\r\n\
             Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply)?;

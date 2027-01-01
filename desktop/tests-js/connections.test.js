@@ -90,6 +90,41 @@ test("В чате доступны имена с пробелами и текс�
   assert.deepEqual([cfg.permission,cfg.model,cfg.fast,cfg.effort],["read","demo",false,"high"]);
 });
 
+test("Уровни API в чате, на доске и в команде зависят от выбранной модели", async () => {
+  const levels = ["none", "low", "medium", "high", "xhigh", "max"];
+  const api = {chat_api:true, visible_models:["ref","unknown","limited","off"], model_names:{ref:"Local Model"},
+    model_efforts:{ref:levels, limited:["none","max"], off:[]}, capabilities:{models:true, permissions:["read","edits","full"]}};
+  const {ctx:c} = require("./modes-context.js").modesContext();
+  c.providerInfo.set("p",api);
+  const code = ui("composer");
+  vm.runInContext(code.slice(0,code.indexOf("const composerPanels")) +
+    code.slice(code.indexOf("function modelEntries("),code.indexOf("function renderComposerControls(")) +
+    code.slice(code.indexOf("async function persistPermission("),code.indexOf("async function savePermission(")),c);
+  const available = id => Array.from(c.regularEfforts(c.modelEntry("p",id)));
+  assert.deepEqual(available("unknown"), ["","low","medium","high"]);
+  assert.deepEqual(available("limited"), ["","none","max"]);
+  assert.deepEqual(available("off"), [""]);
+  assert.deepEqual(available("ref"), ["", ...levels]);
+  const room = c.rooms.get("r1");
+  c.modeField = (_, key, label, options, value, save) => ({key, options, value, save});
+  c.persistAgent = (id, agent, settings) => { c.rooms.get(id).agents[agent] = settings; };
+  room.agents.p = {model:"ref", effort:""};
+  for (const effort of [...levels, ""]) {
+    const select = c.modeAgentFields(room,"p").find(field => field.key === "effort");
+    assert.deepEqual(Array.from(select.options, row => row[1]), ["Авто","Выключено","Низкое","Среднее","Высокое","Очень высокое","Максимум"]);
+    select.save(effort);
+    const settings = c.composerAgentSettings(room,"p");
+    assert.equal(settings.effort,effort);
+    await c.persistPermission(room.id,"p",settings,"text",()=>true);
+    assert.equal(room.agents.p.effort,effort);
+    const swap = c.swapFields(room,{agent:"p", ...settings},["p"],()=>{}).find(field => field.key === "effort");
+    assert.deepEqual(swap.options, select.options);
+    assert.equal(swap.value, effort);
+  }
+  room.agents.p = {model:"limited", effort:"high"};
+  assert.equal(c.composerAgentSettings(room,"p").effort, "");
+});
+
 test("Кнопка CCode использует Anthropic Messages",()=>{
   const [,url]=vm.runInContext("modelServices.find(p=>p[2]==='ccode')",ctx);
   assert.equal(url,"https://api.ccode.si");

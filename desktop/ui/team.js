@@ -90,7 +90,11 @@ function teamResize(count, id = mainPlace.id) {
 
 // Команда, начатая из этого чата, ещё не закончила: работает, стоит на паузе, ждёт согласия с планом или переноса правок.
 function teamBusy(room) {
-  if (!room || room.workflow) return false;
+  if (!room) return false;
+  if (room.workflow) {
+    const run = workflowRunsByRoom.get(room.id) || teamMember(room)?.run;
+    return Boolean(run?.team && (isActiveWorkflow(run) || run.status === "paused"));
+  }
   // Запуски приходят отдельно от чатов. Пока список не загружен, о команде помнит сам чат: так режим верен и сразу после перезапуска.
   return teamCopying.has(room.id) || Boolean(room.teams?.length) || teamRunsFor(room).some(run => isActiveWorkflow(run) || run.status === "paused");
 }
@@ -100,7 +104,12 @@ modes.team = {
   holds: teamBusy,
   // Команда работает в своих чатах. Получатель, модель и ответы этого чата остаются обычными.
   apart: true,
-  hint: room => teamRunsFor(room).some(run => isActiveWorkflow(run)) ? tr("Команда работает отдельно. Здесь можно писать агенту как обычно") : tr("Команда ждёт вас. Здесь можно писать агенту как обычно"),
+  hint(room) {
+    if (room.workflow) return tr("Сюда пишет только Mecode. Задача и итог — в основном чате.");
+    return teamRunsFor(room).some(isActiveWorkflow)
+      ? tr("Команда работает отдельно. Здесь можно писать агенту как обычно")
+      : tr("Команда ждёт вас. Здесь можно писать агенту как обычно");
+  },
   reason: () => !window.__TAURI__?.core?.invoke ? tr("Работает в приложении Mecode для Windows") : teamChoice() ? "" : tr("Нужны два агента. Подключите ещё одного"),
   setup(room, id) {
     const choice = teamChoice(id), {lead, workers, reviewer, turns, tokens, crew} = choice, last = workers.length + 1;
@@ -405,7 +414,12 @@ function troubleList(run, found, stuck = []) {
     else {
       const row = node("div", "mode-actions");
       row.append(modeButton({id: "retry", label: tr("Повторить"), main: true, run: decide("retry", index)}, roomId),
-        modeButton({id: "swap", label: tr("Сменить модель"), run: () => { teamSwap = {id, agent: task.target, model: task.settings?.model || "", effort: ""}; paintTeamCards(run.id); }}, roomId));
+        modeButton({id: "swap", label: tr("Сменить модель"), run: () => {
+          const {model = "", effort = ""} = task.settings || {};
+          const levels = regularEfforts(modelEntry(task.target, model, roomId));
+          teamSwap = {id, agent: task.target, model, effort: levels.includes(effort) ? effort : ""};
+          paintTeamCards(run.id);
+        }}, roomId));
       if (!watches && run.team.leader && teamOthers(run, index).length) row.append(modeButton({id: "share", label: tr("Отдать другим"), title: tr("Руководитель разделит только эту часть заново. План вы увидите до запуска"), run: decide("share", index)}, roomId));
       box.append(row);
     }
@@ -487,7 +501,6 @@ function teamPlan(run) {
         const text = node("textarea"), paths = node("input"), row = node("div", "mode-actions");
         text.value = task.instruction;
         text.rows = 5;
-        text.maxLength = 4000;
         text.setAttribute("aria-label", tr("Задание"));
         paths.value = (task.files || []).join(", ");
         paths.placeholder = tr("Файлы через запятую, например src/cart.js");
@@ -499,7 +512,7 @@ function teamPlan(run) {
           const files = [...new Set(paths.value.split(/[,\n]/).map(path => path.trim().replaceAll("\\", "/")).filter(Boolean))];
           const {result, ...plain} = task;
           if (level && plain.settings?.model === AUTO_MODEL) Object.assign(plain, {level: level.value, settings: {...plain.settings, effort: level.value}});
-          await teamChange(run, "edit", index, {task: {...plain, instruction: text.value.trim(), files}, revision: run.team.revision});
+          await teamChange(run, "edit", index, {task: {...plain, instruction: text.value, files}, revision: run.team.revision});
           teamEditing = "";
         }}, teamSource(run)), modeButton({id: "cancel", label: tr("Отмена"), run: () => { teamEditing = ""; }}, teamSource(run)));
         box.append(text, paths, ...(level ? [level] : []), row);
@@ -598,7 +611,10 @@ function teamResultView(run) {
     rows, files, openFile: t.isolated && !t.applied ? path => openTeamChanges(run.id, path) : null, filesRoom: teamSource(run), actions
   };
 }
-function teamRemarks(answer) { return String(answer || "").split("\n").filter(line => !line.includes("MECODE_REVIEW:")).join("\n").trim(); }
+function teamRemarks(answer) {
+  const marker = /^[\s*`_#>]*MECODE_REVIEW:\s*(?:PASS|CHANGES|UNCHECKED)[\s*`_#>]*$/;
+  return String(answer || "").split("\n").filter(line => !marker.test(line)).join("\n").trim();
+}
 async function teamApply(run) {
   const {head, hidden} = await settingInvoke("team_review", {runId: run.id, index: null});
   if (hidden && !await confirmChatAction(tr("Перенести правки?"), tr("В них есть строки, похожие на пароли или ключи. Проверьте, что им место в проекте."), tr("Перенести"))) return;

@@ -67,6 +67,17 @@ interface Node { id: string; kind: "chat" | "note" | "site"; x: number; y: numbe
                  color?: "red" | "amber" | "green" | "teal" | "blue" | "violet" | "pink" }
 // Провод ведёт в чат. wait: чат to не начинает ход, пока from работает. task вместе с wait: to получает это задание сам, когда from ответил.
 interface Wire { from: string; to: string; wait?: boolean; task?: string /* до 4000 символов */ }
+type ShtabAgentKind = "chat" | "dot" | "duet";
+type ShtabAgentStatus = "working" | "waiting" | "idle" | "stale" | "disconnected";
+type ShtabTaskStatus = "queued" | "working" | "review" | "waiting" | "done";
+interface ShtabAgent { id: string; kind: ShtabAgentKind; name: string; status: ShtabAgentStatus;
+  room_id: string | null; project: string | null; line: string | null; question: string | null;
+  error: string | null; last_opened_at: string | null; updated_at: string | null; run_id: string | null }
+interface ShtabTask { id: string; title: string; status: ShtabTaskStatus;
+  agent_id: string | null; updated_at: string }
+interface ShtabEvent { id: string; agent_id: string; text: string; at: string }
+interface ShtabSnapshot { version: 1; revision: number;
+  agents: ShtabAgent[]; tasks: ShtabTask[]; events: ShtabEvent[] }
 interface ModelInfo { id: string /* "" = по умолчанию */; name: string; description: string;
                       efforts: string[]; default_effort: string | null; is_default: boolean;
                       fast: boolean /* ускорение подтверждено активным CLI */;
@@ -149,6 +160,11 @@ interface Limits { plan: string | null; account: string | null;
 | POST | `/api/runs/{id}/retry` | — | `Room` — повтор сбойного запуска: курсор агента возвращается к сообщению, с которого ход сорвался. Новый запуск ссылается на исходный через `retry_of`. Повтор разрешён только для `failed`, `canceled` и `interrupted` |
 | GET | `/api/canvas` | — | `{revision, boards: Board[], words}` — доска чатов. `words` содержит последние слова чатов на доске: `{author, kind, ts, text, asks}`, где `asks` означает, что агент ждёт ответа |
 | PUT | `/api/canvas/{board}` | `{revision, nodes: Node[], wires: Wire[]}` | `{revision}`. Сейчас доска одна, её ID — `main`. Если `revision` устарела, правка отклоняется: перечитайте доску. Провода с `wait` не могут образовывать круг. Форму линии задают `from_side`, `to_side` (`top`, `right`, `bottom`, `left`) и `bends` (до 24 изгибов `{at, x, y}`): без них провод ведёт окно. Окна удалённых чатов и провода без концов ядро убирает само |
+| GET | `/api/shtab` | — | `{version, revision, agents, tasks, events}` — снимок «Штаба». `revision` целая, даты в UTC RFC3339, необязательные значения выходят как `null`. `Agent`: `{id, kind, name, status, room_id, project, line, question, error, last_opened_at, updated_at, run_id}`; `kind` — `chat`, `dot`, `duet`; `status` — `working`, `waiting`, `idle`, `stale`, `disconnected`; у чата `id` равен `room_id`. `Task`: `{id, title, status, agent_id, updated_at}`, статусы `queued`, `working`, `review`, `waiting`, `done`. `Event`: `{id, agent_id, text, at}`. Служебные чаты сценариев и участников команды не показываются. Первые Dot и Duet имеют ID `dot` и `duet`, добавленные — `cloud-` и 32 шестнадцатеричных знака. Пока агент не прислал отчёт по MCP, он `disconnected`. Поле `shared` содержит профили, память, версии файлов, предложения, неделю календаря, запуски, `bases` (адрес, с которым выдана ссылка), `mail` (почта Dot) `texts` (полный текст длинной задачи) и `talk` (лента общего чата). Ключи и их хеши в снимок не входят. Строки работы короткие, без секретов, команд и содержимого файлов |
+| POST | `/api/shtab/action` | `{op, …}`: `add`, `profile`, `remove`, `prompt`, `permission`, `rotate {id, base?}`, `revoke`, `mail {id, mail}`, `dispatch {title, targets}`, `say {text, to}` и `talk_move {id, from, to}` для общего чата (`{id}` в ответе), `note`, `file_write`, `propose` и другие | `{result}`. `rotate` возвращает ключ один раз. Задача длиннее 100 000 знаков отклоняется с `task_too_long`, строка с секретом — с `sensitive_note` |
+| POST | `/shtab/mcp/{key}` | JSON-RPC 2.0, только на адресе телефона или на адресе для Dot и Duet | Инструменты «Штаба» и события `message.created` для одного агента, см. [SHTAB.md](SHTAB.md) |
+| GET | `/api/shtab/revision` | — | `{revision}` — текущий номер версии для сверки после возврата экрана или обрыва связи |
+| PUT | `/api/shtab` | `{revision, tasks}` или `{revision, opened}` (`opened` — `dot` или `duet`, время фиксирует сервер) | Свежий снимок. При устаревшей `revision` — HTTP 409 со свежим снимком, без перезаписи. Хранится в `shtab.json` (`version: 1`), запись атомарная через временный файл, испорченный файл откладывается в `shtab.broken.json`. Поле `reserved` хранит запас номеров `revision` для живых событий; правки человека пишутся сразу. Задачи принимают необязательные `id` и `updated_at`: сервер заполнит их сам |
 | POST | `/api/runs/{id}/repeat` | — | `Room` — повтор с шага записи: чат получает то же сообщение ещё раз и отвечает заново, дальше работа идёт по проводам |
 | GET | `/api/replays` | — | До 20 записей прогонов: `{id, title, lanes, turns, passes, tokens, estimated, seconds, broken?}`. `lanes` — окна, `turns` — кто когда работал (`x` и `end` от 0 до 1 — место на ленте), `passes` — что кому передано, `broken` — номер хода, на котором сломалось |
 | POST | `/api/canvas/arrange` | `{kind: "grid" \| "row" \| "groups", boxes: {id, x, y, w, h, group?, title?, rank?}[], wires?: [string, string][], aspect?}` | `{spots: Record<string, {x, y}>, labels: {text, count, x, y}[]}` — новые места окон. Доску не меняет |
@@ -259,9 +275,22 @@ interface Limits { plan: string | null; account: string | null;
 { type: "links_used",   room_id: string, agent: AgentId, wires: { board: string, from: string, to: string }[] } // агент получил содержимое связанных окон доски
 { type: "memory_used",  room_id: string, agent: AgentId, note_ids: string[], notes: string[], folders: number, instructions: boolean }
 { type: "canvas_changed", revision: number } // доску изменило ядро: команда поставила на неё свои окна
+{ type: "shtab_changed", revision: number } // «Штаб» изменился: задачи, открытие сайта или состояние чатов
 { type: "computer", state: { ready, version, codex, holder?, ask? } } // кто управляет компьютером и о чём спрашивает
 { type: "resync" }   // клиент отстал — перечитать комнаты/сообщения через REST
 ```
+
+### Синхронизация «Штаба»
+
+Клиент `desktop/ui/shtab-client.js` создаётся как `window.createShtabClient({onSnapshot, onError, standalone})` и возвращает `{show, hide, receive, connected, save, opened, reply, destroy}`. Он берёт адрес из `MECODE_API`, ключ из `MECODE_KEYS.api` и не мешает входу с телефона через cookie.
+
+- Первый `show()` читает полный `GET /api/shtab` один раз. Возврат после `hide()` и `connected()` сверяют `GET /api/shtab/revision` один раз; полный снимок читается только при другой версии.
+- При `standalone: true` клиент сам держит WebSocket `/api/events` и закрывает его вместе с экраном; иначе события передаёт `app.js` через `receive(event)`.
+- `shtab_changed` с прежней версией и повторные ответы отбрасываются. Скрытый экран не делает запросов, не опрашивает сервер по таймеру и не открывает соединений.
+- `save(tasks)` отправляет `PUT /api/shtab {revision, tasks}`, `opened(id)` — `{revision, opened}`, `reply(roomId, text)` — обычное `POST /api/rooms/{id}/messages {text}`. Ответ пользователю не вызывает модель: его запускает обычная очередь чата.
+- При HTTP 409 клиент не затирает чужие правки: собирает свежие задачи сервера с локальными изменениями (по ID), поднимает `revision` до серверной и сразу повторяет `PUT /api/shtab` с новой версией и собранным списком. Всего делается до 5 попыток; `opened(id)` повторяется так же. Если прошла хотя бы одна попытка, пользователь не видит ошибки. `onError` вызывается только после последней неудачной попытки — с `code: "conflict"`, `revision`, `snapshot` и `tasks`; правка при этом остаётся в `pendingLocal` и подмешивается к следующим снимкам, пока не сохранится.
+- `save(tasks)` и `reply(roomId, text)`, принятые до `hide()`, доводятся до сервера вместе с повторами конфликтов, даже если экран закрыли сразу. Новые вызовы `save()` и `reply()` у скрытого клиента по-прежнему возвращают `null` и ничего не запрашивают.
+- Живые события меняют `revision` в памяти. В `shtab.json` поле `reserved` хранит запас номеров (по 1000): диск переписывается только при его исчерпании, а при загрузке `revision = max(revision, reserved)`, поэтому после перезапуска номер не становится меньше уже выданного. Старый файл без `reserved` читается как раньше; правки человека (`save_shtab`) пишутся на диск сразу.
 
 У сообщения-ошибки в событии и в истории есть поле `issue: { id, agent? }`: разбор причины (`limit`, `auth`, `offline`, `overloaded`, `missing` и другие). На диск он не пишется.
 

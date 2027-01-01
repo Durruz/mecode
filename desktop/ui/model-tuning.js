@@ -25,10 +25,10 @@ const stopLines = text => text.split("\n").filter(line => line.trim()).slice(0, 
 const stopText = list => (list || []).map(line => line.replaceAll("\n", "\\n")).join("\n");
 
 // `models()` — известные модели, первая из них основная. `run` выполняет долгое действие и показывает ошибку, `check` спрашивает модель.
-function modelTuning({saved, old, models, run, check, report}) {
+function modelTuning({saved, old, modelEfforts = [], models, run, check, report}) {
   const drafts = new Map(Object.entries(saved || {})), refused = new Map();
   if (!drafts.size && old) drafts.set("", oldTuning(old));
-  let abilities = {};
+  let abilities = Object.fromEntries(modelEfforts.map(([id, efforts]) => [id, {efforts}]));
   const box = node("details", "cx-tuning"), fields = node("div", "cx-pair"), rows = {};
   const field = (key, label, range, input) => {
     const row = node("label", ""), title = node("span", "cx-range", label);
@@ -81,11 +81,14 @@ function modelTuning({saved, old, models, run, check, report}) {
   const paint = () => {
     const own = target.value, value = drafts.get(own) || drafts.get("") || {}, ability = own ? abilities[own] : null;
     for (const {key, input, part} of numbers) input.value = value[key] == null ? "" : value[key] / part;
-    reasoning.value = value.reasoning || "";
+    const levels = ability?.efforts;
+    for (const option of reasoning.options) option.hidden = Boolean(option.value && levels && !levels.includes(option.value));
+    reasoning.value = levels && !levels.includes(value.reasoning) ? "" : value.reasoning || "";
     stop.value = stopText(value.stop);
     system.value = value.system || "";
     stream.checked = !value.whole;
     for (const key of Object.keys(tuningNames)) rows[key].hidden = !tuningKnown(ability, key);
+    if (levels) rows.reasoning.hidden = !levels.length;
     numbers[0].input.max = ability?.max_tokens || tuningNumbers[0].max;
     about.textContent = ability?.supported?.length ? tr("Показано только то, что эта модель принимает: так сообщил сервис.")
       : tr("Пустое поле не отправляется, решает сервис. Что модель принимает, многие сервисы не сообщают: нажмите «Проверить настройку».");
@@ -123,7 +126,8 @@ function modelTuning({saved, old, models, run, check, report}) {
   }), "bb-button");
   const row = node("div", "cx-actions");
   row.append(probe, reset);
-  box.append(node("summary", "", tr("Настройка модели")), head, about, fields, stops, rules, flow, row);
+  const priority = node("p", "cx-note", tr("Выбранный в чате уровень рассуждения важнее этой настройки. «Авто» использует её и на доске, и в «Команде»."));
+  box.append(node("summary", "", tr("Настройка модели")), head, about, priority, fields, stops, rules, flow, row);
   list();
   paint();
   return {node: box,
@@ -132,5 +136,6 @@ function modelTuning({saved, old, models, run, check, report}) {
     /** Открывает настройку конкретной модели: сюда приводит кнопка из чата. */
     show(model) { box.open = true; if ([...target.options].some(option => option.value === model)) target.value = model; paint(); box.scrollIntoView({block: "center"}); },
     valid: () => numbers.every(({input}) => { if (!input.checkValidity()) box.open = true; return input.reportValidity(); }),
+    efforts: () => Object.entries(abilities).filter(([, a]) => Array.isArray(a.efforts)).map(([id, a]) => [id, a.efforts]),
     value: () => Object.fromEntries(drafts)};
 }

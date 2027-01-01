@@ -77,10 +77,16 @@ def run(request):
         # Настройка модели из карточки подключения. Поля уже готовы, уровень рассуждения уходит ровно тем, какой выбрали.
         tuning = request.get('tuning') or {}
         body = dict(tuning.get('body') or {})
-        if body.get('reasoning_effort') and not request['effort']:
-            config['reasoning_effort'] = None
-        else:
-            body.pop('reasoning_effort', None)
+        # «Авто» оставляет поле из карточки или не отправляет ничего. У обычного
+        # Chat Completions без специального формата FreeHand сам уровень не подставит.
+        effort = request['effort']
+        config['reasoning_effort'] = effort or None
+        if effort:
+            host, _, slug = providers._chat_target(chat_url, request['model'])
+            if providers._chat_effort(effort, host, slug):
+                body.pop('reasoning_effort', None)
+            else:
+                body['reasoning_effort'] = effort
         config.update(max_output_tokens=body.pop('max_tokens', None), request_extra=body or None, stream=not tuning.get('whole'))
         key_env = ('MECODE_FREEHAND_CONNECTION_KEY' if 'MECODE_FREEHAND_CONNECTION_KEY' in os.environ
                    else 'MECODE_FREEHAND_API_KEY')

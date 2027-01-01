@@ -3007,6 +3007,44 @@ for raw in sys.stdin:
         Ok(base)
     }
 
+    #[tokio::test]
+    async fn team_request_keeps_the_assignment_and_chat_effort() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("mecode-team-api-{}", uuid::Uuid::new_v4()));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let base = fake_chat_model(Arc::clone(&asked)).await?;
+        let hub = Hub::new(Config::default(), &dir)?;
+        let agent = AgentId::AcpProfile(uuid::Uuid::new_v4());
+        let levels = agents::tuning::LEVELS;
+        hub.patch_preferences(serde_json::json!({"acp_profiles":{"entries":{agent.name():{
+            "name":"Test","alias":"test","launch":{"bin":"","args":[]},
+            "chat_api":{"base_url":base,"models":["m"],"keyed":false,"model_efforts":[["m",levels]]},
+            "tuning":{"m":{"reasoning":"low"}}
+        }}}}))?;
+        let profile = hub.providers().into_iter().find(|p| p.id == agent).unwrap();
+        assert_eq!(profile.model_efforts["m"], levels);
+        let source = hub.create_room("Source", &dir.to_string_lossy())?;
+        let team = hub.create_workflow_room("Team", &source.id, agent, true)?;
+        let text = "Задание".repeat(1428) + "итог";
+        for effort in levels.into_iter().chain([""]) {
+            let settings = AgentSettings { model: "m".into(), effort: effort.into(), permission: Permission::Read, ..Default::default() };
+            hub.set_agent(&source.id, agent, settings)?;
+            let child = hub.create_team_task(&team.id, "Task", dir.clone(), agent, hub.agent_settings(&source.id, agent)?)?;
+            let turn = hub.send_team_step(&child.id, &text, agent, vec![], false)?;
+            let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), turn.outcome).await??;
+            match outcome {
+                WorkflowOutcome::Completed => {}
+                WorkflowOutcome::Failed(error) => panic!("team request {effort:?} failed: {error}"),
+                WorkflowOutcome::Canceled => panic!("team request {effort:?} was canceled"),
+            }
+            let body = asked.lock().unwrap().pop().unwrap();
+            assert!(body["messages"][1]["content"].as_str().unwrap().contains(&text));
+            assert_eq!(body["reasoning_effort"], if effort.is_empty() { "low" } else { effort });
+        }
+        drop(hub);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     /// «С проверкой» и «Автопилот» целиком на моделях через API: у исполнителя есть файлы, у проверяющего только чтение.
     #[tokio::test]
     async fn api_models_work_in_every_role() -> anyhow::Result<()> {

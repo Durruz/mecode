@@ -33,6 +33,7 @@ async function loadAcpProfiles() {
   }
   followHomeTarget();
   applyDisabledAgents(providers.filter((provider) => !provider.enabled).map((provider) => provider.id));
+  window.mecodeShtab?.refreshProviders?.();
   // Новые API-профили должны сразу получить фильтр в панели лимитов.
   if (typeof renderLimitTabs === "function") renderLimitTabs();
   if (typeof renderLimits === "function") renderLimits();
@@ -1500,6 +1501,7 @@ function renderRooms() {
     roomMenuTrigger?.setAttribute("aria-expanded", "true");
   }
   renderRoomSort();
+  window.mecodeShtab?.refreshBadge?.();
 }
 
 let projectsOpen = false;
@@ -1514,6 +1516,7 @@ function setProjectsView(open) {
   $("nav-projects").setAttribute("aria-pressed", String(open));
   if (open) {
     window.mecodeCloud?.close();
+    window.mecodeShtab?.close?.();
     if (typeof closeComposerPopover === "function") closeComposerPopover(true);
     if (window.__TAURI__?.core?.invoke) void refreshProjects();
     else paintProjects();
@@ -2077,6 +2080,7 @@ function mergeQuotas(next) {
   const usage = agents.flatMap((agent) => {
     const balance=window.cliAccounts?.quota?.(agent,activeId,quotas[agent]) ?? quotas[agent];
     if (expiredClaude(agent, balance)) return [];
+    if (limitRefused(agent)) return [`${initials[agent]} 0%`];
     const percent = remainingPercent( balance?.windows?.find((window) => window.id === "5h")?.used_percent);
     return Number.isFinite(percent) ? [`${initials[agent]} ${percent.toLocaleString(uiLocale,{maximumFractionDigits:2})}%`] : [];
   });
@@ -2149,8 +2153,8 @@ function renderLimits() {
   }
   const visibleProviders = ids.filter((agent) => limitsFilter === "all" || limitsFilter === agent);
   const failed = visibleProviders.filter((agent) => failedLimitProviders.has(agent) && !expiredClaude(agent, quotas?.[agent]));
-  const exhausted = visibleProviders.filter((agent) => !expiredClaude(agent, quotas?.[agent]) &&
-    quotas?.[agent]?.windows?.some((window) => Number.isFinite(window.used_percent) && window.used_percent >= 100));
+  const exhausted = visibleProviders.filter((agent) => !expiredClaude(agent, quotas?.[agent]) && (limitRefused(agent)
+    || quotas?.[agent]?.windows?.some((window) => Number.isFinite(window.used_percent) && window.used_percent >= 100)));
   const warnings = [
     limitsRequestError?.message || limitsRequestError,
     failed.length && tr`Не удалось обновить лимиты: ${failed.map(providerLabel).join(", ")}.`,
@@ -2166,6 +2170,11 @@ function renderLimits() {
   }
   const startCards = document.querySelector(".start-quota-cards");
   if (startCards) renderQuotaCards(startCards, ids);
+}
+
+// Провайдер отказал, а проценты остались от прошлого замера: верим отказу, ядро считает остаток нулём.
+function limitRefused(agent) {
+  return Boolean(window.cliAccounts?.refused?.(agent, activeId));
 }
 
 function renderQuotaCards(content, providers) {
@@ -2195,9 +2204,11 @@ function renderQuotaCards(content, providers) {
     } else if (!limits?.windows?.length) {
       group.append(node("p", "empty-panel", quotaRequest ? tr("Загружаем…") : tr("Данных пока нет")));
     } else {
+      const refused = limitRefused(agent);
+      if (refused) group.append(node("small", "quota-stale", tr("Провайдер сообщил, что лимит исчерпан")));
       for (const id of ["5h", "7d"]) {
         const window = limits.windows.find((item) => item.id === id);
-        const value = remainingPercent(window?.used_percent);
+        const value = refused ? null : remainingPercent(window?.used_percent);
         const row = node("div", "quota-window");
         const used = node("span", "quota-used", value === null ? "—" : `${value.toLocaleString(uiLocale,{maximumFractionDigits:2})}%`);
         used.title = tr("Осталось");
@@ -2423,6 +2434,7 @@ function selectRoom(id, { load = true, syncing = false } = {}) {
   showStartStats = false;
   if (projectsOpen) setProjectsView(false);
   if (!syncing) window.mecodeCloud?.close();
+  if (!syncing) window.mecodeShtab?.close?.();
   closeComposerPopover();
   setLaunchMenu(false);
   const switchingChat = activeId !== id;
@@ -2485,6 +2497,7 @@ function forgetRoom(id) {
 
 function applyEvent(event) {
   window.mecodeCanvas?.receive(event);
+  window.mecodeShtab?.receive?.(event);
   const id = event.room_id;
   const room = rooms.get(id);
   if (event.type === "run_updated") updateOrbitRun(event.run);
@@ -2538,7 +2551,7 @@ function applyEvent(event) {
     }
     if (previous?.resume?.at !== event.room.resume?.at || previous?.default_target !== event.room.default_target) refreshLimitCards(event.room.id);
     if (String(previous?.undone || "") !== String(event.room.undone || "")) refreshChangeCards(event.room.id);
-    if (!activeId && !window.mecodeCanvas?.isOpen()) selectRoom(event.room.id);
+    if (!activeId && !window.mecodeCanvas?.isOpen() && !window.mecodeShtab?.isVisible?.()) selectRoom(event.room.id);
     else {
       renderRooms();
       renderControls();
@@ -2702,6 +2715,7 @@ function setConnection(value) {
   renderControls();
   if (reconnected) refreshTokenSurfaces();
   if (value) window.mecodeCanvas?.connected();
+  if (value) window.mecodeShtab?.connected?.();
 }
 
 // Перерисовывает только те блоки стартового экрана, которые зависят от связи.
@@ -2744,7 +2758,7 @@ function connect() {
       }
       void loadComputer();
       const id = rooms.has(desiredRoom) ? desiredRoom
-        : window.mecodeCanvas?.isOpen() ? null
+        : window.mecodeCanvas?.isOpen() || deskPane() ? null
         : rooms.has(activeId) ? activeId
         : newChatWorkspace !== null || hasRoomDraft(null) ? null
         : ([...rooms.values()].find(isListedRoom)?.id || null);
@@ -2943,7 +2957,8 @@ composer.addEventListener("submit", async (event) => {
     renderControls();
   });
   if (text === null) return;
-  const id = activeId || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
+  // Пока готовился текст, можно было перейти в другой чат: сообщение принадлежит тому, где его писали.
+  const id = opened || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
   if (!id) return;
   await sendChatMessage(id, raw, now, text);
 });
@@ -3143,11 +3158,15 @@ function openRoomDialog(mode, roomId = activeId, trigger = $("room-actions-toggl
   else titleInput.focus();
 }
 
-function openNewChatDraft() {
+async function openNewChatDraft() {
   if ($("new-room").disabled) return;
   if (window.mecodeCanvas?.isOpen()) return void window.mecodeCanvas.newChat();
   window.mecodeViews?.close();
-  if (!hasRoomDraft(null)) newChatWorkspace = rooms.get(activeId)?.workspace || newChatWorkspace || defaultWorkspace;
+  const near = rooms.get(activeId)?.workspace || newChatWorkspace || defaultWorkspace;
+  // Файл принадлежит тому новому чату, где его приложили. Тот черновик получает свой чат в списке, а этот начинается пустым.
+  if (pendingFiles.get(null)?.length && !resolvingFiles.has(null)
+    && !await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true })) return;
+  if (!hasRoomDraft(null)) newChatWorkspace = near;
   selectRoom(null, { load: false });
   setDrawer($("sidebar"), false);
   draft.focus();

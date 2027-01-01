@@ -19,6 +19,9 @@ use tokio_util::sync::CancellationToken;
 pub struct ChatApi {
     pub base_url: String,
     pub models: Vec<String>,
+    /// Только явно известные уровни. При обновлении каталога массив заменяется целиком.
+    #[serde(default)]
+    pub model_efforts: Vec<(String, Vec<String>)>,
     pub keyed: bool,
     /// Настройка прежних версий, одна на все модели. Новая лежит в `AcpProfile::tuning`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,12 +100,44 @@ impl ChatApi {
             self.models.iter().all(|m| valid_model(m) && seen.insert(m)),
             "Уберите недопустимые или повторяющиеся ID моделей"
         );
+        let mut known = HashSet::new();
+        ensure!(
+            self.model_efforts.iter().all(|(id, levels)| seen.contains(id) && known.insert(id)
+                && levels.len() <= super::tuning::LEVELS.len()
+                && levels.iter().all(|level| super::tuning::LEVELS.contains(&level.as_str()))),
+            "Проверьте настройку моделей"
+        );
         Ok(())
     }
 
     pub fn model_ids(&self) -> Vec<String> {
         self.models.iter().map(|m| model_id(m)).collect()
     }
+    /// В интерфейсе модель может иметь безопасный ID вместо имени с пробелами.
+    pub(crate) fn slider_levels(&self, tunings: &super::tuning::Tunings) -> BTreeMap<String, Vec<String>> {
+        let known: BTreeMap<_, _> = self.model_efforts.iter().map(|(id, levels)| (id, levels.as_slice())).collect();
+        self.models.iter().filter_map(|name| {
+            let levels = known.get(name).copied();
+            let chosen = tunings.get(name).or_else(|| tunings.get("")).and_then(|t| t.reasoning.as_deref());
+            // Для обычной тройки окно уже знает значения по умолчанию.
+            if levels.is_none() && chosen.is_none() { return None; }
+            Some((model_id(name), slider_levels(levels, chosen)))
+        }).collect()
+    }
+
+    /// Выбор в чате важнее карточки. Если каталог изменился, устаревший выбор означает «Авто».
+    pub(crate) fn turn_tuning(&self, name: &str, mut tuning: Tuning, effort: &mut String) -> Tuning {
+        let known = self.model_efforts.iter().find(|(id, _)| id == name).map(|(_, levels)| levels.as_slice());
+        let levels = slider_levels(known, tuning.reasoning.as_deref());
+        if levels.contains(effort) {
+            tuning.reasoning = Some(effort.clone());
+        } else {
+            effort.clear();
+            tuning.reasoning = tuning.reasoning.filter(|level| levels.contains(level));
+        }
+        tuning
+    }
+
     pub fn model_names(&self) -> BTreeMap<String, String> {
         self.models
             .iter()
@@ -356,12 +391,22 @@ fn said(body: &str, key: Option<&str>) -> String {
     if text.is_empty() { String::new() } else { format!(" Ответ сервиса: {}", super::clip(&text, 400)) }
 }
 
+fn slider_levels(known: Option<&[String]>, chosen: Option<&str>) -> Vec<String> {
+    super::tuning::LEVELS.into_iter().filter(|&level| match known {
+        Some(levels) => levels.iter().any(|item| item == level),
+        None => matches!(level, "low" | "medium" | "high") || chosen == Some(level),
+    }).map(str::to_owned).collect()
+}
+
 /// Что сервис рассказал о модели в каталоге. Большинство не говорит ничего.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Ability {
     /// Имена параметров запроса, которые модель принимает.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub supported: Vec<String>,
+    /// Нет сведений об уровнях — None. Параметр точно недоступен — пустой список.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u64>,
 }
@@ -373,9 +418,18 @@ pub struct Catalog {
 }
 
 fn ability(model: &Value) -> Option<Ability> {
-    let supported = model["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).take(100).map(|name| super::clip(name, 60)).collect();
+    let supported: Vec<_> = model["supported_parameters"].as_array().into_iter().flatten().filter_map(Value::as_str).take(100).map(|name| super::clip(name, 60)).collect();
     let max_tokens = [&model["top_provider"]["max_completion_tokens"], &model["max_completion_tokens"], &model["max_output_tokens"]].into_iter().find_map(Value::as_u64);
-    Some(Ability { supported, max_tokens }).filter(|ability| *ability != Ability::default())
+    // Имя параметра подтверждает только его наличие, но не конкретные значения.
+    let efforts = ["supported_reasoning_levels", "supported_reasoning_efforts"].into_iter()
+        .filter_map(|key| model[key].as_array()).find(|list| !list.is_empty())
+        .map(|list| super::tuning::LEVELS.into_iter().filter(|&level| {
+            list.iter().any(|item| item.as_str().or_else(|| item["effort"].as_str()) == Some(level))
+        }).map(str::to_owned).collect())
+        .or_else(|| (!supported.is_empty() && !supported.iter().any(|name| {
+            matches!(name.as_str(), "reasoning_effort" | "reasoning" | "include_reasoning")
+        })).then(Vec::new));
+    Some(Ability { supported, max_tokens, efforts }).filter(|ability| *ability != Ability::default())
 }
 
 pub async fn catalog(base: &str, key: Option<&str>) -> Result<Catalog> {
@@ -562,6 +616,7 @@ mod tests {
             base_url: "https://example.org/v1".into(),
             keyed: false,
             generation: None,
+            model_efforts: vec![],
             models: vec!["Qwen 3.8 27B".into(), "vendor/model:free".into()],
         };
         assert!(api.validate().is_ok());
@@ -570,6 +625,43 @@ mod tests {
         assert_eq!(ids[1], "vendor/model:free");
         assert!(api.select("unknown").is_err());
     }
+    #[test]
+    fn catalog_levels_and_slider_reach_both_request_formats() {
+        let all = super::super::tuning::LEVELS;
+        let known = ability(&json!({"supported_reasoning_efforts": all})).unwrap().efforts.unwrap();
+        let subset = ability(&json!({"supported_reasoning_levels": [{"effort":"max"}, "low", "low", "unknown"]})).unwrap().efforts.unwrap();
+        assert_eq!(subset, ["low", "max"]);
+        assert_eq!(ability(&json!({"supported_parameters":["temperature"]})).unwrap().efforts, Some(vec![]));
+        assert_eq!(ability(&json!({"supported_parameters":["reasoning_effort"]})).unwrap().efforts, None);
+        let profile: crate::preferences::AcpProfile = serde_json::from_value(json!({
+            "name":"Test","alias":"test","launch":{"bin":"","args":[]},
+            "chat_api":{"base_url":"https://example.org/v1","models":["Local M","b","c","d","e"],"keyed":false,
+                        "model_efforts":[["Local M",known],["b",subset],["c",[]]]},
+            "tuning":{"":{"reasoning":"xhigh"},"Local M":{"reasoning":"none","seed":42},"e":{"reasoning":"max"}}
+        })).unwrap();
+        let api = profile.chat_api.as_ref().unwrap();
+        api.validate().unwrap();
+        let levels = api.slider_levels(&profile.tuning);
+        assert_eq!(levels[&api.model_ids()[0]], all);
+        assert_eq!(levels["b"], ["low", "max"]);
+        assert!(levels["c"].is_empty());
+        assert_eq!(levels["d"], ["low", "medium", "high", "xhigh"]);
+        assert_eq!(levels["e"], ["low", "medium", "high", "max"]);
+        for effort in all.into_iter().chain([""]) {
+            let tuning = api.turn_tuning("Local M", profile.tuning("Local M"), &mut effort.to_owned());
+            let mut body = json!({});
+            tuning.apply(&mut body);
+            let expected = if effort.is_empty() { "none" } else { effort };
+            assert_eq!(body, json!({"reasoning_effort": expected, "seed": 42}));
+            assert_eq!(tuning.request()["body"], body);
+        }
+        let mut stale = "xhigh".to_owned();
+        assert!(api.turn_tuning("b", profile.tuning("b"), &mut stale).reasoning.is_none());
+        assert!(stale.is_empty());
+        assert_eq!(api.turn_tuning("d", profile.tuning("d"), &mut stale).reasoning.as_deref(), Some("xhigh"));
+        assert!(api.turn_tuning("d", Tuning::default(), &mut stale).fields().is_empty());
+    }
+
     #[test]
     fn settings_of_earlier_versions_still_work() {
         let profile: crate::preferences::AcpProfile = serde_json::from_value(json!({"name": "V", "alias": "v", "launch": {"bin": "", "args": []},

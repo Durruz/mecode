@@ -28,37 +28,45 @@ test("Dictation never sends a message and has a single microphone handler",()=>{
   assert.doesNotMatch(ui("speech.js"),/requestSubmit|sendMessage|\$\("send"\)/);
   assert.doesNotMatch(ui("services-main.js"),/voice-input/);
 });
-test("Cloud agents are opened by a fixed name, not by an address",()=>{
+test("Cloud agents keep their fixed sites without the old dialog or sidebar buttons",()=>{
   const html=ui("index.html");
-  assert.deepEqual([...html.matchAll(/data-cloud="(\w+)"/g)].map(m=>m[1]),["dot","dot","duet","duet"]);
+  assert.doesNotMatch(html,/id="(?:open-cloud|cloud-dialog|nav-duet|nav-dot)"/);
+  assert.match(html,/id="nav-shtab"/);
   assert.doesNotMatch(ui("cloud-agents.js"),/https?:/);
+  assert.match(ui("cloud-agents.js"),/dot:"Dot"/);
+  assert.match(ui("cloud-agents.js"),/duet:"Claude Duet"/);
 });
 function cloudPanel(){
-  const calls=[],elements={},classes=new Set();
+  const calls=[],elements={},classes=new Set(),opened=[];
   const element=()=>({hidden:true,textContent:"",attributes:{},setAttribute(k,v){this.attributes[k]=v;},focus(){},
     getBoundingClientRect:()=>({left:0,top:0,right:400,bottom:300}),contains:()=>true,firstElementChild:{textContent:""},querySelectorAll:()=>[]});
   const $=id=>elements[id]??=element();
-  const env=vm.createContext({$,window:{__TAURI__:{core:{invoke(){}}}},projectsOpen:false,devicePixelRatio:1,showError(){},
+  const env=vm.createContext({$,window:{__TAURI__:{core:{invoke(){}}},mecodeShtab:{opened:id=>opened.push(id)}},projectsOpen:false,devicePixelRatio:1,showError(){},
     document:{elementFromPoint:()=>({}),addEventListener(){},querySelectorAll:()=>[],body:{classList:{toggle:(n,on)=>on?classes.add(n):classes.delete(n)}}},
     ResizeObserver:class{observe(){}},setInterval:()=>1,clearInterval(){},setTimeout,clearTimeout,requestAnimationFrame(){},
-    settingInvoke:async(name,args)=>{calls.push([name,args.id,!!args.area]);return args.id&&args.id+".example";}});
+    settingsPreferences:{cloudLive:2},
+    settingInvoke:async(name,args)=>{assert.equal(args.live,2);calls.push([name,args.id,!!args.area]);return args.id&&args.id+".example";}});
   vm.runInContext(ui("cloud-agents.js").replace(/if\(typeof document[\s\S]*$/,"installCloudPanel();"),env);
   const settle=()=>new Promise(done=>setImmediate(done));
-  const pressed=()=>["duet","dot"].filter(id=>$("nav-"+id).attributes["aria-pressed"]==="true");
-  return {env,$,pressed,classes,calls,settle};
+  return {env,$,elements,classes,calls,opened,settle};
 }
-test("Opening one cloud agent puts the other behind it",async()=>{
-  const {env,$,pressed,classes,calls,settle}=cloudPanel();
+test("Opening one cloud agent puts the other behind it without removed buttons",async()=>{
+  const {env,$,elements,classes,calls,opened,settle}=cloudPanel();
   await settle();
-  $("nav-duet").onclick();await settle();
-  assert.deepEqual([pressed(),$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],[["duet"],"Claude Duet","duet.example"]);
-  $("nav-dot").onclick();await settle();
-  assert.deepEqual([pressed(),$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],[["dot"],"Dot","dot.example"]);
+  assert.ok(!Object.keys(elements).some(id=>id.startsWith("nav-")), "cloud-agents does not touch removed nav buttons");
+  const cloud=env.window.mecodeCloud;
+  cloud.open("duet");await settle();
+  assert.deepEqual([$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],["Claude Duet","duet.example"]);
+  assert.deepEqual(opened,["duet"],'successful site opening is reported once');
+  cloud.open("dot");await settle();
+  assert.deepEqual([$("cloud-panel-title").textContent,$("cloud-panel-site").textContent],["Dot","dot.example"]);
+  assert.deepEqual(opened,["duet","dot"],'the other agent reports its own opening');
   // A late answer about the hidden agent does not rename the one on screen.
-  env.window.mecodeCloud.site("duet","claude.ai");
+  cloud.site("duet","claude.ai");
+  assert.deepEqual(opened,["duet","dot"],'a hidden site is not reported again');
   assert.equal($("cloud-panel-site").textContent,"dot.example");
-  $("nav-dot").onclick();await settle();
-  assert.ok(!pressed().length&&$("cloud-panel").hidden&&!classes.size);
+  cloud.close();await settle();
+  assert.ok($("cloud-panel").hidden&&!classes.size);
   assert.deepEqual(calls.map(call=>call.join()),["cloud_agent_embed,,false","cloud_agent_embed,duet,true","cloud_agent_embed,dot,true","cloud_agent_embed,,false"]);
 });
 test("A site that loads after the initial command is shown without a resize or another click",async()=>{

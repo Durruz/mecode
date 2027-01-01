@@ -126,6 +126,29 @@ def check(page, folder, _url):
     page.locator("#ui-language").wait_for()
     page.screenshot(path=str(out / "english-settings.png"), animations="disabled")
 
+    # «Штаб» со всеми разделами и карточкой Dot: он собирает надписи сам, а не из готовой разметки.
+    page.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+    page.evaluate("request('/api/shtab/action','POST',{op:'dispatch',title:'Weekly news',targets:['dot']})")
+    page.evaluate("request('/api/shtab/action','POST',{op:'propose',title:'Call',start:new Date(Date.now()+864e5).toISOString(),end:new Date(Date.now()+9e7).toISOString()})")
+    page.locator("#nav-shtab").click()
+    key = lambda name: page.locator(f'#shtab-panel [data-shtab-key="{name}"]').first
+    for tab in ("talk", "waiting", "agents", "tasks", "projects", "events", "day", "plan", "files", "log"):
+        key(f"tab-{tab}").click()
+        page.wait_for_timeout(300)
+        look(f"Штаб, {tab}")
+        page.screenshot(path=str(out / f"english-shtab-{tab}.png"), animations="disabled")
+    key("view-list").click()
+    look("Штаб, список")
+    key("row-dot").click()
+    for part in ("prompt", "links", "tasks"):
+        key(f"card-{part}").click()
+        page.wait_for_timeout(300)
+        look(f"Штаб, карточка {part}")
+        page.screenshot(path=str(out / f"english-shtab-card-{part}.png"), animations="disabled")
+    page.keyboard.press("Escape")
+    page.locator("#nav-shtab").click()
+    page.evaluate("openSettingsPage('general')")
+
     for place, what in found.items():
         print(place, what, flush=True)
 

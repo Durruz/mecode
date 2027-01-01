@@ -33,6 +33,28 @@ test("Команда · смена роли не даёт агенту пров�
   assert.equal(now()[1].length, 1);
 });
 
+test("Команда · редактор сохраняет длинное задание целиком", async () => {
+  let text, saved;
+  const {ctx, get} = modesContext({queueMicrotask: fn => fn(), node(tag) {
+    const field = {append() {}, setAttribute() {}, focus() {}};
+    if (tag === "textarea") text = field;
+    return field;
+  }});
+  ctx.modeButton = button => { if (button.id === "save") saved = button.run; };
+  ctx.modeMark = () => null;
+  let changed;
+  ctx.teamChange = async (_, action, index, data) => { changed = [action, index, data.task.instruction]; };
+  const run = teamRun(PLANNED);
+  get('teamEditing = "run/1"');
+  ctx.teamPlan(run).build();
+  assert.equal(text.maxLength, undefined);
+  text.value = "Задание".repeat(1428) + "итог";
+  await saved();
+  assert.deepEqual(changed, ["edit", 1, text.value]);
+  const findings = text.value.repeat(2) + "\nВ строке MECODE_REVIEW: не хватает пробела";
+  assert.equal(ctx.teamRemarks("**MECODE_REVIEW: CHANGES**\n" + findings), findings);
+});
+
 test("Команда · заголовок и кнопки меняются вместе с ходом работы", () => {
   const {ctx} = modesContext(), room = ctx.rooms.get("r1");
   const view = (...args) => { const got = ctx.teamRunView(room, teamRun(...args)); return [got.title, plain(got.buttons.map(button => button.label))]; };
@@ -44,6 +66,22 @@ test("Команда · заголовок и кнопки меняются вм
   assert.equal(view(["completed", "completed", "completed", "running"])[0], "Claude сверяет итог");
   assert.deepEqual(view(["completed", "completed", "completed", "queued"], {turns: 16}, {status: "paused", error: "Достигнут лимит команды."}), ["Команда дошла до предела", ["Продолжить с новым пределом", "Закончить"]]);
   assert.deepEqual(view(["completed", "completed", "completed", "queued"], {}, {status: "paused"}), ["Команда на паузе", ["Продолжить", "Закончить"]]);
+});
+
+test("Команда · у запуска и исполнителя режим виден во время работы и на паузе", () => {
+  const {ctx} = modesContext();
+  const run = teamRun(PLANNED), parent = {id: "team", workflow: true, parent_id: "r1"};
+  const member = {id: "worker", workflow: true, parent_id: "team"};
+  run.team.tasks[1].result.room = member.id;
+  ctx.rooms.set(parent.id, parent);
+  ctx.rooms.set(member.id, member);
+  ctx.workflowRunsByRoom.set(parent.id, run);
+  for (const status of ["queued", "running", "paused", "completed"]) {
+    run.status = status;
+    for (const room of [parent, member, ctx.rooms.get("r1")]) {
+      assert.equal(ctx.shownMode(room), status === "completed" ? "" : "team", room.id + " " + status);
+    }
+  }
 });
 
 test("Команда · законченный запуск прежней версии открывается из своего чата", () => {
@@ -81,6 +119,8 @@ test("Команда · итог не выдаёт остановленную и
   const silent = teamRun(["completed", "completed", "completed", "failed"], {}, {status: "failed", error: "Шаг 4: Проверяющий не назвал итог."});
   silent.steps[3].error = "Проверяющий не назвал итог.";
   assert.equal(ctx.teamResultView(silent).text, "Проверяющий не назвал итог.");
+  silent.steps[3].error = "Шаг 4: Проверяющий не назвал итог.";
+  assert.equal(ctx.teamResultView(silent).text, "Шаг 4: Проверяющий не назвал итог.");
   // Замечание, которое исправляли дважды, — одна строка. Неисправленное названо текстом карточки.
   const again = done({approved: false}), fix = text => ({target: "codex", role: "Исправление", instruction: text, fix: true, result: {changed: []}});
   again.team.tasks.splice(3, 0, fix("a.js: ошибка"), fix("a.js: ошибка"), fix("b.js: пусто"));
@@ -138,6 +178,31 @@ test("Команда · пока она не закончила, чат пока
   ready.team.dismissed = true;
   const {title, actions} = ctx.teamResultView(ready);
   assert.deepEqual([title, plain(actions.map(item => item.id))], ["Правки команды не перенесены", ["apply", "changes", "more"]]);
+});
+
+test("Команда до цели · пока идёт круг, в чате стоит «Команда»", () => {
+  const {ctx, get} = modesContext(), room = ctx.rooms.get("r1"), {team} = get("modes");
+  // Запуск «до цели»: состав и круги ведёт главный.
+  const crew = (states, more = {}, run = {}) => {
+    const started = teamRun(states, {crew: {rounds: 3, check: "npm test", done_when: "тесты проходят"}, ...more}, run);
+    started.room_id = "r1";
+    return started;
+  };
+  const shown = run => { ctx.workflowRunsByRoom.clear(); ctx.workflowRunsByRoom.set("r1", run); return ctx.shownMode(room); };
+  assert.equal(ctx.shownMode(room), "");
+  assert.equal(shown(crew(["running", "queued", "queued", "queued"])), "team", "идёт первый круг");
+  assert.ok(team.holds(room), "чат держит команду");
+  assert.equal(shown(crew(["completed", "running", "queued", "queued"], {fixes: 1})), "team", "идёт второй круг");
+  assert.equal(shown(crew(["completed", "completed", "completed", "queued"], {}, {status: "paused"})), "team", "команда на паузе");
+  // После перезапуска окна список запусков приходит не сразу: чат помнит команду сам.
+  ctx.workflowRunsByRoom.clear();
+  room.teams = [{run: "run", ready: true}];
+  assert.equal(ctx.shownMode(room), "team", "правки ждут решения");
+  room.teams = [];
+  assert.equal(ctx.shownMode(room), "");
+  // После отмены и после переноса правок команда больше не держит чат.
+  assert.equal(shown(crew(["completed", "canceled", "canceled", "queued"], {}, {status: "canceled"})), "", "команду остановили");
+  assert.equal(shown(crew(DONE, {approved: true}, {status: "completed"})), "", "правки перенесли в проект");
 });
 
 test("Команда · доступ подписан у каждого, запасной не проверяет сам себя", () => {

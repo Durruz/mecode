@@ -109,6 +109,7 @@
   <script src="services-media.js" defer></script>
   <script src="services-main.js" defer></script>
   <link rel="stylesheet" href="speech.css">
+  <link rel="stylesheet" href="shtab.css">
   <script src="speech.js" defer></script>
   <script src="cloud-agents.js" defer></script>
   <script src="artifacts.js" defer></script>
@@ -138,6 +139,14 @@
   <script src="canvas-replay.js" defer></script>
   <script src="canvas.js" defer></script>
   <script src="work-views.js" defer></script>
+  <script src="shtab-client.js" defer></script>
+  <script src="shtab-rooms.js" defer></script>
+  <script src="shtab-live.js" defer></script>
+  <script src="shtab-route.js" defer></script>
+  <script src="shtab-find.js" defer></script>
+  <script src="shtab-talk.js" defer></script>
+  <script src="shtab.js" defer></script>
+  <script src="shtab-main.js" defer></script>
   <script src="critter.js" defer></script>
   <script src="holiday.js" defer></script>
 </head>
@@ -161,7 +170,6 @@
       <div id="project-pins" role="group" aria-label="Закреплённые действия"></div>
       <button id="open-project-menu" class="project-menu-button" type="button" popovertarget="project-menu" aria-haspopup="menu" aria-expanded="false" title="Папка, сайт, файлы, вид и инструменты"><svg class="line-icon" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a1 1 0 011-1h5l3 3h8a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7Z"/></svg><span>Проект</span><span class="menu-chevron" aria-hidden="true"></span></button>
       <div id="project-menu" popover aria-label="Проект"></div>
-      <button class="icon-button" id="open-cloud" type="button" aria-label="Облачные агенты" title="Облачные агенты · Dot и Claude Duet"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19a4.5 4.5 0 0 1-.6-8.96 6 6 0 0 1 11.5 1.02A4 4 0 0 1 17.5 19z"/></svg></button>
       <button class="icon-button" id="open-services" type="button" aria-label="Локальные сервисы" title="Локальные сервисы · модели, ComfyUI и whisper.cpp"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h1M7 17.5h1"/></svg></button>
       <button class="icon-button" id="open-monitor" type="button" aria-label="Ресурсы и расходы" title="Ресурсы и расходы"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg></button>
       <button class="icon-button" id="open-inbox" type="button" aria-label="Центр уведомлений" title="Центр уведомлений"><svg class="line-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10a7 7 0 0114 0v4l2 3H3l2-3zM10 20q2 2 4 0"/></svg><span id="inbox-count" hidden></span></button>
@@ -206,8 +214,11 @@
         <nav class="sidebar-nav" aria-label="Навигация">
           <button type="button" class="sidebar-nav-item" id="nav-projects" aria-label="Проекты" title="Проекты"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a1 1 0 0 1-1-1ZM3 10h18"/></svg><span>Проекты</span></button>
           <button type="button" class="sidebar-nav-item" id="archive-toggle" aria-pressed="false" aria-label="Архив" title="Показать архив"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M3 4h18v5H3zM5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9m-9 4h4"/></svg><span>Архив</span></button>
-          <button type="button" class="sidebar-nav-item" id="nav-duet" aria-pressed="false" aria-label="Claude Duet" title="Claude Duet" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M15 9V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9l3-2h3M11 9h8a2 2 0 0 1 2 2v9l-3-2h-7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2Z"/></svg><span>Duet</span></button>
-          <button type="button" class="sidebar-nav-item" id="nav-dot" aria-pressed="false" aria-label="Dot" title="Dot · агент ChatGPT" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg><span>Dot</span></button>
+          <button type="button" class="sidebar-nav-item" id="nav-shtab" aria-pressed="false" aria-label="Штаб" title="Штаб">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>
+            <span>Штаб</span>
+            <span class="nav-badge" id="nav-shtab-count" hidden></span>
+          </button>
         </nav>
         <div class="sidebar-section">
           <div class="sidebar-section-head">
@@ -556,6 +567,7 @@
       <p class="inline-error" id="cloud-panel-error" role="alert" hidden></p>
       <div id="cloud-panel-host"><p role="status"></p></div>
     </section>
+    <section id="shtab-panel" class="shtab-panel" hidden aria-label="Штаб"></section>
     </div>
 
     <aside class="inspector" id="inspector" aria-label="Контекст задачи">
@@ -765,30 +777,6 @@
     <p id="speech-message" role="status" hidden></p>
   </dialog>
 
-  <dialog id="cloud-dialog" aria-labelledby="cloud-title">
-    <div class="dialog-header"><h2 id="cloud-title">Облачные агенты</h2><button type="button" class="icon-button dialog-close icon-only" id="cloud-close" aria-label="Закрыть"><svg class="glyph glyph-close" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-    <p>Эти агенты работают на своих сайтах. Войдите в аккаунт при первом открытии, Mecode запомнит вход. Они не видят этот чат и файлы проекта.</p>
-    <p>Dot и Claude Duet открываются на месте чата. Их кнопки есть и в левой панели. Агент остаётся в работе, когда вы возвращаетесь к чатам. Чтобы получать уведомления, не закрывайте Mecode.</p>
-    <div class="cloud-list">
-      <div class="cloud-agent">
-        <div><strong>Dot</strong><p>Постоянный агент ChatGPT. Нужен платный план ChatGPT.</p></div>
-        <div class="speech-actions">
-          <button type="button" class="send" data-cloud="dot" data-place="window" aria-label="Открыть Dot">Открыть</button>
-          <button type="button" class="icon-button" data-cloud="dot" data-place="browser" aria-label="Открыть Dot в браузере">В браузере</button>
-        </div>
-      </div>
-      <div class="cloud-agent">
-        <div><strong>Claude Duet</strong><p>Постоянный агент Claude. Нужен план Pro, Max, Ultra или Team.</p></div>
-        <div class="speech-actions">
-          <button type="button" class="send" data-cloud="duet" data-place="window" aria-label="Открыть Claude Duet">Открыть</button>
-          <button type="button" class="icon-button" data-cloud="duet" data-place="browser" aria-label="Открыть Claude Duet в браузере">В браузере</button>
-        </div>
-      </div>
-    </div>
-    <p>Если вход через Google не открывается, выберите другой способ входа или откройте агента в браузере.</p>
-    <div class="cloud-foot"><button type="button" class="icon-button" id="cloud-copy">Скопировать черновик</button></div>
-    <p id="cloud-status" role="status" hidden></p>
-  </dialog>
 
   <dialog id="prompts-dialog" aria-labelledby="prompts-title">
     <div class="dialog-header">

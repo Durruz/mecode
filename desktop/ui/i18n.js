@@ -41,6 +41,8 @@ function loadWords(code) {
   }
 }
 const {tr, trCore} = makeTranslator(uiLanguage, loadWords(uiLanguage));
+// «Штаб» берёт перевод из window: const туда сам не попадает.
+Object.assign(globalThis, {tr, trCore});
 
 function makeTranslator(language, words) {
   const ui = new Map(Object.entries(words?.ui || {})), core = new Map(Object.entries(words?.core || {}));

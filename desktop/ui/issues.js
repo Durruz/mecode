@@ -142,6 +142,8 @@ function retireIssueActions(destination, message) {
 // Чат переходит к другому агенту целиком: сначала меняется получатель, потом уходит просьба. Получатель не сменился — просьбы нет.
 async function handOver(roomId, from, to) {
   await moveChatTarget(roomId, to, from);
+  // Режим прежнего агента мог ждать его лимита: без отмены ответили бы оба.
+  if (roomResume(roomId, from)) await request(roomPath(roomId, "/resume"), "PUT", {agent: from, wait: false});
   if (modeCalls(roomId, from)) setChatMode(roomId, "");
   const alias = providerInfo.get(to)?.alias || to;
   await request(roomPath(roomId, "/messages"), "POST", {text: tr`@${alias} продолжи задачу: ${names[from]} упёрся в лимит.`});
@@ -149,7 +151,11 @@ async function handOver(roomId, from, to) {
 // Лимит прежнего агента снова есть. Пока проценты старые или провайдер отказывает, ничего не обещаем.
 function limitIsBack(agent, roomId) {
   const limits = window.cliAccounts?.quota?.(agent, roomId, quotas?.[agent]) ?? quotas?.[agent];
-  return Boolean(limits?.windows?.length) && !limitReset(limits) && !window.cliAccounts?.refused?.(agent, roomId);
+  if (!limits?.windows?.length || limits.error || window.cliAccounts?.refused?.(agent, roomId)) return false;
+  const now = Date.now(), age = now - Date.parse(limits.updated_at);
+  if (limits.updated_at != null && !(age >= -60000 && age <= 900000)) return false;
+  return limits.windows.every(w => Number.isFinite(w.used_percent) && w.used_percent >= 0 && w.used_percent < 99
+    && (w.resets_at == null || w.resets_at * 1000 > now));
 }
 // Чат ушёл к другому агенту из-за лимита, а лимит вернулся: предлагаем прежнего. Сам чат обратно не переходит.
 function renderReturnOffer(place) {
@@ -175,6 +181,12 @@ function limitWay(way) {
     return way.pinned ? tr`Чат закреплён за аккаунтом, где лимит кончился. На «${way.name}» осталось ${left}%.` : tr`Автопереключение выключено. На «${way.name}» осталось ${left}%.`;
   }
   if (way?.kind !== "wait") return "";
+  const unknown = (way.unknown || []).filter(Boolean);
+  // Часть запасных не проверили: говорить, что свободных нет, рано.
+  if (unknown.length) {
+    const first = way.at ? `${way.name} · ${tr`Лимит обновится ${resumeTime(way.at * 1000)}.`}` : tr("Лимит ещё не обновился, а когда обновится, провайдер не сообщил.");
+    return `${first} ${unknown.join(", ")}${tr(" · Не удалось проверить лимиты. Проверьте вход в настройках аккаунта.")}`;
+  }
   if (!way.at) return tr("Лимит ещё не обновился, а когда обновится, провайдер не сообщил.");
   const time = resumeTime(way.at * 1000);
   return way.several ? tr`Свободных аккаунтов нет. Первым обновится «${way.name}»: ${time}.` : tr`Лимит обновится ${time}.`;
@@ -233,7 +245,14 @@ function appendIssueActions(card, issue, message) {
     }
     const way = await window.cliAccounts.goOn(agent, roomId, account);
     if (way?.kind === "offer") offer([[tr`Продолжить на «${way.name}»`, () => goOn(way.id), checking], ...limited().slice(1)]);
-    else if (way?.kind === "wait") offer(limited());
+    else if (way?.kind === "wait") {
+      // Старое ядро не присылает список непроверенных аккаунтов вместе с результатом.
+      if (!Array.isArray(way.unknown)) {
+        const book = await window.cliAccounts.sync?.(agent);
+        way.unknown = (book?.profiles || []).filter(p => p.ready && p.margin === null).map(p => p.name);
+      }
+      offer(limited());
+    }
     return limitWay(way);
   };
   const waits = roomResume(roomId, agent);

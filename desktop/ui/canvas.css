@@ -116,11 +116,13 @@
 
 /* Чат внутри окна: та же панель, только плотнее. */
 .canvas-window .conversation {
+  /* Боковой отступ ленты и строки работы — один: иначе строка уезжает левее переписки. */
+  --cw-gutter: 14px;
   flex: 1;
   border: 0;
   background: transparent;
   & .conversation-header, & .composer-routing { display: none; }
-  & .feed { padding: 14px 14px 10px; }
+  & .feed { padding: 14px var(--cw-gutter) 10px; }
   & .live-drafts { padding-block: 0; }
   & .live-drafts:empty { display: none; }
   & .message { margin-bottom: 16px; }
@@ -143,7 +145,8 @@
 .cw-blank { display: grid; justify-items: center; gap: 6px; padding: 18% 12px 12px; text-align: center; color: var(--muted); font-size: 13px; }
 .cw-blank strong { font-size: 16px; color: var(--text); }
 .cw-blank p { margin: 0 0 6px; }
-.cw-turn { flex: none; display: grid; gap: 4px; padding: 6px 16px 2px; font-size: 12.5px; color: var(--muted); }
+/* Строка работы: ширина и отступы — как у поля ввода, по центру окна. */
+.cw-turn { flex: none; width: min(100%, var(--reading-width)); margin: 0 auto; display: grid; gap: 4px; padding: 6px var(--cw-gutter) 2px; font-size: 12.5px; color: var(--muted); }
 .cw-turn-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .cw-turn-row strong { color: var(--text); font-weight: 600; }
 .cw-turn-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -181,10 +184,11 @@
   & > .cw-head { height: 48px; padding: 0 12px 0 20px; border-radius: 0; cursor: default; }
   & > .cw-head > .cw-title { font-size: 15px; }
   & > .cw-body, & > .cw-card { border-radius: 0; }
-  & .conversation :is(.feed, .composer-area), & .cw-turn { width: min(860px, 100%); margin-inline: auto; }
-  & .conversation .feed { padding: 24px 20px 14px; }
+  /* Ширина колонки и боковой отступ — те же переменные, что у обычного окна. */
+  & .conversation { --reading-width: 860px; --cw-gutter: 20px; }
+  & .conversation .feed { padding: 24px var(--cw-gutter) 14px; }
   & .conversation .live-drafts { padding-block: 0; }
-  & .conversation .composer-area { padding: 8px 20px 18px; }
+  & .conversation .composer-area { padding: 8px var(--cw-gutter) 18px; }
   & [data-part=split-draft] { min-height: 58px; height: 58px; max-height: 38vh; font-size: 15px; }
   & .send-now span { display: inline; }
   & .cw-note { padding: 28px max(24px, calc(50% - 380px)); font-size: 16px; }

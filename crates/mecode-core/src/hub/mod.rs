@@ -153,6 +153,8 @@ pub struct ProviderInfo {
     pub claude_api: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_names: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_efforts: BTreeMap<String, Vec<String>>,
     /// Предел запросов в минуту и счётчик, в который они идут.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<crate::pace::Limit>,
@@ -288,6 +290,11 @@ pub struct Hub {
     computer: Mutex<computer::Desk>,
     /// Доска чатов. Берём после rooms.
     canvas: Mutex<crate::canvas::Canvas>,
+    /// «Штаб»: задачи, время открытия сайтов и номер версии для синхронизации.
+    shtab: Mutex<crate::shtab::Shtab>,
+    listeners: talk::Listeners,
+    /// Одновременно пришедшие первые вопросы должны создать один общий чат.
+    talk_dispatch: Mutex<()>,
     /// Запускает команду. Она живёт в приложении для Windows, ядро её не знает.
     pub team_starter: std::sync::OnceLock<TeamStarter>,
     /// Проверяет цель командой. Живёт там же, вместе с «Командой до цели».
@@ -387,7 +394,7 @@ impl Hub {
         // В памяти держим только свежие записи журнала.
         let extra = code_records.len().saturating_sub(200);
         code_records.drain(..extra);
-        Ok(Arc::new(Self {
+        let hub = Arc::new(Self {
             cfg,
             preferences: Mutex::new(preferences),
             data_dir: data_dir.to_path_buf(),
@@ -413,12 +420,17 @@ impl Hub {
             passes: Mutex::new(replay::load(data_dir)),
             computer: Mutex::default(),
             canvas: Mutex::new(crate::canvas::Canvas::load(data_dir)),
+            shtab: Mutex::new(crate::shtab::Shtab::load(data_dir)),
+            listeners: Default::default(),
+            talk_dispatch: Mutex::default(),
             team_starter: std::sync::OnceLock::new(),
             goal_checker: std::sync::OnceLock::new(),
             automations: crate::automations::AutomationStore::new(data_dir.join("automations.json")),
             tx,
             _data_lock: data_lock,
-        }))
+        });
+        hub.recover_unbound_desk_chats();
+        Ok(hub)
     }
 
     /// Разбирает ходы, оборванные закрытием приложения: либо продолжает их, либо только сообщает о сбое.
@@ -878,6 +890,7 @@ impl Hub {
                 chat_api: chat.is_some(),
                 claude_api: profile.is_some_and(|entry| entry.claude_api.is_some()),
                 model_names: chat.map(|api| api.model_names()).unwrap_or_default(),
+                model_efforts: chat.zip(profile).map(|(api, p)| api.slider_levels(&p.tuning)).unwrap_or_default(),
                 limit: preferences.acp_profiles.limit(id).filter(|limit| limit.requests > 0 || limit.tokens > 0),
                 capabilities,
                 visible_models,
@@ -1217,7 +1230,11 @@ impl Hub {
     }
 
     pub(crate) fn emit(&self, ev: Event) {
+        let change = self.note_shtab_event(&ev);
         let _ = self.tx.send(ev);
+        if let Some(revision) = change {
+            let _ = self.tx.send(Event::ShtabChanged { revision });
+        }
     }
 }
 
@@ -1226,6 +1243,11 @@ mod after_limit;
 mod auto_pick;
 mod canvas;
 mod changes;
+mod shtab;
+mod desk_turns;
+mod shared;
+mod shtab_mcp;
+pub mod talk;
 mod handoff;
 mod handover;
 mod recall;

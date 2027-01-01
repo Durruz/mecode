@@ -69,7 +69,8 @@ fn bare_command(full: &str) -> String {
     }
 }
 
-/// Без выбранной песочницы Windows Codex молча понижает «запись в папку» до «только чтение».
+/// Без выбранной песочницы Windows Codex молча понижает «запись в папку» до «только чтение»,
+/// а в «только чтение» отклоняет любую команду, даже `Get-Content`: проверяющий не видит файлов.
 /// Выбор он предлагает только в терминале, поэтому Mecode берёт ту, что не требует прав администратора.
 /// Собственный выбор пользователя в `config.toml` не меняется.
 /// `plain` — пользователь разрешил обычную песочницу в Mecode: она действует и там, где Codex настроен иначе.
@@ -77,7 +78,7 @@ pub(super) fn windows_sandbox(permission: Permission, home: Option<&Path>, works
     if cfg!(windows) && plain && permission != Permission::Full {
         return Some("unelevated");
     }
-    if !cfg!(windows) || !matches!(permission, Permission::Edits | Permission::Auto) {
+    if !cfg!(windows) || permission == Permission::Full {
         return None;
     }
     let chosen = home.map(Path::to_path_buf).or_else(codex_home).into_iter().chain([workspace.join(".codex")])
@@ -671,10 +672,10 @@ mod tests {
         std::fs::create_dir_all(project.join(".codex"))?;
         let pick = |permission| windows_sandbox(permission, Some(&home), &project, false);
         let ours = cfg!(windows).then_some("unelevated");
-        assert_eq!([Permission::Read, Permission::Edits, Permission::Auto, Permission::Full].map(pick), [None, ours, ours, None]);
+        assert_eq!([Permission::Read, Permission::Edits, Permission::Auto, Permission::Full].map(pick), [ours, ours, ours, None]);
         for config in [home.join("config.toml"), project.join(".codex/config.toml")] {
             std::fs::write(&config, "[windows]\nsandbox = \"elevated\"\n")?;
-            assert_eq!(pick(Permission::Auto), None, "{}", config.display());
+            assert_eq!([Permission::Read, Permission::Auto].map(pick), [None, None], "{}", config.display());
             std::fs::remove_file(config)?;
         }
         std::fs::remove_dir_all(dir)?;

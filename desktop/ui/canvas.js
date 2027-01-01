@@ -776,7 +776,7 @@ window.mecodeCanvas = (() => {
     else if (from.kind === "chat" && wire?.wait) {
       const task = node("textarea", "canvas-pill-task");
       task.rows = 2;
-      task.maxLength = 4000;
+      task.maxLength = 20000;
       task.value = wire.task || "";
       task.placeholder = tr("Задание для следующего чата, например: проверь и исправь ошибки. Без задания он дождётся вашего сообщения.");
       task.setAttribute("aria-label", tr("Задание на проводе"));

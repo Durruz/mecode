@@ -32,14 +32,16 @@ enum Way {
     /// Свободный аккаунт есть, но переходить на него без спроса нельзя: `pinned` — чат закреплён, иначе выключено автопереключение.
     Offer { id: String, name: String, left: f64, pinned: bool },
     /// Свободных нет. Первым обновится этот.
-    Wait { name: String, at: Option<i64> },
+    Wait { name: String, at: Option<i64>, unknown: Vec<String> },
 }
 
-/// Остаток самого заполненного окна. Окно, которое уже обновилось, снова полное.
-fn left(limits: &Limits) -> f64 {
-    let now = Utc::now().timestamp();
-    limits.windows.iter().filter(|w| w.used_percent.is_finite() && w.resets_at.is_none_or(|at| at > now))
-        .map(|w| 100.0 - w.used_percent).fold(100.0, f64::min)
+/// После сброса старый замер уже ничего не говорит об остатке.
+fn left(limits: &Limits) -> Option<f64> {
+    let now = Utc::now();
+    if limits.error.is_some() || !(-60..=900).contains(&(now - limits.updated_at).num_seconds()) { return None; }
+    limits.windows.iter()
+        .filter(|w| (0.0..=100.0).contains(&w.used_percent) && w.resets_at.is_none_or(|at| at > now.timestamp()))
+        .map(|w| 100.0 - w.used_percent).min_by(f64::total_cmp)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -81,10 +83,8 @@ impl Profile {
         let Some(refusal) = &self.refusal else { return false };
         let age = (Utc::now() - refusal.at).num_minutes();
         if refusal.firm && age < FIRM_MINUTES { return true; }
-        match data.filter(|limits| limits.error.is_none() && !limits.windows.is_empty() && limits.updated_at > refusal.at) {
-            Some(measured) => left(measured) < 1.0,
-            None => age < BLIND_MINUTES,
-        }
+        data.filter(|limits| limits.updated_at > refusal.at).and_then(left)
+            .map_or(age < BLIND_MINUTES, |available| available < 1.0)
     }
 
     fn margin(&self, data: Option<&Limits>) -> Option<f64> {
@@ -498,14 +498,9 @@ impl Hub {
         let profile = book.get(book.for_room(room)).ok()?;
         let mut all = self.limits.lock().unwrap();
         let limits = if profile.id == book.active { slot(&mut all, agent).as_ref() } else { profile.cached.as_ref() };
+        if book.auto && profile.include { return profile.margin(limits); }
         if profile.refused(limits) { return Some(0.0); }
-        let limits = limits?;
-        let reserve = |window: &str| if !(book.auto && profile.include) { 0 } else if window == "5h" { profile.hours } else { profile.week };
-        let now = Utc::now().timestamp();
-        // Окно, которое уже обновилось, снова полное: старый расход в нём не считается.
-        limits.windows.iter().filter(|w| w.resets_at.is_none_or(|at| at > now))
-            .map(|w| 100.0 - w.used_percent - f64::from(reserve(&w.id))).min_by(f64::total_cmp)
-            .or_else(|| (!limits.windows.is_empty()).then_some(100.0))
+        limits.and_then(left)
     }
     /// Чат может перейти на другой аккаунт сам.
     pub(super) fn spare_accounts(&self, agent: AgentId, room: &str) -> bool {
@@ -864,7 +859,7 @@ impl Hub {
         let Ok(profile) = book.get_mut(&id) else { return };
         let known = current.as_ref().or(profile.cached.as_ref());
         let promised = profile.refusal.as_ref().is_some_and(|old| (Utc::now() - old.at).num_minutes() < 2 * FIRM_MINUTES
-            && known.is_some_and(|limits| limits.error.is_none() && limits.updated_at > old.at && left(limits) >= 1.0));
+            && known.is_some_and(|limits| limits.updated_at > old.at && left(limits).is_some_and(|available| available >= 1.0)));
         profile.refusal = Some(Refusal { at: Utc::now(), firm: promised });
         if let Err(error) = data.save(&self.data_dir) { tracing::warn!("Отказ по лимиту не сохранён: {error}"); }
         drop(data);
@@ -877,38 +872,53 @@ impl Hub {
     }
 
     /// Проверяет запасные аккаунты: по несколько сразу, когда ждёт человек, и по одному в фоне.
-    pub(super) async fn refresh_spares(self: &Arc<Self>, agent: AgentId, together: usize, free: bool) {
+    pub(super) async fn refresh_spares(self: &Arc<Self>, agent: AgentId, together: usize, free: bool) -> Vec<String> {
         let ids: Vec<String> = {
             let data = self.accounts.lock().unwrap();
             let book = data.book(agent);
             book.profiles.iter().filter(|p| p.ready && p.id != book.active && book.login.as_deref() != Some(&p.id)).map(|p| p.id.clone()).collect()
         };
-        if ids.is_empty() { return; }
+        let mut measured = Vec::new();
+        if ids.is_empty() { return measured; }
         for group in ids.chunks(together.max(1)) {
             let mut probes = tokio::task::JoinSet::new();
             for id in group {
                 let (hub, id) = (Arc::clone(self), id.clone());
                 probes.spawn(async move {
                     match hub.probe_account(agent, &id, free).await {
-                        Ok(fresh) => hub.keep_measured(agent, &id, fresh),
-                        Err(error) => tracing::info!("лимиты запасного аккаунта {}: {error:#}", agent.name()),
+                        Ok(fresh) => {
+                            hub.keep_measured(agent, &id, fresh);
+                            Some(id)
+                        }
+                        Err(error) => {
+                            tracing::info!("лимиты запасного аккаунта {}: {error:#}", agent.name());
+                            None
+                        }
                     }
                 });
             }
-            while probes.join_next().await.is_some() {}
+            while let Some(result) = probes.join_next().await {
+                if let Ok(Some(id)) = result { measured.push(id); }
+            }
         }
         let current = slot(&mut self.limits.lock().unwrap(), agent).clone();
         if let Some(limits) = current { self.emit(Event::Limits { agent, limits }); }
+        measured
     }
 
-    /// Свежие лимиты всех аккаунтов: их ждёт человек или только что отказал провайдер.
-    pub(super) async fn refresh_all_accounts(self: &Arc<Self>, agent: AgentId, free: bool) {
-        if !matches!(agent, AgentId::Claude | AgentId::Codex) { return; }
-        tokio::join!(self.refresh_provider(agent, Instant::now()), self.refresh_spares(agent, PROBES, free));
+    /// Для продолжения подходят только ответы этой проверки. При сбое в кэше могут остаться старые проценты.
+    pub(super) async fn refresh_all_accounts(self: &Arc<Self>, agent: AgentId, free: bool) -> Vec<String> {
+        if !matches!(agent, AgentId::Claude | AgentId::Codex) { return Vec::new(); }
+        let revision = self.accounts.lock().unwrap().revision(agent);
+        let (error, mut measured) = tokio::join!(self.refresh_provider(agent, Instant::now()), self.refresh_spares(agent, PROBES, free));
+        let data = self.accounts.lock().unwrap();
+        if data.revision(agent) != revision { return Vec::new(); }
+        if error.is_none() { measured.push(data.book(agent).active.clone()); }
+        measured
     }
 
     /// Куда идти чату, чей аккаунт упёрся в лимит. `agreed` — аккаунт, на который человек согласился сам.
-    fn way_on(&self, agent: AgentId, room: &str, agreed: Option<&str>) -> Result<Way> {
+    fn way_on(&self, agent: AgentId, room: &str, agreed: Option<&str>, measured: &[String]) -> Result<Way> {
         let data = self.accounts.lock().unwrap();
         let book = data.book(agent);
         let mut all = self.limits.lock().unwrap();
@@ -916,12 +926,13 @@ impl Hub {
         let limits = |p: &Profile| if p.id == book.active { active.cloned() } else { p.cached.clone() };
         // Запас действует только для автопереключения. Без свежих данных остаток неизвестен.
         let rest = |p: &Profile| {
-            let limits = limits(p);
-            if p.refused(limits.as_ref()) { return Some(0.0); }
-            let limits = limits.filter(|l| l.error.is_none() && !l.windows.is_empty() && (Utc::now() - l.updated_at).num_minutes() < 15)?;
-            Some(if book.auto && p.include { p.margin(Some(&limits))? } else { left(&limits) })
+            if !p.ready || !measured.contains(&p.id) { return None; }
+            let limits = limits(p)?;
+            let available = left(&limits)?;
+            if book.auto && p.include { return p.margin(Some(&limits)); }
+            Some(if p.refused(Some(&limits)) { 0.0 } else { available })
         };
-        let free = |p: &Profile| rest(p).is_none_or(|left| left >= 1.0);
+        let free = |p: &Profile| rest(p).is_some_and(|left| left >= 1.0);
         let owner = book.get(book.for_room(room))?;
         let pinned = book.pins.contains_key(room);
         if let Some(id) = agreed {
@@ -944,10 +955,11 @@ impl Hub {
                 .filter_map(|w| w.resets_at).filter(|at| *at > now).max()
         };
         let ready = || book.profiles.iter().filter(|p| p.ready);
-        let first = ready().filter_map(|p| Some((p, reset(p)?))).min_by_key(|(_, at)| *at);
+        let unknown = ready().filter(|p| rest(p).is_none()).map(|p| p.name.clone()).collect();
+        let first = ready().filter(|p| rest(p).is_some()).filter_map(|p| Some((p, reset(p)?))).min_by_key(|(_, at)| *at);
         Ok(match first {
-            Some((p, at)) => Way::Wait { name: p.name.clone(), at: Some(at) },
-            None => Way::Wait { name: owner.name.clone(), at: None },
+            Some((p, at)) => Way::Wait { name: p.name.clone(), at: Some(at), unknown },
+            None => Way::Wait { name: owner.name.clone(), at: None, unknown },
         })
     }
 
@@ -959,8 +971,8 @@ impl Hub {
             let st = rooms.get(room).context("Чат не найден")?;
             ensure!(!st.running.contains_key(&agent) && !turns.waiting.iter().any(|(id, waiting)| id == room && *waiting == agent), "Агент уже работает");
         }
-        self.refresh_all_accounts(agent, false).await;
-        let way = self.way_on(agent, room, agreed)?;
+        let measured = self.refresh_all_accounts(agent, false).await;
+        let way = self.way_on(agent, room, agreed, &measured)?;
         let mut moved = None;
         match &way {
             Way::Here => {}
@@ -979,9 +991,9 @@ impl Hub {
                 moved = Some(name);
             }
             Way::Offer { id, name, left, pinned } => return Ok(json!({"kind":"offer", "id":id, "name":name, "left":left, "pinned":pinned})),
-            Way::Wait { name, at } => {
+            Way::Wait { name, at, unknown } => {
                 let several = self.accounts.lock().unwrap().book(agent).profiles.iter().filter(|p| p.ready).count() > 1;
-                return Ok(json!({"kind":"wait", "name":name, "at":at, "several":several}));
+                return Ok(json!({"kind":"wait", "name":name, "at":at, "several":several, "unknown":unknown}));
             }
         }
         self.proceed(room, agent)?;
@@ -1357,21 +1369,62 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn codex_continue_never_uses_an_unknown_balance() -> Result<()> {
+        for auto in [false, true] {
+            let (dir, hub, room, [second, third]) = exhausted(auto).await?;
+            // Прошлый замер ещё свежий, но именно сейчас ни владелец, ни запасной не ответили.
+            hub.keep_measured(CODEX, &second, limits(95.0, 80.0));
+            measure(&dir, MAIN, None);
+            measure(&dir, &second, None);
+            measure(&dir, &third, Some((0.0, 60.0)));
+            for agreed in [None, Some(second.as_str())] {
+                let way = go_on(&hub, &room, agreed).await?;
+                assert_eq!(way["kind"], "wait");
+                assert_eq!(way["unknown"], json!(["Основной", "Второй"]));
+                assert!(hub.room(&room)?.queued.is_empty());
+                assert_eq!(hub.active_account(CODEX), MAIN);
+            }
+            measure(&dir, &third, Some((80.0, 70.0)));
+            let way = go_on(&hub, &room, None).await?;
+            assert_eq!(way["kind"], if auto { "sent" } else { "offer" });
+            assert_eq!(way["name"], "Третий");
+            drop(hub);
+            fs::remove_dir_all(dir)?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn codex_without_free_accounts_names_the_first_reset() -> Result<()> {
         let (dir, hub, room, [second, third]) = exhausted(true).await?;
         let spent = |minutes: i64| { let mut l = limits(0.0, 60.0); l.windows[0].resets_at = Some((Utc::now() + chrono::Duration::minutes(minutes)).timestamp()); l };
         for (id, minutes) in [(MAIN, 90), (second.as_str(), 35), (third.as_str(), 200)] { hub.keep_measured(CODEX, id, spent(minutes)); }
         hub.refuse_account(CODEX, &room);
-        let Way::Wait { name, at: Some(at) } = hub.way_on(CODEX, &room, None)? else { panic!("свободных нет") };
+        let measured = [MAIN.to_owned(), second.clone(), third.clone()];
+        let Way::Wait { name, at: Some(at), unknown } = hub.way_on(CODEX, &room, None, &measured)? else { panic!("свободных нет") };
+        assert!(unknown.is_empty());
         assert!(name == "Второй" && (34..=35).contains(&((at - Utc::now().timestamp()) / 60)), "{name} {at}");
         let wait = |hub: &Hub| hub.first_reset(CODEX, &room).map(|at| (at - Utc::now()).num_minutes());
         assert!(matches!(wait(&hub), Some(34..=35)), "ждать нужно первого из аккаунтов, а не своего: {:?}", wait(&hub));
         // Проверка не удалась: отказ в силе, другой свободный аккаунт всё равно находится.
         hub.keep_measured(CODEX, &third, limits(40.0, 60.0));
-        assert_eq!(hub.way_on(CODEX, &room, None)?, Way::Move(third));
+        assert_eq!(hub.way_on(CODEX, &room, None, &measured)?, Way::Move(third));
         drop(hub);
         fs::remove_dir_all(dir)?;
         Ok(())
+    }
+
+    #[test]
+    fn codex_unknown_windows_do_not_restore_a_balance() {
+        let mut sample = limits(64.0, 80.0);
+        assert_eq!(left(&sample), Some(64.0));
+        sample.updated_at -= chrono::Duration::minutes(20);
+        assert_eq!(left(&sample), None);
+        sample.updated_at = Utc::now();
+        for window in &mut sample.windows { window.resets_at = Some(Utc::now().timestamp() - 1); }
+        assert_eq!(left(&sample), None);
+        sample.windows.clear();
+        assert_eq!(left(&sample), None);
     }
 
     #[test]

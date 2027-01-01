@@ -154,7 +154,9 @@ mod tests {
 
     #[test]
     fn rule_files_are_the_ones_the_cli_reads() -> anyhow::Result<()> {
-        let root = std::env::temp_dir().join(format!("mecode-rules-{}", uuid::Uuid::new_v4()));
+        // Относительный путь оставляет предков за пределами стенда вне обхода.
+        // В TEMP внутри проекта у Claude иначе появляются настоящие AGENTS.md.
+        let root = PathBuf::from(format!("mecode-rules-{}", uuid::Uuid::new_v4()));
         let (home, inner) = (root.join("home"), root.join("repo/app"));
         for dir in [&home, &inner, &root.join("repo/.git")] { std::fs::create_dir_all(dir)?; }
         let names = |agent, workspace: &Path| -> Vec<String> {

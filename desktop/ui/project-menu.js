@@ -120,11 +120,10 @@ const projectMenu = (() => {
     minimal: {name: tr("Минимализм"), run: () => window.mecodeViews.toggleMinimal(), on: () => window.mecodeViews.isMinimal()},
     design: {name: tr("Оформление"), run: () => openSettings("appearance")},
     monitor: {name: tr("Ресурсы и расходы"), run: press("open-monitor")},
-    services: {name: tr("Локальные сервисы"), run: press("open-services")},
-    cloud: {name: tr("Облачные агенты"), run: press("open-cloud"), skip: () => $("open-cloud").hidden}
+    services: {name: tr("Локальные сервисы"), run: press("open-services")}
   };
   const groups = [[tr("Открыть"), ["folder", "site", "github"]], [tr("Посмотреть¦раздел"), ["files", "changes", "commit", "tasks", "browser", "terminal"]],
-    [tr("Вид"), ["split", "desk", "panel", "minimal", "design"]], [tr("Инструменты"), ["monitor", "services", "cloud"]]];
+    [tr("Вид"), ["split", "desk", "panel", "minimal", "design"]], [tr("Инструменты"), ["monitor", "services"]]];
   const shortcut = action => action.key && settingsPreferences.shortcuts ? bbShortcutOf(action.key) : "";
 
   // ---- До двух любимых пунктов стоят рядом с кнопкой

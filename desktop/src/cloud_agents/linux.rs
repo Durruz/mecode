@@ -10,12 +10,19 @@ use webkit2gtk::{
 
 struct Panel {
     layer: gtk::Overlay,
-    context: WebContext,
+    recent: Recent,
     views: HashMap<String, WebView>,
 }
 
 thread_local! {
     static PANEL: RefCell<Option<Panel>> = const { RefCell::new(None) };
+}
+
+pub(super) fn forget(id:&str) {
+    PANEL.with(|state| if let Some(panel)=state.borrow_mut().as_mut(){
+        panel.recent.0.retain(|key|key!=id);
+        if let Some(view)=panel.views.remove(id){ panel.layer.remove(&view); }
+    });
 }
 
 fn restrict(view: &WebView) {
@@ -87,7 +94,7 @@ fn host(view: &WebView) -> Option<String> {
 
 pub(super) fn place(
     main: WebView, window: tauri::WebviewWindow, dir: std::path::PathBuf,
-    id: Option<String>, area: Option<Area>, focus: bool, reload: bool,
+    id: Option<String>, area: Option<Area>, focus: bool, reload: bool, live: usize,
 ) -> Result<Option<String>, String> {
     PANEL.with(|state| {
         let mut state = state.borrow_mut();
@@ -97,7 +104,8 @@ pub(super) fn place(
             }
         }
         let (Some(id), Some(area)) = (id, area) else { return Ok(None) };
-        let (name, url) = agent(&id)?;
+        let (name, url) = resolve(&window.state::<Arc<Hub>>(),&id)?;
+        let dir=profile_dir(&dir,&id);
         let scale = main.scale_factor().max(1);
         let Area { x, y, width, height } = area;
         if x < 0 || y < 0 || width < 1 || height < 1 ||
@@ -108,20 +116,23 @@ pub(super) fn place(
         if state.is_none() {
             let container = main.parent().and_then(|w| w.downcast::<gtk::Box>().ok())
                 .ok_or("Не найдена область чата")?;
-            let data = WebsiteDataManager::builder()
-                .base_data_directory(dir.join("data").to_string_lossy().as_ref())
-                .base_cache_directory(dir.join("cache").to_string_lossy().as_ref()).build();
-            let context = WebContext::with_website_data_manager(&data);
             let layer = gtk::Overlay::new();
             container.remove(&main);
             layer.add(&main);
             container.pack_start(&layer, true, true, 0);
             layer.show_all();
-            *state = Some(Panel { layer, context, views: HashMap::new() });
+            *state = Some(Panel { layer, recent:Recent::default(), views: HashMap::new() });
         }
         let panel = state.as_mut().unwrap();
+        for old in panel.recent.touch(&id, live) {
+            if let Some(v)=panel.views.remove(&old){ panel.layer.remove(&v); }
+        }
         let site = panel.views.entry(id.clone()).or_insert_with(|| {
-            let v = create(&window, &panel.context, &id, name);
+            let data = WebsiteDataManager::builder()
+                .base_data_directory(dir.join("data").to_string_lossy().as_ref())
+                .base_cache_directory(dir.join("cache").to_string_lossy().as_ref()).build();
+            let context = WebContext::with_website_data_manager(&data);
+            let v = create(&window, &context, &id, name);
             panel.layer.add_overlay(&v);
             v
         });

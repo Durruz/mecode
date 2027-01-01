@@ -30,6 +30,8 @@ use crate::devices::{Access, Devices};
 use crate::remote::PublicOrigin;
 use crate::telegram::Telegram;
 
+mod shtab_oauth;
+
 /// Файл окна по имени: содержимое и тип.
 pub type Files = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 /// Команда окна. Приложение само решает, какие из них доступны с телефона.
@@ -52,7 +54,10 @@ struct Saved {
     on: bool,
     /// Свой адрес вместо выданного Cloudflare.
     address: String,
+    /// Адрес открыт для агентов «Штаба». Без входа с телефона на нём нет ничего, кроме MCP.
+    agents: bool,
 }
+impl Saved { fn live(&self) -> bool { self.on || self.agents } }
 
 struct Page {
     body: Vec<u8>,
@@ -69,6 +74,8 @@ pub struct Phone {
     telegram: Arc<Telegram>,
     file: PathBuf,
     address: RwLock<Option<PublicOrigin>>,
+    oauth: Mutex<shtab_oauth::Clients>,
+    agents_enabled: std::sync::atomic::AtomicBool,
     pages: Mutex<HashMap<String, Arc<Page>>>,
     failures: Mutex<Vec<Instant>>,
     error: Mutex<Option<String>>,
@@ -82,6 +89,7 @@ impl Phone {
             tunnel: Cloudflare::new(folder.clone()), telegram: Telegram::new(hub.clone(), commands.clone(), folder.clone()),
             file: folder.join("phone.json"), hub, devices, files, commands,
             address: RwLock::default(), pages: Mutex::default(), failures: Mutex::default(), error: Mutex::default(), server: Default::default(),
+            oauth: Mutex::default(), agents_enabled: Default::default(),
         })
     }
 
@@ -96,7 +104,7 @@ impl Phone {
 
     /// После запуска Mecode вход с телефона остаётся таким, каким его оставили.
     pub async fn restore(self: &Arc<Self>) {
-        if self.saved().on && let Err(error) = self.start().await { *self.error.lock().unwrap() = Some(format!("{error:#}")); }
+        if self.saved().live() && let Err(error) = self.start().await { *self.error.lock().unwrap() = Some(format!("{error:#}")); }
     }
 
     pub fn status(&self) -> Value {
@@ -104,9 +112,9 @@ impl Phone {
         let own = !saved.address.is_empty();
         let url = self.address.read().unwrap().as_ref().map(|origin| origin.as_str().to_owned());
         let tunnel = self.tunnel.status();
-        let stage = if !saved.on { json!("off") } else if own { json!(if url.is_some() { "on" } else { "failed" }) } else { tunnel["stage"].clone() };
+        let stage = if !saved.live() { json!("off") } else if own { json!(if url.is_some() { "on" } else { "failed" }) } else { tunnel["stage"].clone() };
         json!({
-            "on": saved.on, "stage": stage, "url": url, "own": saved.address, "port": PORT,
+            "on": saved.on, "agents": saved.agents, "stage": stage, "url": url, "own": saved.address, "port": PORT,
             "error": self.error.lock().unwrap().clone().map_or(tunnel["error"].clone(), Value::String),
             "telegram": self.telegram.status(),
         })
@@ -132,8 +140,25 @@ impl Phone {
         self.stop().await;
         saved.on = on;
         self.save(&saved)?;
-        if on && let Err(error) = self.start().await {
+        if saved.live() && let Err(error) = self.start().await {
             saved.on = false;
+            self.save(&saved)?;
+            return Err(error);
+        }
+        Ok(self.status())
+    }
+
+    /// Открывает или закрывает адрес для Dot и Duet. Вход с телефона при этом не включается.
+    pub async fn open_agents(self: &Arc<Self>, on: bool) -> Result<Value> {
+        let mut saved = self.saved();
+        if saved.agents == on { return Ok(self.status()); }
+        saved.agents = on;
+        // Телефон может держать туннель. Доступ MCP по нему включается отдельно.
+        if saved.on { self.save(&saved)?; self.enable_agents(on); return Ok(self.status()); }
+        self.stop().await;
+        self.save(&saved)?;
+        if on && let Err(error) = self.start().await {
+            saved.agents = false;
             self.save(&saved)?;
             return Err(error);
         }
@@ -146,7 +171,7 @@ impl Phone {
         let mut saved = self.saved();
         saved.address = address;
         self.save(&saved)?;
-        if saved.on { self.switch(true).await } else { Ok(self.status()) }
+        if saved.live() { self.switch(saved.on).await } else { Ok(self.status()) }
     }
 
     /// Одноразовый код и ссылка с ним. Код стоит после `#`: на сервер и в журналы он не уходит.
@@ -166,7 +191,9 @@ impl Phone {
             Err(error) => return Err(error).with_context(|| format!("Порт {PORT} занят другой программой")),
         };
         let port = listener.local_addr()?.port();
-        let app = self.clone().router();
+        let saved = self.saved();
+        self.enable_agents(saved.agents);
+        let app = if saved.on { self.clone().router() } else { self.clone().agents_router() };
         *self.server.lock().await = Some(tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, app).await { tracing::error!("вход с телефона: {error}"); }
         }));
@@ -174,7 +201,9 @@ impl Phone {
             let this = Arc::downgrade(self);
             self.tunnel.start(port, move |url| {
                 let Some(this) = this.upgrade() else { return };
-                *this.address.write().unwrap() = url.and_then(|url| PublicOrigin::parse(url).ok());
+                let address = url.and_then(|url| PublicOrigin::parse(url).ok());
+                let previous = std::mem::replace(&mut *this.address.write().unwrap(), address);
+                if previous.is_some() { this.reset_agents(); }
                 this.telegram.offer(url);
             }).await;
         } else {
@@ -186,6 +215,7 @@ impl Phone {
     }
 
     async fn stop(&self) {
+        self.enable_agents(false);
         self.telegram.pause().await;
         self.tunnel.stop().await;
         if let Some(task) = self.server.lock().await.take() {
@@ -196,7 +226,18 @@ impl Phone {
         *self.error.lock().unwrap() = None;
     }
 
+    /// Только MCP «Штаба»: ни окна, ни входа, ни остального API.
+    fn agents_router(self: Arc<Self>) -> Router {
+        shtab_oauth::routes()
+            .route("/shtab/mcp/{key}",post(cloud_mcp))
+            .layer(axum::extract::DefaultBodyLimit::max(1<<20))
+            .layer(Extension(crate::shtab_mcp::Gate::default()))
+            .layer(middleware::from_fn_with_state(self.clone(), shtab_oauth::guard))
+            .with_state(self)
+    }
+
     fn router(self: Arc<Self>) -> Router {
+        let mcp=self.clone().agents_router();
         let api = crate::api_routes().route("/api/events", get(events)).with_state(self.hub.clone());
         Router::new()
             .route("/", get(index))
@@ -208,6 +249,7 @@ impl Phone {
             .merge(api)
             .layer(Extension(self.devices.clone()))
             .layer(middleware::from_fn_with_state(self, guard))
+            .merge(mcp)
     }
 
     /// Файл окна, сжатый один раз. Через туннель идут мегабайты, а исходящий канал дома узкий.
@@ -275,6 +317,10 @@ fn token(headers: &HeaderMap) -> Option<String> {
 /// Ключ телефона, который прошёл проверку.
 #[derive(Clone)]
 struct Known(Option<String>);
+
+async fn cloud_mcp(State(phone):State<Arc<Phone>>,Extension(gate):Extension<crate::shtab_mcp::Gate>,Path(key):Path<String>,headers:HeaderMap,Json(body):Json<Value>)->Response{
+    crate::shtab_mcp::serve(&phone.hub,&gate,&key,false,&headers,body,None).await
+}
 
 async fn guard(State(phone): State<Arc<Phone>>, mut request: Request, next: Next) -> Response {
     let origin = phone.address.read().unwrap().clone();
@@ -393,6 +439,7 @@ async fn events(State(hub): State<Arc<Hub>>, Extension(phone): Extension<Arc<Dev
 
 #[cfg(test)]
 mod tests {
+    mod oauth;
     use super::*;
     use axum::body::{Body, to_bytes};
     use tower::ServiceExt;
@@ -420,6 +467,7 @@ mod tests {
                 if cmd == "echo" { Ok(args) } else { Err("Это действие доступно на компьютере".into()) }
             }));
             let phone = Phone::new(hub, devices, files, commands);
+            phone.enable_agents(true);
             *phone.address.write().unwrap() = Some(PublicOrigin::parse(&format!("https://{HOST}")).unwrap());
             Self { app: phone.clone().router(), phone, dir }
         }
@@ -512,5 +560,132 @@ mod tests {
         assert_eq!(try_code(code.clone()).await, StatusCode::TOO_MANY_REQUESTS);
         bench.phone.failures.lock().unwrap().clear();
         assert_eq!(try_code(code).await, StatusCode::BAD_REQUEST, "выданный код сгорел вместе с попытками");
+    }
+
+    #[tokio::test]
+    async fn shtab_mcp_keys_are_not_phone_sessions() {
+        let b=Bench::new();
+        let k=b.phone.hub.desk_action(json!({"op":"rotate","id":"dot"})).unwrap();
+        let key=k["key"].as_str().unwrap();
+        let path=format!("/shtab/mcp/{key}");
+        let list=json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let (status,_,body)=b.send("POST",&path,None,Some(list.clone()),&[]).await;
+        assert_eq!(status,StatusCode::OK);
+        let v:Value=serde_json::from_slice(&body).unwrap();
+        assert!(v["result"]["tools"].as_array().unwrap().iter().all(|t|t["annotations"]["readOnlyHint"]==true));
+        let cookie=b.pair().await;
+        assert_eq!(b.send("GET","/api/shtab",Some(key),None,&[]).await.0,StatusCode::UNAUTHORIZED);
+        for bad in ["other",&cookie]{
+            assert_eq!(b.send("POST",&format!("/shtab/mcp/{bad}"),Some(&cookie),Some(list.clone()),&[]).await.0,StatusCode::UNAUTHORIZED);
+        }
+        assert!(!b.send("POST","/shtab/mcp/",None,Some(list.clone()),&[]).await.0.is_success());
+        assert_eq!(b.send("POST",&path,None,Some(json!({"x":"z".repeat(1<<20)})),&[]).await.0,StatusCode::PAYLOAD_TOO_LARGE);
+        b.phone.hub.desk_action(json!({"op":"revoke","id":"dot"})).unwrap();
+        assert_eq!(b.send("POST",&path,None,Some(list),&[]).await.0,StatusCode::UNAUTHORIZED);
+    }
+
+    /// Весь путь Dot: подписка, событие с подписью, чтение, ответ. Наружу ничего не уходит: сервис агента местный.
+    #[tokio::test]
+    async fn dot_subscribes_hears_and_replies_once() {
+        let b=Bench::new();
+        let hub=b.phone.hub.clone();
+        let (url,seen)=crate::events::tests::service().await;
+        let key=hub.desk_action(json!({"op":"rotate","id":"dot"})).unwrap()["key"].as_str().unwrap().to_owned();
+        let path=format!("/shtab/mcp/{key}");
+        let call=async |method:&str,params:Value|->Value{
+            let (_,_,body)=b.send("POST",&path,None,Some(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})),&[]).await;
+            serde_json::from_slice(&body).unwrap()
+        };
+        let secret="whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+        let want=json!({"name":"message.created","arguments":{},"delivery":{"mode":"webhook","url":url,"secret":secret}});
+        assert!(call("events/subscribe",want.clone()).await["error"].is_object(),"ссылка только для чтения");
+        hub.desk_action(json!({"op":"permission","id":"dot","mode":"write"})).unwrap();
+        assert!(hub.talk_say(&json!({"text":"Привет","to":["dot"]})).is_err(),"без подписки агент только лично");
+        assert!(call("initialize",json!({})).await["result"]["capabilities"]["events"].is_object());
+        assert_eq!(call("events/list",json!({})).await["result"]["events"][0]["name"],"message.created");
+        let wrong=json!({"name":"message.created","arguments":{},"delivery":{"url":url.replace("/hook","/net"),"secret":secret}});
+        assert_eq!(call("events/subscribe",wrong).await["error"]["code"],-32015);
+        let done=call("events/subscribe",want).await;
+        assert!(done["result"]["refreshBefore"].is_string(),"{done}");
+        assert!(hub.shtab().agents.iter().any(|a|a.id=="dot" && a.listens));
+        assert!(!serde_json::to_string(&hub.shtab()).unwrap().contains(secret),"ключ подписи в снимок не попадает");
+
+        let (id,agents)=hub.talk_say(&json!({"text":"Привет","to":["dot"]})).unwrap();
+        assert_eq!(agents,["dot"]);
+        crate::events::notify(&hub,&id,agents);
+        for _ in 0..100 { if seen.lock().unwrap().len()>1 {break;} tokio::time::sleep(Duration::from_millis(20)).await; }
+        let (headers,body)=seen.lock().unwrap()[1].clone();
+        let event:Value=serde_json::from_str(&body).unwrap();
+        assert_eq!((event["name"].as_str(),event["data"]["message"].as_str(),event["data"]["text"].as_str()),(Some("message.created"),Some(id.as_str()),Some("Привет")));
+        assert!(headers["webhook-signature"].to_str().unwrap().starts_with("v1,") && headers["webhook-id"]==event["eventId"].as_str().unwrap());
+
+        let tool=async |name:&str,args:Value|->Value{
+            let v=call("tools/call",json!({"name":name,"arguments":args})).await["result"].clone();
+            if v["isError"]==true {Value::Null} else {serde_json::from_str(v["content"][0]["text"].as_str().unwrap()).unwrap()}
+        };
+        let inbox=tool("messages",json!({})).await;
+        assert_eq!(inbox["messages"][0]["message"],id.as_str());
+        let answer=json!({"message":id,"text":"Здравствуйте"});
+        assert_eq!(tool("reply",answer.clone()).await["ok"],true);
+        assert_eq!(tool("reply",answer).await["ok"],true,"повтор после обрыва связи");
+        assert!(tool("reply",json!({"message":id,"text":"Ещё раз"})).await.is_null(),"второй другой ответ не принимается");
+        let talk=hub.shtab().shared.talk;
+        assert_eq!(talk.len(),2);
+        assert_eq!((talk[1]["author"].as_str(),talk[1]["text"].as_str(),talk[1]["re"].as_str()),(Some("dot"),Some("Здравствуйте"),Some(id.as_str())));
+        assert!(talk[0]["to"][0]["told_at"].is_string() && talk[0]["to"][0]["got_at"].is_string() && talk[0]["to"][0]["state"]=="done");
+        assert_eq!(tool("messages",json!({})).await,json!({"messages":[]}));
+
+        hub.desk_action(json!({"op":"revoke","id":"dot"})).unwrap();
+        assert!(hub.listener("dot").is_none(),"отозванная ссылка прекращает и события");
+        hub.desk_action(json!({"op":"rotate","id":"dot"})).unwrap();
+        assert!(hub.listener("dot").is_none(),"новый ключ не возрождает старую подписку");
+    }
+
+    /// Адрес, открытый для агентов, не показывает ни окно, ни вход с телефона.
+    #[tokio::test]
+    async fn address_for_agents_serves_only_mcp() {
+        let b=Bench::new();
+        let key=b.phone.hub.desk_action(json!({"op":"rotate","id":"dot"})).unwrap()["key"].as_str().unwrap().to_owned();
+        let ask=async |method:&str,path:&str|{
+            let body=json!({"jsonrpc":"2.0","id":1,"method":"ping"}).to_string();
+            let host=b.phone.address.read().unwrap().as_ref().unwrap().as_str().trim_start_matches("https://").to_owned();
+            let request=Request::builder().method(method).uri(path).header("host",host).header("content-type","application/json").body(Body::from(body)).unwrap();
+            tower::ServiceExt::oneshot(b.phone.clone().agents_router(),request).await.unwrap().status()
+        };
+        assert_eq!(ask("POST",&format!("/shtab/mcp/{key}")).await,StatusCode::OK);
+        for path in ["/","/index.html","/app.js","/api/shtab","/api/rooms","/api/devices/pair"] {
+            assert_eq!(ask("GET",path).await,StatusCode::NOT_FOUND,"{path}");
+            assert_eq!(ask("POST",path).await,StatusCode::NOT_FOUND,"{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn paired_phone_can_open_and_update_shtab() {
+        let bench = Bench::new();
+        // Без привязки «Штаб» закрыт так же, как остальные данные.
+        assert_eq!(bench.send("GET", "/api/shtab", None, None, &[]).await.0, StatusCode::UNAUTHORIZED);
+        let key = bench.pair().await;
+        let (status, _, body) = bench.send("GET", "/api/shtab", Some(&key), None, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let snapshot: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(snapshot["version"], 1);
+        let revision = snapshot["revision"].as_u64().unwrap();
+        let (status, _, _) = bench.send("GET", "/api/shtab/revision", Some(&key), None, &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        // Телефон может открыть сайт агента и сохранить задачи, а версия приходит свежей.
+        let (status, _, body) = bench.send("PUT", "/api/shtab", Some(&key), Some(json!({"revision": revision, "opened": "dot"})), &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        let saved: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(saved["revision"], revision + 1);
+        let dot = saved["agents"].as_array().unwrap().iter().find(|agent| agent["id"] == "dot").unwrap();
+        assert!(dot["last_opened_at"].is_string());
+        let tasks = json!([{"id": "t1", "title": "Проверить с телефона", "status": "working"}]);
+        let (status, _, body) = bench.send("PUT", "/api/shtab", Some(&key), Some(json!({"revision": revision + 1, "tasks": tasks})), &[]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["tasks"][0]["title"], "Проверить с телефона");
+        // Старая версия отклоняется со свежим снимком.
+        let (status, _, body) = bench.send("PUT", "/api/shtab", Some(&key), Some(json!({"revision": revision, "opened": "duet"})), &[]).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["revision"], revision + 2);
     }
 }

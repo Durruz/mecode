@@ -65,9 +65,11 @@ test("Первые задачи видит только новичок и тол
   assert.equal(ctx.showsStarters({}, [used, used]), true);
   assert.equal(ctx.showsStarters(used, [used]), false);
   assert.equal(ctx.showsStarters({workflow: true}, []), false);
-  assert.equal(ctx.showsStarters(null, [used, used, used]), false);
   // Чаты сценариев создаёт не человек.
   assert.equal(ctx.showsStarters(null, [used, {...used, workflow: true}, {...used, workflow: true}]), true);
+  const script = {...used, workflow: true};
+  assert.equal(ctx.showsStarters(null, [script, script, script]), true);
+  assert.equal(ctx.showsStarters(null, [used, used, used]), false);
 });
 
 test("Лимит исчерпан: первая кнопка продолжает задачу тем же агентом", async () => {
@@ -181,14 +183,103 @@ test("Продолжить после лимита: ядро ищет свобо
   assert.match(ctx.limitWay({kind: "wait", name: "Основной", at: null}), /провайдер не сообщил/);
 });
 
+test("Продолжить после лимита: непроверенные аккаунты не делаем выводом о свободных", () => {
+  const {ctx} = limitCard();
+  const at = Math.floor(Date.now() / 1000) + 3600;
+  const text = ctx.limitWay({kind: "wait", name: "Второй", at, several: true, unknown: ["Третий", "Четвёртый"]});
+  assert.equal(text.includes("Свободных аккаунтов нет"), false, "свободных аккаунтов может быть, их просто не проверили");
+  assert.ok(text.startsWith("Второй · Лимит обновится "), text);
+  assert.ok(text.endsWith("Третий, Четвёртый · Не удалось проверить лимиты. Проверьте вход в настройках аккаунта."), text);
+  const blind = ctx.limitWay({kind: "wait", name: "Второй", at: null, unknown: ["Третий"]});
+  assert.match(blind, /провайдер не сообщил\. Третий · Не удалось проверить лимиты\. Проверьте вход в настройках аккаунта\.$/);
+  // Без непроверенных аккаунтов прежняя фраза остаётся.
+  assert.match(ctx.limitWay({kind: "wait", name: "Второй", at, several: true}), /^Свободных аккаунтов нет\./);
+});
+
+test("Продолжить после лимита: непроверенные аккаунты ищем сами и называем их", async () => {
+  const profiles = [
+    {name: "Второй", ready: true, margin: 0},
+    {name: "Третий", ready: true, margin: null},
+    {name: "Черновик", ready: false, margin: null},
+  ];
+  const asked = [];
+  const {press} = limitCard({window: {cliAccounts: {managed: () => true,
+    goOn: async (...args) => { asked.push(args); return {kind: "wait", name: "Второй", at: null, several: true}; },
+    sync: async () => ({profiles})}}});
+  const text = await press("Продолжить");
+  assert.deepEqual(plain(asked), [["claude", "r", null]]);
+  assert.ok(text.includes("Третий ·"), text);
+  assert.equal(text.includes("Черновик"), false, "черновик не готов: его не проверяли, но и не называем");
+  assert.equal(text.includes("Свободных аккаунтов нет"), false, "свободных аккаунтов может быть, их просто не проверили");
+});
+
+test("Продолжить: карточка показывает неизвестный остаток из текущей проверки", async () => {
+  const {press} = limitCard({window: {cliAccounts: {managed: () => true,
+    goOn: async () => ({kind: "wait", unknown: ["Третий"], several: true}),
+    sync: async () => { throw Error("второй запрос не нужен"); }}}});
+  assert.match(await press("Продолжить"), /Третий · Не удалось проверить лимиты/);
+});
+
+test("Продолжить с Codex: ждущий лимит прежнего агента отменяем", async () => {
+  const {ctx, sent, press} = limitCard();
+  ctx.rooms.get("r").resume = {agent: "claude", at: new Date().toISOString()};
+  assert.equal(await press("Продолжить с Codex"), "");
+  assert.deepEqual(plain(sent), [["получатель", "r", "codex", "claude"], ["/resume", "PUT", {agent: "claude", wait: false}],
+    ["/messages", "POST", {text: "@codex продолжи задачу: Claude упёрся в лимит."}]]);
+});
+
 test("Вернуть прежнего агента предлагаем, только когда его лимит точно есть", () => {
   const {ctx} = limitCard();
   const later = Math.floor(Date.now() / 1000) + 3600;
   assert.equal(ctx.limitIsBack("claude", "r"), false, "данных нет");
+  for (const quota of [
+    {windows: [{}]}, {windows: [{used_percent: 100}]},
+    {windows: [{used_percent: 12, resets_at: later - 3700}]},
+    {windows: [{used_percent: 12}], error: "offline"},
+    {windows: [{used_percent: 12}], updated_at: new Date(Date.now() - 960000).toISOString()},
+  ]) {
+    ctx.quotas.claude = quota;
+    assert.equal(ctx.limitIsBack("claude", "r"), false, JSON.stringify(quota));
+  }
   ctx.quotas.claude = {windows: [{used_percent: 100, resets_at: later}]};
   assert.equal(ctx.limitIsBack("claude", "r"), false);
   ctx.quotas.claude = {windows: [{used_percent: 12, resets_at: later}]};
   assert.equal(ctx.limitIsBack("claude", "r"), true);
   ctx.window.cliAccounts = {refused: () => true};
   assert.equal(ctx.limitIsBack("claude", "r"), false, "проценты обещают остаток, а провайдер отказал");
+});
+
+test("Карточка лимита в неактивном чате: кнопки шлют запросы в свой чат", async () => {
+  const sent = [];
+  function element(tag, className = "", value = "") {
+    const el = {tag, className, textContent: value, dataset: {}, disabled: false, children: [], handlers: {}, classList: {add() {}, remove() {}}};
+    el.append = (...items) => el.children.push(...items);
+    el.replaceChildren = (...items) => { el.children = items; };
+    el.setAttribute = (name, val) => { el[name] = val; };
+    el.addEventListener = (name, fn) => { el.handlers[name] = fn; };
+    return el;
+  }
+  const ctx = context({
+    window: {__TAURI__: {core: {invoke() {}}}}, node: element,
+    // Активный чат — первый, карточка лежит во втором (или на доске).
+    rooms: new Map([["r1", {id: "r1", default_target: "claude"}], ["r2", {id: "r2", default_target: "claude"}]]),
+    history: new Map([["r1", new Map()], ["r2", new Map()]]), activeId: "r1",
+    providerInfo: new Map([["claude", {alias: "claude", enabled: true}], ["codex", {alias: "codex", enabled: true}]]),
+    names: {claude: "Claude", codex: "Codex"}, messageAgents: ["claude", "codex"], disabledAgentMap: {}, cliAccounts: {open() {}}, quotas: {},
+    clock: {format: when => when.toISOString().slice(11, 16)}, uiLocale: "ru",
+    roomPath: (roomId, path) => `/api/rooms/${roomId}${path}`,
+    request: async (...args) => { sent.push(args); },
+    modeCalls: () => false, setChatMode: () => {}, moveChatTarget: async (...args) => { sent.push(["получатель", ...args]); }
+  });
+  const card = element("div");
+  ctx.appendIssueActions(card, {id: "limit"}, {room_id: "r2", author: "claude", kind: "error", seq: 1});
+  const buttons = card.children[0].children[0].children;
+  await buttons[0].handlers.click();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][0], "/api/rooms/r2/messages", "просьба ушла в свой чат, а не в активный");
+  assert.equal(sent[0][2].text, "@claude Продолжай с того места, на котором остановился.");
+  const other = buttons.find(button => button.textContent === "Продолжить с Codex");
+  await other.handlers.click();
+  assert.deepEqual(plain(sent.slice(1)), [["получатель", "r2", "codex", "claude"],
+    ["/api/rooms/r2/messages", "POST", {text: "@codex продолжи задачу: Claude упёрся в лимит."}]]);
 });

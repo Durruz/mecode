@@ -16,6 +16,7 @@ const HASTY: Duration = if cfg!(test) { Duration::from_millis(300) } else { Dura
 #[derive(Default)]
 pub(super) struct Desk {
     address: Option<std::net::SocketAddr>,
+    hq:HashMap<String,String>,
     /// Один ключ до закрытия Mecode: открытый процесс агента из-за него не перезапускается.
     keys: HashMap<String, Key>,
     seats: HashMap<(String, AgentId), Arc<Seat>>,
@@ -191,6 +192,22 @@ impl Hub {
         self.computer.lock().unwrap().address = Some(address);
     }
 
+    // Separate service identity. Never put the general API token or computer key in HQ.
+    pub(super) fn attach_hq(&self,room:&str,spec:&mut TurnSpec){
+        let Some(program)=bridge_program() else{return};
+        if !self.shtab.lock().unwrap().shared.permissions.get(room).is_some_and(|p|matches!(p.as_str(),"read"|"write")){return}
+        let mut desk=self.computer.lock().unwrap();
+        let Some(address)=desk.address else{return};
+        let key=desk.hq.entry(room.to_string()).or_insert_with(crate::shtab::new_key);
+        spec.mcp_servers.push(McpServerConfig{
+            name:"mecode_shtab".into(),freehand:true,cli_agents:true,command:program.to_string_lossy().into_owned(),args:vec![computer::BRIDGE.into()],
+            env:BTreeMap::from([(computer::PLACE.into(),format!("{address}/hq-{key}"))])
+        });
+    }
+    pub(super) fn hq_room(&self,key:&str)->Option<String>{
+        self.computer.lock().unwrap().hq.iter().find(|(_,k)|k.as_str()==key).map(|(r,_)|r.clone())
+    }
+    pub(super) fn revoke_hq(&self,id:&str){self.computer.lock().unwrap().hq.remove(id);}
     fn computer_driver(&self) -> Option<Driver> {
         Driver::find(&self.preferences().computer, &self.data_dir)
     }

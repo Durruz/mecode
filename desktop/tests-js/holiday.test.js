@@ -188,3 +188,11 @@ test('Оформление выключено по умолчанию и пер�
   const css = read('holiday.css').replace(/:root\[data-holiday\] \{[\s\S]*?\n\}/, '').replace(/^ *:root\[data-holiday\].*$/gm, '');
   assert.doesNotMatch(css, /\.composer\b|#composer|margin|padding/);
 });
+
+test("Автоматический снегопад не рисуется поверх открытого чата", () => {
+  const src = require("node:fs").readFileSync(require("node:path").join(__dirname, "../ui/holiday.js"), "utf8");
+  const paint = require("node:vm").runInNewContext("(" + src.match(/function paint\(pane,[\s\S]*?\n  }/)[0] + ")");
+  const canvas = { width: 900, getContext(){ assert.fail("кадр поверх чата"); } };
+  paint({canvas, idle:[]}, .1, 200);
+  assert.equal(canvas.width, 0);
+});

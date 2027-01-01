@@ -78,6 +78,17 @@ def agent_fits(page, name="Claude Duet"):
     raise AssertionError((name, agent_window(name), want))
 
 
+def agent_beside(page, name="Claude Duet"):
+    """With the chat list open the native window starts exactly at its edge."""
+    for _ in range(25):
+        edge = page.evaluate("Math.round($('sidebar').getBoundingClientRect().right*devicePixelRatio)")
+        shown = agent_window(name)
+        if shown and shown[0] == edge:
+            return
+        page.wait_for_timeout(200)
+    raise AssertionError((name, shown, edge))
+
+
 def agent_hidden(page, name="Claude Duet"):
     for _ in range(25):
         if agent_window(name) is None:
@@ -199,11 +210,9 @@ def check(page, folder, _url):
         print("PASS silence is explained, a model can be removed")
 
     # A page from another origin gets no Mecode commands even though it lives in a Mecode window.
-    page.evaluate("$('open-cloud').click()")
-    page.locator("#cloud-dialog[open]").wait_for()
+    page.evaluate("window.mecodeCloud.open('duet')")
+    wait_for(page, "$('cloud-panel') && !$('cloud-panel').hidden")
     page.screenshot(path=SHOTS / "cloud.png")
-    page.get_by_label("Открыть Claude Duet", exact=True).click()
-    wait_for(page, "$('nav-duet').getAttribute('aria-pressed')==='true'")
     for _ in range(100):
         try:
             agent_fits(page)
@@ -211,7 +220,7 @@ def check(page, folder, _url):
         except AssertionError:  # the window is still being created
             page.wait_for_timeout(100)
     # Both agents have their own button. Dot takes the place of Duet, which keeps running behind it.
-    page.locator("#nav-dot").click()
+    page.evaluate("window.mecodeCloud.open('dot')")
     for _ in range(100):
         try:
             agent_fits(page, "Dot")
@@ -238,8 +247,8 @@ def check(page, folder, _url):
             raise AssertionError(name)
         site = found[0]
         # A hidden agent keeps running but cannot be photographed.
-        if page.locator("#nav-" + name).get_attribute("aria-pressed") != "true":
-            page.locator("#nav-" + name).click()
+        if page.locator("#cloud-panel-title").inner_text() != ("Claude Duet" if name == "duet" else "Dot"):
+            page.evaluate("id=>window.mecodeCloud.open(id)", name)
         site.wait_for_timeout(3000)
         for attempt in range(5):
             try:
@@ -266,11 +275,11 @@ def check(page, folder, _url):
     page.screenshot(path=SHOTS / "dot-panel.png")
     dot = windows(cloud, "chatgpt.com")[0]
     dot.evaluate("window.stillHere=1")
-    page.locator("#nav-duet").click()
+    page.evaluate("window.mecodeCloud.open('duet')")
     agent_fits(page)
     agent_hidden(page, "Dot")
     assert dot.evaluate("window.stillHere") == 1
-    assert page.evaluate("['duet','dot'].map(id=>$('nav-'+id).getAttribute('aria-pressed')).join()") == "true,false"
+    assert page.locator("#cloud-panel-title").inner_text() == "Claude Duet"
     print("PASS Dot and Duet replace each other and both keep running")
     # Duet takes the place of the chat and gives way to Mecode's own menus and dialogs.
     duet = windows(cloud, "claude.ai")[0]
@@ -291,27 +300,25 @@ def check(page, folder, _url):
     # and opened later it leaves the site the space beside it.
     drawer = "$('sidebar').classList.contains('is-open')"
     page.evaluate("mecodeViews.toggleMinimal()")
-    for button, name in (("nav-dot", "Dot"), ("nav-duet", "Claude Duet")):
+    for agent, name in (("dot", "Dot"), ("duet", "Claude Duet")):
+        page.evaluate("id=>window.mecodeCloud.open(id)", agent)
+        agent_fits(page, name)
         page.locator("#navigation-toggle").click()
         page.wait_for_function(drawer)
-        page.locator("#" + button).click()
+        agent_beside(page, name)
+        page.locator("#navigation-toggle").click()
+        page.wait_for_function("!" + drawer)
         agent_fits(page, name)
-        assert not page.evaluate(drawer), name
+    page.evaluate("window.mecodeCloud.open('duet')")
+    agent_fits(page)
     page.locator("#navigation-toggle").click()
     page.wait_for_function(drawer)
-    for _ in range(25):
-        edge = page.evaluate("Math.round($('sidebar').getBoundingClientRect().right*devicePixelRatio)")
-        shown = agent_window("Claude Duet")
-        if shown and shown[0] == edge:
-            break
-        page.wait_for_timeout(200)
-    else:
-        raise AssertionError((shown, edge))
+    agent_beside(page)
     page.locator("#nav-projects").click()
     agent_hidden(page)
     assert not page.evaluate(drawer) and page.locator("#projects-view").is_visible()
     page.evaluate("mecodeViews.toggleMinimal()")
-    page.locator("#nav-duet").click()
+    page.evaluate("window.mecodeCloud.open('duet')")
     agent_fits(page)
     print("PASS the chat list does not hide Dot and Duet in the minimal layout")
     duet.evaluate("window.stillHere=1")
@@ -319,13 +326,13 @@ def check(page, folder, _url):
     agent_hidden(page)
     assert page.locator("#cloud-panel").is_hidden() and page.locator("#draft").is_editable()
     assert duet.evaluate("window.stillHere") == 1
-    page.locator("#nav-duet").click()
+    page.evaluate("window.mecodeCloud.open('duet')")
     agent_fits(page)
     assert duet.evaluate("window.stillHere") == 1
     page.locator("#nav-projects").click()
     agent_hidden(page)
     assert page.locator("#projects-view").is_visible()
-    page.locator("#nav-duet").click()
+    page.evaluate("window.mecodeCloud.open('duet')")
     agent_fits(page)
     assert page.locator("#projects-view").is_hidden()
     page.locator("#cloud-panel-reload").click()
@@ -346,9 +353,9 @@ def check(page, folder, _url):
       try{await settingInvoke(name,{id:'https://example.com',...args});return false}catch{}return true}""")
     for width in (1280, 640):
         page.set_viewport_size({"width": width, "height": 800})
-        page.evaluate("$('open-cloud').click()")
-        assert page.evaluate("(()=>{const d=$('cloud-dialog');return d.scrollWidth<=d.clientWidth})()")
-        page.locator("#cloud-close").click()
+        page.evaluate("window.mecodeCloud.open('duet')")
+        assert page.evaluate("(()=>{const p=$('cloud-panel');return p.scrollWidth<=p.clientWidth})()")
+        page.locator("#cloud-panel-close").click()
     assert not errors, errors
     print("PASS unknown agents rejected, dialogs fit, no page errors")
 

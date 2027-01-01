@@ -6,15 +6,15 @@
 
 **Чат с агентами, файлы проекта, Git и терминал в одном окне.** Начните разбор проекта с Codex, передайте задачу Claude Code или FreeHand и проверьте результат рядом с перепиской.
 
-<a href="https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe"><img src="docs/download.svg" width="376" alt="Скачать Mecode 0.15.2 для Windows x64"></a>
+<a href="https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_x64-setup.exe"><img src="docs/download.svg" width="376" alt="Скачать Mecode 0.15.4 для Windows x64"></a>
 
-**Linux:** [для обычного ПК](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x86_64.AppImage) · [для ARM](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_aarch64.AppImage) · [как запустить](docs/LINUX.md)
+**Linux:** [для обычного ПК](https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_x86_64.AppImage) · [для ARM](https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_aarch64.AppImage) · [как запустить](docs/LINUX.md)
 
 [![Проверки main](https://github.com/Durruz/mecode/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Durruz/mecode/actions/workflows/tests.yml)
 
-[Что нового в 0.15.2](docs/RELEASE-0.15.2.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
+[Что нового в 0.15.4](docs/RELEASE-0.15.4.md) · [Руководство](docs/USER-GUIDE.md) · [Настройки](docs/SETTINGS.md) · [Все выпуски](https://github.com/Durruz/mecode/releases) · [Сообщить об ошибке](https://github.com/Durruz/mecode/issues/new)
 
-В **Mecode 0.15.2** видно, [кто сейчас работает](docs/USER-GUIDE.md#рабочее-пространство), что он изменил и прошли ли тесты, а замечания уходят агенту [одной кнопкой](#проверка-работы-агента). Раздел [Оптимизация контекста](#лимит-тратится-медленнее) показывает, на что уходит лимит. Интерфейс доступен на русском и английском языках.
+В **Mecode 0.15.4** откройте [«Штаб»](docs/USER-GUIDE.md#штаб), чтобы увидеть, кто работает и кому нужен ответ. Отсюда можно перейти в чат, открыть Dot или Claude Duet и разложить задачи по колонкам.
 
 ![Доска чатов в Mecode: заметка с планом, чаты Claude и Codex, соединённые проводами, и сайт проекта](docs/screenshots/board.png)
 
@@ -62,11 +62,11 @@ Claude пишет код, Codex его проверяет, а рядом отк�
 
 ## Обновление из приложения
 
-**С 0.10.1 и новее** нажмите номер версии рядом с настройками, выберите **Проверить обновления**, затем **Обновить**. Mecode скачает 0.15.2, проверит подпись и предложит установку. Если агент занят, выберите **Установить после завершения**.
+**С 0.10.1 и новее** нажмите номер версии рядом с настройками, выберите **Проверить обновления**, затем **Обновить**. Mecode скачает 0.15.4, проверит подпись и предложит установку. Если агент занят, выберите **Установить после завершения**.
 
 <img src="docs/screenshots/updates.png" width="505" alt="Меню обновлений Mecode">
 
-**С 0.10.0 и старше** завершите активные задачи, закройте Mecode и запустите [установщик 0.15.2](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe) поверх текущей версии. Для выпусков без подписи Tauri, например 0.11.3, в меню есть только ссылка на GitHub. [Настройки обновлений](docs/SETTINGS.md#обновления-mecode)
+**С 0.10.0 и старше** завершите активные задачи, закройте Mecode и запустите [установщик 0.15.4](https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_x64-setup.exe) поверх текущей версии. Для выпусков без подписи Tauri, например 0.11.3, в меню есть только ссылка на GitHub. [Настройки обновлений](docs/SETTINGS.md#обновления-mecode)
 
 ## Чаты, модели и профили
 
@@ -110,7 +110,7 @@ Claude пишет код, Codex его проверяет, а рядом отк�
 
 ## Первый запуск
 
-1. Скачайте **[Mecode_0.15.2_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
+1. Скачайте **[Mecode_0.15.4_x64-setup.exe](https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_x64-setup.exe)**. Архив **Source code** содержит исходники. Проверьте файл и запустите его. Для установки WebView2 может понадобиться интернет.
 2. В [мастере](docs/USER-GUIDE.md#установка-и-первый-запуск) выберите язык и дизайн. Он сам поставит недостающие программы, Claude Code и Codex и поможет войти. Все шаги можно пропустить. Если обновляетесь, сначала сделайте резервную копию важных данных и закройте Mecode.
 3. Подключите одного агента из таблицы ниже. Выберите папку в **Проектах**, создайте чат и укажите адресата. Подписки и API-ключи в приложение не входят.
 
@@ -122,10 +122,10 @@ Claude пишет код, Codex его проверяет, а рядом отк�
 Для встроенного обновления Mecode проверяет подпись Tauri. Для ручной установки Windows может показать предупреждение о неизвестном издателе, поскольку у EXE нет подписи Authenticode. В папке загрузки выполните команду ниже.
 
 ```powershell
-Get-FileHash .\Mecode_0.15.2_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Mecode_0.15.4_x64-setup.exe -Algorithm SHA256
 ```
 
-Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.15.2/Mecode_0.15.2_x64-setup.exe.sha256). При несовпадении не запускайте файл.
+Сравните строку `Hash` с [SHA-256 из выпуска](https://github.com/Durruz/mecode/releases/download/v0.15.4/Mecode_0.15.4_x64-setup.exe.sha256). При несовпадении не запускайте файл.
 </details>
 
 ## Подключить агента

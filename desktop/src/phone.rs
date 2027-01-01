@@ -204,6 +204,17 @@ pub async fn phone_switch(phone: State<'_, Arc<Phone>>, on: bool) -> Result<Valu
     phone.switch(on).await.map_err(|e| format!("{e:#}"))
 }
 
+/// Адрес только для Dot и Duet: снаружи отвечает один MCP-сервер «Штаба». С телефона эта команда недоступна.
+#[tauri::command]
+pub async fn phone_agents(phone: State<'_, Arc<Phone>>, on: bool) -> Result<Value, String> {
+    phone.open_agents(on).await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+pub fn shtab_oauth(phone: State<'_, Arc<Phone>>, id: String, base: String, redirect: String) -> Result<Value, String> {
+    phone.shtab_oauth(&id, &base, &redirect).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn phone_address(phone: State<'_, Arc<Phone>>, address: String) -> Result<Value, String> {
     phone.set_address(&address).await.map_err(|e| format!("{e:#}"))

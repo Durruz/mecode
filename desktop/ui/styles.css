@@ -576,7 +576,6 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
   pointer-events:none;
   display:none;
 }
-#persistent-hint {left:auto;right:-3px;}
 .reasoning-hint strong {display:block;font-weight:600;}
 .reasoning-hint span {color:var(--body);}
 .reasoning-button:focus-visible + .reasoning-hint {display:block;}

@@ -127,6 +127,13 @@ class Pace(unittest.TestCase):
         self.assertEqual((events[-1]['type'], len(self.server.log)), ('error', 1))
         self.assertIn('unsupported reasoning level', events[-1]['text'])
 
+    def test_slider_for_generic_chat_model(self):
+        for level in ('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
+            with self.subTest(level=level):
+                events = self.finish(self.start(0, effort=level))
+                self.assertEqual(events[-1]['type'], 'text')
+                self.assertEqual(self.server.bodies[-1].get('reasoning_effort'), level or None)
+
     def test_model_settings_reach_the_service_as_chosen(self):
         # Уровень из карточки подключения уходит как есть. Уровень, выбранный в чате, важнее, и FreeHand пишет его словами сервиса.
         body = {'temperature': .7, 'max_tokens': 308546, 'seed': 1234, 'reasoning_effort': 'none'}

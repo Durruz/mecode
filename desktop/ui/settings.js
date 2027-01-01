@@ -29,6 +29,7 @@ const settingsPreferences = {
   collapseClaude: true,
   collapseCodex: true,
   toolbarMenu: true,
+  cloudLive: 2,
   holiday: false
 };
 let settingsPage = "general";
@@ -138,6 +139,7 @@ function applyUiPreferencesRecord(saved) {
   }
   if (["off", "input", "all"].includes(saved.notifyLevel)) settingsPreferences.notifyLevel = saved.notifyLevel;
   if (Number.isInteger(saved.terminalFontSize) && saved.terminalFontSize >= 10 && saved.terminalFontSize <= 24) settingsPreferences.terminalFontSize = saved.terminalFontSize;
+  if (Number.isInteger(saved.cloudLive) && saved.cloudLive >= 1 && saved.cloudLive <= 5) settingsPreferences.cloudLive = saved.cloudLive;
   if (["queue", "steer"].includes(saved.followup)) settingsPreferences.followup = saved.followup;
   if (["system", "light", "dark"].includes(saved.colorMode)) settingsPreferences.colorMode = saved.colorMode;
   if (bbPalettes.some(([key]) => key === saved.palette)) settingsPreferences.palette = saved.palette;

@@ -160,7 +160,7 @@ pub struct Message {
     /// Ответить без права менять файлы, какой бы доступ ни был у чата: пример задачи, проверка чужой работы.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
-    /// Кому сказано планировать или только читать. Пусто — всем, кто прочтёт.
+    /// Адресаты для ограничений хода и очереди Штаба. Пусто — всем, кто прочтёт.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to: Vec<AgentId>,
 }
@@ -856,6 +856,9 @@ pub struct BranchOrigin {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Room {
+    /// Личный диалог Штаба. Адресат закреплён и не меняется при упоминаниях и исчерпании лимита.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shtab_direct: Option<AgentId>,
     /// Экспериментальный цикл; после перезапуска всегда на паузе.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistent: Option<crate::persistent::PersistentRun>,
@@ -1014,6 +1017,8 @@ pub enum Event {
     Computer { state: crate::hub::ComputerView },
     /// Доску изменило ядро: команда поставила на неё свои окна.
     CanvasChanged { revision: u64 },
+    /// «Штаб» изменился: задачи, открытие сайта или состояние чатов. Клиент сверяет номер версии.
+    ShtabChanged { revision: u64 },
     /// Запуск Code Mode завершён, отменён или завершился ошибкой.
     CodeRun { room_id: String, run: crate::code_mode::CodeRunRecord },
     /// Запуск агента начался, завершился, отменён или оборван.

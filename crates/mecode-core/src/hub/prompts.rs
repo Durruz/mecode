@@ -18,6 +18,10 @@ pub(crate) fn has_workflow_question(text: &str) -> bool {
 
 /// Вопрос с вариантами ответа, которым агент закончил сообщение.
 pub(crate) fn workflow_question(text: &str) -> Option<String> {
+    workflow_choices(text).map(|(question, _)| question)
+}
+
+pub(super) fn workflow_choices(text: &str) -> Option<(String, Vec<String>)> {
     let text = text.trim_end();
     let body = text.strip_prefix("```mecode-question")
         .or_else(|| text.rsplit_once("\n```mecode-question").map(|(_, body)| body));
@@ -35,7 +39,7 @@ pub(crate) fn workflow_question(text: &str) -> Option<String> {
             && question.question.encode_utf16().count() <= 600
             && (2..=4).contains(&question.options.len())
             && question.options.iter().all(|option| !option.trim().is_empty() && option.encode_utf16().count() <= 240)
-    }).map(|question| question.question)
+    }).map(|question| (question.question, question.options))
 }
 
 pub(crate) fn format_prompt(agent: AgentId, fresh: &[&Message]) -> String {

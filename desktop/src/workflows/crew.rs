@@ -1,6 +1,6 @@
 //! «Команда до цели»: руководитель сам подбирает исполнителей, а работа идёт кругами, пока цель не подтвердит отдельная проверка.
 //! Копии проекта, слияние правок и сверка общие с обычной командой (`team.rs`).
-use super::team::{listed, planned_files, TeamTask, MAX_INSTRUCTION};
+use super::team::{listed, planned_files, TeamTask};
 use super::*;
 use crate::tasks::run_watched;
 use mecode_core::auto_model::{Load, AUTO};
@@ -126,7 +126,7 @@ impl TeamPlan {
         } else {
             text.push_str(&say_format!("Ты главный. Круг {} из {}: прошлый круг цель не закрыл. Файлы не меняй. Открой то, что сделано, найди причину и раздай новые задания тем же исполнителям. Кому делать нечего, того не называй.\n{shared}\nЧто не так:\n{}\n\nИсполнители:\n",
                 "You are the lead. Round {} of {}: the last round did not reach the goal. Do not change files. Open what has been done, find the cause and give new tasks to the same workers. Leave out those who have nothing to do.\n{shared}\nWhat is wrong:\n{}\n\nWorkers:\n",
-                task.round, crew.rounds, task.instruction.trim()));
+                task.round, crew.rounds, task.instruction));
             for worker in self.seats() { text.push_str(&format!("{}: {} ({})\n", worker.seat + 1, worker.role.trim(), worker.target.name())); }
         }
         let pool = crew.pool.iter().map(|agent| agent.name()).collect::<Vec<_>>().join(", ");
@@ -164,7 +164,7 @@ impl TeamPlan {
             tasks.push(TeamTask {
                 role: if title.is_empty() { known.map_or_else(|| say_format!("Часть {}", "Part {}", seat + 1), |task| task.role.clone()) } else { title },
                 target, seat, level: Some(level), round: self.tasks[i].round.max(1),
-                instruction: row.instruction.trim().chars().take(MAX_INSTRUCTION).collect(),
+                instruction: row.instruction,
                 files: planned_files(&row.files), settings: Some(own),
                 ..TeamTask::empty(target)
             });
@@ -336,6 +336,29 @@ mod tests {
         assert_eq!(members, [("Сумма", AgentId::Codex, 0, "simple"), ("Скидка", AgentId::Codex, 1, "hard")]);
         assert!(tasks.iter().all(|t| t.settings.as_ref().unwrap().model == AUTO && t.settings.as_ref().unwrap().permission == Permission::Edits));
         assert!(team.crew_tasks(&hub, &room, &format!("[{}]", [r#"{"instruction":"x"}"#; 5].join(",")), 0).is_err(), "не больше четырёх");
+        drop(hub);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn long_assignment_and_findings_survive_both_rounds() {
+        let (hub, dir, room) = hub();
+        let mut run = run(&hub, &room, "");
+        let team = run.team.as_mut().unwrap();
+        let instruction = "Проверь".repeat(1428) + "итог";
+        assert_eq!(instruction.chars().count(), 10_000);
+        let answer = serde_json::json!([{"agent":"codex","step":1,"instruction":instruction}]).to_string();
+        let tasks = team.crew_tasks(&hub, &room, &answer, 0).unwrap();
+        team.tasks.insert(1, tasks.into_iter().next().unwrap());
+        assert_eq!(team.tasks[1].instruction, instruction);
+        assert!(team.steps().unwrap()[1].text.contains(&instruction));
+
+        team.crew.as_mut().unwrap().round = 1;
+        let findings = instruction.repeat(2) + "последнее замечание";
+        assert!(team.next_round(remarks(&format!("MECODE_REVIEW: CHANGES\n{findings}"))));
+        assert!(team.steps().unwrap()[2].text.contains(&findings));
+        let fixes = team.crew_tasks(&hub, &room, &answer, 2).unwrap();
+        assert_eq!(fixes[0].instruction, instruction);
         drop(hub);
         let _ = fs::remove_dir_all(dir);
     }

@@ -92,6 +92,7 @@ function renderGeneralSettings(page) {
         bbToggle("showBeforeClear", tr("Показывать сообщения до очистки контекста"), tr("Прежние сообщения остаются в чате для чтения. Агент их не видит."), () => { if (activeId) void navigateHistory(null,"bottom"); }),
         bbToggle("archiveConfirm", tr("Подтверждение архивации"), tr("Спрашивать перед архивацией чата с неархивными дочерними чатами.")),
         bbSelect("followup", tr("Поведение Enter, пока агент отвечает"), tr("Очередь: сообщение уйдёт, когда агент закончит. Сразу: Claude и Codex прочтут сообщение, не прерывая работу, другой агент остановится и начнёт с него. Ctrl+Enter делает наоборот."), [["queue", tr("Очередь")], ["steer", tr("Сразу")]]),
+        bbSelect("cloudLive", tr("Сколько сайтов Dot и Duet держать открытыми"), tr("Скрытый сайт засыпает через 15 секунд. Лишний закрывается, вход в нём сохраняется."), [1, 2, 3, 4, 5].map((count) => [String(count), String(count)])),
         bbToggle("summarizeShell", tr("Сводки команд"), tr("Показывать короткие сводки для команд чтения, списка и поиска. Выключите, чтобы видеть текст команды; вывод раскрывается по щелчку."), () => { if (activeId) renderFeed(false); }),
         bbToggle("showActivity", tr("Показывать действия инструментов"), tr("Выключите, чтобы скрыть строки действий агентов в ленте и оставить только ответы.")),
         bbRow(tr("Руководство по настройке"), tr("Краткая справка о подключении агентов, проектов и устройств."),
@@ -193,7 +194,7 @@ applyDisplayOptions();
 function renderAppearanceSettings(page) {
   page.append(designPicker());
   const festive = bbCard(tr("Праздник"),
-    bbToggle("holiday", tr("Новогоднее оформление"), tr("Снег в чате, сугроб на поле ввода и снеговик. Подходит к любому дизайну.")));
+    bbToggle("holiday", tr("Новогоднее оформление"), tr("Снег на стартовом экране, сугроб на поле ввода и снеговик. Подходит к любому дизайну.")));
   festive.classList.add("holiday-card");
   page.append(festive);
   holiday.dress(festive.querySelector(".bb-card-body"));

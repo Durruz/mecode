@@ -17,7 +17,7 @@ pub const MAIN: &str = "main";
 const MAX_NODES: usize = 200;
 const MAX_WIRES: usize = 400;
 const MAX_NOTE_CHARS: usize = 20_000;
-const MAX_TASK_CHARS: usize = 4_000;
+const MAX_TASK_CHARS: usize = 20_000;
 const MAX_BENDS: usize = 24;
 const MAX_URL_CHARS: usize = 2_048;
 const SIDE: std::ops::RangeInclusive<f64> = 120.0..=2_400.0;

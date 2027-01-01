@@ -143,6 +143,7 @@ test('Доска · готовую линию гнут мышью, а верну
   const bent = g.moveBend(top, low, taken.wire, 0, {x: at.x - 400, y: at.y});
   assert.ok(Math.min(...g.wirePath(top, low, bent).spots.map(p => p.x)) < at.x - 380);
   assert.deepEqual(clean(g.easeBend(top, low, bent, 0, 10)), clean(bent), 'изгиб нужен');
+  assert.deepEqual(clean(g.easeBend(top, low, g.moveBend(top, low, bent, 0, at), 0, 10)), {}, 'возврат на линию убирает изгиб');
   // Второй раз взялись за тот же изгиб: нового рядом не появляется.
   const [spot] = g.bendSpots(top, low, bent), again = g.bendAt(top, low, bent, {x: spot.x + 5, y: spot.y}, 14);
   assert.equal(again.wire.bends.length, 1);
@@ -251,6 +252,32 @@ test('Доска · провод от чата к сайту и от сайта 
   assert.equal(g.directed(note, site), null, 'без чата провод ни к чему');
   assert.equal(g.directed(chat, chat), null);
   assert.equal(g.directed(note, chat).from.id, 'note');
+});
+
+test('Доска · провод к заметке: с любой стороны и без формы остаётся «заметка → чат»', () => {
+  const chat = {...box('chat', 0, 0), kind: 'chat'}, note = {...box('note', 900, 700, 280, 220), kind: 'note'},
+    site = {...box('site', 1200, 0, 760, 560), kind: 'site'};
+  const plain = value => JSON.parse(JSON.stringify(value));
+  // Путь через меню: формы нет, и доска не придумывает её сама.
+  const menu = g.directed(chat, note);
+  assert.deepEqual([menu.from.id, menu.to.id, menu.shape], ['note', 'chat', null], 'адрес отдаёт заметка, форма пустая');
+  const back = g.directed(note, chat);
+  assert.deepEqual([back.from.id, back.to.id, back.shape], ['note', 'chat', null]);
+  // Из чата в заметку и обратно — один и тот же провод.
+  const drawn = {from_side: 'left', to_side: 'top', bends: [{at: .25, x: 40, y: -10}]};
+  const there = g.directed(chat, note, drawn), again = g.directed(note, chat, g.turned(drawn));
+  assert.deepEqual(plain(there), plain(again));
+  assert.deepEqual(plain(there.shape), {from_side: 'top', to_side: 'left', bends: [{at: .75, x: 40, y: -10}]});
+  // Нарисованная линия осталась на месте: те же точки, только с другого конца.
+  const spots = (from, to, shape) => plain(g.bendSpots(from, to, shape)).map(p => [Math.round(p.x), Math.round(p.y)]);
+  assert.deepEqual(spots(note, chat, there.shape), spots(chat, note, drawn).reverse());
+  // Известна только сторона начала: после разворота она становится стороной конца.
+  assert.deepEqual(plain(g.turned({from_side: 'left'})), {to_side: 'left'});
+  assert.deepEqual(plain(g.turned({to_side: 'top'})), {from_side: 'top'});
+  // Без чата провода нет: заметка с сайтом и сайт с сайтом не соединяются.
+  assert.equal(g.directed(note, site), null);
+  assert.equal(g.directed(site, note), null);
+  assert.equal(g.directed(site, site), null);
 });
 
 test('Доска · подпись круга: номер, кто работает и сколько потрачено', () => {

@@ -80,6 +80,17 @@ def check(page, folder, _url):
         phone.reload()
         phone.locator("#draft").wait_for()
         wait(phone, "typeof connected!=='undefined' && connected")
+        # Штаб на телефоне открывается на месте чата, отдельных окон и ключей API там нет.
+        assert not phone.evaluate("Boolean(window.MECODE_KEYS)")
+        phone.locator("#navigation-toggle").tap()
+        phone.locator("#nav-shtab").tap()
+        wait(phone, "!$('shtab-panel').hidden && $('nav-shtab').getAttribute('aria-pressed')==='true'")
+        wait(phone, "document.querySelectorAll('#shtab-panel .shtab-room').length===3")
+        assert phone.evaluate("$('shtab-panel').getBoundingClientRect().width <= innerWidth")
+        assert phone.locator('[data-shtab-key="detach"]').is_hidden()
+        phone.locator("#navigation-toggle").tap()
+        phone.locator("#nav-shtab").tap()
+        wait(phone, "$('shtab-panel').hidden && $('nav-shtab').getAttribute('aria-pressed')==='false'")
         assert phone.evaluate("location.hash") == "", "код не остаётся в адресе"
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth"), "страница шире экрана"
         page.get_by_role("button", name="Отвязать Телефон", exact=False).or_(page.get_by_role("button", name="Отвязать", exact=False)).first.wait_for()

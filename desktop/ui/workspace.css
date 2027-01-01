@@ -78,7 +78,12 @@
 .composer :is(#send,:is(#split-send,[data-part="split-send"])):enabled:hover {background:var(--accent-hover);color:var(--accent-ink)}
 .model-control {border:0;border-radius:9px}
 .composer .model-control,.composer .permission-control {font-size:13px}
-.composer-popover,.mention-list {border-radius:15px;max-height:min(480px,calc(100dvh - 265px));overflow:auto}
+.composer-popover,.mention-list {border-radius:15px;max-height:min(480px,calc(100dvh - 265px));overflow:hidden auto}
+/* Все подсказки умещаются в ряду. У кнопок после ползунка общий правый край. */
+.reasoning-controls {position:relative}
+.reasoning-action {position:static}
+.reasoning-hint {left:0;max-width:min(222px,100%);overflow-wrap:anywhere}
+.reasoning-options ~ .reasoning-action .reasoning-hint {left:auto;right:0}
 .composer-note {font-size:12px}
 /* Empty chat. The activity and stats screens retain their normal scroll area. */
 .start-screen {padding:12px 0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}

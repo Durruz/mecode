@@ -1,6 +1,6 @@
 """Круг на доске: один чат делает, второй проверяет, замечания возвращаются сами, пока цель не достигнута.
 
-Заодно провод от чата к сайту: его ведут с любого конца, а адрес всегда получает чат.
+Заодно провод от чата к сайту и к заметке: его ведут с любого конца, а адрес всегда получает чат.
 """
 import modes_fixture
 
@@ -15,10 +15,10 @@ def check(w):
     page.keyboard.press("Alt+4")
     page.locator(".canvas-guide").get_by_role("button", name="Понятно").click()
 
-    def lay(nodes):
-        """Кладёт окна на доску и открывает её заново."""
-        page.evaluate("""async nodes=>{const view=await request('/api/canvas');await request('/api/canvas/main','PUT',{revision:view.revision,wires:view.boards[0].wires,
-            nodes:nodes.map(node=>({...view.boards[0].nodes.find(old=>old.id===node.id),...node}))})}""", nodes)
+    def lay(nodes, wires=None):
+        """Кладёт окна на доску и открывает её заново. Провода оставляет прежние, если не сказано иначе."""
+        page.evaluate("""async([nodes,wires])=>{const view=await request('/api/canvas');await request('/api/canvas/main','PUT',{revision:view.revision,
+            wires:wires??view.boards[0].wires,nodes:nodes.map(node=>({...view.boards[0].nodes.find(old=>old.id===node.id),...node}))})}""", [nodes, wires])
         page.reload()
         w.wait("n=>typeof connected!=='undefined'&&connected&&document.querySelectorAll('.canvas-window').length===n", len(nodes))
         page.get_by_role("button", name="Показать все окна").click()
@@ -65,7 +65,7 @@ def check(w):
     run = page.evaluate("id=>rooms.get(id).cycle", first)
     assert run["pair"]["approved"] and run["pair"]["round"] == 2 and run["pair"]["spent"] > 0, run
     assert label.text_content().startswith("Цель достигнута · 2 круга"), label.text_content()
-    assert (project / "total.js").read_text(encoding="utf8") == "fixed\n", "замечания проверяющего исправлены"
+    assert (project / "total.js").read_text(encoding="utf8") == "fixed\n", "замечания проверяющего перенесены"
     asked = [row for row in w.agents.asked() if "<mecode_review" in row["prompt"]]
     assert len(asked) == 2 and all(row["who"] == "codex" and "пустая корзина даёт ноль" in row["prompt"] and "Добавь функцию суммы корзины" in row["prompt"] for row in asked), asked
     page.locator('.canvas-window[data-id="a"]').get_by_text("Цель достигнута").first.wait_for()
@@ -91,6 +91,110 @@ def check(w):
     assert len([wire for wire in wires() if "s" in (wire["from"], wire["to"])]) == 1, "тот же провод с другого конца"
     w.shot("site")
     print("PASS провод к сайту ведут с любого конца", flush=True)
+
+    # ---- Провод между чатом и заметкой: с любой стороны, тремя способами ----
+    site_node = {"id": "s", "kind": "site", "x": 350, "y": 760, "w": 520, "h": 400, "url": "http://localhost:4173/"}
+    note_node = {"id": "n", "kind": "note", "x": 1000, "y": 760, "w": 280, "h": 220, "text": "План полёта"}
+    board_nodes = [*chats, site_node, note_node]
+
+    def fresh():
+        """Доска заново: окна на местах, проводов нет."""
+        lay(board_nodes, [])
+
+    def note_wires():
+        return [wire for wire in wires() if "n" in (wire["from"], wire["to"])]
+
+    def one_wire():
+        """Провод между заметкой и чатом ровно один, и адрес получает чат."""
+        found = note_wires()
+        assert len(found) == 1, f"проводов между заметкой и чатом: {found}"
+        assert (found[0]["from"], found[0]["to"]) == ("n", "a"), found
+        return found[0]
+
+    def click_port(source, side):
+        """Щелчок по точке окна: дальше выбирают другое окно."""
+        win(source).locator(".cw-head").hover()
+        win(source).locator(f".cw-port[data-side={side}]").click()
+
+    def click_window(target):
+        """Щелчок по окну: провод замыкается."""
+        win(target).locator(".cw-title").click()
+
+    def open_link_menu(source):
+        """Меню окна → «Связать с …»: доска ждёт, какое окно выберут."""
+        win(source).get_by_role("button", name="Действия с окном").click()
+        item_name = "Связать с окном…" if source in ("a", "b") else "Связать с чатом…"
+        page.get_by_role("menuitem", name=item_name, exact=True).click()
+        page.locator("#canvas-view.is-linking").wait_for(state="attached", timeout=3000)
+
+    def focus_window(target):
+        """Фокус на самом окне, а не на поле ввода внутри него."""
+        page.evaluate("id=>document.querySelector(`.canvas-window[data-id='${id}']`).focus()", target)
+
+    def link_by_menu(source, target):
+        """Окно выбирают с клавиатуры: фокус на нужном окне и Enter."""
+        open_link_menu(source)
+        focus_window(target)
+        page.keyboard.press("Enter")
+        page.locator('.canvas-wire[data-key="n>a"]').wait_for(state="attached", timeout=3000)
+        page.locator("#canvas-view.is-linking").wait_for(state="detached", timeout=3000)
+
+    def wait_phrase(phrase, seconds=8):
+        """Слова появляются на доске или в подсказке окна."""
+        page.wait_for_function(
+            "text=>document.body.innerText.includes(text)||[...document.querySelectorAll('[title],[aria-label]')]"
+            ".some(el=>(el.title+' '+(el.getAttribute('aria-label')||'')).includes(text))", arg=phrase, timeout=seconds * 1000)
+
+    # Мышь: от чата к заметке и обратно — провод один, адрес получает чат.
+    fresh()
+    drag("a", "bottom", "n")
+    one_wire()
+    drag("n", "top", "a")
+    one_wire()
+    print("PASS заметка с чатом соединяется мышью с любого конца", flush=True)
+
+    # Щелчок по точке, потом по окну: тот же провод, второй не появляется.
+    fresh()
+    click_port("a", "bottom")
+    click_window("n")
+    one_wire()
+    click_port("n", "top")
+    click_window("a")
+    one_wire()
+    print("PASS щелчок по точке и по окну даёт один провод", flush=True)
+
+    # Меню окна и Enter на выбранном окне: то же самое с клавиатуры.
+    fresh()
+    link_by_menu("a", "n")
+    one_wire()
+    link_by_menu("n", "a")
+    one_wire()
+    w.shot("note")
+    print("PASS из меню окна провод ставится с клавиатуры", flush=True)
+
+    # Сайт с заметкой не соединяются: один конец провода должен быть у чата.
+    fresh()
+    drag("a", "bottom", "n")
+    before = len(wires())
+    assert before == 1, before
+    drag("s", "top", "n")
+    wait_phrase("Один конец провода должен быть у чата.")
+    assert len(wires()) == before, "провод появился, а не должен был"
+    drag("n", "top", "s")
+    wait_phrase("Один конец провода должен быть у чата.")
+    assert len(wires()) == before, "провод появился, а не должен был"
+    print("PASS сайт с заметкой не соединяются", flush=True)
+
+    # После перезагрузки провод тот же: адреса, стороны и изгибы на месте.
+    fresh()
+    drag("a", "left", "n")
+    before_wire = one_wire()
+    page.reload()
+    w.wait("n=>typeof connected!=='undefined'&&connected&&document.querySelectorAll('.canvas-window').length===n", len(board_nodes))
+    after_wire = one_wire()
+    keys = ("from", "to", "from_side", "to_side", "bends")
+    assert [after_wire.get(key) for key in keys] == [before_wire.get(key) for key in keys], (before_wire, after_wire)
+    print("PASS после перезагрузки провод остался тем же", flush=True)
 
 
 if __name__ == "__main__":

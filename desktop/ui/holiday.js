@@ -177,7 +177,9 @@ const holiday = (() => {
   let snowman = null, home = null, sample = null; // home — сугроб, на котором стоит снеговик
   let frame = 0, pause = 0, last = 0, blink = 0, nextThrow = 0, typed = 0, tint = {};
 
-  const alive = () => snowman && uiMotion.enabled() && !document.hidden && !document.querySelector("dialog:modal");
+  // «Штаб» и сайт агента ложатся поверх чата, не убирая его: под ними зима стоит, иначе снежок летел бы над ними.
+  const covered = () => document.body.classList.contains("shtab-open") || document.body.classList.contains("cloud-open");
+  const alive = () => snowman && uiMotion.enabled() && !document.hidden && !covered() && !document.querySelector("dialog:modal");
 
   function shape(name, values, ...children) {
     const element = document.createElementNS(svgns, name);
@@ -193,7 +195,7 @@ const holiday = (() => {
       fall: 20 + near * 32 + Math.random() * 8, drift: 3 + near * 8, sway: 5 + Math.random() * 11, turn: .4 + Math.random() * .8, phase: Math.random() * 7 };
   }
   // На стартовом экране снег глубокий, за сообщениями он реже и бледнее.
-  const layerLight = [.42, .68, .95], chatLight = .62;
+  const layerLight = [.42, .68, .95];
 
   function fit(pane) {
     const { canvas, flakes } = pane, width = canvas.clientWidth, height = canvas.clientHeight;
@@ -221,6 +223,11 @@ const holiday = (() => {
   }
 
   function paint(pane, step, now) {
+    // Снегопад остаётся на стартовом экране, над перепиской холста нет.
+    if (!pane.idle.length) {
+      if (pane.canvas.width) pane.canvas.width = 0;
+      return;
+    }
     const context = pane.canvas.getContext("2d");
     const { width, height, scale } = fit(pane);
     if (!context || !width) return;
@@ -250,7 +257,7 @@ const holiday = (() => {
       layers[item.layer].arc(item.x, item.y, item.size, 0, 7);
     }
     layers.forEach((path, i) => {
-      context.globalAlpha = layerLight[i] * (pane.idle.length ? 1 : chatLight);
+      context.globalAlpha = layerLight[i];
       context.fill(path);
     });
   }
@@ -275,7 +282,7 @@ const holiday = (() => {
     }
     // Сам снеговик кидает снежок изредка и не тогда, когда человек пишет.
     if (now > nextThrow) {
-      if (nextThrow && now - typed > 4000 && !grab && !roll) toss();
+      if (atHome() && nextThrow && now - typed > 4000 && !grab && !roll) toss();
       nextThrow = now + (nextThrow ? 24000 : 7000) + Math.random() * 26000;
     }
     pause = setTimeout(() => { frame = requestAnimationFrame(tick); }, 27);
@@ -290,9 +297,9 @@ const holiday = (() => {
     tint = Object.fromEntries(["flake", "snow-lump", "snow-low", "snow-edge"].map(name => [name, style.getPropertyValue("--" + name).trim()]));
     const shown = [...panes.values()].filter(({ canvas }) => canvas.clientWidth);
     for (const { canvas } of panes.values()) if (!canvas.clientWidth) canvas.width = canvas.height = 0;
-    if (!uiMotion.enabled() || document.hidden) clearBits();
+    if (!uiMotion.enabled() || document.hidden || covered()) clearBits();
     if (!uiMotion.enabled()) resetScene();
-    if (document.hidden || !shown.length) return;
+    if (document.hidden || covered() || !shown.length) return;
     if (document.querySelector("dialog:modal")) dropBall();
     if (document.querySelector("dialog:modal")) return shown.forEach(pane => paint(pane, 0, last));
     last = performance.now();
@@ -751,12 +758,13 @@ const holiday = (() => {
     if (room < 50) return;
     const reach = 60 + (.3 + Math.random() * .65) * (room - 24), x = left ? middle - reach : middle + reach;
     const side = left ? 1 : -1;
+    const start = atHome();
     lean?.cancel();
     lean = atHome() // пиксели не поворачиваются, а сдвигаются на целую клетку
       ? snowman.animate([{ translate: "0 0", easing: "step-end" }, { translate: `${2 * side}px 0`, offset: .12, easing: "step-end" }, { translate: `${-4 * side}px 0`, offset: .5, easing: "step-end" }, { translate: `${-2 * side}px 0`, offset: .75, easing: "step-end" }, { translate: "0 0" }], { duration: 460 })
       : snowman.animate([{ rotate: "0deg" }, { rotate: `${9 * side}deg`, offset: .35 }, { rotate: `${-10 * side}deg`, offset: .55 }, { rotate: "0deg" }], { duration: 520, easing: "ease-in-out" });
     setTimeout(() => {
-      if (!alive()) return;
+      if (!alive() || start !== atHome() || !snowman.checkVisibility()) return;
       // Стоит на карточке хода — снежок падает туда же, на её край.
       const onField = Math.abs(man.bottom - field.top) < 40, startX = left ? man.left + 5 : man.right - 5, startY = man.top + man.height * .42;
       const endX = field.left + x, endY = onField ? field.top - snowAt(home.pile, x) : man.bottom - 2;
@@ -1038,11 +1046,18 @@ const holiday = (() => {
     wasHome = atHome();
     if (!snowman) return;
     dropBall();
+    bits = bits.filter(bit => bit.own); // снежок стартового экрана не летит над перепиской
     resetScene();
     seatCritter();
     draw(home);
   }).observe($("feed"), { childList: true });
   document.addEventListener("keydown", () => { typed = performance.now(); }, true);
+  let under = covered();
+  new MutationObserver(() => {
+    if (under === covered()) return;
+    under = covered();
+    if (snowman) sync();
+  }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   document.addEventListener("visibilitychange", sync);
   reduced.addEventListener("change", sync);
   apply();

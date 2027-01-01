@@ -68,3 +68,40 @@ test('Браузерная версия берёт ключ из ссылки, �
   assert.deepEqual({...phone.calls[0].headers},{});
   assert.deepEqual(phone.replaced,[],'ссылка на чат остаётся');
 });
+
+test('Отдельное окно Штаба получает ключи тем же локальным способом и имеет минимальные права', () => {
+  const shtab = read('src','shtab.rs');
+  assert.match(shtab, /include_str!\("api_access\.js"\)/);
+  assert.match(shtab, /pub const LABEL: &str = "shtab"/);
+  assert.match(shtab, /WebviewUrl::App\("shtab\.html"/);
+  assert.match(shtab, /\.on_navigation\(local_page\)/);
+  assert.match(shtab, /fn local_page[\s\S]*url\.path\(\) == PAGE/);
+  assert.match(shtab, /"shtab\.html"/);
+  assert.match(shtab, /serde_json::Value::Null/);
+  assert.doesNotMatch(shtab, /\?token=|MECODE_KEYS\}/);
+  assert.match(shtab, /hub\.room\(&room_id\)\.is_err\(\)/);
+  assert.match(shtab, /crate::cloud_agents::resolve\(&app\.state::<Arc<Hub>>\(\),id\)\?/); // неизвестный id отсекает ядро
+  assert.match(read('src','cloud_agents.rs'), /fn resolve\([^)]*\)[^{]*\{\s*let profile=hub\.cloud_profile\(id\)\.ok_or\(/);
+  assert.ok(shtab.includes("window.MECODE_OPEN_ROOM={encoded};window.dispatchEvent(new Event('mecode-open-room'));"));
+  const cap = JSON.parse(read('capabilities','shtab.json'));
+  assert.equal(cap.identifier, 'shtab');
+  assert.deepEqual(cap.windows, ['shtab']);
+  assert.deepEqual(cap.permissions, []);
+  const main = JSON.parse(read('capabilities','main.json'));
+  assert.deepEqual(main.windows, ['main']);
+  assert.ok(!JSON.stringify(main).includes('shtab'));
+  const mainRs = read('src','main.rs');
+  for (const command of ['open_shtab','focus_shtab','return_shtab','shtab_open_room','shtab_open_cloud'])
+    assert.match(mainRs, new RegExp(`shtab::${command}`));
+  assert.match(mainRs, /if let Some\((\w+)\) = window\.app_handle\(\)\.get_webview_window\(shtab::LABEL\)\s*\{\s*shtab::remember\(&\1, true\);\s*let _ = \1\.destroy\(\);/);
+  assert.match(mainRs, /mod shtab;/);
+  const windowJs = read('ui','shtab-window.js');
+  assert.doesNotMatch(windowJs, /MECODE_KEYS|token=/);
+  assert.match(windowJs, /standalone: true/);
+  const mainJs = read('ui','shtab-main.js');
+  assert.match(mainJs, /standalone: false/);
+  assert.doesNotMatch(mainJs, /MECODE_KEYS|token=/);
+  const page = read('ui','shtab.html');
+  assert.doesNotMatch(page,/<script(?![^>]*src=)/,"inline scripts are not used");
+  assert.doesNotMatch(page, /https?:\/\//);
+});

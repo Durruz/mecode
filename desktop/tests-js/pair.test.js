@@ -14,6 +14,17 @@ test("Проверка: роли достаются двум разным аге
   assert.equal(ctx.pairSetup(["claude", "codex"], {doer: "claude", reviewer: "codex", max_rounds: 9}).max_rounds, 2);
 });
 
+test("Проверка: отключённый агент не становится проверяющим даже из открытого меню", () => {
+  const {ctx} = modesContext();
+  ctx.pairPick({reviewer: "codex"});
+  ctx.disabledAgentMap.codex = true;
+  assert.equal(ctx.pairChoice().reviewer, "acp-deep");
+  ctx.pairPick({reviewer: "acp-deep"});
+  ctx.pairPick({reviewer: "codex"});
+  delete ctx.disabledAgentMap.codex;
+  assert.equal(ctx.pairChoice().reviewer, "acp-deep");
+});
+
 test("Проверка: тот же агент на второй роли меняет роли местами", () => {
   const {ctx} = modesContext();
   assert.deepEqual(plain(ctx.pairChoice()), {doer: "claude", reviewer: "codex", max_rounds: 2});

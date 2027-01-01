@@ -89,6 +89,9 @@ mod projects;
 mod run_review;
 mod settings;
 mod speech;
+mod shtab;
+mod shtab_calendar;
+mod shtab_hooks;
 #[cfg(target_os = "linux")]
 mod linux_webview;
 mod setup;
@@ -119,6 +122,7 @@ fn local_root(app: &tauri::AppHandle, hub: &Hub, default_profile: bool) -> Resul
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref()==Some("--shtab-hook"){shtab_hooks::forward();return;}
     // Так Mecode запускает агент: без окна, только посредник к управлению компьютером.
     if std::env::args().nth(1).as_deref() == Some(mecode_core::computer::BRIDGE) {
         std::process::exit(mecode_server::computer_bridge());
@@ -152,6 +156,13 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Updates::default())
         .on_window_event(|window, event| {
+            if window.label() == shtab::LABEL {
+                match event {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => shtab::remember(window, false),
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => shtab::remember(window, true),
+                    _ => {}
+                }
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<local_runtime::Servers>().shutdown();
                 if let Some(services) = window.app_handle().get_webview_window("services") {
@@ -159,6 +170,10 @@ fn main() {
                 }
                 if let Some(strip) = window.app_handle().get_webview_window("computer") {
                     let _ = strip.destroy();
+                }
+                if let Some(extra) = window.app_handle().get_webview_window(shtab::LABEL) {
+                    shtab::remember(&extra, true);
+                    let _ = extra.destroy();
                 }
                 cloud_agents::close_all(window.app_handle());
             }
@@ -276,7 +291,7 @@ fn main() {
             workspace::workspace_open_ready,
             workspace::workspace_save_copy,
             workspace::workspace_pr_status,
-            phone::phone_status, phone::phone_here, phone::phone_install, phone::phone_switch, phone::phone_address, phone::phone_code, phone::phone_telegram,
+            phone::phone_status, phone::phone_here, phone::phone_install, phone::phone_switch, phone::phone_agents, phone::shtab_oauth, phone::phone_address, phone::phone_code, phone::phone_telegram,
             lan_status, lan_switch, mobile::lan_networks, mobile::lan_prepare, mobile::lan_qr,
             workspace::workspace_machine,
             workspace::workspace_set_keep_awake,
@@ -308,6 +323,14 @@ fn main() {
             local_services::comfy_request,
             local_services::save_comfy_image,
             local_services::whisper_request,
+            shtab_hooks::shtab_hooks,
+            shtab_calendar::shtab_calendar,
+            shtab::open_shtab,
+            shtab::focus_shtab,
+            shtab::return_shtab,
+            shtab::shtab_open_room,
+            shtab::shtab_open_cloud,
+            shtab::shtab_mail,
             speech::speech_status,
             speech::speech_cloud_key,
             speech::speech_windows,
@@ -321,6 +344,7 @@ fn main() {
             computer::computer_install,
             computer::computer_remove,
             computer::computer_stop,
+            cloud_agents::cloud_forget,
             cloud_agents::cloud_agent_browser,
             cloud_agents::cloud_agent_embed,
             monitor::resource_snapshot,
@@ -376,8 +400,10 @@ fn main() {
                 tauri::async_runtime::block_on(mecode_server::serve_desktop(
                     hub.clone(), workspace::mobile_review, teams, phone::files(app.handle().clone()), phone::commands(app.handle().clone()),
                 ))?;
+            if hub.shtab_hooks_enabled() {shtab_hooks::refresh_port(&hub,address.port())?;}
             app.manage(lan);
             app.manage(phone);
+            app.manage(shtab::Access { api: format!("http://{address}"), keys: keys.clone() });
 
             let initial_room = activation
                 .as_deref()
@@ -417,6 +443,7 @@ fn main() {
                 }
             }
             let _main_window = window.build()?;
+            shtab::watch_minimized(&_main_window);
             #[cfg(target_os = "linux")]
             linux_webview::install(&_main_window, true)?;
             #[cfg(windows)]

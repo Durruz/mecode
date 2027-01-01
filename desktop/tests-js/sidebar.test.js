@@ -21,8 +21,19 @@ test("A project keeps its dot colour",()=>{
 });
 test("Sidebar buttons keep a name when their captions are hidden",()=>{
   const html=ui("index.html");
-  for(const id of ["nav-projects","archive-toggle","nav-duet","nav-dot","history-projects","history-detailed"])
+  for(const id of ["nav-projects","archive-toggle","nav-shtab","history-projects","history-detailed"])
     assert.match(html,new RegExp(`id="${id}"[^>]*aria-label="[^"]+"`),id);
+});
+test("Штаб replaces the Dot and Duet tiles and has an accessible waiting counter",()=>{
+  const html=ui("index.html");
+  assert.doesNotMatch(html,/(?:id="nav-duet"|id="nav-dot"|id="open-cloud"|id="cloud-dialog")/);
+  const tile=html.match(/<button[^>]*id="nav-shtab"[\s\S]*?\/button>/);
+  assert.ok(tile);
+  assert.match(tile[0],/aria-pressed="false"/);
+  assert.match(tile[0],/aria-label="Штаб"/);
+  assert.match(tile[0],/>Штаб</);
+  assert.match(tile[0],/id="nav-shtab-count"/);
+  assert.doesNotMatch(tile[0],/aria-hidden="true"[^>]*nav-shtab-count/);
 });
 
 // Список чатов без окна: только разбор по семьям и состояния.

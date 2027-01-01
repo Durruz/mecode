@@ -59,7 +59,8 @@ impl Hub {
         Ok(rooms.get(room_id).context("комната не найдена")?.view(&turns, &self.preferences()))
     }
 
-    /// Недавние сообщения пользователя из всех чатов: новые первыми, без повторов.
+    /// Недавние сообщения пользователя: новые первыми, без повторов.
+    /// Текст из личного диалога Штаба не подставляем в подсказки других чатов.
     pub fn recent_user_prompts(&self, limit: usize) -> Vec<RecentPrompt> {
         use std::cmp::Reverse;
         if limit == 0 {
@@ -68,6 +69,7 @@ impl Hub {
         let rooms = self.rooms.lock().unwrap();
         // Если уже набрали достаточно свежих запросов, старые чаты даже не распаковываем.
         let mut candidates: Vec<_> = rooms.values().enumerate()
+            .filter(|(_, st)| st.room.shtab_direct.is_none())
             .filter_map(|(i, st)| Some((Reverse(st.messages.latest_prompt?), i, st)))
             .collect();
         candidates.sort_by_key(|&(ts, _, _)| ts);
@@ -351,6 +353,7 @@ impl Hub {
         };
         let preferences = self.preferences();
         Ok(Room {
+            shtab_direct: None,
             persistent: None,
             pair: None,
             mode: None,
@@ -426,6 +429,8 @@ impl Hub {
         }
         let mut rooms = self.rooms.lock().unwrap();
         let st = rooms.get_mut(room_id).context("комната не найдена")?;
+        anyhow::ensure!(st.room.shtab_direct.is_none_or(|agent| target.agent() == Some(agent)),
+            "{}", crate::words::say("В личном чате нельзя сменить собеседника.", "You can't change the recipient in a direct chat."));
         let mut room = st.room.clone();
         room.default_target = target;
         room.moved_from = from.filter(|agent| target.agent().is_some_and(|next| next != *agent));

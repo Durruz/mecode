@@ -26,6 +26,8 @@ Mecode also opens right in Telegram, with a button in your own bot. No code is n
 
 When an agent finishes, asks a question or stops with an error, the bot writes to you. While you work in the Mecode window on the computer it stays silent, and starts a minute and a half after you last moved the mouse. The message holds the name of the chat and what happened; the conversation itself does not go to Telegram. If you do not see the messages, check that the chat with the bot is not muted.
 
+On a phone the **Штаб** (Shtab) tile opens Shtab in place of the chat. Dot and Claude Duet open in the phone browser at their fixed site addresses; the separate window and signing in to accounts are not available there.
+
 ## What you cannot do from a phone
 
 Open a terminal, install programs and plugins, see keys, sign in to a new account or connect another phone. These stay on the computer: a phone can be lost, and agents may have full access to files.

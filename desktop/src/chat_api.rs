@@ -89,6 +89,7 @@ pub struct Connection {
     id: Option<AgentId>,
     base_url: String,
     models: Vec<String>,
+    model_efforts: Option<Vec<(String, Vec<String>)>>,
     name: String,
     alias: String,
     key: Option<String>,
@@ -104,6 +105,7 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
         id,
         base_url,
         models,
+        model_efforts,
         name,
         alias,
         key,
@@ -117,7 +119,10 @@ pub fn chat_save(hub: State<'_, Arc<Hub>>, connection: Connection) -> Result<Str
     if remove_key && key.is_some() {
         return Err("Выберите удаление или замену ключа".into());
     }
+    let mut model_efforts = model_efforts.unwrap_or_else(|| old.as_ref().map(|api| api.model_efforts.clone()).unwrap_or_default());
+    model_efforts.retain(|(id, _)| models.contains(id));
     let api = ChatApi {
+        model_efforts,
         base_url,
         models,
         generation: None,

@@ -178,6 +178,41 @@ def check(page, folder, url):
     write(camera, "Сколько топлива?")
     camera.locator(".cw-turn").get_by_text("Ждёт ответа из «Построй кольца»").wait_for()
     assert camera.get_attribute("data-state") == "wait"
+
+    # Строка работы по ширине совпадает с полем ввода: узкое, широкое и развёрнутое окно.
+    def turn_edges(chat):
+        turn = chat.locator(".cw-turn")
+        turn.wait_for(state="visible")
+        box = turn.bounding_box()
+        field = chat.locator(".composer-area").bounding_box()
+        assert box and field, (box, field)
+        assert turn.evaluate("""el=>{
+            const feed = el.closest(".conversation").querySelector(".feed");
+            const style = getComputedStyle(el), messages = getComputedStyle(feed);
+            const middle = x => { const box = x.getBoundingClientRect(); return box.left + box.width / 2; };
+            return style.paddingLeft === messages.paddingLeft && style.paddingRight === messages.paddingRight
+                && Math.abs(el.offsetWidth - feed.offsetWidth) <= 1 + feed.parentElement.offsetWidth - feed.parentElement.clientWidth
+                && Math.abs(middle(el) - middle(feed)) <= 1 && Math.abs(middle(el) - middle(el.parentElement)) <= 1;
+        }"""), "строка работы должна совпадать с отступами ленты и стоять по центру"
+        assert abs(box["x"] - field["x"]) <= 1, (box, field)
+        assert abs(box["x"] + box["width"] - field["x"] - field["width"]) <= 1, (box, field)
+
+    turn_edges(camera)
+    original = camera.evaluate("el=>el.style.width")
+    for width in ("420px", "1300px"):
+        camera.evaluate("(el,w)=>{el.style.width=w}", width)
+        page.wait_for_timeout(250)
+        turn_edges(camera)
+    camera.evaluate("(el,w)=>{el.style.width=w}", original)
+    page.wait_for_timeout(250)
+    turn_edges(camera)
+    camera.get_by_role("button", name="Развернуть").click()
+    page.wait_for_timeout(300)
+    turn_edges(page.locator(".canvas-window.is-full"))
+    page.locator(".canvas-window.is-full").get_by_role("button", name="Свернуть").click()
+    page.wait_for_timeout(300)
+    print("PASS строка работы совпадает с полем ввода в узком, широком и развёрнутом окне", flush=True)
+
     page.wait_for_timeout(1000)
     page.screenshot(path="target/canvas-wait.png", animations="disabled")
     arrived(before + 1)

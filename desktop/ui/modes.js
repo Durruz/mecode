@@ -608,8 +608,9 @@ function modeResultTitle(message) {
   return pair ? pairTitle(pair)[1] : pilot ? pilotTitle(pilot)[1] : "";
 }
 
-async function pickChatMode(mode, place) {
+async function pickChatMode(mode, place = mainPlace) {
   closeComposerPopover(true);
+  if (Object.values(modes).some(item => item.holds?.(rooms.get(place.id)))) return;
   const reason = modes[mode]?.reason();
   if (reason) return openSettings("providers");
   setChatMode(place.id, mode);

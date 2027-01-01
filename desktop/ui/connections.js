@@ -158,7 +158,7 @@ async function renderConnections(page,localOnly=false) {
       status.classList.toggle("failed",error);
       status.textContent=text;
     }
-    const tuning=modelTuning({saved:prior?.tuning,old:api?.generation,models:()=>[...new Set([model.value.trim(),...available].filter(Boolean))],
+    const tuning=modelTuning({saved:prior?.tuning,modelEfforts:api?.model_efforts,old:api?.generation,models:()=>[...new Set([model.value.trim(),...available].filter(Boolean))],
       run:fn=>task(fn),report,check:(id,value)=>settingInvoke("chat_check",{...args(),model:id,tuning:value})});
     function drawCatalog(){
       const q=model.value.trim().toLowerCase();
@@ -319,7 +319,7 @@ async function renderConnections(page,localOnly=false) {
       form.disabled=true;
       const savedId=await settingInvoke("chat_save",{connection:{
         id,name:name.value.trim(),alias:alias.value.trim(),base_url:data.baseUrl,
-        models,tuning:tuning.value(),key:data.key,remove_key:remove.checked
+        models,model_efforts:tuning.efforts(),tuning:tuning.value(),key:data.key,remove_key:remove.checked
       }});
       key.value="";
       if(!savedId)return;

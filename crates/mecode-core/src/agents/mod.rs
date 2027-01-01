@@ -22,6 +22,7 @@ pub mod tuning;
 
 /// Scope only the child process, never the environment of Mecode or another agent.
 pub(crate) fn apply_account(cmd: &mut tokio::process::Command, agent: crate::AgentId, home: Option<&std::path::Path>) {
+    cmd.env("MECODE_MANAGED_TURN","1");
     let Some(home) = home else { return };
     match agent {
         crate::AgentId::Codex => {

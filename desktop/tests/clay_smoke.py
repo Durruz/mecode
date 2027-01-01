@@ -68,7 +68,7 @@ def check(page, folder, _url):
 
     # Верхний ряд один: «Проект», колокольчик и «⋯» чата. Каждая прежняя кнопка осталась пунктом меню с подписью.
     bar, about, switch = page.locator(".topbar"), page.locator("#project-menu"), page.locator("#open-project-menu")
-    hidden = {"open-cloud": "cloud", "open-services": "services", "open-monitor": "monitor", "open-project-files": "files", "open-tasks": "tasks",
+    hidden = {"open-services": "services", "open-monitor": "monitor", "open-project-files": "files", "open-tasks": "tasks",
               "open-preview": "browser", "open-run-review": "changes", "open-changes": "commit", "split-toggle": "split", "inspector-toggle": "panel"}
     rows = lambda: about.locator(".pm-item:visible").evaluate_all("rows=>rows.map(row=>row.dataset.item)")
     assert not any(page.locator("#" + key).is_visible() for key in hidden)

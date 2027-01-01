@@ -192,3 +192,7 @@
 
 #sidebar :is(.history-stack,.room-group-title).drop-over { outline:2px solid var(--accent); outline-offset:-2px; background:var(--selected); }
 #sidebar .history-group-label { min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+
+/* Штаб перекрывает открытый чат, не меняя его размеров и прокрутки. */
+.shtab-open #chat-panes { isolation:isolate; }
+#chat-panes > #shtab-panel { position:absolute; inset:0; z-index:6; min-width:0; }

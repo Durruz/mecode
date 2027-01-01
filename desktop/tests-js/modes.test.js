@@ -92,6 +92,26 @@ test("Режимы: пока работа идёт, сообщение допо�
   assert.equal(ctx.shownMode(room), "pair", "видно тот режим, который работает");
 });
 
+test("Режимы: выбор режима не меняют, пока чат держит работу", async () => {
+  const closed = [];
+  const {ctx, asked} = modesContext({closeComposerPopover: () => closed.push("закрыли"), draft: {dataset: {}, focus() {}},
+    composer: {classList: {toggle() {}}}});
+  // Без места — главный чат: режим выбирается в нём.
+  ctx.pickChatMode("pair");
+  await settled();
+  assert.equal(ctx.chatMode("r1"), "pair", "выбор без места достался главному чату");
+  assert.deepEqual(plain(asked), [["PUT", "/api/rooms/r1/mode", {doer: "claude", reviewer: "codex", max_rounds: 2, kind: "pair"}]]);
+  // Пока идёт команда, режим не меняют: меню закрылось, к ядру запрос не ушёл.
+  asked.length = 0;
+  ctx.rooms.get("r1").teams = [{run: "run", ready: true}];
+  const before = closed.length;
+  ctx.pickChatMode("autopilot");
+  await settled();
+  assert.equal(ctx.chatMode("r1"), "pair", "режим не сменился");
+  assert.equal(asked.length, 0, "запрос PUT /mode не уходит");
+  assert.equal(closed.length, before + 1, "меню закрылось");
+});
+
 test("Режимы: провода соседей идут дугой, дальний выше ближнего, между рядами — сверху вниз", () => {
   const {ctx} = modesContext();
   const box = (x, y) => ({x, y, w: 100, h: 50}), top = path => Number(path.split(" ")[2].split(/[ C]/)[0]);

@@ -5,7 +5,7 @@ const plannedRooms = new Set();
 const fileLimit = 100 * 1024 * 1024;
 const resolvingFiles = new Map();
 const effortLabels = {
-  low: tr("Низкое"), medium: tr("Среднее"), high: tr("Высокое"),
+  none: tr("Выключено"), minimal: tr("Минимальное"), low: tr("Низкое"), medium: tr("Среднее"), high: tr("Высокое"),
   xhigh: tr("Очень высокое"), max: tr("Максимум"), ultra: tr("Ультра"), ultracode: tr("Ультракод"), persistent:"Persistent"
 };
 const composerPanels = {
@@ -31,15 +31,22 @@ function modelEntries(agent, roomId = activeId) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
   if (provider?.chat_api || provider?.claude_api) {
-    // Уровень уходит в запрос в любом режиме. Остальные уровни и параметры — в настройке модели у подключения.
-    const efforts = provider.chat_api ? ["low", "medium", "high"] : [];
-    return visible.map((id,i)=>({id,name:provider.model_names?.[id] || id,is_default:i===0,efforts}));
+    return visible.map((id, i) => ({
+      id, name: provider.model_names?.[id] || id, is_default: i === 0,
+      efforts: provider.chat_api ? chatEfforts(provider, id) : []
+    }));
   }
   if (provider?.freehand) {
     const edit = modelEdit?.agent === agent ? modelEdit : null;
     return freehandEntries(visible, edit?.catalog, edit?.model);
   }
   return visible ? visible.map((id, index) => ({ id, name: id, is_default: index === 0, efforts: ["low", "medium", "high"] })) : window.cliAccounts?.catalog?.(agent,roomId,modelCatalog?.[agent]||[]) ?? modelCatalog?.[agent] ?? [];
+}
+
+// Ядро учитывает и каталог, и сохранённую настройку. Пустой список оставляет только «Авто».
+function chatEfforts(provider, id) {
+  const levels = provider.model_efforts?.[id];
+  return Array.isArray(levels) ? levels : ["low", "medium", "high"];
 }
 
 // Профиль подключения модели: OpenAI Chat Completions или Anthropic Messages.
@@ -132,7 +139,9 @@ function composerAgentSettings(room, agent = composerAgent) {
     const enabled = !!room.chat_tools?.includes(agent);
     const full = enabled && settings.permission === "full";
     const access = providerPermissions(agent).includes("edits") ? {enable_files:enabled} : {};
-    return {...settings, ...access, model:selected?settings.model:visible[0], effort:full||provider.chat_api?settings.effort||"":"", permission:enabled?settings.permission:"read", fast:false};
+    const model = selected ? settings.model : visible[0];
+    const allowed = provider.chat_api ? chatEfforts(provider, model).includes(settings.effort) : full;
+    return {...settings, ...access, model, effort:allowed ? settings.effort || "" : "", permission:enabled?settings.permission:"read", fast:false};
   }
   return { ...settings, model: selected ? settings.model : visible[0], effort: settings.effort || "", fast: false };
 }
@@ -758,7 +767,7 @@ async function persistPermission(id, agent, current, mode, isCurrent) {
   const next = { ...current, permission: mode === "text" ? "read" : mode };
   if (isModelApi(agent) && providerPermissions(agent).includes("edits")) {
     next.enable_files = mode !== "text";
-    if (mode !== "full") next.effort = "";
+    if (mode !== "full" && !providerInfo.get(agent)?.chat_api) next.effort = "";
   }
   await persistAgent(id, agent, next);
 }
@@ -1532,10 +1541,6 @@ function initializeFileDrop() {
   });
 }
 
-// Длинный вставленный текст не раздувает поле ввода, а прикрепляется файлом paste.txt (как в bb).
-const PASTE_MIN_CHARS = 1000;
-const PASTE_MIN_LINES = 15;
-
 function uniqueAttachmentName(files, wanted) {
   const taken = new Set(files.map((entry) => entry.file.name));
   if (!taken.has(wanted)) return wanted;
@@ -1554,16 +1559,16 @@ function handleDraftPaste(event, id = activeId) {
   if (!data) return;
   const pastedFiles = [...(data.files || [])];
   const text = data.getData("text/plain") || "";
-  const longText = text.length >= PASTE_MIN_CHARS || text.split("\n").length >= PASTE_MIN_LINES;
-  if (!pastedFiles.length && !longText) return;
+  // Текст любой длины остаётся в поле: его видно и можно поправить. Прикрепляются только файлы.
+  if (!pastedFiles.length) return;
   event.preventDefault();
+  if (text) document.execCommand("insertText", false, text);
   const added = [];
   for (const file of pastedFiles) {
     if (file.size > fileLimit) { added.push(file); continue; }
     const wanted = file.name && file.name !== "image.png" ? file.name : file.type.startsWith("image/") ? `image.${file.type.slice(6) || "png"}` : "file";
     added.push(file.name === wanted ? file : new File([file], wanted, { type: file.type }));
   }
-  if (longText) added.push(new File([text], "paste.txt", { type: "text/plain" }));
   void addDraftFiles(id, added, new Set(), true);
 }
 

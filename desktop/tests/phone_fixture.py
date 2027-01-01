@@ -123,8 +123,13 @@ class Telegram:
                 data = json.dumps({"ok": True, "result": result}).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                try:
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    # Disconnecting the test bot cancels its pending long poll.
+                    if method != "getUpdates":
+                        raise
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True

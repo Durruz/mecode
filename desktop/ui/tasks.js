@@ -105,7 +105,10 @@ async function renderTasksPanel(content) {
     const entry = node('div', 'team-launch');
     const text = node('div');
     text.append(node('strong','',tr('Команда')), node('small','',modeTexts.team));
-    entry.append(text, settingsButton(tr('Выбрать'), () => pickChatMode('team'), 'bb-button'));
+    // Пока чат держит режим, режим не меняют: работа идёт, её не перебивают.
+    const pick = settingsButton(tr('Выбрать'), () => pickChatMode('team', modePlace(source.id)), 'bb-button');
+    pick.disabled = Boolean(Object.values(modes).some(item => item.holds?.(source)));
+    entry.append(text, pick);
     page.append(entry, renderTaskBoard(source));
   }
   const create = settingsButton(tr("Создать рабочую копию"), async () => {

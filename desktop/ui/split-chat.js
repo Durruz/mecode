@@ -389,11 +389,13 @@ try { gridStored = JSON.parse(localStorage.getItem(gridKey)); } catch {}
 let gridRestored=false, gridVertical=!!gridStored?.vertical;
 let gridRatio=Math.max(25,Math.min(75,Number(gridStored?.ratio)||50));
 // Окна доски — такие же панели чатов, только лежат на холсте.
-function paneFor(id) { return id && (chatPanes.find(pane=>pane.id===id) || window.mecodeCanvas?.paneFor(id)); }
-function paneAt(element) { return chatPanes.find(pane=>pane.root.contains(element)) || window.mecodeCanvas?.paneAt(element); }
+// Чат сбоку от комнаты «Штаба» — ещё одна такая панель.
+function deskPane() { return window.mecodeShtab?.pane?.() || null; }
+function paneFor(id) { return id && (chatPanes.find(pane=>pane.id===id) || (deskPane()?.id===id ? deskPane() : null) || window.mecodeCanvas?.paneFor(id)); }
+function paneAt(element) { return chatPanes.find(pane=>pane.root.contains(element)) || (deskPane()?.root.contains(element) ? deskPane() : null) || window.mecodeCanvas?.paneAt(element); }
 // Чат, с которым работают инструменты справа и кнопка рабочей папки: открытый, а на доске — выбранное окно.
 function toolRoom() { return activeId || window.mecodeCanvas?.current() || null; }
-function openPanes() { return [...chatPanes.filter(pane=>pane.id),...(window.mecodeCanvas?.panes() || [])]; }
+function openPanes() { return [...chatPanes.filter(pane=>pane.id),...(deskPane()?.id ? [deskPane()] : []),...(window.mecodeCanvas?.panes() || [])]; }
 function createChatPanes() {
   const template=$("split-chat");
   SplitChat.template=template.cloneNode(true); // чистая разметка для окон доски

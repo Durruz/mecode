@@ -35,6 +35,9 @@ mod previews;
 mod push;
 mod remote;
 mod skills;
+mod shtab;
+mod events;
+mod shtab_mcp;
 mod telegram;
 
 pub use computer::computer_bridge;
@@ -77,6 +80,8 @@ fn router_with_origin(
         .route("/mecode.webmanifest", get(web_manifest))
         .route("/mecode.png", get(web_icon))
         .route("/api/events", get(events))
+        .route("/api/shtab/mcp",post(shtab_mcp::local)
+            .layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(1<<20)).layer(axum::Extension(shtab_mcp::Gate::default())))
         .merge(api_routes());
     let router = match push {
         Some(push) => router.merge(push.routes()),
@@ -171,6 +176,8 @@ fn api_routes() -> Router<Arc<Hub>> {
         .merge(files::routes())
         .merge(mcp_api::routes())
         .merge(computer::routes())
+        .merge(shtab::routes())
+        .route("/api/shtab/hook", post(shtab::hook).layer(axum::extract::DefaultBodyLimit::max(4096)))
 }
 
 /// Запускает сервер на 127.0.0.1:<port>. Возвращает фактический адрес (port 0 = любой свободный).
@@ -283,7 +290,7 @@ async fn guard(
         }
     }
     // Агенты приходят со своим ключом, его проверяет сам вход.
-    let agent = req.uri().path() == mecode_core::computer::PATH && req.method() == Method::POST;
+    let agent = matches!(req.uri().path(),mecode_core::computer::PATH | "/api/shtab/hook" | "/api/shtab/mcp") && req.method() == Method::POST;
     if !agent && !keys.allow(&req) {
         let error = "Нужен ключ доступа. Откройте Mecode по ссылке из окна сервера: ключ меняется при каждом запуске.";
         return refuse(req, (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))).await;

@@ -172,6 +172,7 @@ window.mecodeViews = (() => {
     dismissMenu();
     if (projectsOpen) setProjectsView(false);
     window.mecodeCloud?.close();
+    window.mecodeShtab?.close?.();
     closeDrawers();
     if (view === "chat") expanded = false;
     const changed = current !== view, leaving = changed && current === "canvas";
@@ -201,7 +202,7 @@ window.mecodeViews = (() => {
   fit();
   layout();
   $("open-run-review").addEventListener("click", () => show("review"));
-  return { sync, show, leaveCanvas, toggleMinimal, isMinimal: () => minimal, isOpen: () => !["chat", "canvas"].includes(current), // Проекты, Duet и Dot занимают место чата: список, из которого их открыли, не остаётся поверх.
+  return { sync, show, leaveCanvas, toggleMinimal, isMinimal: () => minimal, isOpen: () => !["chat", "canvas"].includes(current), // Проекты, Штаб и облачные сайты занимают место чата: список, из которого их открыли, не остаётся поверх.
     close: () => { if (current !== "chat") show("chat"); else closeDrawers(); },
     preview: path => show("project", path), revealChat };
 })();

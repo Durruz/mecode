@@ -1,6 +1,7 @@
 /* Clay — оформление по умолчанию: тёплый нейтральный фон, воздух вокруг текста и терракота только там, где нужно действие.
    Подключается последним, специфичность переменных та же, что у остальных дизайнов. */
-:root[data-design=clay][data-mode][data-palette] {
+:root[data-design=clay][data-mode][data-palette],
+#shtab-panel[data-theme] {
   --page: #262624;
   --panel: #1f1e1d;
   --raised: #30302e;
@@ -27,7 +28,8 @@
   --clay-serif: "Sitka Display", "Sitka Heading", Georgia, "Times New Roman", serif;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
-:root[data-design=clay][data-mode=light][data-palette] {
+:root[data-design=clay][data-mode=light][data-palette],
+#shtab-panel[data-theme=day] {
   --page: #faf9f5;
   --panel: #f3f1ea;
   --raised: #ffffff;
