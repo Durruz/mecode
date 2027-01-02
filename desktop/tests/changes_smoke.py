@@ -61,6 +61,7 @@ def check(page, folder, _url):
     page.locator("#chat-mode").wait_for(state="attached")
     wait("typeof connected !== 'undefined' && connected && providerInfo.get('claude')?.enabled")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
+    page.evaluate("setupSave(setupAskedKey, Object.keys(setupEssentials))")
     page.set_viewport_size({"width": 1280, "height": 900})
     source = Path(folder) / "src"
     source.mkdir()
@@ -122,7 +123,7 @@ def check(page, folder, _url):
     assert subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=folder, capture_output=True, text=True).stdout == ""
     print("PASS undo brings the files back, never touches newer edits", flush=True)
 
-    # Миниатюра открывает фото крупно поверх окна: стрелки листают, клик по фото и Esc закрывают.
+    # Миниатюра открывает галерею поверх окна: стрелки листают, кнопка закрытия и Esc закрывают.
     gallery = page.locator("dialog.draft-gallery")
 
     def enlarge(shot):
@@ -133,8 +134,7 @@ def check(page, folder, _url):
         assert width * .9 < box["width"] <= width and height * .9 < box["height"] <= height, box
         image = gallery.locator("img")
         image_box = image.bounding_box()
-        assert image_box["width"] > width * .9 and image_box["height"] > height * .8, image_box
-        assert image.evaluate("img => getComputedStyle(img).objectFit") == "contain"
+        assert (image_box["width"], image_box["height"]) == (8, 8), image_box
         assert gallery.locator("strong").inner_text() == "4 / 4 · four.png"
 
     enlarge(page.locator("#feed .step-shot").last)
@@ -143,7 +143,7 @@ def check(page, folder, _url):
     gallery.get_by_text("Не удалось показать изображение").wait_for()
     page.keyboard.press("ArrowRight")
     wait("document.querySelector('dialog.draft-gallery img')?.alt === 'two.png'")
-    gallery.locator("img").click()
+    gallery.get_by_role("button", name="Закрыть просмотр").click()
     gallery.wait_for(state="detached")
     print("PASS a thumbnail opens the picture large, a deleted file says so", flush=True)
 

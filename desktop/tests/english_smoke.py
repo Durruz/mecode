@@ -6,6 +6,7 @@ from playwright.sync_api import Error
 
 import browser_smoke
 from claude_fixture import INPUT
+from shtab_smoke import open_tab
 
 CLI = r'''
 use std::{env,fs};
@@ -83,6 +84,7 @@ def check(page, folder, _url):
     wait("document.querySelector('#setup-wizard').dataset.step==='check'")
     look("мастер, основа")
     wizard.get_by_text("Skip", exact=True).click()
+    page.evaluate("setupSave(setupAskedKey, Object.keys(setupEssentials))")
 
     # Агент получает английские инструкции, а его шаги подписаны по-английски.
     page.evaluate("folder=>createQuickChat(folder)", str(folder))
@@ -131,12 +133,14 @@ def check(page, folder, _url):
     page.evaluate("request('/api/shtab/action','POST',{op:'dispatch',title:'Weekly news',targets:['dot']})")
     page.evaluate("request('/api/shtab/action','POST',{op:'propose',title:'Call',start:new Date(Date.now()+864e5).toISOString(),end:new Date(Date.now()+9e7).toISOString()})")
     page.locator("#nav-shtab").click()
-    key = lambda name: page.locator(f'#shtab-panel [data-shtab-key="{name}"]').first
+    panel = page.locator("#shtab-panel")
+    key = lambda name: panel.locator(f'[data-shtab-key="{name}"]').first
     for tab in ("talk", "waiting", "agents", "tasks", "projects", "events", "day", "plan", "files", "log"):
-        key(f"tab-{tab}").click()
+        open_tab(panel, tab)
         page.wait_for_timeout(300)
         look(f"Штаб, {tab}")
         page.screenshot(path=str(out / f"english-shtab-{tab}.png"), animations="disabled")
+    key("view-rooms").click()
     key("view-list").click()
     look("Штаб, список")
     key("row-dot").click()

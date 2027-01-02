@@ -241,6 +241,7 @@ class SplitChat {
   }
 
   updateHistoryNavigation() {
+    if (!this.root.isConnected) return;
     updateJumpButton(this);
     syncChatTimeline(this);
   }

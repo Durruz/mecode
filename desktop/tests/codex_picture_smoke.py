@@ -147,8 +147,15 @@ def check(page, folder, _url):
     page.mouse.move(x - 70, y, steps=4)
     page.mouse.up()
     assert area.evaluate("el=>el.scrollLeft") > before
-    gallery.get_by_role("button", name="По размеру окна").click()
-    assert abs(photo.bounding_box()["width"] - fitted) <= 1
+    fit = gallery.get_by_role("button", name="По размеру окна")
+    fit.click()
+    assert fit.get_attribute("aria-pressed") == "true"
+    actual, expected = photo.evaluate("""img => {
+      const viewport = img.closest('.gallery-viewport');
+      return [img.getBoundingClientRect().width,
+        Math.min(img.naturalWidth, viewport.clientWidth, viewport.clientHeight * img.naturalWidth / img.naturalHeight) * (viewport.currentCSSZoom || 1)];
+    }""")
+    assert abs(actual - expected) <= 1, (actual, expected)
     call = gallery.get_by_role("button", name="Показать в Проводнике").evaluate("""async button=>{
         const real=settingInvoke;let got;settingInvoke=async(name,args)=>{got=[name,args]};
         try{button.click();await Promise.resolve();return got}finally{settingInvoke=real}

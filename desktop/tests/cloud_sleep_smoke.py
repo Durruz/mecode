@@ -75,6 +75,11 @@ def check(page, folder, _url):
     second = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
     third = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
     fourth = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
+    page.locator("#nav-shtab").click()
+    panel = page.locator("#shtab-panel")
+    panel.locator('[data-shtab-key="view-rooms"]').click()
+    panel.locator('[data-shtab-key="view-list"]').click()
+    panel.locator(f'[data-shtab-key="row-{fourth}"]').wait_for()
 
     def show_dot(id, title):
         page.evaluate("([id, title]) => mecodeCloud.open(id, title)", [id, title])

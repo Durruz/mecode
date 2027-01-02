@@ -121,7 +121,7 @@ def check(page, folder, _url):
 
     # Разделы: каждый открывается и ничего не вылезает за край.
     for tab in ("agents", "tasks", "projects", "events", "day", "plan", "files", "log"):
-        key("tab-" + tab).click()
+        open_tab(panel, tab)
         page.wait_for_timeout(150)
         over = page.evaluate("() => { const s = document.querySelector('#shtab-panel .shtab-section'); return s.scrollWidth - s.clientWidth; }")
         assert panel.locator(f".shtab-section--{tab}").count() == 1 and over <= 0, (tab, over)

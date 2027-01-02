@@ -246,11 +246,12 @@ class Window:
         self.shots = Path("target/window-tests")
         self.name = Path(sys.argv[0]).stem.removesuffix("_smoke")
         self.errors = []
-        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.on("pageerror", lambda e: self.errors.append(e.stack or str(e)))
         page.set_default_timeout(15000)
         page.locator("#chat-mode").wait_for(state="attached")
         self.wait("typeof connected !== 'undefined' && connected && ['claude','codex'].every(id=>providerInfo.get(id)?.enabled)")
         page.locator("#setup-wizard").get_by_text("Skip" if english else "Пропустить", exact=True).click()
+        page.evaluate("setupSave(setupAskedKey, Object.keys(setupEssentials))")
         self.api = page.evaluate("""async base=>{const id=await settingInvoke('chat_save',{connection:{id:null,name:'DeepSeek',alias:'deep',base_url:base,
             models:['deep-chat','deep-reasoner'],key:null,remove_key:false}});await loadAcpProfiles();return id}""", agents.url)
         page.evaluate("chooseDesign('clay')")

@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 import agent_steps_smoke
 import browser_smoke
 from claude_fixture import INPUT
@@ -58,7 +60,8 @@ def check(page, folder, _url):
     assert not hub.evaluate("button=>button.hasAttribute('data-waits')")
     hub.click()
     rows = menu.locator(".work-now")
-    assert rows.count() == 2 and page.locator("dialog[open]").count() == 0, "список открывается без отдельного окна"
+    expect(rows).to_have_count(2)
+    assert page.locator("dialog[open]").count() == 0, "список открывается без отдельного окна"
     texts = rows.all_inner_texts()
     assert any("Тесты корзины" in text and "Прогнать тесты ядра" in text for text in texts), texts
     assert any("Правки сайта" in text and "index.html" in text for text in texts), texts
