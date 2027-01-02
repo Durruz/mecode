@@ -51,8 +51,8 @@ impl Hub {
         let token = api.access_token(&self.drive_credentials()?).await?;
         let mut folder = api.select(&token, value).await?;
         self.change_desk(|desk| {
-            if let Some(old) = &desk.drive {
-                if old.id == folder.id { folder.agents.clone_from(&old.agents); }
+            if let Some(old) = &desk.drive && old.id == folder.id {
+                folder.agents.clone_from(&old.agents);
             }
             desk.drive = Some(folder);
             Ok(())

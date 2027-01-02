@@ -416,14 +416,13 @@ impl Hub {
             .filter(|turn| turn.question.is_some()).filter_map(|turn| turn.run.as_deref()).collect();
         let mut asking = std::collections::HashSet::new();
         for task in &stored.tasks {
-            if let Some((id, question)) = task.agent_id.as_ref().zip(stored.shared.chat_questions.get(&task.id)) {
-                if let Some(text) = question["text"].as_str() {
-                    asking.insert(id.as_str());
-                    events.push(FeedEvent {
-                        id: format!("{}:question", task.id), agent_id: id.clone(), task_id: Some(task.id.clone()),
-                        text: safe_line(text, QUESTION_CHARS), at: task.updated_at, kind: Some(FeedEventKind::Question),
-                    });
-                }
+            if let Some((id, question)) = task.agent_id.as_ref().zip(stored.shared.chat_questions.get(&task.id))
+                && let Some(text) = question["text"].as_str() {
+                asking.insert(id.as_str());
+                events.push(FeedEvent {
+                    id: format!("{}:question", task.id), agent_id: id.clone(), task_id: Some(task.id.clone()),
+                    text: safe_line(text, QUESTION_CHARS), at: task.updated_at, kind: Some(FeedEventKind::Question),
+                });
             }
         }
         for agent in &agents {

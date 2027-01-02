@@ -5,6 +5,7 @@ use mecode_core::{Hub, shtab_drive::{DriveStatus, SCOPES}};
 static AUTHORIZATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Аргументы передаются как поля вызова Tauri.
 pub async fn shtab_drive(
     window: tauri::WebviewWindow,
     hub: tauri::State<'_, Arc<Hub>>,
