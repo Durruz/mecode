@@ -754,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn active_run_lock_prevents_recovery_until_process_exits() {
+    fn active_run_lock_prevents_recovery_until_released() {
         let directory = std::env::temp_dir().join(format!(
             "mecode-workflow-test-{}-{}",
             std::process::id(),
@@ -784,6 +784,8 @@ mod tests {
         lock.lock().unwrap();
         workflows.save(&run).unwrap();
         assert_eq!(workflows.list().unwrap()[0].status, WorkflowStatus::Queued);
+        // A fork in another test can briefly keep the file descriptor alive on Unix.
+        lock.unlock().unwrap();
         drop(lock);
         let recovered = &workflows.list().unwrap()[0];
         assert_eq!(recovered.status, WorkflowStatus::Failed);
