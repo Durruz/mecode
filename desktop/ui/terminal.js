@@ -168,10 +168,10 @@ function refreshTerminalAppearance() {
   }
 }
 
-function openTerminalPanel(mode = "manual") {
+function openTerminalPanel(mode = "manual", trigger = $("inspector-toggle")) {
   terminalMode = mode;
   const inspector = $("inspector");
-  setPanelVisibility(inspector, true, $("inspector-toggle"));
+  setPanelVisibility(inspector, true, trigger);
   selectPanel("terminal");
   setTimeout(focusTerminal, 120);
 }

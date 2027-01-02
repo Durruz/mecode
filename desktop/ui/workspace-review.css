@@ -144,11 +144,6 @@
 .wr-plan { display: grid; gap: 4px; margin: 0; padding-left: 22px; color: var(--body); }
 
 /* «Развернуть» и «Закрыть» не занимают отдельного ряда: они стоят в строке итога. */
-.shell[data-work-view=review] #work-view { position: relative; grid-template-rows: minmax(0, 1fr); }
-.shell[data-work-view=review] #work-view-tools { position: absolute; z-index: 3; top: 5px; right: 8px; width: auto; min-height: 0; padding: 0; border: 0; background: none; }
-.shell[data-work-view=review] .wr-run { min-height: 24px; }
-.shell[data-work-view=review] .wr-run-line { padding-right: 76px; }
-
 /* Замечание к строке: кнопка появляется у строки, строка с замечанием отмечена. */
 .wr-diff .review-line { position: relative; }
 .wr-diff .review-pick { position: sticky; left: 2px; z-index: 1; display: grid; place-items: center; width: 18px; height: 18px; margin: 1px -20px 0 2px; padding: 0; border: 0; border-radius: 5px; background: var(--accent); color: var(--accent-ink); opacity: 0; }

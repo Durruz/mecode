@@ -5,7 +5,7 @@ from pathlib import Path
 import browser_smoke
 from accounts_codex_smoke import CLI
 from claude_fixture import INPUT
-from shtab_smoke import wait_for
+from shtab_smoke import open_tab, wait_for
 
 SHOTS = Path("target/window-tests")
 
@@ -56,7 +56,7 @@ def check(page, folder, _url):
     key = lambda name: panel.locator(f'[data-shtab-key="{name}"]')
 
     # Один вопрос: над полем видно, кто ответит, ответ приходит в ту же ленту.
-    key("tab-talk").click()
+    open_tab(panel, "talk")
     key("talk-direct-" + dot).get_by_text("На сайте").wait_for()
     key("talk-input").fill("@codex привет, проверка связи")
     panel.locator(".shtab-talk-next").get_by_text("Ответит Codex").wait_for()
@@ -143,6 +143,7 @@ def check(page, folder, _url):
     key("room-back").click()
 
     # Адрес наружу открывает только нажатие, и его можно закрыть.
+    key("view-rooms").click()
     key("view-list").click()
     key("row-" + dot).click()
     key("card-links").click()
@@ -184,7 +185,7 @@ def check(page, folder, _url):
     page.keyboard.press("Escape")
 
     # Длинная лента. Следуем за ответами, пока не начали читать историю.
-    key("tab-talk").click()
+    open_tab(panel, "talk")
     feed = panel.locator(".shtab-talk-feed")
     gap = lambda: feed.evaluate("el => el.scrollHeight - el.clientHeight - el.scrollTop")
     def say(number):

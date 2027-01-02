@@ -207,6 +207,8 @@ function fold(events) {
     if (
       current &&
       current.agent_id === event.agent_id &&
+      current.task_id === event.task_id &&
+      current.kind === event.kind &&
       current.text === event.text
     ) {
       current.count += 1;

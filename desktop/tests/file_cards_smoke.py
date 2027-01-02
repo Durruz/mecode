@@ -38,12 +38,14 @@ def check(page, folder, _url):
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
     ready = folder / "Готово (31 декабря)"
     ready.mkdir()
-    for name, size in {"Защита.pptx": 2048, "Рассказ.txt": 300, "Отчёт.pdf": 4096, "setup.exe": 9000, "ярлык.lnk": 10}.items():
+    for name, size in {"Защита.pptx": 2048, "Рассказ.txt": 300, "Отчёт.pdf": 4096, "setup.exe": 9000, "ярлык.lnk": 10, "mecode-setup.exe": 5000}.items():
         (ready / name).write_bytes(b"x" * size)
     (folder / "app.js").write_text("let a = 1\n" * 30, "utf8")
     link = lambda name: f"[{name}](<{(ready / name).as_posix()}>)"
     text = (f"Собрал презентацию {link('Защита.pptx')}, код поправил в [app.js]({(folder / 'app.js').as_posix()}:12), а описание лежит в {link('Рассказ.txt')}.\n\n"
-            f"{link('Рассказ.txt')}\n\n- {link('Отчёт.pdf')}\n- {link('setup.exe')}\n- {link('нет такого.docx')}\n- {link('ярлык.lnk')}")
+            f"{link('Рассказ.txt')}\n\n- {link('Отчёт.pdf')}\n- {link('setup.exe')}\n- {link('нет такого.docx')}\n- {link('ярлык.lnk')}"
+            # Установщик часто называют путём в обратных кавычках: это тоже готовый файл.
+            f"\n\nУстановщик: `{ready / 'mecode-setup.exe'}` (собран только что), исходник `{folder / 'app.js'}`, а `{ready / 'пропал.exe'}` уже удалён.")
     lines = [{"type": "assistant", "message": {"content": [{"type": "text", "text": text}], "usage": {"input_tokens": 100}}},
              {"type": "result", "is_error": False, "modelUsage": {"m": {"contextWindow": 200000}}}]
     (folder.parent / "answer.jsonl").write_text("\n".join(json.dumps(line, ensure_ascii=False) for line in lines), "utf8")
@@ -54,8 +56,8 @@ def check(page, folder, _url):
     cards = page.locator("#feed .file-card")
     cards.nth(3).wait_for()
     # Файла «нет такого.docx» на диске нет: вместо карточки осталась ссылка. Код среди фразы тоже ссылка.
-    wait("document.querySelectorAll('#feed .file-card').length===5&&[...document.querySelectorAll('#feed .file-card small')].every(e=>/Б$/.test(e.textContent))")
-    assert cards.locator("strong").all_inner_texts() == ["Защита.pptx", "Рассказ.txt", "Отчёт.pdf", "setup.exe", "ярлык.lnk"]
+    wait("document.querySelectorAll('#feed .file-card').length===6&&[...document.querySelectorAll('#feed .file-card small')].every(e=>/Б$/.test(e.textContent))")
+    assert cards.locator("strong").all_inner_texts() == ["Защита.pptx", "Рассказ.txt", "Отчёт.pdf", "setup.exe", "ярлык.lnk", "mecode-setup.exe"]
     assert cards.locator("small").all_inner_texts()[:2] == ["Презентация PPTX · 2 КиБ", "Файл TXT · 300 Б"]
     visible = page.locator("#feed .markdown-link").evaluate_all("all=>all.filter(e=>e.checkVisibility()).map(e=>e.textContent)")
     assert visible == ["Защита.pptx", "app.js", "Рассказ.txt", "нет такого.docx"], visible
@@ -97,7 +99,7 @@ def check(page, folder, _url):
     page.screenshot(path=str(shots / "file-cards.png"), animations="disabled")
     # Перерисовка ленты карточки не теряет.
     page.evaluate("renderFeed()")
-    wait("document.querySelectorAll('#feed .file-card').length===5")
+    wait("document.querySelectorAll('#feed .file-card').length===6")
     assert not errors, errors
     print("PASS ready files are cards, a program asks first, a missing file stays a link", flush=True)
 

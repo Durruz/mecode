@@ -9,7 +9,7 @@
 use super::*;
 use crate::runs::{RunRecord, RunStatus};
 use crate::shtab::{
-    Agent, AgentKind, AgentStatus, Draft, FeedEvent, RESERVED_STEP, Runner, SaveError, Snapshot, ERROR_CHARS, LINE_CHARS,
+    Agent, AgentKind, AgentStatus, Draft, FeedEvent, FeedEventKind, RESERVED_STEP, Runner, SaveError, Snapshot, ERROR_CHARS, LINE_CHARS,
     QUESTION_CHARS, VERSION, safe_line,
 };
 use crate::words::say;
@@ -30,7 +30,7 @@ fn link_base(raw: &str) -> anyhow::Result<String> {
 struct RoomInfo {
     id: String,
     title: String,
-    project: Option<String>,
+    workspace: std::path::PathBuf,
     created: DateTime<Utc>,
     busy: bool,
     activity: Option<DateTime<Utc>>,
@@ -146,7 +146,10 @@ impl Hub {
                     let mode=command["mode"].as_str().context("mode")?;
                     ensure!(matches!(mode,"read"|"write"|"off"));
                     shared.permissions.insert(id.into(),mode.into());
-                    if mode=="off" {desk.access.remove(id);shared.linked.retain(|v|v!=id);shared.bases.remove(id);}
+                    if mode=="off" {
+                        desk.access.remove(id);shared.linked.retain(|v|v!=id);shared.bases.remove(id);
+                        if let Some(folder) = &mut desk.drive { folder.agents.remove(id); }
+                    }
                 }
                 "rotate" | "revoke" => {
                     ensure!(shared.profiles.iter().any(|a|a.id==id));
@@ -203,6 +206,7 @@ impl Hub {
                     desk.access.remove(id);
                     shared.linked.retain(|v|v!=id);
                     shared.permissions.remove(id);
+                    if let Some(folder) = &mut desk.drive { folder.agents.remove(id); }
                     shared.prompts.remove(id);
                     shared.reports.remove(id);
                     shared.bases.remove(id);
@@ -254,11 +258,10 @@ impl Hub {
                 });
                 let last_line = last.map(|m| safe_line(&m.text, LINE_CHARS)).filter(|s| !s.is_empty());
                 let last_error = last.filter(|m| m.kind == MessageKind::Error).map(|m| safe_line(&m.text, ERROR_CHARS));
-                let project = st.room.workspace.file_name().map(|name| safe_line(&name.to_string_lossy(), 80)).filter(|s| !s.is_empty());
                 infos.push(RoomInfo {
                     id: st.room.id.clone(),
                     title: safe_line(&st.room.title, 120),
-                    project,
+                    workspace: st.room.workspace.clone(),
                     created: st.room.created,
                     busy,
                     activity,
@@ -289,7 +292,11 @@ impl Hub {
             included.insert(info.id.clone());
         }
 
+        // Идентификатор первого чата различает одноимённые папки без передачи полного пути.
+        let mut projects = HashMap::new();
         for info in infos.drain(..) {
+            let project = info.workspace.file_name().map(|name| safe_line(&name.to_string_lossy(), 80)).filter(|name| !name.is_empty());
+            let project_id = project.as_ref().map(|_| projects.entry(info.workspace).or_insert_with(|| info.id.clone()).clone());
             // `settled` сам решает, закончил ли чат и спрашивает ли человек ответа.
             let settled = self.settled(&info.id);
             let word = settled.as_ref().map(|(_, word, _)| word);
@@ -343,7 +350,8 @@ impl Hub {
                 name: if info.title.is_empty() { say("Новый чат", "New chat").to_owned() } else { info.title },
                 status,
                 room_id: Some(info.id),
-                project: info.project,
+                project,
+                project_id,
                 line,
                 question,
                 error,
@@ -385,6 +393,7 @@ impl Hub {
                 status,
                 room_id: None,
                 project: None,
+                project_id: None,
                 line: current.map(|t|t.title.clone()),
                 question: run.and_then(|r|stored.shared.runs.get(r)).filter(|r|r["state"]=="waiting").and_then(|r|r["text"].as_str()).map(str::to_owned),
                 error: None,
@@ -400,34 +409,79 @@ impl Hub {
         for (id,v) in &stored.shared.external {
             let at=v["at"].as_str().and_then(|s|s.parse::<DateTime<Utc>>().ok());
             let status=if v["active"]!=true{AgentStatus::Idle}else if at.is_some_and(|t|now-t>Duration::hours(2)){AgentStatus::Stale}else{AgentStatus::Working};
-            agents.push(Agent{id:id.clone(),kind:AgentKind::Chat,name:v["name"].as_str().unwrap_or_default().into(),status,room_id:None,project:None,line:None,question:None,error:None,last_opened_at:None,updated_at:at,run_id:Some(id.clone()),by:Vec::new(),listens:false,since:at});
+            agents.push(Agent{id:id.clone(),kind:AgentKind::Chat,name:v["name"].as_str().unwrap_or_default().into(),status,room_id:None,project:None,project_id:None,line:None,question:None,error:None,last_opened_at:None,updated_at:at,run_id:Some(id.clone()),by:Vec::new(),listens:false,since:at});
         }
         let mut events = Vec::new();
+        let mut awaiting_runs: std::collections::HashSet<_> = stored.local_turns.iter()
+            .filter(|turn| turn.question.is_some()).filter_map(|turn| turn.run.as_deref()).collect();
+        let mut asking = std::collections::HashSet::new();
+        for task in &stored.tasks {
+            if let Some((id, question)) = task.agent_id.as_ref().zip(stored.shared.chat_questions.get(&task.id)) {
+                if let Some(text) = question["text"].as_str() {
+                    asking.insert(id.as_str());
+                    events.push(FeedEvent {
+                        id: format!("{}:question", task.id), agent_id: id.clone(), task_id: Some(task.id.clone()),
+                        text: safe_line(text, QUESTION_CHARS), at: task.updated_at, kind: Some(FeedEventKind::Question),
+                    });
+                }
+            }
+        }
+        for agent in &agents {
+            if agent.status != AgentStatus::Waiting || agent.room_id.is_none() || asking.contains(agent.id.as_str()) { continue; }
+            if let Some((text, at)) = agent.question.as_ref().zip(agent.updated_at) {
+                awaiting_runs.extend(agent.run_id.as_deref());
+                events.push(FeedEvent {
+                    id: format!("{}:question", agent.run_id.as_deref().unwrap_or(&agent.id)), agent_id: agent.id.clone(),
+                    text: text.clone(), at, kind: Some(FeedEventKind::Question), task_id: None,
+                });
+            }
+        }
+        let result_by_run: HashMap<_, _> = stored.shared.results.iter().flat_map(|(id, results)| {
+            results.iter().filter_map(move |result| result["run"].as_str().map(|run| (run, (id, result))))
+        }).collect();
         for run in recent_runs.iter().filter(|run| included.contains(&run.room_id)) {
+            let result = result_by_run.get(run.id.as_str());
+            let task_id = result.map(|(id, _)| (*id).clone());
             events.push(FeedEvent {
                 id: format!("{}:start", run.id),
                 agent_id: run.room_id.clone(),
                 text: say("Начал работу", "Started work").to_owned(),
                 at: run.created,
+                kind: Some(FeedEventKind::Started),
+                task_id: task_id.clone(),
             });
             if run.status.is_terminal() {
+                if run.status == RunStatus::Ok && awaiting_runs.contains(run.id.as_str()) { continue; }
                 let at = run.finished.unwrap_or(run.created);
-                let text = match run.status {
-                    RunStatus::Ok => say("Закончил работу", "Finished work").to_owned(),
+                let (kind, text) = match run.status {
+                    RunStatus::Ok => (FeedEventKind::Finished, say("Закончил работу", "Finished work").to_owned()),
                     RunStatus::Failed => {
                         let reason = run.error.as_deref().map(|error| safe_line(error, ERROR_CHARS)).unwrap_or_default();
-                        if reason.is_empty() { say("Ошибка", "Error").to_owned() } else { format!("{}: {reason}", say("Ошибка", "Error")) }
+                        let label = say("Ошибка", "Error");
+                        (FeedEventKind::Error, if reason.is_empty() { label.to_owned() } else { format!("{label}: {reason}") })
                     }
-                    RunStatus::Canceled => say("Остановлен", "Stopped").to_owned(),
-                    RunStatus::Interrupted => say("Прерван", "Interrupted").to_owned(),
+                    RunStatus::Canceled => (FeedEventKind::Stopped, say("Остановлен", "Stopped").to_owned()),
+                    RunStatus::Interrupted => (FeedEventKind::Error, say("Прерван", "Interrupted").to_owned()),
                     RunStatus::Running => continue,
                 };
-                events.push(FeedEvent { id: format!("{}:end", run.id), agent_id: run.room_id.clone(), text, at });
+                let text = result.and_then(|(_, result)| result["text"].as_str())
+                    .map(|text| safe_line(text, LINE_CHARS)).filter(|text| !text.is_empty()).unwrap_or(text);
+                events.push(FeedEvent { id: format!("{}:end", run.id), agent_id: run.room_id.clone(), text, at, kind: Some(kind), task_id });
             }
         }
         for (key,run) in &stored.shared.runs {
             if let Some(at)=run["at"].as_str().and_then(|s|s.parse().ok()) {
-                events.push(FeedEvent{id:key.clone(),agent_id:run["author"].as_str().unwrap_or_default().into(),text:safe_line(run["text"].as_str().unwrap_or_else(||say("Начал работу","Started work")),LINE_CHARS),at});
+                let kind = match run["state"].as_str() {
+                    Some("waiting") => FeedEventKind::Question,
+                    Some("done") => FeedEventKind::Finished,
+                    Some("error") => FeedEventKind::Error,
+                    _ => FeedEventKind::Started,
+                };
+                events.push(FeedEvent {
+                    id: key.clone(), agent_id: run["author"].as_str().unwrap_or_default().into(),
+                    text: safe_line(run["text"].as_str().unwrap_or_else(|| say("Начал работу", "Started work")), LINE_CHARS),
+                    at, kind: Some(kind), task_id: run["task"].as_str().map(str::to_owned),
+                });
             }
         }
         events.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
@@ -942,6 +996,8 @@ mod tests {
         assert_eq!(s.results[&b][0]["text"], "Итог БЕТА");
         assert_ne!(s.results[&a][0]["run"], s.results[&b][0]["run"]);
         assert_eq!(s.results[&c][0]["text"], "Сбой ГАММА");
+        assert!(state.events.iter().any(|e| e.task_id.as_deref() == Some(&a) && e.kind == Some(FeedEventKind::Finished) && e.text == "Итог АЛЬФА"));
+        assert!(state.events.iter().any(|e| e.task_id.as_deref() == Some(&c) && e.kind == Some(FeedEventKind::Error)));
         assert_eq!(state.tasks[2].status, TaskStatus::Review);
         assert!(s.chat_seq.is_empty());
         assert_eq!(s.talk.iter().find(|r| r["re"] == one).unwrap()["text"], "один");
@@ -1037,6 +1093,7 @@ mod tests {
         assert_eq!(state.shared.results[&b][0]["text"], "20 см");
         assert_eq!(question["text"], "Какой цвет?");
         assert_eq!(question["options"], json!(["Синий", "Белый"]));
+        assert!(state.events.iter().any(|e| e.task_id.as_deref() == Some(&a) && e.kind == Some(FeedEventKind::Question) && e.text == "Какой цвет?"));
         let reply = json!({"id": a, "seq": question["seq"], "text":"Синий"});
         d.hub.answer_desk_chat(&reply).unwrap();
         assert!(d.hub.answer_desk_chat(&reply).is_err());
@@ -1125,6 +1182,22 @@ mod tests {
             rooms.get_mut(&desk.rooms[0]).unwrap().room.created = Utc::now() - Duration::hours(STALE_AFTER_HOURS + 1);
         }
         assert_eq!(desk.agent(&desk.rooms[0]).status, AgentStatus::Waiting, "вопрос ждёт ответа даже в старом чате");
+    }
+
+    #[test]
+    fn shtab_projects_use_the_workspace_even_when_folder_names_match() {
+        let desk = Desk::new();
+        let left = desk.dir.join("left").join("shared");
+        let right = desk.dir.join("right").join("shared");
+        for dir in [&left, &right] { std::fs::create_dir_all(dir).unwrap(); }
+        let one = desk.hub.create_room("One", &left.to_string_lossy()).unwrap().id;
+        let two = desk.hub.create_room("Two", &right.to_string_lossy()).unwrap().id;
+        let three = desk.hub.create_room("Three", &left.to_string_lossy()).unwrap().id;
+        let snapshot = desk.hub.shtab();
+        let agent = |id: &str| snapshot.agents.iter().find(|agent| agent.id == id).unwrap();
+        assert_eq!(agent(&one).project, agent(&two).project);
+        assert_ne!(agent(&one).project_id, agent(&two).project_id);
+        assert_eq!(agent(&one).project_id, agent(&three).project_id);
     }
 
     #[test]

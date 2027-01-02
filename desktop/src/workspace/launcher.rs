@@ -39,11 +39,12 @@ pub async fn workspace_reveal_file(
 ) -> Result<(), String> {
     let hub = hub.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let root = room_workspace(&hub, &room_id)?;
-        let file = checked_reveal_path(&root, Path::new(&path))?;
         if reveal_only == Some(true) {
+            let file = mecode_server::room_file(&hub, &room_id, &path)?;
             return reveal_file(&file);
         }
+        let root = room_workspace(&hub, &room_id)?;
+        let file = checked_reveal_path(&root, Path::new(&path))?;
         #[cfg(windows)]
         if launch_local_installer(&root, &file)? {
             return Ok(());
@@ -212,17 +213,22 @@ fn launch_local_installer(root: &Path, file: &Path) -> Result<bool, String> {
 
 #[cfg(windows)]
 fn reveal_file(file: &Path) -> Result<(), String> {
-    use std::{ffi::OsString, os::windows::process::CommandExt};
-    let windows = std::env::var_os("SystemRoot").ok_or("Не найден путь к Windows")?;
-    let file = normal_windows_path(file);
-    let mut argument = OsString::from("/select,\"");
-    argument.push(file.as_os_str());
-    argument.push("\"");
-    Command::new(PathBuf::from(windows).join("explorer.exe"))
-        .raw_arg(argument)
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| format!("Не удалось открыть Проводник: {error}"))
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{SHOpenFolderAndSelectItems, SHParseDisplayName};
+
+    let path = HSTRING::from(normal_windows_path(file).as_os_str());
+    let shell_error = |error| format!("Не удалось открыть Проводник: {error}");
+    // COM и выделенная оболочкой память освобождаются в том же потоке.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(shell_error)?;
+        let mut item = std::ptr::null_mut();
+        let result = SHParseDisplayName(&path, None, &mut item, 0, None)
+            .and_then(|()| SHOpenFolderAndSelectItems(item, None, 0));
+        CoTaskMemFree(Some(item.cast()));
+        CoUninitialize();
+        result.map_err(shell_error)
+    }
 }
 
 #[cfg(not(windows))]

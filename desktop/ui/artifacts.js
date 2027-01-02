@@ -3,7 +3,7 @@
 // ---- Результаты чата: Markdown и CSV с версиями и экспортом в проект ----
 
 const artifactsDialog = document.getElementById("artifacts-dialog");
-const artifactState = { list: [], selected: null, version: null, text: "" };
+let artifactState;
 
 function artifactTitle(artifact) {
   return artifact?.title || tr("Результат");
@@ -102,13 +102,15 @@ function renderArtifactDetail() {
 }
 
 async function loadArtifacts() {
+  const state = artifactState;
   showError("artifacts-error", null);
   try {
-    artifactState.list = await request(roomPath(activeId, "/artifacts"));
+    state.list = await request(roomPath(state.room, "/artifacts"));
   } catch (error) {
-    showError("artifacts-error", error);
+    if (artifactState === state) showError("artifacts-error", error);
     return;
   }
+  if (artifactState !== state) return;
   if (!artifactState.selected || !artifactState.list.some((item) => item.id === artifactState.selected.id)) {
     artifactState.selected = artifactState.list[0] || null;
     artifactState.version = null;
@@ -120,16 +122,18 @@ async function loadArtifacts() {
 }
 
 async function selectArtifact(id, version) {
+  const state = artifactState;
   const artifact = artifactState.list.find((item) => item.id === id);
   if (!artifact) return;
   const target = version ?? artifact.versions.at(-1)?.version ?? 1;
   try {
-    const payload = await request(roomPath(activeId, `/artifacts/${encodeURIComponent(id)}/versions/${target}`));
+    const payload = await request(roomPath(state.room, `/artifacts/${encodeURIComponent(id)}/versions/${target}`));
+    if (artifactState !== state) return;
     artifactState.selected = artifact;
     artifactState.version = payload.version;
     artifactState.text = payload.text;
   } catch (error) {
-    showError("artifacts-error", error);
+    if (artifactState === state) showError("artifacts-error", error);
     return;
   }
   renderArtifactsList();
@@ -137,67 +141,68 @@ async function selectArtifact(id, version) {
 }
 
 async function createArtifact() {
+  const state = artifactState;
   const title = $("artifact-title").value.trim();
   const kind = $("artifact-kind").value;
   const text = $("artifact-text").value;
   showError("artifacts-error", null);
   try {
-    const artifact = await request(roomPath(activeId, "/artifacts"), "POST", { title, kind, text });
+    const artifact = await request(roomPath(state.room, "/artifacts"), "POST", { title, kind, text });
+    if (artifactState !== state) return;
     $("artifact-title").value = "";
     $("artifact-text").value = "";
     artifactState.selected = artifact;
     artifactState.version = artifact.versions.at(-1)?.version ?? 1;
     artifactState.text = text;
     await loadArtifacts();
-    await selectArtifact(artifact.id);
+    if (artifactState === state) await selectArtifact(artifact.id);
   } catch (error) {
-    showError("artifacts-error", error);
+    if (artifactState === state) showError("artifacts-error", error);
   }
 }
 
 async function addArtifactVersion() {
+  const state = artifactState;
   const artifact = artifactState.selected;
   const text = $("artifact-text").value;
   if (!artifact) return;
   showError("artifacts-error", null);
   try {
-    const updated = await request(roomPath(activeId, `/artifacts/${encodeURIComponent(artifact.id)}/versions`), "POST", { text });
+    const updated = await request(roomPath(state.room, `/artifacts/${encodeURIComponent(artifact.id)}/versions`), "POST", { text });
+    if (artifactState !== state) return;
     $("artifact-text").value = "";
     artifactState.selected = updated;
     await loadArtifacts();
-    await selectArtifact(updated.id);
+    if (artifactState === state) await selectArtifact(updated.id);
   } catch (error) {
-    showError("artifacts-error", error);
+    if (artifactState === state) showError("artifacts-error", error);
   }
 }
 
 async function exportArtifact(artifact) {
+  const state = artifactState;
   showError("artifacts-error", null);
   try {
-    const result = await request(roomPath(activeId, `/artifacts/${encodeURIComponent(artifact.id)}/export`), "POST", { version: artifactState.version });
+    const result = await request(roomPath(state.room, `/artifacts/${encodeURIComponent(artifact.id)}/export`), "POST", { version: state.version });
+    if (artifactState !== state) return;
     artifactState.selected = { ...artifact, exported_to: result.path };
     artifactState.list = artifactState.list.map((item) => item.id === artifact.id ? { ...item, exported_to: result.path } : item);
     renderArtifactsList();
     renderArtifactDetail();
   } catch (error) {
-    showError("artifacts-error", error);
+    if (artifactState === state) showError("artifacts-error", error);
   }
 }
 
-async function openArtifacts() {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  if (!activeId || !rooms.get(activeId)) return;
-  artifactState.list = [];
-  artifactState.selected = null;
-  artifactState.version = null;
-  artifactState.text = "";
+async function openArtifacts(room = activeId) {
+  if (!rooms.has(room)) return;
+  artifactState = {room, list: [], selected: null, version: null, text: ""};
   renderArtifactsList();
   renderArtifactDetail();
   artifactsDialog.showModal();
   await loadArtifacts();
 }
 
-$("artifacts-open").addEventListener("click", () => void openArtifacts());
 $("close-artifacts").addEventListener("click", () => artifactsDialog.close());
 $("artifact-form").addEventListener("submit", (event) => {
   event.preventDefault();

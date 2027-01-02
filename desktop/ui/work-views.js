@@ -6,15 +6,19 @@ window.mecodeViews = (() => {
   const bar = document.querySelector(".topbar");
   const picker = $("work-view-picker"), options = $("work-view-options"), toggle = $("work-view-toggle");
   const area = $("work-view"), tools = $("work-view-tools"), content = $("work-view-content");
-  const views = [["chat", tr("Диалог"), "note"], ["project", tr("Файлы"), "project"], ["review", tr("Изменения"), "changes"], ["canvas", tr("Доска¦холст"), "canvas"]];
+  const drawer = $("inspector");
+  const views = [["chat", tr("Диалог"), "note"], ["workspace", tr("Рабочая область"), "project"], ["canvas", tr("Доска¦холст"), "canvas"]];
   const buttons = new Map();
   const minimalKey = "mecode.minimal";
   let minimal = localStorage.getItem(minimalKey) === "true";
-  let current = "chat", roomId, workspace, expanded = false;
+  let current = "chat", workspaceView = "project", roomId, workspace, expanded = false;
+  const isWorkspace = view => view === "project" || view === "review";
+  const headerView = () => isWorkspace(current) ? "workspace" : current;
   const paths = {
     project: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M11 4v16",
     browser: "M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M3 9h18M6 6.5h.3M9 6.5h.3",
-    eye: "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0",
+    activity: "M2 12h5l3-9 4 18 3-9h5",
+    panel: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M15 4v16",
     expand: "M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5",
     shrink: "M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4",
     down: "m6 9 6 6 6-6",
@@ -45,6 +49,7 @@ window.mecodeViews = (() => {
   for (const [id, label, icon] of views) {
     const b = button(icon, label, () => show(id), true);
     b.dataset.view = id;
+    if (id === "workspace") b.setAttribute("aria-controls", area.id);
     buttons.set(id, b);
     options.append(b);
   }
@@ -55,7 +60,7 @@ window.mecodeViews = (() => {
     layout();
   }
   options.addEventListener("toggle", () => {
-    if (options.matches(":popover-open")) buttons.get(current).focus();
+    if (options.matches(":popover-open")) buttons.get(headerView()).focus();
   });
   options.addEventListener("keydown", event => {
     const items = [...options.children];
@@ -79,7 +84,7 @@ window.mecodeViews = (() => {
     picker.toggleAttribute("data-folded", folded);
     if (folded) options.setAttribute("popover", "auto");
     else options.removeAttribute("popover");
-    if (restoreFocus) (folded ? toggle : buttons.get(current)).focus();
+    if (restoreFocus) (folded ? toggle : buttons.get(headerView())).focus();
   }
   new ResizeObserver(fit).observe(bar);
   new MutationObserver(fit).observe(document.documentElement, { attributes: true, attributeFilter: ["data-design"] });
@@ -92,49 +97,70 @@ window.mecodeViews = (() => {
     maximize.hidden = narrow || !rooms.has(activeId);
   }
   new ResizeObserver(fitWorkspace).observe(shell);
-  function inspector(section, trigger) {
-    setPanelVisibility($("inspector"), true, trigger);
-    selectPanel(section);
-  }
-  const tabs = [
-    ["project", "eye", tr("Просмотр")], ["preview", "browser", tr("Сайт")], ["terminal", "terminal", tr("Терминал")]
-  ];
-  for (const [id, icon, label] of tabs) {
-    const b = button(icon, label, () => {
-      if (buttons.has(id)) show(id);
-      else if (id === "preview") void projectMenu.site();
-      else inspector(id, b);
-    }, true);
+  function workTool(id, icon, label, action, showLabel = true) {
+    const b = button(icon, label, () => action(b), showLabel);
     b.dataset.tool = id;
     tools.append(b);
+    return b;
   }
+  const filesTool = workTool("project", "project", tr("Файлы"), () => show("project"));
+  const reviewTool = workTool("review", "changes", tr("Изменения"), () => show("review"));
+  for (const b of [filesTool, reviewTool]) b.setAttribute("aria-controls", content.id);
+  const siteTool = workTool("preview", "browser", tr("Сайт"), () => void projectMenu.site());
+  function inspectorTool(section, icon, label) {
+    const b = workTool(section, icon, label, trigger => {
+      if (!drawer.inert && drawer.dataset.section === section) {
+        setPanelVisibility(drawer, false);
+      } else if (section === "terminal") {
+        openTerminalPanel("agent", trigger);
+      } else {
+        setPanelVisibility(drawer, true, trigger);
+        selectPanel(section);
+      }
+    });
+    b.setAttribute("aria-controls", drawer.id);
+    return b;
+  }
+  const terminalTool = inspectorTool("terminal", "terminal", tr("Терминал"));
+  const activityTool = inspectorTool("activity", "activity", tr("Активность"));
+  const panelTool = workTool("panel", "panel", tr("Панель справа"),
+    trigger => setPanelVisibility(drawer, drawer.inert, trigger), false);
+  panelTool.setAttribute("aria-controls", drawer.id);
   tools.append(maximize, close);
+
+  function syncInspectorTools() {
+    const open = !drawer.inert;
+    panelTool.setAttribute("aria-expanded", String(open));
+    for (const b of [terminalTool, activityTool]) {
+      b.setAttribute("aria-pressed", String(open && drawer.dataset.section === b.dataset.tool));
+    }
+  }
+  new MutationObserver(syncInspectorTools).observe(drawer, { attributes: true, attributeFilter: ["inert", "data-section"] });
+
   function layout() {
     const follow = feedScroll.clientHeight > 0 && nearBottom();
-    const open = !["chat", "canvas"].includes(current);
+    const open = isWorkspace(current);
     if (open) shell.dataset.workView = current;
     else delete shell.dataset.workView;
     shell.toggleAttribute("data-minimal", minimal);
     shell.toggleAttribute("data-expanded", expanded || (open && !rooms.has(activeId)));
     document.documentElement.toggleAttribute("data-minimal", minimal);
     area.hidden = !open;
-    for (const [id, b] of buttons) b.setAttribute("aria-pressed", String(current === id));
-    const selected = views.find(([id]) => id === current);
+    for (const [id, b] of buttons) b.setAttribute("aria-pressed", String(headerView() === id));
+    const selected = views.find(([id]) => id === headerView());
     toggle.replaceChildren(glyph(selected[2]), node("span", "", selected[1]), glyph("down"));
     toggle.setAttribute("aria-label", tr("Вид рабочей области · ") + selected[1]);
     toggle.setAttribute("data-active", String(current !== "chat"));
-    for (const b of tools.querySelectorAll("[data-tool]")) {
-      // Эти кнопки относятся к файлам: у «Изменений» свои действия.
-      b.hidden = current !== "project";
-      if (buttons.has(b.dataset.tool)) b.setAttribute("aria-pressed", String(b.dataset.tool === current));
-      else b.disabled = !rooms.has(activeId);
-    }
+    filesTool.setAttribute("aria-pressed", String(current === "project"));
+    reviewTool.setAttribute("aria-pressed", String(current === "review"));
+    for (const b of [siteTool, terminalTool, activityTool, panelTool]) b.disabled = !rooms.has(activeId);
     maximize.replaceChildren(glyph(expanded ? "shrink" : "expand"));
     maximize.title = expanded ? tr("Показать чат рядом") : tr("Развернуть");
     maximize.setAttribute("aria-label", maximize.title);
     maximize.setAttribute("aria-pressed", String(expanded));
     fitWorkspace();
     syncEffectiveDrawerLayouts();
+    syncInspectorTools();
     if (follow) feedScroll.scrollTop = feedScroll.scrollHeight;
   }
   function revealChat(force = false) {
@@ -163,17 +189,19 @@ window.mecodeViews = (() => {
     roomId = activeId;
     workspace = rooms.get(roomId)?.workspace;
     content.replaceChildren();
-    if (["chat", "canvas"].includes(current)) return;
+    if (!isWorkspace(current)) return;
     if (!rooms.has(roomId)) return noRoom();
     if (current === "project") renderProjectPreview(content, roomId, target);
     else renderWorkspaceReview(content, roomId);
   }
   function show(view, target) {
+    if (view === "workspace") view = workspaceView;
     dismissMenu();
     if (projectsOpen) setProjectsView(false);
     window.mecodeCloud?.close();
     window.mecodeShtab?.close?.();
-    closeDrawers();
+    if (!isWorkspace(current) || !isWorkspace(view)) closeDrawers();
+    if (isWorkspace(view)) workspaceView = view;
     if (view === "chat") expanded = false;
     const changed = current !== view, leaving = changed && current === "canvas";
     current = view;
@@ -182,7 +210,7 @@ window.mecodeViews = (() => {
     if (changed && view === "canvas") void window.mecodeCanvas.open();
     if (changed || target) paint(target);
     if (changed && document.activeElement === document.body) {
-      (options.hasAttribute("popover") ? toggle : buttons.get(view)).focus();
+      (options.hasAttribute("popover") ? toggle : buttons.get(headerView())).focus();
     }
   }
   // Чат уже выбран, доска только уступает ему место.
@@ -194,7 +222,7 @@ window.mecodeViews = (() => {
   }
   function sync() {
     if (current === "review") content.firstElementChild?.sync?.();
-    if (["chat", "canvas"].includes(current) || (activeId === roomId && workspace === rooms.get(activeId)?.workspace)) return;
+    if (!isWorkspace(current) || (activeId === roomId && workspace === rooms.get(activeId)?.workspace)) return;
     if (!activeId) return show("chat");
     layout();
     paint();
@@ -202,7 +230,7 @@ window.mecodeViews = (() => {
   fit();
   layout();
   $("open-run-review").addEventListener("click", () => show("review"));
-  return { sync, show, leaveCanvas, toggleMinimal, isMinimal: () => minimal, isOpen: () => !["chat", "canvas"].includes(current), // Проекты, Штаб и облачные сайты занимают место чата: список, из которого их открыли, не остаётся поверх.
+  return { sync, show, leaveCanvas, toggleMinimal, isMinimal: () => minimal, isOpen: () => isWorkspace(current), // Проекты, Штаб и облачные сайты занимают место чата: список, из которого их открыли, не остаётся поверх.
     close: () => { if (current !== "chat") show("chat"); else closeDrawers(); },
     preview: path => show("project", path), revealChat };
 })();

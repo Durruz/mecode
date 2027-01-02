@@ -1129,9 +1129,13 @@
     return {el: root, bar, foot, dots, update, setMotion, expire, destroy, hiddenIn: id => rooms[id].hidden || [], get running() { return Boolean(view.frame); }, get weather() { return sky.now; }};
   }
 
-  /** Где стоит картинка комнаты в области W × H: вся целиком или так, чтобы зона заняла область под шапкой. */
+  /** Обзор убирает прозрачные поля сверху и снизу. Вблизи зона помещается под шапкой. */
   function cameraFor(W, H, zoneId) {
-    if (!zoneId) { const w = Math.min(W, H / GEO.ratio); return {x: Math.round((W - w) / 2), y: Math.round((H - w * GEO.ratio) / 2), w: Math.round(w)}; }
+    if (!zoneId) {
+      const top = 0.035, bottom = 0.98;
+      const w = Math.min(W, H / ((bottom - top) * GEO.ratio));
+      return {x: Math.round((W - w) / 2), y: Math.round((H - (top + bottom) * w * GEO.ratio) / 2), w: Math.round(w)};
+    }
     const [x, y, wide, tall] = ZONES[zoneId].view, top = 46, w = Math.min(W / wide, (H - top) / tall / GEO.ratio);
     return {x: Math.round(W / 2 - (x + wide / 2) * w), y: Math.round(top + (H - top) / 2 - (y + tall / 2) * w * GEO.ratio), w: Math.round(w)};
   }

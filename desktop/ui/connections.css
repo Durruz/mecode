@@ -1,6 +1,6 @@
-#voice-input[aria-pressed=true] {color:#ef776e;background:var(--hover)}
-#voice-note {display:flex;align-items:center;gap:8px;justify-content:center;color:var(--text);font-size:12px;padding:4px 8px;overflow-wrap:anywhere}
-#voice-note button {flex:none}
+:is(#voice-input,[data-part=split-voice])[aria-pressed=true] {color:#ef776e;background:var(--hover)}
+:is(#voice-note,[data-part=split-voice-note]) {display:flex;align-items:center;gap:8px;justify-content:center;color:var(--text);font-size:12px;padding:4px 8px;overflow-wrap:anywhere;flex-wrap:wrap}
+:is(#voice-note,[data-part=split-voice-note]) button {flex:none}
 [data-pane=connections] .cx-line {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px}
 [data-pane=connections] .cx-heading h4 {margin:0;font-size:14px;font-weight:600}
 [data-pane=connections] .cx-submit {display:flex;flex-wrap:wrap;gap:8px}

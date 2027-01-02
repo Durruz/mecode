@@ -21,8 +21,13 @@ window.mecodeCanvas = (() => {
     minus: "M5 12h14",
     shrink: "M10 4v6H4M20 10h-6V4M14 20v-6h6M4 14h6v6",
     replay: "M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5M10.500 9l4.500 3-4.500 3z",
+    clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18m0 4v5l3 2",
+    repeat: "M5 10V8a3 3 0 0 1 3-3h11m-4-4 4 4-4 4m4 5v2a3 3 0 0 1-3 3H5m4-4-4 4 4 4",
+    straighten: "M4 16h16M4 13V9m0 0 5-4 6 4 5-4",
+    trash: "M4 6h16M9 6V3h6v3m3 0-1 14H7L6 6m4 4v6m4-6v6",
     help: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M9.5 9.3a2.6 2.6 0 1 1 3.7 2.7q-1.2.6-1.2 1.8M12 16.8v.1"
   };
+  const wireIcons = {wait: "clock", cycle: "repeat", note: "note", site: "site", task: "right", read: "search", fix: "check", chat: "right"};
   const glyph = name => {
     const svg = icon("plus");
     svg.firstElementChild.setAttribute("d", paths[name] || iconPaths[name]);
@@ -60,7 +65,7 @@ window.mecodeCanvas = (() => {
   let board = {nodes: [], wires: []}, revision = 0, settled = "", words = {}, loaded = false, isOpen = false;
   let camera = readCamera(), hasCamera = Boolean(camera);
   camera ||= {x: 0, y: 0, zoom: 1};
-  let active = null, chosenWire = null, linking = null, labels = [], shown = new Map(), tasksZoom = 0;
+  let active = null, chosenWire = null, pillAnchor = null, linking = null, labels = [], shown = new Map(), tasksZoom = 0;
   let before = {id: null, panes: []}, panKey = false, gesture = null;
   const selected = new Set(), windows = new Map(), undoList = [];
 
@@ -133,6 +138,7 @@ window.mecodeCanvas = (() => {
     root.classList.remove("is-moving");
     localStorage.setItem(cameraKey, JSON.stringify(camera));
     if (tasksZoom !== camera.zoom) paintTasks();
+    seatPill();
     wake();
   }
   // Возвращает остановку. У полёта камеры и переезда окон она своя: движение холста не бросает окна на полпути.
@@ -273,27 +279,37 @@ window.mecodeCanvas = (() => {
     words = {...view.words, ...words};
     for (const n of board.nodes) refreshWindow(n.id);
   }
-  let saveTimer = 0, dirty = false, saving = false;
+  let saveTimer = 0, dirty = false, saving = null;
   function save() {
     dirty = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(push, 400);
   }
-  async function push() {
-    if (saving || !dirty) return;
-    saving = true;
+  function push() {
+    if (saving || !dirty) return saving;
+    clearTimeout(saveTimer);
+    saving = writeBoard().finally(() => {
+      saving = null;
+      if (dirty && !problem.textContent) save();
+    });
+    return saving;
+  }
+  async function writeBoard() {
     dirty = false;
+    const sent = {revision, nodes: board.nodes, wires: board.wires};
+    const written = outline({boards: [{id: "main", ...sent}]});
     try {
-      ({revision} = await request("/api/canvas/main", "PUT", {revision, nodes: board.nodes, wires: board.wires}));
+      ({revision} = await request("/api/canvas/main", "PUT", sent));
       say(problem, "");
-      settled = outline({boards: [{id: "main", nodes: board.nodes, wires: board.wires}]});
+      settled = written;
       if (board.nodes.some(n => n.kind === "chat" && !words[n.room] && rooms.get(n.room)?.last_activity)) void learnWords();
+      return true;
     } catch (error) {
       const view = error.message.includes("в другом окне") && await request("/api/canvas").catch(() => null); // i18n: слова ядра
       if (view && outline(view) === settled) {
         // Доску поменяло само ядро: добавляем его окна и сохраняем правку человека ещё раз.
         dirty = true;
-        await adopt(view);
+        return adopt(view);
       } else if (view) {
         await load().then(sync, () => {});
         toast(tr("Доску изменили в другом окне. Показана свежая версия."));
@@ -303,10 +319,13 @@ window.mecodeCanvas = (() => {
         clearTimeout(saveTimer);
         saveTimer = setTimeout(push, 5000);
       }
-    } finally {
-      saving = false;
-      if (dirty && !problem.textContent) save();
+      return false;
     }
+  }
+  // Запрос должен увидеть в ядре те же линии, которые видит человек на доске.
+  async function saveBeforeTurn() {
+    while (dirty || saving) if (!await push()) return false;
+    return true;
   }
   window.addEventListener("pagehide", () => {
     if (dirty || saving) localStorage.setItem(unsavedKey, JSON.stringify({revision, nodes: board.nodes, wires: board.wires}));
@@ -627,15 +646,19 @@ window.mecodeCanvas = (() => {
       if (!group) {
         group = svgNode("g", "canvas-wire");
         group.dataset.key = key;
-        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"), svgNode("circle"), svgNode("circle"),
-          svgNode("text", "cwire-task"), svgNode("g", "cwire-bends"));
+        const direction = svgNode("g", "cwire-direction"), arrow = svgNode("path");
+        arrow.setAttribute("d", "M-4-4 4 0-4 4-2 0Z");
+        direction.append(arrow);
+        group.append(svgNode("path", "cwire-hit"), svgNode("path", "cwire-glow"), svgNode("path", "cwire-line"),
+          svgNode("circle", "cwire-start"), svgNode("circle", "cwire-end"), svgNode("text", "cwire-task"), svgNode("g", "cwire-bends"), direction);
         loose.before(group);
       }
       known.delete(key);
       if (group.shape !== shape.d) {
         group.shape = shape.d;
-        const [hit, glow, line, start, end, task, bends] = group.children;
+        const [hit, glow, line, start, end, task, bends, direction] = group.children;
         for (const path of [hit, glow, line]) path.setAttribute("d", shape.d);
+        direction.style.offsetPath = `path("${shape.d}")`;
         for (const [circle, at] of [[start, shape.start], [end, shape.end]]) {
           circle.setAttribute("cx", at.x);
           circle.setAttribute("cy", at.y);
@@ -651,6 +674,7 @@ window.mecodeCanvas = (() => {
         }));
       }
       group.task = w.cycle ? cycleLabel(w.cycle, cycleOf(w)) : w.wait || w.role ? canvasPlain(w.task) : "";
+      group.dataset.wire = w.cycle ? "cycle" : w.role || (w.wait ? "wait" : from.kind);
       if (w.role) group.dataset.role = w.role;
       else delete group.dataset.role;
       group.middle = shape.middle;
@@ -706,16 +730,24 @@ window.mecodeCanvas = (() => {
     paintWires();
   }
   async function cycleAct(roomId, action) {
-    try { await request(roomPath(roomId, "/cycle/" + action), "POST"); }
+    try {
+      if (action === "resume" && !await saveBeforeTurn()) return;
+      await request(roomPath(roomId, "/cycle/" + action), "POST");
+    }
     catch (error) { toast(errorText(error)); }
   }
   function paintPill() {
     const group = chosenWire && [...lines.querySelectorAll(".canvas-wire")].find(el => el.dataset.key === chosenWire);
     pill.hidden = !group;
+    pillAnchor = group ? group.middle : null;
     if (!group) { chosenWire = null; return; }
+    const focused = document.activeElement;
     // Пока человек пишет задание, поле остаётся на месте вместе с курсором.
-    if (pill.dataset.key === chosenWire && document.activeElement?.matches(".canvas-pill-task, .cycle-form input, .cycle-form select")) return;
+    if (pill.dataset.key === chosenWire && focused?.matches(".canvas-pill-task, .cycle-form input, .cycle-form select")) return seatPill();
     const key = pill.dataset.key = chosenWire, [from, to] = key.split(">").map(byId);
+    const mode = pill.dataset.wire = group.dataset.wire;
+    if (group.dataset.color) pill.dataset.color = group.dataset.color;
+    else delete pill.dataset.color;
     // Доску могли перечитать, пока открыта подсказка: правим провод, который лежит на ней сейчас.
     const own = () => board.wires.find(w => wireKey(w) === key), wire = own();
     const what = () => from.kind === "note" ? tr`Заметка уйдёт в «${labelOf(to)}» со следующим запросом`
@@ -725,18 +757,24 @@ window.mecodeCanvas = (() => {
       : own()?.role ? own().role === "fix" ? tr`«${labelOf(to)}» исправляет то, что нашла проверка` : tr`«${labelOf(to)}» получил задачу из «${labelOf(from)}»`
       : own()?.cycle ? cycleOf(own()) ? cycleLabel(own().cycle, cycleOf(own())) : tr`«${labelOf(from)}» делает, «${labelOf(to)}» проверяет, замечания возвращаются сами. Круг начнётся с вашей задачи первому чату`
       : own()?.wait && own().task?.trim() ? tr`Когда «${labelOf(from)}» ответит, «${labelOf(to)}» начнёт сам с этим заданием`
+      : own()?.wait ? tr`Запрос в «${labelOf(to)}» подождёт, пока «${labelOf(from)}» закончит, и получит его последний ответ`
       : tr`Последний ответ из «${labelOf(from)}» уйдёт в «${labelOf(to)}» со следующим запросом`;
-    const parts = [node("span", "", what())];
-    const tick = (text, checked, set) => {
-      const label = node("label", "canvas-pill-wait"), box = node("input");
+    const head = node("div", "canvas-pill-head"), badge = node("span", "canvas-pill-icon"), summary = node("p", "canvas-pill-summary", what());
+    badge.append(glyph(wireIcons[mode] || "right"));
+    head.append(badge, summary);
+    const toggles = node("div", "canvas-pill-toggles"), actions = node("div", "canvas-pill-actions");
+    const tick = (mode, text, checked, set) => {
+      const label = node("label", "canvas-pill-toggle"), box = node("input"), sample = node("span", "canvas-pill-sample");
+      label.dataset.wire = mode;
       box.type = "checkbox";
       box.checked = checked;
       box.addEventListener("change", () => set(box));
-      label.append(box, text);
-      parts.push(label);
+      sample.setAttribute("aria-hidden", "true");
+      label.append(box, text, sample);
+      toggles.append(label);
     };
     if (from.kind === "chat" && wire && !wire.role) {
-      if (!wire.cycle) tick(tr("Ждать ответа"), Boolean(wire.wait), box => {
+      if (!wire.cycle) tick("wait", tr("Ждать ответа"), Boolean(wire.wait), box => {
         // Ядро такую доску не примет, и перестали бы сохраняться все правки.
         if (box.checked && g.closesLoop(cycleWaits(board.wires), from.id, to.id)) {
           box.checked = false;
@@ -744,28 +782,33 @@ window.mecodeCanvas = (() => {
         }
         change(() => { own().wait = box.checked; });
       });
-      tick(tr("Повторять по кругу"), Boolean(wire.cycle), box => { setCycle(own(), box.checked ? {...cycleDefaults} : null); paintWires(); });
+      tick("cycle", tr("Повторять по кругу"), Boolean(wire.cycle), box => { setCycle(own(), box.checked ? {...cycleDefaults} : null); paintWires(); });
     }
     if (wire?.cycle) {
       const run = cycleOf(wire);
-      for (const action of cycleActions(run)) parts.push(settingsButton(action === "stop" ? tr("Стоп") : tr("Продолжить"), () => cycleAct(from.room, action), "canvas-pill-remove canvas-pill-act"));
+      for (const action of cycleActions(run)) actions.append(settingsButton(action === "stop" ? tr("Стоп") : tr("Продолжить"), () => cycleAct(from.room, action), "canvas-pill-action"));
       if (run?.state !== "active") {
         const swap = settingsButton(tr("Поменять роли"), () => {
           const w = own(), turned = g.turned(shapeOf(w));
           change(() => { [w.from, w.to] = [w.to, w.from]; reshape(w, turned); });
           chosenWire = wireKey(w);
           paintWires();
-        }, "canvas-pill-remove");
+        }, "canvas-pill-action");
         swap.title = tr`Делать будет «${labelOf(to)}», а проверять «${labelOf(from)}»`;
-        parts.push(swap);
+        actions.append(swap);
       }
     }
     if (wire && g.drawn(wire)) {
-      const straighten = settingsButton(tr("Выпрямить"), () => change(() => reshape(own())), "canvas-pill-remove canvas-pill-straight");
+      const straighten = settingsButton(tr("Выпрямить"), () => change(() => reshape(own())), "canvas-pill-action");
+      straighten.prepend(glyph("straighten"));
       straighten.title = tr("Вернуть линию, которую доска проводит сама");
-      parts.push(straighten);
+      actions.append(straighten);
     }
-    parts.push(settingsButton(tr("Убрать"), () => removeWire(key), "canvas-pill-remove"));
+    const remove = settingsButton(tr("Убрать"), () => removeWire(key), "canvas-pill-action canvas-pill-remove");
+    remove.prepend(glyph("trash"));
+    actions.append(remove);
+    const parts = [head];
+    if (toggles.childElementCount) parts.push(toggles);
     if (wire?.cycle) parts.push(cycleForm(wire.cycle, values => {
       const next = {...own().cycle, ...values}, endless = !next.rounds && !next.tokens;
       if (endless) next.tokens = cycleDefaults.tokens;
@@ -786,27 +829,32 @@ window.mecodeCanvas = (() => {
         // Отменяется вся правка целиком, а не каждая буква.
         if (fresh) { remember(); fresh = false; }
         own().task = task.value;
-        parts[0].textContent = what();
+        summary.textContent = what();
         paintWires();
         refreshWindow(to.id);
         save();
       });
       parts.push(task);
     }
-    pill.classList.toggle("has-task", Boolean(wire?.wait || wire?.cycle));
-    const held = pill.contains(document.activeElement);
-    pill.replaceChildren(...parts);
+    const held = pill.contains(focused), checkedMode = held && focused.closest(".canvas-pill-toggle")?.dataset.wire;
+    pill.replaceChildren(...parts, actions);
     // Галочку перерисовали под рукой: без фокуса Esc и пробел ушли бы мимо подсказки.
-    if (held) (pill.querySelector("input") || root).focus({preventScroll: true});
-    seatPill(group.middle);
-  }
-  // Подсказка стоит под серединой линии, а у края экрана отодвигается внутрь: все кнопки остаются на виду.
-  function seatPill(at) {
-    const {x, y, zoom} = camera, view = size(), spot = {x: x + at.x * zoom, y: y + at.y * zoom + 12};
-    if (spot.x > 0 && spot.x < view.w && spot.y > 0 && spot.y < view.h) {
-      spot.x = g.clamp(spot.x, 8, Math.max(8, view.w - pill.offsetWidth - 8));
-      spot.y = g.clamp(spot.y, 8, Math.max(8, view.h - pill.offsetHeight - 84)); // внизу панель доски
+    if (held) {
+      const toggle = checkedMode && toggles.querySelector(`[data-wire="${checkedMode}"] input`);
+      (toggle || toggles.querySelector("input") || actions.firstElementChild).focus({preventScroll: true});
     }
+    seatPill();
+  }
+  // Подсказка стоит у середины линии. Когда снизу мало места, она открывается над линией.
+  function seatPill() {
+    if (!pillAnchor) return;
+    const {x, y, zoom} = camera, view = size(), spot = {x: x + pillAnchor.x * zoom, y: y + pillAnchor.y * zoom};
+    const bottom = view.h - 84; // запас для панели доски
+    pill.style.maxHeight = `${Math.max(0, bottom - 8)}px`;
+    spot.x = g.clamp(spot.x, 8, Math.max(8, view.w - pill.offsetWidth - 8));
+    const height = pill.offsetHeight, above = spot.y - height - 12;
+    const preferred = spot.y + 12 + height > bottom && above >= 8 ? above : spot.y + 12;
+    spot.y = g.clamp(preferred, 8, Math.max(8, bottom - height));
     pill.style.translate = `${(spot.x - x) / zoom}px ${(spot.y - y) / zoom}px`;
   }
   function refreshBlanks() {
@@ -1136,6 +1184,7 @@ window.mecodeCanvas = (() => {
     const items = [];
     if (n.kind === "chat") {
       items.push({label: tr("Открыть в диалоге"), run: () => openDialog(n.id)}, {label: tr("Переименовать"), run: () => openRoomDialog("rename", n.room, trigger)});
+      items.push({label: tr("Действия с чатом"), run: () => openMenu(chatRoomMenuItems(n.room, trigger), trigger, at)});
     }
     if (n.kind === "site") items.push({label: tr("Открыть в браузере"), disabled: !n.url, run: () => openOutside(n.url)});
     items.unshift({label: full === n.id ? tr("Свернуть") : tr("Развернуть"), hint: full === n.id ? "Esc" : "", run: () => toggleFull(n.id)});
@@ -1505,7 +1554,7 @@ window.mecodeCanvas = (() => {
   // Колесо листает ленту только в выбранном окне. Иначе холст застревал бы на первом чате под курсором.
   let wheelAt = 0;
   root.addEventListener("wheel", event => {
-    if (full || !event.ctrlKey && event.target.closest(".canvas-pill-task, .composer-popover")) return;
+    if (full || !event.ctrlKey && event.target.closest(".canvas-pill, .composer-popover")) return;
     const view = event.target.closest(".canvas-window");
     const inside = view && view.dataset.id === active && camera.zoom >= g.liveZoom && !event.ctrlKey && Date.now() - wheelAt > 260
       && event.target.closest(".feed-scroll, textarea, .mention-list, .composer-area");
@@ -1556,7 +1605,7 @@ window.mecodeCanvas = (() => {
       return choose(null);
     }
     if (event.defaultPrevented || typing(event.target)
-      || event.target.closest(".canvas-bar button, .canvas-picked button, .cw-head button, .cw-body :is(button, summary, a)") && [" ", "Enter"].includes(event.key)) return;
+      || event.target.closest(".canvas-bar button, .canvas-picked button, .canvas-pill button, .cw-head button, .cw-body :is(button, summary, a)") && [" ", "Enter"].includes(event.key)) return;
     const ctrl = event.ctrlKey || event.metaKey, chosen = [...selected].map(byId).filter(Boolean);
     const done = run => { event.preventDefault(); event.stopPropagation(); run(); };
     if (ctrl && event.code === "KeyZ" && !event.shiftKey) return done(undo);
@@ -1622,8 +1671,8 @@ window.mecodeCanvas = (() => {
     }
     windows.clear();
     selected.clear();
-    active = chosenWire = linking = toolChat = toolShown = null;
-    root.hidden = true;
+    active = chosenWire = pillAnchor = linking = toolChat = toolShown = null;
+    root.hidden = pill.hidden = true;
     shell.removeAttribute("data-canvas");
     if (target !== undefined) return;
     const id = [chosen, before.id].find(key => rooms.has(key));
@@ -1679,11 +1728,12 @@ window.mecodeCanvas = (() => {
   new ResizeObserver(() => {
     if (!isOpen) return;
     if (full) seatWindow(byId(full));
+    seatPill();
     wake();
   }).observe(root);
 
   const api = {
-    open, close, forget, receive, sees, blank, show, newChat, current,
+    open, close, forget, receive, sees, blank, show, newChat, current, saveBeforeTurn,
     holds: id => Boolean(id && byRoom(id)),
     /** Показывает целиком чат главного и всех, кто сел под ним. */
     async showTeam(roomId) {

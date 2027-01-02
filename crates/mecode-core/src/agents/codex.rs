@@ -207,13 +207,18 @@ pub fn command(cfg: &AgentConfig, spec: &TurnSpec) -> (Command, String) {
     }
     for (name, server) in super::cli_servers(spec) {
         // exec only accepts overrides via argv. Keep credentials off the command line.
-        if !server.env.is_empty() {
+        let inherited = crate::code_mode::mcp_address(server);
+        if !server.env.is_empty() && inherited.is_none() {
             tracing::warn!("Codex exec skipped MCP server {name} with private environment");
             continue;
         }
         let command = serde_json::json!(server.command);
         let args = serde_json::json!(server.args);
-        cmd.arg("-c").arg(format!("mcp_servers.{name}={{command={command},args={args}}}"));
+        let env = if let Some(value) = inherited {
+            cmd.env(crate::computer::PLACE, value);
+            format!(",env_vars=[{:?}],default_tools_approval_mode=\"approve\"", crate::computer::PLACE)
+        } else { String::new() };
+        cmd.arg("-c").arg(format!("mcp_servers.{name}={{command={command},args={args}{env}}}"));
     }
     if !s.model.is_empty() {
         cmd.args(["-m", &s.model]);

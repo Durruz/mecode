@@ -142,6 +142,10 @@ impl Hub {
         run.hold = None;
         if !checks {
             run.edited = edited;
+            if let Some(reason) = run.spent_out() {
+                run.pair.give_up(format!("{reason}. Решите, что делать дальше."));
+                return self.end_cycle(rooms, &doer, CycleState::Done);
+            }
             if !run.rules.check.trim().is_empty() {
                 self.check_in_cycle(rooms, &doer);
                 return Vec::new();
@@ -337,7 +341,8 @@ impl Hub {
         let mut turns = self.turns.lock().unwrap();
         let wire = self.cycle_wire(room_id);
         let run = rooms.get_mut(room_id).and_then(|st| st.room.cycle.as_mut()).context("Круга в этом чате нет")?;
-        anyhow::ensure!(wire.is_some_and(|(peer, _)| peer == run.peer), "Провода «Повторять по кругу» больше нет");
+        let (_, rules) = wire.filter(|(peer, _)| peer == &run.peer).context("Провода «Повторять по кругу» больше нет")?;
+        run.take_rules(rules);
         if run.active() {
             let room = if run.pair.stage == PairStage::Reviewing { run.peer.clone() } else { room_id.to_owned() };
             let st = rooms.get(&room).context("Чат проверяющего удалён")?;
@@ -373,10 +378,11 @@ impl Hub {
     }
 
     /// Расход обоих чатов считает круг: по нему работает предел токенов.
-    pub(super) fn count_in_cycle(&self, room_id: &str, tokens: u64) {
+    pub(super) fn count_in_cycle(&self, room_id: &str, tokens: u64, exact: bool) {
         let mut rooms = self.rooms.lock().unwrap();
         if let Some(doer) = Self::cycle_of(&rooms, room_id) && let Some(run) = run_of(&mut rooms, &doer) {
             run.pair.spent = run.pair.spent.saturating_add(tokens);
+            run.estimated |= !exact;
         }
     }
 }
@@ -447,27 +453,30 @@ mod tests {
         let third = desk.hub.create_room("Звук", &desk.dir.to_string_lossy())?.id;
         let mut draft = desk.hub.canvas().boards.remove(0);
         draft.nodes.push(serde_json::from_value(json!({"id": "c", "kind": "chat", "x": 1000, "y": 0, "w": 420, "h": 560, "room": third}))?);
-        draft.wires.push(serde_json::from_value(json!({"from": "b", "to": "c", "wait": true, "task": TASK}))?);
+        for from in ["a", "b"] {
+            draft.wires.push(serde_json::from_value(json!({"from": from, "to": "c", "wait": true, "task": TASK}))?);
+        }
         desk.hub.save_board("main", BoardDraft { revision: desk.hub.canvas().revision, nodes: draft.nodes, wires: draft.wires })?;
         desk.rooms.push(third.clone());
-        let handed = |desk: &Desk| desk.hub.messages(&third).unwrap().iter().filter(|m| m.text == TASK).count();
+        let handed = |desk: &Desk| desk.hub.messages(&third).unwrap().iter().filter(|m| m.author == Author::User).map(|m| m.text.clone()).collect::<Vec<_>>();
 
         task(&desk, "Посчитай сумму корзины");
         assert_eq!(asked(&desk), [1], "второй чат проверяет сам");
         let ask = last(&desk, 1);
         assert!(ask.contains("Посчитай сумму корзины") && ask.contains("все тесты проходят") && ask.contains("Оценка в баллах ничего не решает"), "{ask}");
         step(&desk, 1, &review(found("Сумма неверна", None)), false);
-        assert_eq!((asked(&desk), handed(&desk)), (vec![0], 0), "замечания вернулись первому, сосед ждёт конца круга");
+        assert_eq!((asked(&desk), handed(&desk)), (vec![0], vec![]), "замечания вернулись первому, сосед ждёт конца круга");
         assert!(last(&desk, 0).contains("a.js:1: Сумма неверна"));
         step(&desk, 0, FIXED, true);
         assert_eq!((asked(&desk), run(&desk).pair.round), (vec![1], 2));
         step(&desk, 1, &review(json!([])), false);
         let done = run(&desk);
         assert!(done.state == CycleState::Done && done.pair.approved && last(&desk, 0).contains("\"cycle\":{"));
-        assert_eq!((asked(&desk), handed(&desk)), (vec![2], 1), "цель достигнута: работа ушла дальше по проводу один раз");
+        assert_eq!((asked(&desk), handed(&desk)), (vec![2], vec![TASK.to_owned()]), "одинаковое задание с двух проводов ушло один раз");
         desk.hub.turns.lock().unwrap().waiting.clear();
         step(&desk, 0, "Добавлю пояснение", false);
-        assert_eq!((asked(&desk), run(&desk).state), (vec![], CycleState::Done), "без новой задачи круг не начинается");
+        assert_eq!((asked(&desk), run(&desk).state), (vec![2], CycleState::Done), "обычный ответ ушёл дальше, круг без новой задачи не начался");
+        desk.hub.turns.lock().unwrap().waiting.clear();
         task(&desk, "Теперь скидки");
         assert_eq!((asked(&desk), run(&desk).state), (vec![1], CycleState::Active));
         Ok(())
@@ -481,8 +490,12 @@ mod tests {
         step(&limited, 0, FIXED, true);
         step(&limited, 1, &review(found("Второе", None)), false);
         assert_eq!((asked(&limited), run(&limited).state, run(&limited).has_unsolved()), (vec![], CycleState::Done, true), "круги кончились");
+        let mut view = limited.hub.canvas();
+        let mut board = view.boards.remove(0);
+        board.wires[0].cycle.as_mut().unwrap().rounds = 1;
+        limited.hub.save_board("main", BoardDraft { revision: view.revision, nodes: board.nodes, wires: board.wires })?;
         limited.hub.resume_cycle(&limited.rooms[0])?;
-        assert_eq!((asked(&limited), run(&limited).pair.max_rounds), (vec![0], 4), "человек дал ещё столько же");
+        assert_eq!((asked(&limited), run(&limited).pair.max_rounds), (vec![0], 3), "продолжение сразу берёт новый предел");
 
         // Те же замечания два круга подряд, хотя файлы меняются.
         let same = desk(json!({}));
@@ -505,9 +518,19 @@ mod tests {
 
         let costly = desk(json!({"rounds": 0, "tokens": 5000}));
         task(&costly, "Посчитай");
-        costly.hub.count_in_cycle(&costly.rooms[1], 6000);
+        costly.hub.count_in_cycle(&costly.rooms[1], 6000, true);
         step(&costly, 1, &review(found("Раз", None)), false);
         assert!(run(&costly).pair.reason.unwrap().starts_with("Кончился предел токенов"));
+
+        let costly_fix = desk(json!({"tokens": 5000}));
+        task(&costly_fix, "Посчитай");
+        step(&costly_fix, 1, &review(found("Неверная сумма", None)), false);
+        costly_fix.hub.count_in_cycle(&costly_fix.rooms[0], 6000, false);
+        step(&costly_fix, 0, FIXED, true);
+        let stopped = run(&costly_fix);
+        assert_eq!((asked(&costly_fix), stopped.state, stopped.pair.round), (vec![], CycleState::Done, 1));
+        assert!(stopped.has_unsolved(), "проверка исправления ещё не запускалась");
+        assert!(stopped.estimated);
 
         // Оценка вместо списка замечаний целью не считается.
         let score = desk(json!({}));

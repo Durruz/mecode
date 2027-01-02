@@ -321,7 +321,7 @@ pub fn shtab_mail(window: tauri::WebviewWindow, hub: State<'_, Arc<Hub>>, to: St
 
 /// Opens a verified chat in the main window after a click in the separate «Штаб» window.
 #[tauri::command]
-pub fn shtab_open_room(app: tauri::AppHandle, window: tauri::WebviewWindow, hub: State<'_, Arc<Hub>>, room_id: String) -> Result<(), String> {
+pub fn shtab_open_room(app: tauri::AppHandle, window: tauri::WebviewWindow, hub: State<'_, Arc<Hub>>, room_id: String, files: Option<bool>) -> Result<(), String> {
     if window.label() != LABEL {
         return Err("Только для окна Штаба".into());
     }
@@ -330,6 +330,9 @@ pub fn shtab_open_room(app: tauri::AppHandle, window: tauri::WebviewWindow, hub:
     }
     let main = activate_main(&app)?;
     let encoded = serde_json::to_string(&room_id).map_err(|e| e.to_string())?;
+    if files.unwrap_or(false) {
+        return main.eval(format!("window.mecodeShtab?.openFiles?.({encoded});")).map_err(|e| e.to_string());
+    }
     main.eval(format!(
         "window.MECODE_OPEN_ROOM={encoded};window.dispatchEvent(new Event('mecode-open-room'));"
     )).map_err(|e| e.to_string())
@@ -345,7 +348,8 @@ pub fn shtab_open_cloud(app: tauri::AppHandle, window: tauri::WebviewWindow, id:
     let (name,_)=crate::cloud_agents::resolve(&app.state::<Arc<Hub>>(),id)?;
     let main = activate_main(&app)?;
     let encoded = serde_json::to_string(id).map_err(|e| e.to_string())?;
-    main.eval(format!("window.mecodeCloud&&window.mecodeCloud.open({encoded},'{name}');")).map_err(|e| e.to_string())
+    let name = serde_json::to_string(&name).map_err(|e| e.to_string())?;
+    main.eval(format!("window.mecodeCloud?.open({encoded},{name});")).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

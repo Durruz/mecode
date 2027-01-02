@@ -10,8 +10,10 @@ import threading
 from unittest.mock import patch
 
 import browser_smoke
+from playwright.sync_api import expect
 
 ANSWER = "Кольца готовы, пароль ОРБИТА-42."
+RETRY_PROMPT = "Проверь повтор в окне доски"
 asked = []
 together = threading.Barrier(3, timeout=15)
 gate = threading.Event()  # держит ответ на «Долгий облёт», чтобы застать соседний чат в ожидании
@@ -26,7 +28,9 @@ class Model(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         prompt = body["messages"][-1]["content"]
         asked.append(prompt)
-        if tags := re.findall(r"Разом (\w+)", prompt):
+        if RETRY_PROMPT in prompt:
+            text = f"Ответ номер {len(asked)}"
+        elif tags := re.findall(r"Разом (\w+)", prompt):
             together.wait()  # ответ уйдёт, только когда ждут все три чата
             text = f"Принято: {tags[-1]}"
         elif "Долгий облёт" in prompt and "<mecode_linked" not in prompt:
@@ -109,6 +113,16 @@ def check(page, folder, url):
     page.locator("#send").click()
     page.locator("#feed").get_by_text(ANSWER).wait_for()
 
+    # Поле ввода растёт под длинный текст и сжимается обратно.
+    def grows(field, label):
+        low = field.bounding_box()["height"]
+        field.fill("\n".join(f"строка {i}" for i in range(30)))
+        tall = field.bounding_box()["height"]
+        field.fill("")
+        assert tall > low * 2 and abs(field.bounding_box()["height"] - low) < 2, (label, low, tall)
+
+    grows(page.locator("#draft"), "чат")
+
     page.keyboard.press("Alt+4")
     guide = page.locator(".canvas-guide")
     guide.get_by_text("Как работает доска").wait_for()
@@ -118,6 +132,19 @@ def check(page, folder, url):
     feed(rings).get_by_text(ANSWER).wait_for()
     assert page.locator("#chat-panes").is_hidden() and page.evaluate("activeId") is None
     print("PASS недавний чат сам встал на доску, лента загружена", flush=True)
+
+    grows(rings.locator("[data-part=split-draft]"), "окно доски")
+    rings.get_by_role("button", name="Развернуть").click()
+    full = page.locator(".canvas-window.is-full")
+    grows(full.locator("[data-part=split-draft]"), "развёрнутое окно")
+    full.get_by_role("button", name="Свернуть").click()
+    print("PASS поле ввода растёт под длинный текст в чате и в окне доски", flush=True)
+
+    # Растянутое окно: переписка и поле ввода занимают всю его ширину, а не узкую полосу по центру.
+    spread = rings.evaluate("""w => { const was = w.style.width; w.style.width = '1800px';
+        const sizes = ['.feed', '.composer'].map(part => w.querySelector(part).offsetWidth); w.style.width = was; return sizes; }""")
+    assert min(spread) > 1700, ("ширина текста в растянутом окне", spread)
+    print("PASS растянутое окно отдаёт тексту всю ширину", flush=True)
 
     page.get_by_role("button", name="Новый чат на доске").click()
     window("Новый чат").wait_for()
@@ -139,13 +166,64 @@ def check(page, folder, url):
     by_room = {node.get("room"): node["id"] for node in state["nodes"]}
     assert state["wires"] == [{"from": by_room[ids["first"]], "to": state["nodes"][-1]["id"], "wait": False}], state
     fresh.get_by_text("получит содержимое связанных окон").wait_for()
+    before = len(asked)
     prompt = say(fresh, "Какой пароль?")
+    assert len(asked) == before + 1, asked
     assert "<mecode_linked" in prompt and "ОРБИТА-42" in prompt and "Какой пароль?" in prompt, prompt
     camera = window("Какой пароль?")
     camera.wait_for()
     feed(camera).get_by_text("С доски: чат «Построй кольца»").first.wait_for()
     page.screenshot(path="target/canvas.png", animations="disabled")
     print("PASS ответ соседнего чата дошёл до модели по проводу", flush=True)
+
+    # События двух чатов обновляют свои индикаторы, даже когда главного чата нет.
+    def report_context(chat, agent, percent):
+        chat.locator("[data-part=split-draft]").evaluate("""(draft, [agent, percent]) => {
+            applyEvent({type: 'context_updated', room_id: mecodeCanvas.paneAt(draft).id, agent,
+                usage: {used: percent * 10, window: 1000}});
+        }""", [agent, percent])
+
+    def check_context(chat, percent):
+        toggle = chat.locator("[data-part=split-context]")
+        expect(toggle.locator(".context-value")).to_have_text(f"{percent}%")
+        toggle.click()
+        popup = page.locator("#canvas-view > #composer-context-panel")
+        local = popup.locator(".context-agent", has=page.get_by_role("heading", name="Local", exact=True))
+        local.get_by_role("img", name=f"Занято {percent} % окна", exact=True).wait_for()
+        page.keyboard.press("Escape")
+        expect(popup).to_be_hidden()
+
+    for chat, percent in ((rings, 21), (camera, 47)):
+        report_context(chat, "codex", 10)
+        report_context(chat, ids["profile"], percent)
+    check_context(rings, 21)
+    tools = page.locator("#composer-tools-panel")
+    rings.locator("[data-part=split-attach]").click()
+    expect(page.locator("#canvas-view > #composer-tools-panel")).to_be_visible()
+    tools.locator("#toggle-plan").click()
+    expect(rings.locator("[data-part=split-plan]")).to_be_visible()
+    expect(camera.locator("[data-part=split-plan]")).to_be_hidden()
+    rings.locator("[data-part=split-plan]").click()
+
+    camera.get_by_role("button", name="Развернуть").click()
+    check_context(full, 47)
+    page.evaluate("request('/api/prompts', 'POST', {title:'Промпт для доски', text:'Текст в правом чате'})")
+    full.locator("[data-part=split-attach]").click()
+    with page.expect_file_chooser() as picker:
+        tools.locator("#attach-files").click()
+    picker.value.set_files({"name": "board.txt", "mimeType": "text/plain", "buffer": b"board"})
+    expect(full.locator("[data-part=split-draft-bar]")).to_contain_text("Вложения: 1")
+    expect(rings.locator("[data-part=split-files] .file-name")).to_have_count(0)
+    full.locator("[data-part=split-files]").get_by_role("button", name="Убрать board.txt").click()
+
+    full.locator("[data-part=split-attach]").click()
+    tools.locator("#open-prompts").click()
+    page.locator("#prompts-dialog").get_by_role("button", name="Промпт для доски", exact=True).click()
+    expect(full.locator("[data-part=split-draft]")).to_have_value("Текст в правом чате")
+    expect(rings.locator("[data-part=split-draft]")).to_have_value("")
+    full.locator("[data-part=split-draft]").fill("")
+    full.get_by_role("button", name="Свернуть").click()
+    print("PASS контекст, план, файлы и промпты остаются в своём чате", flush=True)
 
     # «Ждать ответа»: второй чат получил сообщение, но молчит, пока первый не договорит.
     def pick_wire():
@@ -403,6 +481,111 @@ def check(page, folder, url):
     assert page.locator("#canvas-view").is_hidden() and page.evaluate("mecodeCanvas.panes().length") == 0
     assert not errors, errors
     print("PASS удалённый чат ушёл с доски, выбранный открылся в диалоге", flush=True)
+
+    # Обычное уменьшенное окно, как на доске пользователя: инструменты остаются в своём чате.
+    source = page.evaluate("activeId")
+    page.evaluate("settingsPreferences.colorMode = 'dark'; applySettingsPreferences()")
+    page.set_viewport_size({"width": 1107, "height": 808})
+    page.keyboard.press("Alt+4")
+    camera = seat("Какой пароль?")
+    zoom = page.locator(".canvas-zoom")
+    zoom.click()
+    for _ in range(2):
+        page.get_by_role("button", name="Мельче", exact=True).click()
+    expect(zoom).to_have_text("64 %")
+    expect(camera).not_to_have_class(re.compile(r"\bis-full\b"))
+    report_context(camera, "codex", 10)
+    report_context(camera, ids["profile"], 47)
+    check_context(camera, 47)
+    expect(camera.locator("[data-part=split-voice]")).to_be_visible()
+    timeline = camera.locator("[data-part=split-chat-timeline] button")
+    for marker in (timeline.first, timeline.last):
+        seq = marker.get_attribute("data-seq")
+        marker.click()
+        expect(feed(camera).locator(f'[data-seq="{seq}"]')).to_be_focused()
+
+    field = camera.locator("[data-part=split-draft]")
+    answer = feed(camera).locator(".chat-tools").filter(has=page.locator('[data-icon="quote"]')).last
+    answer.hover()
+    answer.locator('[data-icon="quote"]').click()
+    expect(field).to_have_value(re.compile(r"^Цитата №"))
+    assert page.locator("#draft").input_value() == ""
+    field.fill("")
+
+    page.evaluate("""id => appendDraftItems(id, [new File([Uint8Array.from(
+        atob('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8DwHxsGk/gkAN7ZH+HcQj0yAAAAAElFTkSuQmCC'),
+        c => c.charCodeAt(0))], 'canvas-draft.png', {type:'image/png'})])""", source)
+    files = camera.locator("[data-part=split-files]")
+    files.get_by_role("button", name="Открыть крупно: canvas-draft.png").click()
+    picture = page.locator("dialog.draft-gallery[open] img")
+    picture.wait_for()
+    wait("document.querySelector('dialog.draft-gallery[open] img')?.naturalWidth === 8")
+    page.keyboard.press("Escape")
+    files.get_by_role("button", name="Убрать canvas-draft.png").click()
+
+    def room_action(label):
+        camera.get_by_role("button", name="Действия с окном", exact=True).click()
+        menu = page.locator(".canvas-menu")
+        menu.get_by_role("menuitem", name="Действия с чатом", exact=True).click()
+        menu.get_by_role("menuitem", name=label, exact=True).click()
+
+    for label, dialog in [("Расход токенов", "tokens"), ("Журнал запусков", "runs"), ("Снимки файлов", "checkpoints"),
+                          ("Code Mode (файлы и логи)", "code"), ("Веб-поиск с источниками", "research")]:
+        room_action(label)
+        expect(page.locator(f"#{dialog}-dialog")).to_be_visible()
+        page.locator(f"#close-{dialog}").click()
+    room_action("Результаты")
+    page.locator("#artifact-title").fill("Результат из окна на доске")
+    page.locator("#artifact-text").fill("Проверка выбранного чата")
+    page.locator("#artifact-create").click()
+    expect(page.locator("#artifacts-list")).to_contain_text("Результат из окна на доске")
+    assert page.evaluate("async id => (await request(roomPath(id, '/artifacts'))).some(a => a.title === 'Результат из окна на доске')", source)
+    page.locator("#close-artifacts").click()
+
+    camera.locator("[data-part=split-context]").click()
+    page.screenshot(path="target/window-tests/canvas-compact-context.png", animations="disabled")
+    page.keyboard.press("Escape")
+
+    assert RETRY_PROMPT in say(camera, RETRY_PROMPT)
+    # Имитируем старую страницу: скрываем последний ответ, оставляя сообщение для повтора.
+    last_answer = f"Ответ номер {len(asked)}"
+    page.evaluate("""([id, text]) => {
+        const messages = messagesFor(id);
+        const answer = [...messages.values()].find(message => message.text === text);
+        historyPages.get(id).next = answer.seq;
+        messages.delete(answer.seq);
+        mecodeCanvas.paneFor(id).renderHistory(true);
+    }""", [source, last_answer])
+    expect(feed(camera).get_by_text(last_answer, exact=True)).to_have_count(0)
+    sent = feed(camera).locator(".message.user", has_text=RETRY_PROMPT)
+    sent.hover()
+    sent.locator('[data-icon="retry"]').click()
+    expected_answer = f"Ответ номер {len(asked) + 1}"
+    page.get_by_role("button", name="Повторить", exact=True).click()
+    expect(feed(camera).get_by_text(expected_answer, exact=True)).to_be_visible()
+    expect(feed(camera).get_by_text(last_answer, exact=True)).to_be_visible()
+    expect(sent).to_have_count(2)
+    assert RETRY_PROMPT in asked[-1] and page.locator("#draft").input_value() == ""
+
+    sent.last.hover()
+    sent.last.locator('[data-icon="edit"]').click()
+    page.get_by_role("button", name="Изменить", exact=True).click()
+    edited = page.locator(".canvas-window:focus-within [data-part=split-draft]")
+    expect(edited).to_have_value(RETRY_PROMPT)
+    edited_id = edited.evaluate("draft => mecodeCanvas.paneAt(draft).id")
+    assert edited_id != source and page.evaluate("id => rooms.get(id)?.parent_id", edited_id) == source
+    expect(field).to_have_value("")
+    expect(sent).to_have_count(2)
+
+    edited_feed = feed(page.locator(".canvas-window:focus-within"))
+    answer_in_branch = edited_feed.locator(".chat-tools").filter(has=page.locator('[data-icon="quote"]')).last
+    answer_in_branch.hover()
+    answer_in_branch.locator('[data-icon="branch"]').click()
+    page.get_by_role("button", name="Создать ветку", exact=True).click()
+    wait("id => rooms.get(mecodeCanvas.current())?.parent_id === id", edited_id)
+    expect(page.locator("#canvas-view")).to_be_visible()
+    assert not errors, errors
+    print("PASS в окне доски при 64% работают история, цитата, фото, действия чата, повтор и ветки", flush=True)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ const HASTY: Duration = if cfg!(test) { Duration::from_millis(300) } else { Dura
 
 #[derive(Default)]
 pub(super) struct Desk {
-    address: Option<std::net::SocketAddr>,
+    pub(super) address: Option<std::net::SocketAddr>,
     hq:HashMap<String,String>,
     /// Один ключ до закрытия Mecode: открытый процесс агента из-за него не перезапускается.
     keys: HashMap<String, Key>,
@@ -455,7 +455,7 @@ impl Hub {
 }
 
 /// Программа-посредник. Окно Linux без библиотек WebKit не запустится, а сервер рядом с ним самодостаточен.
-fn bridge_program() -> Option<PathBuf> {
+pub(super) fn bridge_program() -> Option<PathBuf> {
     let own = std::env::current_exe().ok()?;
     let server = own.with_file_name("mecode-server");
     Some(if cfg!(target_os = "linux") && server.is_file() { server } else { own })

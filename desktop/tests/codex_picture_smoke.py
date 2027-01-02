@@ -125,6 +125,41 @@ def check(page, folder, _url):
     assert sent[0] == "save_comfy_image" and base64.b64decode(sent[1]) == drawn.read_bytes()
     print("PASS generated picture is shown large and saved untouched", flush=True)
 
+    # Клик открывает оригинал, а Проводник получает путь к копии, сохранённой в чате.
+    source_path = picture.evaluate("img=>new URL(img.src).searchParams.get('path')")
+    assert Path(source_path).parent.name == "attachments"
+    last.locator(".chat-picture-open").click()
+    gallery = page.get_by_role("dialog", name="Просмотр фото")
+    photo = gallery.locator("img")
+    wait("document.querySelector('.draft-gallery[open] img')?.naturalWidth === 1100")
+    assert photo.is_visible()
+    fitted = photo.bounding_box()["width"]
+    gallery.get_by_role("button", name="Приблизить", exact=True).click()
+    assert photo.bounding_box()["width"] > fitted
+    photo.hover()
+    page.mouse.wheel(0, -360)
+    wait("document.querySelector('.gallery-viewport').scrollWidth > document.querySelector('.gallery-viewport').clientWidth")
+    area = gallery.locator(".gallery-viewport")
+    before = area.evaluate("el=>el.scrollLeft")
+    x, y = area.bounding_box()["x"] + 150, area.bounding_box()["y"] + 150
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 70, y, steps=4)
+    page.mouse.up()
+    assert area.evaluate("el=>el.scrollLeft") > before
+    gallery.get_by_role("button", name="По размеру окна").click()
+    assert abs(photo.bounding_box()["width"] - fitted) <= 1
+    call = gallery.get_by_role("button", name="Показать в Проводнике").evaluate("""async button=>{
+        const real=settingInvoke;let got;settingInvoke=async(name,args)=>{got=[name,args]};
+        try{button.click();await Promise.resolve();return got}finally{settingInvoke=real}
+    }""")
+    assert call == ["workspace_reveal_file", {"roomId": page.evaluate("activeId"), "path": source_path, "revealOnly": True}]
+    assert last.get_by_role("button", name="Показать в Проводнике").is_visible()
+    page.screenshot(path=str(shots / "gallery.png"))
+    page.keyboard.press("Escape")
+    gallery.wait_for(state="hidden")
+    print("PASS fullscreen picture zoom, drag, fit, and reveal", flush=True)
+
     # Codex ещё и сослался на исходник в тексте: одна картинка, а не битая и целая рядом.
     turn("ПОВТОР", {"type": "imageGeneration", "id": "exec-1", "status": "completed", "failure": None, "savedPath": str(drawn)},
          say(f"![Маяк](<{drawn.as_posix()}>)"))
@@ -144,6 +179,7 @@ def check(page, folder, _url):
     assert order == ["P", "P", "FIGURE", "P"], order
     page.screenshot(path=str(shots / "link.png"))
     last.locator(".chat-picture-open").click()
+    gallery.get_by_role("button", name="Открыть в панели чата").click()
     page.locator("img.viewer-image").wait_for()
     wait("()=>document.querySelector('img.viewer-image')?.naturalWidth===900")
     page.evaluate("()=>document.querySelector('#inspector-toggle').getAttribute('aria-expanded')==='true'&&document.querySelector('#inspector-toggle').click()")

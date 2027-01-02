@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import browser_smoke
-from shtab_smoke import wait_for
+from shtab_smoke import open_tab, wait_for
 
 SHOTS = Path("target/window-tests")
 SIDES = """() => {
@@ -27,12 +27,24 @@ def check(page, folder, _url):
     dot = act(op="add", kind="dot")["id"]
     act(op="profile", id=dot, name="Новости", job="Ищет новости", look=3)
     act(op="propose", title="Созвон", start=page.evaluate("new Date(Date.now() + 864e5).toISOString()"), end=page.evaluate("new Date(Date.now() + 9e7).toISOString()"))
+    assert page.evaluate("window.__TAURI__.core.invoke('shtab_drive', {op:'status'})") == {"connected": False, "folder": None, "agents": []}
     # Письмо и адрес не уходят наружу: окно обращается к подставным командам.
     page.evaluate("""() => {
       window.calls = []; window.copied = ''; window.address = 'https://one.example.com';
+      window.driveCalls = [];
+      const drive = {connected: false, folder: null, agents: []};
       const original = window.__TAURI__.core.invoke;
       const fake = (name, args) => name === 'phone_status' ? Promise.resolve({url: address, agents: true})
-        : name === 'shtab_mail' ? (calls.push(args), Promise.resolve()) : original(name, args);
+        : name === 'shtab_mail' ? (calls.push(args), Promise.resolve())
+        : name === 'shtab_drive' ? fakeDrive(args) : original(name, args);
+      function fakeDrive(args) {
+        driveCalls.push(args);
+        if (args.op === 'connect') drive.connected = true;
+        if (args.op === 'select') { drive.folder = 'Проекты'; drive.agents = []; }
+        if (args.op === 'grant') drive.agents = args.allow ? [args.agent] : [];
+        if (args.op === 'disconnect') Object.assign(drive, {connected: false, folder: null, agents: []});
+        return Promise.resolve({...drive});
+      }
       window.__TAURI__ = {...window.__TAURI__, core: {...window.__TAURI__.core, invoke: fake}};
       Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async text => { copied = text; }}});
     }""")
@@ -42,27 +54,23 @@ def check(page, folder, _url):
     button = lambda text: panel.get_by_role("button", name=text, exact=True)
     panel.wait_for()
 
-    # Широкое окно: слева комнаты и поле, справа вкладка сразу показывает раздел.
+    # Разделы занимают рабочую область. Комната и поручения открываются отдельно.
     page.set_viewport_size({"width": 1440, "height": 900})
     page.wait_for_timeout(500)
     for tab in ("talk", "waiting", "agents", "tasks", "projects", "events", "day", "plan", "files", "log"):
-        key(f"tab-{tab}").click()
+        open_tab(panel, tab)
         page.wait_for_timeout(120)
         box = page.evaluate(SIDES)
-        if tab in ("tasks", "talk", "plan"):
-            assert box["stage"]["w"] == 0 and box["side"]["w"] >= box["scroll"]["w"] - 1, box
-            if tab == "tasks":
-                assert len(set(panel.locator(".shtab-col-head").evaluate_all("els => els.map(el => el.getBoundingClientRect().top)"))) == 1
-            else:
-                assert not panel.locator(".shtab-dock").is_visible()
-            if tab == "plan":
-                assert panel.locator(".shtab-month").bounding_box()["x"] < panel.locator(".shtab-agenda").bounding_box()["x"]
+        assert box["stage"]["w"] == 0 and box["side"]["w"] >= box["scroll"]["w"] - 1, box
+        if tab == "tasks":
+            assert len(set(panel.locator(".shtab-col-head").evaluate_all("els => els.map(el => el.getBoundingClientRect().top)"))) == 1
         else:
-            assert box["side"]["x"] >= box["stage"]["x"] + box["stage"]["w"] - 1, (tab, box)
+            assert not panel.locator(".shtab-dock").is_visible()
+        if tab == "plan":
+            assert panel.locator(".shtab-month").bounding_box()["x"] < panel.locator(".shtab-agenda").bounding_box()["x"]
         assert box["section"]["y"] < 400 and (not box["dock"] or box["dock"]["b"] <= box["panel"]["b"] + 1), (tab, box)
         assert max(box[part]["over"] for part in ("stage", "side", "scroll", "section")) <= 0, (tab, box)
-    key("tab-waiting").click()
-    assert panel.locator(".shtab-week-day").count() == 7
+    open_tab(panel, "day")
     panel.locator(".shtab-plan--proposal").get_by_text("Созвон").wait_for()
     for theme in ("day", "night"):
         if panel.get_attribute("data-theme") != theme:
@@ -71,6 +79,7 @@ def check(page, folder, _url):
         page.screenshot(path=SHOTS / f"shtab-desk-{theme}.png")
 
     # Длинная задача уходит целиком, снимки не сбивают набранный текст.
+    open_tab(panel, "tasks")
     long = "Сводка\n" + "я" * 15_000
     key("dispatch").fill(long)
     panel.locator(".shtab-count").get_by_text(re.compile("15.007 из 100 000")).wait_for()
@@ -91,6 +100,7 @@ def check(page, folder, _url):
     assert panel.locator(".shtab-error").first.is_hidden()
 
     # Подключение: ссылка, расписание, фраза, смена адреса.
+    key("view-rooms").click()
     key("view-list").click()
     key("row-" + dot).click()
     key("card-links").click()
@@ -212,6 +222,35 @@ def check(page, folder, _url):
     act(op="file_write", name="Новости.md", text="вторая", version=version)
     assert key("calendar-secret").input_value() == "test-only"
     key("tab-files").click()
+    # OAuth и Drive здесь подставные. Проверяем путь владельца в настоящем WebView2.
+    act(op="permission", id=dot, mode="write")
+    key("drive-setup").click()
+    key("drive-client").fill("test-drive-client")
+    key("drive-secret").fill("test-drive-secret")
+    key("drive-connect").click()
+    folder_url = "https://drive.google.com/drive/folders/test-folder"
+    key("drive-folder").fill(folder_url)
+    key("drive-select").click()
+    panel.get_by_text("Папка на Google Диске · Проекты", exact=True).wait_for()
+    agent_access = key("drive-agent-" + dot)
+    agent_access.check()
+    agent_access.wait_for()
+    assert agent_access.is_checked()
+    panel.get_by_text("Новости · Чтение и создание документов", exact=True).wait_for()
+    key("drive-setup").evaluate("el => { el.closest('.shtab-scroll').scrollTop = 0; }")
+    page.screenshot(path=SHOTS / "shtab-drive.png")
+    agent_access.uncheck()
+    agent_access.wait_for()
+    assert not agent_access.is_checked()
+    key("drive-disconnect").click()
+    assert key("drive-secret").input_value() == ""
+    assert page.evaluate("driveCalls.filter(({op}) => op !== 'status')") == [
+        {"op": "connect", "client": "test-drive-client", "secret": "test-drive-secret"},
+        {"op": "select", "folder": folder_url},
+        {"op": "grant", "agent": dot, "allow": True},
+        {"op": "grant", "agent": dot, "allow": False},
+        {"op": "disconnect"},
+    ]
     key("file-name").fill("Черновик.md")
     key("file-content").fill("Незаконченный текст")
     search("Новости.md")
@@ -226,7 +265,7 @@ def check(page, folder, _url):
     assert key("calendar-secret").input_value() == ""
 
     act(op="profile", id=dot, name="Dot", job="Ищет новости", look=0)
-    key("tab-talk").click()
+    open_tab(panel, "talk")
     key("talk-input").fill("@Dot отчёт")
     panel.get_by_text("Несколько совпадений", exact=False).wait_for()
     assert key("talk-send").is_disabled()

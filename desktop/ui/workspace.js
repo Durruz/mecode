@@ -11,15 +11,16 @@ const worktreesInProgress = new Set();
 
 async function createWorktreeChat(room) {
   if (!room || worktreesInProgress.has(room.id)) return;
+  const place = composerForRoom(room.id);
   if (!await confirmChatAction(tr("Создать ветку и чат?"), tr("Ветка начнётся от текущего коммита. Незакоммиченные изменения останутся в исходной папке."), tr("Создать"))) return;
   worktreesInProgress.add(room.id);
   renderControls();
   try {
     const created = await settingInvoke("workspace_create_worktree", { roomId: room.id, branchPrefix: settingsPreferences.branchPrefix });
     applyEvent({ type: "room_updated", room: created });
-    if (activeId === room.id && settingsPreferences.navigateOnCreate) selectRoom(created.id);
+    if (settingsPreferences.navigateOnCreate) showChatContinuation(room.id, created.id, place);
   } catch (error) {
-    if (activeId === room.id) showError("inline-error", error);
+    showChatError(room.id, error);
   } finally {
     worktreesInProgress.delete(room.id);
     renderControls();
@@ -85,10 +86,10 @@ function jumpToChatMessage(message) {
   message.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
 }
 
-function renderChatTimeline() {
-  const timeline = $("chat-timeline");
+function renderChatTimeline(place = mainPlace) {
+  const timeline = place.part("chat-timeline"), id = place.id;
   const focused = timeline.contains(document.activeElement) ? document.activeElement.dataset.seq : null;
-  const messages = historyPages.get(activeId)?.timeline ?? [...(history.get(activeId)?.values() || [])]
+  const messages = historyPages.get(id)?.timeline ?? [...(history.get(id)?.values() || [])]
     .filter((message) => message.kind === "chat").sort((left, right) => left.seq - right.seq);
   timeline.replaceChildren();
   timeline.hidden = messages.length < 2;
@@ -102,26 +103,26 @@ function renderChatTimeline() {
     marker.title = `${names[message.author] || tr("Сообщение")} · ${message.text.replace(/\s+/g, " ").slice(0, 80)}`;
     marker.setAttribute("aria-label", marker.title);
     marker.addEventListener("click", () => {
-      showHistoryAt(marker.dataset.seq);
+      void place.jumpHistory(Number(marker.dataset.seq));
     });
     timeline.append(marker);
     if (focused === marker.dataset.seq) marker.focus({ preventScroll: true });
   }
-  syncChatTimeline();
+  syncChatTimeline(place);
 }
 
-function syncChatTimeline() {
-  const timeline = $("chat-timeline");
+function syncChatTimeline(place = mainPlace) {
+  const timeline = place.part("chat-timeline");
   if (timeline.hidden) return;
-  const view = feedScroll.getBoundingClientRect();
+  const view = place.scroll.getBoundingClientRect();
   const markers = [...timeline.children];
   let current = markers[0];
-  if (nearBottom() && historyPages.get(activeId)?.next == null) {
+  if (place.nearBottom() && historyPages.get(place.id)?.next == null) {
     current = markers.at(-1);
   } else {
     let distance = Infinity;
     for (const marker of markers) {
-      const message = feed.querySelector(`[data-seq="${marker.dataset.seq}"]`);
+      const message = place.feed.querySelector(`[data-seq="${marker.dataset.seq}"]`);
       if (!message || message.closest(".reply-steps:not([open])")) continue;
       const delta = Math.abs(message.getBoundingClientRect().top - (view.top + view.height * .30));
       if (delta < distance) {

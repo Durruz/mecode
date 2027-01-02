@@ -25,6 +25,7 @@ pub(crate) fn routes() -> Router<Arc<Hub>> {
         .route("/api/computer/stop", post(stop))
         .route("/api/rooms/{id}/computer", put(switch))
         .route(PATH, post(call))
+        .route(mecode_core::code_mode::MCP_PATH, post(code_call).layer::<_, std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(128 * 1024)))
 }
 
 #[derive(Deserialize)]
@@ -63,6 +64,15 @@ async fn call(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(request): Js
     }
 }
 
+async fn code_call(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(request): Json<Value>) -> Response {
+    let key = headers.get(KEY_HEADER).and_then(|key| key.to_str().ok()).unwrap_or_default();
+    match hub.code_tool_rpc(key, &request).await {
+        Ok(Some(reply)) => Json(reply).into_response(),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Err(_) => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
 /// Агент запускает `mecode --mcp-computer` как обычный MCP-сервер. Он ничего не решает и не хранит:
 /// пересылает каждую строку ядру и печатает ответ. Работает, пока агент держит его ввод открытым.
 pub fn computer_bridge() -> i32 {
@@ -96,7 +106,8 @@ pub fn computer_bridge() -> i32 {
 fn forward(address: &str, key: &str, body: &str) -> Option<String> {
     let send = || -> std::io::Result<(String, String)> {
         let mut stream = std::net::TcpStream::connect(address)?;
-        let path=if key.starts_with("hq-"){"/api/shtab/mcp"}else{PATH};
+        let path = if key.starts_with("code-") { mecode_core::code_mode::MCP_PATH }
+            else if key.starts_with("hq-") { "/api/shtab/mcp" } else { PATH };
         write!(stream, "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n{KEY_HEADER}: {key}\r\n\
             Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())?;
         let mut reply = Vec::new();
@@ -111,7 +122,7 @@ fn forward(address: &str, key: &str, body: &str) -> Option<String> {
         _ => {
             let request: Value = serde_json::from_str(body).unwrap_or_default();
             let id = request.get("id").filter(|id| !id.is_null())?;
-            Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "Mecode is closed or computer control is off." } }).to_string())
+            Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "Mecode is closed or this tool is unavailable." } }).to_string())
         }
     }
 }
@@ -140,6 +151,7 @@ mod tests {
         let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         assert_eq!(send(PATH, KEY_HEADER, "чужой".escape_unicode().to_string(), list.clone()).await, StatusCode::FORBIDDEN);
         assert_eq!(send(PATH, "x-mecode-token", api, list).await, StatusCode::FORBIDDEN, "ключ окна сюда не подходит");
+        assert_eq!(send(mecode_core::code_mode::MCP_PATH, KEY_HEADER, "нет".into(), json!({"id": 1, "method": "tools/list"})).await, StatusCode::FORBIDDEN);
         // Ответить за человека агент не может: для этого нужен ключ окна.
         let yes = json!({ "id": "x", "answer": "yes" });
         assert_eq!(send("/api/computer/answer", KEY_HEADER, "k".into(), yes).await, StatusCode::UNAUTHORIZED);

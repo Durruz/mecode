@@ -97,9 +97,12 @@ def check(page, folder, _url):
     js = lambda code: lambda: page.evaluate("()=>{" + code + "}")
     ask("Архивировать «Новый чат»?" if page.evaluate("rooms.get(activeId).title") == "Новый чат" else f"Архивировать «{page.evaluate('rooms.get(activeId).title')}»?",
         "archive", js("void setRoomArchived(activeId,true)"), "Архивировать", "дочерние чаты: 1")
-    ask("Запустить команду?", "ui_config_run", js("void runCustomButton({id:'b',label:'Сборка',action:testCommand})"), "Запустить", "Папка: ", "confirm-command.png")
-    page.evaluate("""()=>{checkpointState.selected={id:'k',created:new Date().toISOString(),workspace:'D:/p',files:[{path:'a.txt',bytes:5}]};
-        checkpointState.checked=new Set(['a.txt']);renderCheckpointDetail();checkpointsDialog.showModal()}""")
+    page.evaluate("() => { uiConfigState = {...uiConfigState, buttons:[{id:'b',label:'Сборка',action:testCommand}]}; renderCustomActions(); }")
+    ask("Запустить команду?", "ui_config_run", page.locator("#custom-actions").get_by_role("button", name="Сборка").click,
+        "Запустить", "Папка: ", "confirm-command.png")
+    page.evaluate("""async()=>{await openCheckpoints();
+        checkpointState.selected={id:'k',created:new Date().toISOString(),workspace:'D:/p',files:[{path:'a.txt',bytes:5}]};
+        checkpointState.checked=new Set(['a.txt']);renderCheckpointDetail()}""")
     ask("Вернуть файлы к снимку?", "restore",
         page.locator("#checkpoints-detail").get_by_role("button", name="Вернуть выбранные (1)").click, "Вернуть", "файлов: 1")
     page.evaluate("checkpointsDialog.close()")

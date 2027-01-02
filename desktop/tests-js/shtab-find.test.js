@@ -154,6 +154,15 @@ test('разные agent_id не сворачиваются', () => {
   assert.equal(folded.length, 2);
 });
 
+test('одноимённые события сохраняют отдельные переходы к задаче и тип события', () => {
+  const folded = fold([
+    { id: 'e3', agent_id: 'a', task_id: 't2', kind: 'finished', text: 'x', at: '2024-01-01T10:03:00Z' },
+    { id: 'e2', agent_id: 'a', task_id: 't1', kind: 'finished', text: 'x', at: '2024-01-01T10:02:00Z' },
+    { id: 'e1', agent_id: 'a', task_id: 't1', kind: 'error', text: 'x', at: '2024-01-01T10:01:00Z' }
+  ]);
+  assert.deepEqual(folded.map(event => event.id), ['e3', 'e2', 'e1']);
+});
+
 test('поля берутся у последнего по времени события', () => {
   const folded = fold([
     { id: 'e2', agent_id: 'a1', text: 't', at: '2024-01-01T10:00:00Z', level: 'warn' },

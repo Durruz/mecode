@@ -3,17 +3,17 @@
 // Порядок ведёт ядро (hub/cycle.rs), здесь подпись на проводе и настройка пределов.
 
 const cycleDefaults = {rounds: 5, tokens: 1000000, minutes: 120, check: "", done_when: ""};
-const cycleRounds = [2, 3, 5, 8, 12, 20, 0], cycleMinutes = [30, 60, 120, 240, 480, 1440, 0];
+const cycleRounds = [1, 2, 3, 5, 8, 12, 20, 0], cycleMinutes = [30, 60, 120, 240, 480, 1440, 0];
 
 /** Что написано над проводом. `run` — круг из чата исполнителя: идущий или последний. */
 function cycleLabel(rules, run) {
   if (!run) return rules.rounds ? tr`По кругу, до ${`${rules.rounds} ${tr.count(rules.rounds, "проверки|проверок|проверок")}`}` : tr("По кругу");
-  const {pair} = run, spent = modeSpent(pair.spent), round = Math.max(pair.round, 1);
+  const {pair} = run, spent = modeSpent(pair.spent, run.estimated), round = Math.max(pair.round, 1);
   if (run.state === "active") {
     const who = agent => names[agent] || agent;
     const step = run.hold ? tr`ждёт вас: ${trCore(run.hold).replace(/\.$/, "")}` : run.testing ? tr("идёт проверка командой")
       : pair.stage === "reviewing" ? tr`${who(pair.reviewer)} проверяет` : pair.stage === "fixing" ? tr`${who(pair.doer)} исправляет` : tr`${who(pair.doer)} делает`;
-    return [rules.rounds ? tr`Круг ${round} из ${pair.max_rounds}` : tr`Круг ${round}`, step, spent].filter(Boolean).join(" · ");
+    return [(run.rules?.rounds ?? rules.rounds) ? tr`Круг ${round} из ${pair.max_rounds}` : tr`Круг ${round}`, step, spent].filter(Boolean).join(" · ");
   }
   const count = `${round} ${tr.count(round, "круг|круга|кругов")}`;
   return [run.state === "stopped" ? tr("Круг остановлен") : pair.approved ? tr("Цель достигнута") : pair.reason ? trCore(pair.reason).split(". ")[0].replace(/\.$/, "") : tr("Круги кончились, замечания остались"), count, spent].filter(Boolean).join(" · ");
@@ -52,9 +52,10 @@ function cycleForm(rules, change) {
     return row;
   };
   limits.append(
-    modeLimit("rounds", tr("Сколько раз проверять"), cycleRounds.map(n => [n, n ? tr`До ${`${n} ${tr.count(n, "круга|кругов|кругов")}`}` : tr("Без предела кругов")]), rules.rounds, n => change({rounds: Number(n)})),
+    modeLimit("rounds", tr("Сколько раз проверять"), cycleRounds.map(n => [n, n === 1 ? tr("Одна проверка") : n ? tr`До ${`${n} ${tr.count(n, "круга|кругов|кругов")}`}` : tr("Без предела кругов")]), rules.rounds, n => change({rounds: Number(n)})),
     modeBudget(rules.tokens, tokens => change({tokens})),
     modeLimit("minutes", tr("Сколько времени можно работать"), cycleMinutes.map(n => [n, n ? tr`До ${pilotTime(n)}` : tr("Без предела времени")]), rules.minutes, n => change({minutes: Number(n)})));
-  box.append(field("done_when", tr("Цель достигнута, когда"), tr("например, все тесты проходят"), 1000), field("check", tr("Проверять командой"), tr("например, npm test"), 500), limits);
+  const budgetNote = node("p", "cycle-budget-note", tr("Расход круга считается после первого ответа. Пределы проверяются между ходами."));
+  box.append(field("done_when", tr("Цель достигнута, когда"), tr("например, все тесты проходят"), 1000), field("check", tr("Проверять командой"), tr("например, npm test"), 500), limits, budgetNote);
   return box;
 }

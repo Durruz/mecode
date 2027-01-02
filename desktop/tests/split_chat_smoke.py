@@ -62,7 +62,8 @@ def check(page, folder, _url):
     model, panel = page.locator("#split-model"), page.locator("#composer-model-panel")
     model.click()
     panel.wait_for()
-    assert page.locator("#split-form #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_hidden()
+    assert page.locator("#split-form #composer-model-panel").count() == 1 and panel.locator(".picker-agents").is_visible()
+    assert page.locator("#handoff").is_visible()
     page.locator("#reasoning-slider:enabled").wait_for()  # уровни есть в любом режиме
     assert model.locator(".model-level").inner_text() == "Авто"
     assert page.locator("#tune-model").is_visible(), "остальная настройка модели — в карточке подключения"
@@ -94,8 +95,9 @@ def check(page, folder, _url):
     assert page.evaluate("([left,right,agent])=>[left,right].map(id=>rooms.get(id).agents[agent]?.effort||'')", [ids["left"], ids["right"], ids["profile"]]) == ["", "high"]
     page.locator("#split-permission").select_option("text")
     wait("!splitChat.writing.size")
+    page.locator("#split-attach").click()
     with page.expect_file_chooser() as picker:
-        page.locator("#split-attach").click()
+        page.locator("#composer-tools-panel #attach-files").click()
     picker.value.set_files(
         {"name": "right.txt", "mimeType": "text/plain", "buffer": b"right"})
     page.evaluate("""() => appendDraftItems(activeId, [new File(['left'], 'left.txt')])""")

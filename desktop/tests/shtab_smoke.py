@@ -163,6 +163,12 @@ OBSERVE = """() => {
 }"""
 
 
+def open_tab(panel, tab):
+    if tab in ("waiting", "talk", "agents", "events", "log"):
+        panel.locator('[data-shtab-key="more-sections"]').click()
+    panel.locator(f'[data-shtab-key="tab-{tab}"]').click()
+
+
 def check(page, folder, _url):
     browser = page.context.browser
     errors = []
@@ -228,7 +234,7 @@ def check(page, folder, _url):
     assert extra.evaluate("Boolean(window.MECODE_KEYS?.api)")
     detached = extra.locator("#shtab-panel")
     wait_for(extra, "document.querySelector('#shtab-panel').dataset.theme === 'day'")
-    detached.locator('[data-shtab-key="tab-talk"]').click()
+    open_tab(detached, "talk")
     expected_ids = page.evaluate("[...providerInfo.values()].filter(p => p.enabled).map(p => p.id)")
     for recipient in expected_ids:
         detached.locator(f'[data-shtab-key="talk-direct-{recipient}"]').wait_for(state="attached")
@@ -306,6 +312,7 @@ def check(page, folder, _url):
     panel.wait_for()
     wait_pages(0)
     current_room = page.evaluate("activeId")
+    panel.locator('[data-shtab-key="view-rooms"]').click()
     # The panel becomes visible before the attach-time sync has rendered the new chat.
     wait_for(page, """id => Boolean(document.querySelector(`#shtab-panel [data-shtab-key="who-${id}"]`))""", current_room)
     main_requests.clear()

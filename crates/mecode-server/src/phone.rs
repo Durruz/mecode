@@ -46,7 +46,7 @@ const PAUSE: Duration = Duration::from_secs(300);
 const POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; \
 connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 /// Ключи серверов и привязка других устройств остаются за компьютером.
-const CLOSED: [&str; 4] = ["/api/devices", "/api/mcp", "/api/settings/environment", "/api/computer/mcp"];
+const CLOSED: [&str; 5] = ["/api/devices", "/api/mcp", "/api/settings/environment", "/api/computer/mcp", mecode_core::code_mode::MCP_PATH];
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]

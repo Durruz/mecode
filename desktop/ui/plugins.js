@@ -73,26 +73,28 @@ function drawPluginCommands() {
     button.type = "button";
     button.title = `${entry.plugin.name}: ${command.title}`;
     button.addEventListener("click", () => {
+      const place = toolsPlace();
+      if (!place) return;
       closeComposerPopover(true);
-      void runPluginAction(entry, command.action, command);
+      void runPluginAction(entry, command.action, command, "ui", place);
     });
     container.append(button);
   }
 }
 
-function insertPluginPrompt(text) {
-  if (!activeId || typeof draft === "undefined") {
-    pluginDisplayStatus(tr("Сначала откройте чат"), true);
-    return;
-  }
+function insertPluginPrompt(text, place) {
+  const id = place ? place.id : activeId;
+  if (!id || (!place && typeof draft === "undefined")) return false;
+  const input = place ? place.input : draft;
   const value = String(text || "");
-  draft.setRangeText(value, draft.selectionStart, draft.selectionEnd, "end");
-  drafts?.set(activeId, draft.value);
-  draft.dispatchEvent(new Event("input", { bubbles: true }));
-  draft.focus();
+  input.setRangeText(value, input.selectionStart, input.selectionEnd, "end");
+  drafts?.set(id, input.value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+  return true;
 }
 
-async function runPluginAction(entry, action, command = null, frameId = "ui") {
+async function runPluginAction(entry, action, command = null, frameId = "ui", place = null) {
   if (!action) return;
   if (frameId !== "ui") {
     if (action.kind === "command") {
@@ -101,24 +103,29 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
       action = command.action;
     } else if (action.kind !== "prompt" || typeof action.text !== "string" || action.text.length > 20000) return;
   }
+  const roomId = place?.id;
+  const fail = message => {
+    pluginDisplayStatus(message, true);
+    if (place) showChatError(roomId, message);
+  };
   if (action.kind === "prompt") {
-    insertPluginPrompt(action.text);
+    if (!insertPluginPrompt(action.text, place)) return fail(tr("Сначала откройте чат"));
     pluginDisplayStatus(tr`Вставлено из «${entry.plugin.name}»`);
     return;
   }
   if (action.kind !== "command") return;
   if (!entry.commands_enabled) {
-    pluginDisplayStatus(tr("Разрешите команды в настройках установленного расширения."),true);
+    fail(tr("Разрешите команды в настройках установленного расширения."));
     return;
   }
   const declared = command || (entry.plugin.commands || []).find((item) => JSON.stringify(item.action) === JSON.stringify(action));
   if (!declared) {
-    pluginDisplayStatus(tr("Команда не объявлена в манифесте плагина"), true);
+    fail(tr("Команда не объявлена в манифесте плагина"));
     return;
   }
-  const workspace = rooms.get(activeId)?.workspace || "";
+  const workspace = rooms.get(place ? roomId : activeId)?.workspace || "";
   if (!workspace) {
-    pluginDisplayStatus(tr("Сначала выберите рабочую папку чата"), true);
+    fail(tr("Сначала выберите рабочую папку чата"));
     return;
   }
   const program = [action.program, ...(action.args || [])].join(" ");
@@ -140,7 +147,7 @@ async function runPluginAction(entry, action, command = null, frameId = "ui") {
     });
     pluginDisplayStatus(tr`Запущено: ${declared.title}`);
   } catch (error) {
-    pluginDisplayStatus(errorText(error), true);
+    fail(errorText(error));
   }
 }
 

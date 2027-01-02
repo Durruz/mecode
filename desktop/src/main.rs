@@ -91,6 +91,7 @@ mod settings;
 mod speech;
 mod shtab;
 mod shtab_calendar;
+mod shtab_drive;
 mod shtab_hooks;
 #[cfg(target_os = "linux")]
 mod linux_webview;
@@ -251,6 +252,7 @@ fn main() {
             settings::settings_version,
             setup::setup_inventory,
             setup::setup_tool,
+            setup::harness::setup_update_harness,
             setup::essentials::setup_essentials,
             setup::essentials::setup_updates,
             setup::essentials::setup_essential,
@@ -325,6 +327,7 @@ fn main() {
             local_services::whisper_request,
             shtab_hooks::shtab_hooks,
             shtab_calendar::shtab_calendar,
+            shtab_drive::shtab_drive,
             shtab::open_shtab,
             shtab::focus_shtab,
             shtab::return_shtab,

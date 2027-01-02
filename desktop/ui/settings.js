@@ -29,7 +29,7 @@ const settingsPreferences = {
   collapseClaude: true,
   collapseCodex: true,
   toolbarMenu: true,
-  cloudLive: 2,
+  cloudLive: 3,
   holiday: false
 };
 let settingsPage = "general";
@@ -1691,12 +1691,32 @@ async function renderWorkflowRuns(list) {
   if (!runs.length) list.append(node("li", "settings-empty", tr("Запусков пока нет")));
 }
 
+const harnessFeedback = new Map();
+document.addEventListener("agents-ready", () => {
+  for (const button of $("settings-content").querySelectorAll("[data-harness-update]")) {
+    paintHarnessUpdate(button);
+  }
+});
+
+function paintHarnessUpdate(button) {
+  const agent = button.dataset.harnessUpdate;
+  button.disabled = agentSetup.work.has(agent);
+  button.textContent = agentSetup.work.get(agent) === "updating" ? tr("Обновляется…") : tr("Обновить CLI");
+  const feedback = button.closest(".provider-choice").querySelector("[data-harness-feedback]");
+  feedback.textContent = harnessFeedback.get(agent) || "";
+  feedback.hidden = !feedback.textContent;
+}
+
 function providerListCard(config, status) {
   const rows = agents.map((agent) => {
     const row = node("div", "bb-provider");
     row.append(providerIcon(agent));
     const text = node("div", "bb-row-text");
-    text.append(node("strong", "", names[agent]), node("small", "", status[agent] || tr("CLI недоступен")));
+    const version = node("small", "", status[agent] || tr("CLI недоступен"));
+    const feedback = node("small");
+    feedback.dataset.harnessFeedback = "";
+    feedback.setAttribute("role", "status");
+    text.append(node("strong", "", names[agent]), version, feedback);
     row.append(text);
     const disabled = (config.disabled_agents || []).includes(agent);
     const isDefault = config.default_target === agent;
@@ -1704,6 +1724,34 @@ function providerListCard(config, status) {
       text.append(node("small", "", tr("Чтобы отключить, сначала включите второго агента.")));
     }
     const controls = node("div", "bb-shortcut-actions");
+    if (desktopWindow()) {
+      const update = settingsButton(tr("Обновить CLI"), async () => {
+        harnessFeedback.delete(agent);
+        try {
+          await agentWork(agent, "updating", async () => {
+            const result = await settingInvoke("setup_update_harness", {key: agent});
+            if (result === "store") {
+              harnessFeedback.set(agent, tr("Открыт раздел обновлений Microsoft Store. Обновите Codex там и перезапустите Mecode."));
+              return;
+            }
+            refreshModelCatalog();
+            const found = (await request("/api/health"))[agent];
+            if (!found) throw new Error(tr("Обновление завершилось, но CLI недоступен. Перезапустите Mecode."));
+            const changed = status[agent] && status[agent] !== found;
+            status[agent] = found;
+            version.textContent = found;
+            harnessFeedback.set(agent, changed ? tr("Обновлено") : tr("Версия проверена"));
+          });
+        } catch (error) {
+          harnessFeedback.set(agent, errorText(error));
+        } finally {
+          updateAgentSetup();
+        }
+      }, "bb-button");
+      update.dataset.harnessUpdate = agent;
+      update.setAttribute("aria-label", tr`Обновить ${cliNames[agent]}`);
+      controls.append(update);
+    } else feedback.hidden = true;
     if (!disabled) {
       controls.append(isDefault
         ? node("span", "bb-badge", tr("По умолчанию"))
@@ -1740,6 +1788,8 @@ function providerListCard(config, status) {
     controls.append(toggle);
     const wrapper = node("div", "bb-row provider-choice");
     wrapper.append(row, controls);
+    const update = controls.querySelector("[data-harness-update]");
+    if (update) paintHarnessUpdate(update);
     return wrapper;
   });
   const card = bbCard(tr("Встроенные агенты"), ...rows);

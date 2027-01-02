@@ -172,6 +172,47 @@ test("OpenAI dictation bypasses local models and only fills the draft",async()=>
   assert.deepEqual(calls,["speech_status","speech_transcribe"]);
   assert.equal(draft.value,"Привет");
 });
+test("Dictation uses the chat pane that started recording and ignores a replaced chat",async()=>{
+  const elements=new Map();
+  const el=id=>{
+    if(!elements.has(id))elements.set(id,{id,value:"",append(){},getAttribute(){},setAttribute(){},querySelector:()=>({}),focus(){},dispatchEvent(){}});
+    return elements.get(id);
+  };
+  const input=el("split-draft"),draft=el("draft"),pane={id:"board-chat",input,el};
+  const pending=[],errors=[];
+  const env=vm.createContext({
+    $:el,draft,activeId:"main-chat",canAttachFiles:()=>true,window:{addEventListener(){}},
+    navigator:{mediaDevices:{getUserMedia:async()=>({getTracks:()=>[]})}},
+    voiceRecorder:()=>({start(){this.state="recording";},stop(){this.state="inactive";queueMicrotask(()=>this.onstop());}}),
+    Blob,Event,Option:class{},setInterval(){},setTimeout(){},clearTimeout(){},
+    prepareSpeech:async()=>"wav",localStorage:{getItem:key=>key==="mecode.speech.provider"?"openai":null},
+    showError:(id,error)=>{if(error)errors.push([id,error]);},
+    settingInvoke:async name=>name==="speech_status"?{...status(false,false),cloudReady:true}:new Promise(resolve=>pending.push(resolve))
+  });
+  vm.runInContext(ui("speech.js")+"\ninstallSpeech();",env);
+  env.window.bindPaneSpeech(pane);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const record=async()=>{
+    await el("split-voice").onclick();
+    await el("split-voice").onclick();
+    await settle();
+    assert.equal(pending.length,1);
+  };
+  draft.value="Текст диалога";
+  input.value="Текст на доске";
+  await record();
+  pending.shift()("под диктовку");
+  await settle();
+  assert.equal(input.value,"Текст на доске под диктовку");
+  await record();
+  pane.id="another-chat";
+  input.value="Другой чат";
+  pending.shift()("опоздавший текст");
+  await settle();
+  assert.equal(input.value,"Другой чат");
+  assert.equal(draft.value,"Текст диалога");
+  assert.deepEqual(errors,[]);
+});
 test("Windows voice typing focuses the draft and only invokes the OS shortcut",async()=>{
   const elements={},calls=[],document={};
   const $=id=>elements[id]??={append(){},getAttribute(){},focus(){document.activeElement=this}};

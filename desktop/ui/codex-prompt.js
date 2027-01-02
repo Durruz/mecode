@@ -37,14 +37,14 @@ window.codexPrompt = (() => {
     return row;
   }
   const previewRow = () => bbRow(tr("Что получит Codex"), tr("Откройте черновик через «+» → «Что получит Codex». Просмотр не отправляет сообщение."),
-    settingsButton(tr("Посмотреть"), preview, "bb-button"));
+    settingsButton(tr("Посмотреть"), () => void preview(mainPlace), "bb-button"));
 
-  async function preview() {
-    const id = activeId;
+  async function preview(place) {
+    const id = place.id;
     const files = (pendingFiles.get(id) || []).map(({id,file}) => ({
       id, name:file.name, local:file.local, path:file.local ? file.path : undefined
     }));
-    const op = {action:"preview", id, text:draft.value, plan:plannedRooms.has(id), files,
+    const op = {action:"preview", id, text:place.input.value, plan:plannedRooms.has(id), files,
       workspace:newChatWorkspace || defaultWorkspace, target:homeTarget};
     const dlg = node("dialog","cp-preview");
     const heading = node("h2","",tr("Что получит Codex"));
@@ -101,7 +101,7 @@ window.codexPrompt = (() => {
     const estimate=node("button","cp-estimate");
     estimate.type="button";estimate.hidden=true;
     estimate.title=tr("Оценка текста черновика. Открыть полный запрос Codex");
-    estimate.onclick=()=>void preview();
+    estimate.onclick=()=>void preview(mainPlace);
     $("model-toggle").after(estimate);
     function paint(){
       const text=draft.value.trim();
@@ -114,8 +114,10 @@ window.codexPrompt = (() => {
     paint();
     button.hidden = false;
     button.onclick = () => {
+      const place = toolsPlace();
+      if (!place) return;
       closeComposerPopover(true);
-      void preview();
+      void preview(place);
     };
   },{once:true});
   return {modeRow, previewRow};

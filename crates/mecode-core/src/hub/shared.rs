@@ -169,7 +169,7 @@ pub(super) fn shared_action(root:&Path,d:&mut Shtab,op:&str,c:&Value,agent:Optio
             }
             s.authors.insert(task.clone(),author.into());
             if let Some(text)=text{s.texts.insert(task.clone(),text);}
-            d.tasks.push(Task{id:task.clone(),title,agent_id:target.map(str::to_owned),status:Status::Queued,updated_at:now});
+            d.tasks.push(Task{id:task.clone(),title,agent_id:target.map(str::to_owned),status:Status::Queued,updated_at:now,completed_at:None});
             return Ok(json!({"id":task}));
         }
         _=>bail!("unknown action")

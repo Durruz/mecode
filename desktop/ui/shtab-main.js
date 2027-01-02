@@ -127,6 +127,10 @@ window.mecodeShtab = (() => {
       window.mecodeViews?.revealChat?.();
     }
   }
+  function openFiles(roomId) {
+    openRoom(roomId);
+    window.mecodeViews?.show?.("project");
+  }
 
   // ---------- Чат сбоку от комнаты ----------
   let side = null, yielded = null, yielding = false;
@@ -197,12 +201,14 @@ window.mecodeShtab = (() => {
     oauth: phone ? null : args => invoke("shtab_oauth", args),
     openAddress: phone ? null : on => invoke("phone_agents",{on}),
     talkAgents: () => messageAgents.filter(id => providerInfo.get(id)?.enabled).map(id => ({id, name: names[id] || id, job: ""})),
-    openFiles: roomId => { openRoom(roomId); window.mecodeViews?.show?.("files"); },
+    openFiles,
     forget: phone ? null : (id,erase) => invoke("cloud_forget",{id,erase}),
       save: tasks => client?.save?.(tasks),
       reply: (roomId, text) => client?.reply?.(roomId, text),
       openRoom,
       openCloud,
+      openDrive: () => invoke("settings_open_url", {url: "https://drive.google.com/"}),
+      drive: phone ? null : args => invoke("shtab_drive", args),
       openBrowser: phone ? null : async id => {
         if (!cloudKind(id)) return;
         await settingInvoke("cloud_agent_browser", {id});
@@ -255,6 +261,7 @@ window.mecodeShtab = (() => {
 
   return {
     show, close, hide, opened, refreshBadge,
+    openFiles,
     refreshProviders: () => component?.refreshProviders?.(),
     receive: event => { try { client?.receive?.(event); } catch (error) { reportError(error); } },
     connected: () => { client?.connected?.(); refreshBadge(); },

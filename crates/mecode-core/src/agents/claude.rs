@@ -121,9 +121,10 @@ pub(super) fn launch(cfg: &AgentConfig, spec: &TurnSpec, mut settings: Value) ->
     if spec.task != super::Task::Aside || spec.session.is_some() {
         // О каждой программе на компьютере человека спрашивает сам Mecode, второй вопрос не нужен.
         let computer = spec.mcp_servers.iter().any(|server| server.name == crate::computer::SERVER).then_some("mcp__mecode_Computer");
+        let code = spec.mcp_servers.iter().any(|server| crate::code_mode::mcp_address(server).is_some()).then_some("mcp__mecode_CodeMode__run");
         // Помощники работают с теми же правами, что и чат, а спросить о самом запуске здесь некого.
         let flow = ultracode.then_some("Workflow");
-        cmd.args(["--allowedTools", &PLAN_TOOLS.iter().copied().chain(computer).chain(flow).collect::<Vec<_>>().join(",")]);
+        cmd.args(["--allowedTools", &PLAN_TOOLS.iter().copied().chain(computer).chain(code).chain(flow).collect::<Vec<_>>().join(",")]);
     }
     let empty_aside = spec.task == super::Task::Aside && spec.session.is_none();
     cmd.arg(if o.claude_chrome && !empty_aside { "--chrome" } else { "--no-chrome" });

@@ -115,7 +115,9 @@ impl Hub {
         let mut next = Vec::new();
         for id in &settled {
             if rooms.get(id).is_some_and(|st| !Self::unfinished(st, &turns)) && turns.halted.remove(id).is_none_or(|who| who.is_empty()) {
-                next.extend(self.wire_tasks(id));
+                for task in self.wire_tasks(id) {
+                    if !next.contains(&task) { next.push(task); }
+                }
             }
         }
         if !next.is_empty() {

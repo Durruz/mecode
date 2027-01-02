@@ -59,7 +59,11 @@ function speechMeter(stream,bar,signal){
 }
 
 function installSpeech(){
-  const button=$("voice-input"),note=$("voice-note"),cancel=$("voice-cancel"),change=$("voice-switch");
+  const main={
+    room:()=>activeId,input:draft,button:$("voice-input"),note:$("voice-note"),meter:$("voice-meter"),
+    cancel:$("voice-cancel"),change:$("voice-switch"),error:$("inline-error")
+  };
+  const panes=new WeakMap();
   const dialog=$("speech-dialog"),list=$("speech-models"),language=$("speech-language");
   const preferred=()=>localStorage.getItem("mecode.speech.model")||"small";
   const linuxSpeech=globalThis.MECODE_OS==="linux";
@@ -71,8 +75,7 @@ function installSpeech(){
   const windowsVoice=()=>!linuxSpeech&&localStorage.getItem("mecode.speech.provider")==="windows";
   const online=()=>localStorage.getItem("mecode.speech.provider")==="openai";
   const spoken=()=>localStorage.getItem("mecode.local.language")||"ru";
-  const label=button.getAttribute("aria-label");
-  let session=null,status=null,polling=0,installing=false;
+  let session=null,status=null,polling=0,installing=false,settingsTarget=null;
 
   const device=$("speech-device"),signal=$("speech-signal");
   const deviceKey="mecode.speech.device";
@@ -118,13 +121,26 @@ function installSpeech(){
   window.addEventListener("pagehide",endPreview);
   if(typeof navigator!=="undefined")navigator.mediaDevices?.addEventListener?.("devicechange",()=>{if(dialog.open)void checkInput();});
 
-  function show(message,canCancel=false,canChange=false){
+  function show({note,cancel,change},message,canCancel=false,canChange=false){
     note.hidden=!message;
     note.querySelector("span").textContent=message;
     cancel.hidden=!canCancel;
     change.hidden=!canChange;
   }
+  const current=({view,room})=>view.room()===room&&view.input.isConnected!==false;
+  const usable=target=>current(target)&&target.view.input.checkVisibility?.({visibilityProperty:true})!==false
+    &&!target.view.input.disabled&&canAttachFiles(target.room);
+  const available=s=>s===session&&usable(s);
+  function report(target,error){
+    if(current(target))showError(target.view.error.id,error);
+  }
+  function insert({view:{input}},text){
+    input.value+=(input.value&&!/\s$/.test(input.value)?" ":"")+text;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    input.focus();
+  }
   function finish(s){
+    const {button,label}=s.view;
     clearTimeout(s.timer);
     clearTimeout(s.flush);
     if(s.pc){s.pc.close();s.pc=null;}
@@ -139,13 +155,12 @@ function installSpeech(){
     if(!s)return;
     session=null;
     if(s.working && s.model && s.model!=="openai")settingInvoke("speech_cancel",{download:false}).catch(()=>{});
-    finish(s);show("");button.disabled=false;
+    finish(s);show(s.view,"");s.view.button.disabled=false;
   }
-  cancel.onclick=discard;
   window.addEventListener("pagehide",discard);
-  const available=s=>s===session&&activeId===s.room&&!draft.disabled&&canAttachFiles(activeId);
 
   async function startCodexVoice(s){
+    const {view}=s,{button,meter}=view;
     const pc=s.pc=new RTCPeerConnection();
     const track=s.stream.getAudioTracks()[0];
     track.enabled=false;
@@ -153,18 +168,14 @@ function installSpeech(){
     const channel=pc.createDataChannel("oai-events");
     const seen=new Set();
     s.transcript="";
-    show(tr("Подключаем Codex Voice…"),true);
+    show(view,tr("Подключаем Codex Voice…"),true);
     function done(error){
       if(session!==s)return;
       const text=s.transcript.trim();
-      const insert=available(s)&&text;
+      const receive=available(s)&&text;
       discard();
-      if(insert){
-        draft.value+=(draft.value&&!/\s$/.test(draft.value)?" ":"")+text;
-        draft.dispatchEvent(new Event("input",{bubbles:true}));
-        draft.focus();
-      }
-      if(error||!text)showError("inline-error",Error(error||tr("Речь не распознана.")));
+      if(receive)insert(s,text);
+      if(error||!text)report(s,Error(error||tr("Речь не распознана.")));
     }
     function stop(){
       if(session!==s||s.stopping)return;
@@ -173,7 +184,7 @@ function installSpeech(){
       track.stop();
       s.meter?.();s.meter=null;
       button.disabled=true;
-      show(tr("Завершаем диктовку…"),true);
+      show(view,tr("Завершаем диктовку…"),true);
       s.flush=setTimeout(()=>done(),2300);
     }
     s.stopVoice=stop;
@@ -194,11 +205,11 @@ function installSpeech(){
         if(!available(s)){discard();return;}
         track.enabled=true;
         const hint=tr("Говорите · нажмите микрофон для завершения");
-        show(hint,true);
+        show(view,hint,true);
         button.disabled=false;button.title=tr("Остановить диктовку");
         button.setAttribute("aria-pressed","true");
-        s.meter=speechMeter(s.stream,$("voice-meter"),quiet=>{
-          if(session===s&&!s.stopping)show(quiet?tr("Почти не слышно. Проверьте микрофон."):s.transcript.slice(-95)||hint,true);
+        s.meter=speechMeter(s.stream,meter,quiet=>{
+          if(session===s&&!s.stopping)show(view,quiet?tr("Почти не слышно. Проверьте микрофон."):s.transcript.slice(-95)||hint,true);
         });
         s.timer=setTimeout(stop,599000);
       }
@@ -207,7 +218,7 @@ function installSpeech(){
       if(msg.item.id&&seen.has(msg.item.id))return;
       if(msg.item.id)seen.add(msg.item.id);
       s.transcript+=msg.item.text;
-      if(!s.stopping)show(s.transcript.slice(-95),true);
+      if(!s.stopping)show(view,s.transcript.slice(-95),true);
       else{clearTimeout(s.flush);s.flush=setTimeout(()=>done(),1500);}
     };
     s.timer=setTimeout(()=>done(tr("Codex Voice не подключился. Проверьте вход ChatGPT и сеть.")),55000);
@@ -220,109 +231,89 @@ function installSpeech(){
 
   async function recognize(s){
     if(session!==s)return;
+    const {view}=s,{button}=view;
     finish(s);
     button.disabled=true;
     try{
       if(!available(s))throw Error(tr("Чат изменился. Диктовка отменена."));
-      show(tr("Подготовка записи…"),true);
+      show(view,tr("Подготовка записи…"),true);
       const audio=await prepareSpeech(new Blob(s.chunks,{type:s.recorder.mimeType}));
       if(session!==s)return;
-      show(s.model==="openai"?tr("OpenAI распознаёт запись…"):tr("Распознаём речь…"),true);
+      show(view,s.model==="openai"?tr("OpenAI распознаёт запись…"):tr("Распознаём речь…"),true);
       s.working=true;
       const text=s.model
         ?await settingInvoke("speech_transcribe",{model:s.model,language:s.language,audio})
         :await settingInvoke("whisper_request",{address:s.address,language:s.language,audio});
       if(session!==s)return;
       if(!available(s))throw Error(tr("Чат изменился. Текст в другой чат не вставлен."));
-      draft.value+=(draft.value && !/\s$/.test(draft.value)?" ":"")+text;
-      draft.dispatchEvent(new Event("input",{bubbles:true}));
-      draft.focus();show("");
+      insert(s,text);show(view,"");
     }catch(e){
-      if(session===s){show("");showError("inline-error",Error(errorText(e)));}
+      if(session===s){show(view,"");report(s,Error(errorText(e)));}
     }finally{
       if(session===s){session=null;button.disabled=false;}
     }
   }
 
-  let holdingClaude=false,claudeHint;
-  function showClaudeHint(){
+  let holdingClaude=false,claudeHint,hintTarget=null;
+  function clearClaudeHint(){
+    if(!hintTarget)return;
     clearTimeout(claudeHint);
-    show(tr("Claude Desktop · удерживайте микрофон или правый Ctrl, пока говорите."),false,true);
-    claudeHint=setTimeout(()=>{if(!session&&!holdingClaude)show("");},12000);
+    show(hintTarget.view,"");
+    hintTarget=null;
+  }
+  function showClaudeHint(target){
+    clearClaudeHint();
+    hintTarget=target;
+    show(target.view,tr("Claude Desktop · удерживайте микрофон или правый Ctrl, пока говорите."),false,true);
+    claudeHint=setTimeout(clearClaudeHint,12000);
   }
   // Claude Desktop не сообщает, включена ли его диктовка. Единственный признак — текст в поле.
-  function awaitClaude(before,room){
-    show(tr("Ждём текст от Claude Desktop…"));
+  function awaitClaude(target,before){
+    const {view}=target;
+    hintTarget=target;
+    show(view,tr("Ждём текст от Claude Desktop…"));
     const until=Date.now()+8000;
     const check=()=>{
-      if(session||holdingClaude)return;
-      if(activeId!==room||draft.value!==before){show("");return;}
+      if(hintTarget!==target)return;
+      if(!current(target)||view.input.value!==before){clearClaudeHint();return;}
       if(Date.now()<until){claudeHint=setTimeout(check,200);return;}
-      show(tr("Claude Desktop не вставил текст: в нём не включена диктовка Dictate anywhere или он закрыт."),false,true);
+      show(view,tr("Claude Desktop не вставил текст: в нём не включена диктовка Dictate anywhere или он закрыт."),false,true);
     };
     claudeHint=setTimeout(check,200);
   }
-  // Запись в самом Mecode не зависит от других программ.
-  change.onclick=async()=>{
-    clearTimeout(claudeHint);show("");
-    try{
-      await disableCloud();
-      if(chooseSpeechModel(status,preferred())){await button.onclick();return;}
-      await openSpeechDialog();
-      message(tr("Осталось скачать модель. После этого диктовка заработает от одного нажатия."));
-    }catch(e){showError("inline-error",Error(errorText(e)));}
-  };
-  button.onpointerdown=async event=>{
-    if(event.button!==0||!claudeVoice()||session||holdingClaude||draft.disabled||!canAttachFiles(activeId))return;
-    event.preventDefault();
-    draft.focus();
-    if(document.activeElement!==draft)return;
-    if(event.pointerType!=="mouse"){showClaudeHint();return;}
-    holdingClaude=true;
-    const start=Date.now(),before=draft.value,room=activeId;
-    let failed=false;
-    clearTimeout(claudeHint);
-    show(tr("Claude · удерживайте до конца фразы, затем отпустите"));
-    button.setAttribute("aria-pressed","true");
-    try{await settingInvoke("speech_claude_hold");}
-    catch(e){failed=true;showError("inline-error",Error(errorText(e)));}
-    finally{
-      holdingClaude=false;
-      button.setAttribute("aria-pressed","false");
-      if(failed)show("");
-      else if(Date.now()-start<700)showClaudeHint();
-      else awaitClaude(before,room);
-    }
-  };
-  button.onclick=async event=>{
+  async function press(target,event){
+    const {view,room}=target,{input,button,meter}=view;
     if(claudeVoice()){
-      if(!event?.detail&&!holdingClaude){draft.focus();showClaudeHint();}
+      if(!event?.detail&&!holdingClaude&&usable(target)){input.focus();showClaudeHint(target);}
       return;
     }
-    if(session){
+    if(session?.view===view&&session.room===room){
       if(session.stopVoice){session.stopVoice();return;}
       if(session.recorder?.state==="recording"){button.disabled=true;finish(session);}
       return;
     }
-    if(!canAttachFiles(activeId)||draft.disabled)return;
+    if(holdingClaude||!usable(target))return;
+    if(session)discard();
+    clearClaudeHint();
     if(windowsVoice()){
-      draft.focus();
-      if(document.activeElement!==draft)return;
+      input.focus();
+      if(document.activeElement!==input)return;
       try{await settingInvoke("speech_windows");}
-      catch(e){showError("inline-error",Error(errorText(e)));}
+      catch(e){report(target,Error(errorText(e)));}
       return;
     }
-    const s=session={room:activeId,chunks:[],language:spoken(),address:localStorage.getItem("mecode.local.whisper-url")||"http://127.0.0.1:8085"};
-    button.disabled=true;showError("inline-error",null);
+    const s=session={...target,chunks:[],language:spoken(),address:localStorage.getItem("mecode.local.whisper-url")||"http://127.0.0.1:8085"};
+    button.disabled=true;report(target,null);
     try{
       status=await settingInvoke("speech_status");
-      if(online()&&!status.cloudReady){discard();await openSpeechDialog();return;}
+      if(!available(s)){if(session===s)discard();return;}
+      if(online()&&!status.cloudReady){discard();await openSpeechDialog(target);return;}
       s.model=codexVoice()?"codex-rtc":online()?"openai":chooseSpeechModel(status,preferred());
       if(!s.model){
         // A whisper.cpp server that the user already runs keeps working without a download.
         const running=await settingInvoke("whisper_request",{address:s.address,language:s.language,audio:null}).then(()=>true,()=>false);
         if(session!==s)return;
-        if(!running){discard();await openSpeechDialog();return;}
+        if(!running){discard();await openSpeechDialog(target);return;}
       }
       if(!available(s)){if(session===s)discard();return;}
       try{s.stream=await navigator.mediaDevices.getUserMedia(speechInput(localStorage.getItem(deviceKey)));}
@@ -335,22 +326,25 @@ function installSpeech(){
       s.recorder=voiceRecorder(s.stream);
       s.recorder.ondataavailable=event=>s.chunks.push(event.data);
       s.recorder.onstop=()=>recognize(s);
-      s.recorder.onerror=()=>{if(session===s){discard();showError("inline-error",Error(tr("Не удалось записать аудио.")));}};
+      s.recorder.onerror=()=>{if(session===s){discard();report(s,Error(tr("Не удалось записать аудио.")));}};
       s.recorder.start();
       const recording=(s.model==="openai"?"OpenAI · ":"")+tr("Идёт запись. Нажмите микрофон ещё раз, чтобы получить текст");
-      s.meter=speechMeter(s.stream,$("voice-meter"),quiet=>{
-        if(session===s)show(quiet?tr("Почти не слышно. Проверьте микрофон. Запись продолжается."):recording,true);
+      s.meter=speechMeter(s.stream,meter,quiet=>{
+        if(session===s)show(view,quiet?tr("Почти не слышно. Проверьте микрофон. Запись продолжается."):recording,true);
       });
       s.timer=setTimeout(()=>{if(session===s)finish(s);},599000);
       button.disabled=false;
       button.title=tr("Остановить и распознать");
       button.setAttribute("aria-pressed","true");
-      show(recording,true);
+      show(view,recording,true);
     }catch(e){
-      if(session===s){discard();showError("inline-error",Error(errorText(e)));}
+      if(session===s){discard();report(s,Error(errorText(e)));}
     }
-  };
-  setInterval(()=>{if(session && activeId!==session.room)discard();},400);
+  }
+  setInterval(()=>{
+    if(session&&!current(session))discard();
+    if(hintTarget&&!current(hintTarget))clearClaudeHint();
+  },400);
 
   // ---- Setup ----
   function message(text,failed=false){
@@ -410,6 +404,7 @@ function installSpeech(){
   }
   async function install(id){
     if(installing)return;
+    const target=settingsTarget;
     installing=true;message("");
     const started=settingInvoke("speech_install",{model:id});
     poll();
@@ -420,7 +415,7 @@ function installSpeech(){
     }catch(e){
       const canceled=(e?.message||String(e))==="Отменено",text=errorText(e); // i18n: текст ядра
       message(canceled?tr("Загрузка остановлена. Её можно продолжить позже."):text,!canceled);
-      if(!dialog.open && !canceled)showError("inline-error",Error(text));
+      if(!dialog.open&&!canceled&&target)report(target,Error(text));
     }finally{
       installing=false;await refresh();
     }
@@ -446,9 +441,10 @@ function installSpeech(){
   };
   $("speech-claude-off").onclick=$("speech-offline-use").onclick;
   $("speech-claude-use").onclick=()=>{
+    const target=settingsTarget;
     localStorage.setItem("mecode.speech.provider","claude-quick-write");
     dialog.close();
-    draft.focus();
+    if(target&&current(target))target.view.input.focus();
   };
   $("speech-codex-off").onclick=$("speech-offline-use").onclick;
   $("speech-codex-use").onclick=()=>{
@@ -469,10 +465,12 @@ function installSpeech(){
       dialog.close();
     }catch(e){message(errorText(e),true);}
   };
-  async function openSpeechDialog(){
-    if(session)return;
+  async function openSpeechDialog(target){
+    if(session||!current(target))return;
     message("");
     status=await settingInvoke("speech_status");
+    if(session||!current(target))return;
+    settingsTarget=target;
     $("speech-offline").open=!!status.job||!online()&&!windowsVoice()&&!codexVoice()&&!claudeVoice();
     language.value=spoken();
     draw();
@@ -485,9 +483,71 @@ function installSpeech(){
   $("speech-stop").onclick=()=>settingInvoke("speech_cancel",{download:true}).catch(()=>{});
   $("speech-close").onclick=()=>dialog.close();
   // The download continues in the background, only its display stops.
-  dialog.onclose=()=>{button.title=claudeVoice()?tr("Claude · удерживайте микрофон или правый Ctrl"):label;endPreview();$("speech-key").value="";if(!installing)clearInterval(polling);};
-  button.oncontextmenu=e=>{e.preventDefault();if(!session)$("open-speech").onclick();};
-  button.onkeydown=e=>{if(e.shiftKey&&e.key==="F10")button.oncontextmenu(e);};
-  $("open-speech").onclick=()=>openSpeechDialog().catch(e=>showError("inline-error",e));
+  dialog.onclose=()=>{
+    const view=settingsTarget?.view;
+    settingsTarget=null;
+    if(view)view.button.title=claudeVoice()?tr("Claude · удерживайте микрофон или правый Ctrl"):view.label;
+    endPreview();$("speech-key").value="";if(!installing)clearInterval(polling);
+  };
+
+  const targetFor=view=>({view,room:view.room()});
+  const settingsFor=target=>openSpeechDialog(target).catch(error=>report(target,error));
+  function bind(view){
+    const {button,input,cancel,change}=view;
+    view.label=button.getAttribute("aria-label");
+    cancel.onclick=()=>{if(session?.view===view)discard();};
+    button.onclick=event=>press(targetFor(view),event);
+    button.oncontextmenu=event=>{event.preventDefault();void settingsFor(targetFor(view));};
+    button.onkeydown=event=>{if(event.shiftKey&&event.key==="F10")button.oncontextmenu(event);};
+    // Запись в самом Mecode не зависит от других программ.
+    change.onclick=async()=>{
+      const target=hintTarget?.view===view?hintTarget:targetFor(view);
+      clearClaudeHint();
+      if(!current(target))return;
+      try{
+        await disableCloud();
+        if(chooseSpeechModel(status,preferred())){await press(target);return;}
+        await openSpeechDialog(target);
+        message(tr("Осталось скачать модель. После этого диктовка заработает от одного нажатия."));
+      }catch(e){report(target,Error(errorText(e)));}
+    };
+    button.onpointerdown=async event=>{
+      const target=targetFor(view);
+      if(event.button!==0||!claudeVoice()||session||holdingClaude||!usable(target))return;
+      event.preventDefault();
+      input.focus();
+      if(document.activeElement!==input)return;
+      if(event.pointerType!=="mouse"){showClaudeHint(target);return;}
+      holdingClaude=true;
+      const start=Date.now(),before=input.value;
+      let failed=false;
+      clearClaudeHint();
+      show(view,tr("Claude · удерживайте до конца фразы, затем отпустите"));
+      button.setAttribute("aria-pressed","true");
+      try{await settingInvoke("speech_claude_hold");}
+      catch(e){failed=true;report(target,Error(errorText(e)));}
+      finally{
+        holdingClaude=false;
+        button.setAttribute("aria-pressed","false");
+        if(failed||!current(target))show(view,"");
+        else if(Date.now()-start<700)showClaudeHint(target);
+        else awaitClaude(target,before);
+      }
+    };
+  }
+  window.bindPaneSpeech=pane=>{
+    if(panes.has(pane))return;
+    const view={
+      room:()=>pane.id,input:pane.input,button:pane.el("split-voice"),note:pane.el("split-voice-note"),
+      meter:pane.el("split-voice-meter"),cancel:pane.el("split-voice-cancel"),
+      change:pane.el("split-voice-switch"),error:pane.el("split-error")
+    };
+    if(!view.button)return;
+    panes.set(pane,view);
+    bind(view);
+  };
+  window.openSpeechSettings=place=>settingsFor(targetFor(panes.get(place)||main));
+  bind(main);
+  if(typeof chatPanes!=="undefined")for(const pane of chatPanes)window.bindPaneSpeech(pane);
 }
 if(typeof document!=="undefined")installSpeech();

@@ -136,7 +136,8 @@ function handoffBrief(id, agent) {
   const task = recent.find(m=>m.author==="user")?.text || "";
   const result = recent.find(m=>m.author!=="user")?.text || "";
   const area=node("textarea","brain-text");area.rows=9;area.maxLength=6000;
-  area.value=tr`Задача: ${task.slice(0,1300)}\n\nПоследний ответ: ${result.slice(0,2400)}\n\nСледующий шаг: ${draft.value.slice(0,1500)}`;
+  const next = composerForRoom(id)?.input.value ?? drafts.get(id) ?? "";
+  area.value=tr`Задача: ${task.slice(0,1300)}\n\nПоследний ответ: ${result.slice(0,2400)}\n\nСледующий шаг: ${next.slice(0,1500)}`;
   const actions=node("div","brain-actions");
   const submit=memoryButton(tr("Только сводку"),()=>dlg.close("brief"),true);
   area.addEventListener("input",()=>submit.disabled=!area.value.trim());

@@ -506,6 +506,8 @@ impl Hub {
         self.dispatch_turns(&mut rooms, &mut turns);
         drop(turns);
         drop(rooms);
+        self.revoke_code_tool(room_id);
+        self.cancel_code_run(room_id);
         self.claude_live.forget_room(room_id);
         self.store.delete_room(&st.room.id)?;
         crate::artifacts::remove(self, &st.room.id);

@@ -477,10 +477,12 @@ function paintSteps(group, roomId) {
   const key = pictures.join("|");
   if (group.pictures === key) return;
   group.pictures = key;
+  // Стрелками в крупном просмотре листаются все картинки этой строки, и те, что не поместились.
+  const gallery = pictures.map(path => ({name: activityBasename(path), roomId, path, src: () => viewerSource(roomId, path, "image")}));
   const shots = pictures.slice(-3).map(path => {
-    const button = settingsButton("", event => { event.preventDefault(); event.stopPropagation(); openInViewer(path, activityBasename(path), roomId); }, "step-shot"), image = node("img");
+    const button = settingsButton("", event => { event.preventDefault(); event.stopPropagation(); openGallery(gallery, pictures.indexOf(path), tr("Просмотр фото")); }, "step-shot"), image = node("img");
     button.title = activityBasename(path);
-    button.setAttribute("aria-label", tr`Открыть в панели: ${button.title}`);
+    button.setAttribute("aria-label", tr`Открыть крупно: ${button.title}`);
     image.alt = "";
     image.loading = "lazy";
     // Картинку вне папки чата окно открыть не может: пустое место вместо неё не нужно.
@@ -643,8 +645,8 @@ function messagesFor(id) {
   return history.get(id);
 }
 
-function updateJumpButton() {
-  $("jump-latest").hidden = !activeId || (historyPages.get(activeId)?.next == null && nearBottom());
+function updateJumpButton(place = mainPlace) {
+  place.part("jump-latest").hidden = !place.id || (historyPages.get(place.id)?.next == null && place.nearBottom());
 }
 // Лента держится конца, пока человек сам не отлистал вверх. Карточка хода, очередь и растущее поле ввода
 // уменьшают высоту ленты: события прокрутки при этом нет, поэтому это не считается отлистыванием.
@@ -685,12 +687,12 @@ function followEnd(scroll) {
   return state;
 }
 const feedFollow = followEnd(feedScroll);
-feedScroll.addEventListener("scroll", updateJumpButton, { passive: true });
+feedScroll.addEventListener("scroll", () => updateJumpButton(), { passive: true });
 $("jump-latest").addEventListener("click", () => {
   if (historyPages.get(activeId)?.next != null) void navigateHistory(null, "bottom");
   else feedFollow.toEnd();
 });
-new ResizeObserver(updateJumpButton).observe(feed);
+new ResizeObserver(() => updateJumpButton()).observe(feed);
 
 function nearBottom() {
   return feedFollow.end || feedScroll.scrollHeight - feedScroll.clientHeight - feedScroll.scrollTop < 80;
@@ -1640,7 +1642,7 @@ function projectForWorkspace(workspace) {
 function renderProjectContext() {
   const button = $("attach-project-context");
   if (!button) return;
-  const project = projectForWorkspace(rooms.get(activeId)?.workspace);
+  const project = projectForWorkspace(rooms.get((toolsPlace() || mainPlace).id)?.workspace);
   button.hidden = !project?.context_files?.length;
   button.title = project?.context_files?.length
     ? tr`Приложить файлы контекста проекта «${project.name}»`
@@ -1661,17 +1663,20 @@ function attachmentMime(name) {
   return attachmentMimes[ext] || "application/octet-stream";
 }
 
-async function attachProjectContext(project) {
+async function attachProjectContext(project, place = null) {
   if (!project?.context_files?.length || !window.__TAURI__?.core?.invoke) return;
-  let target = rooms.get(activeId);
+  let target = rooms.get(place ? place.id : activeId);
   if (!target || workspaceKey(target.workspace) !== workspaceKey(project.workspace)) {
+    if (place) return;
     const id = await createQuickChat(project.workspace);
     target = rooms.get(id);
     if (!target) return;
   }
-  const files = pendingFiles.get(target.id) || [];
+  if (!canAttachFiles(target.id)) return;
+  const files = [];
   // Дедупликация по полному пути: файлы с одинаковыми именами из разных папок — разные вложения.
-  const attached = new Set(files.map((entry) => entry.sourcePath && workspaceKey(entry.sourcePath)).filter(Boolean));
+  const contextPaths = () => new Set((pendingFiles.get(target.id) || []).flatMap(entry => entry.sourcePath ? [workspaceKey(entry.sourcePath)] : []));
+  const attached = contextPaths();
   for (let index = 0; index < project.context_files.length; index++) {
     const path = project.context_files[index];
     const key = workspaceKey(path);
@@ -1682,16 +1687,26 @@ async function attachProjectContext(project) {
       const type = attachmentMime(name);
       const blob = new Blob([new Uint8Array(buffer)], { type });
       if (blob.size > fileLimit) {
-        showError("inline-error", tr`Файл контекста больше 100 МиБ: ${name}`);
+        showChatError(target.id, tr`Файл контекста больше 100 МиБ: ${name}`);
         continue;
       }
       files.push({ file: new File([blob], name, { type }), sourcePath: path });
       attached.add(key);
     } catch (error) {
-      showError("inline-error", error);
+      showChatError(target.id, error);
     }
   }
-  pendingFiles.set(target.id, files);
+  if (!canAttachFiles(target.id)) return;
+  const current = contextPaths();
+  pendingFiles.set(target.id, [...(pendingFiles.get(target.id) || []), ...files.filter(entry => !current.has(workspaceKey(entry.sourcePath)))]);
+  drafts.mark(target.id);
+  if (place) {
+    const pane = composerForRoom(target.id);
+    if (pane) renderDraftFiles(pane);
+    renderControls();
+    pane?.input.focus();
+    return;
+  }
   setProjectsView(false);
   if (activeId !== target.id) selectRoom(target.id);
   else {
@@ -1799,7 +1814,12 @@ $("project-form").addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
-$("attach-project-context").addEventListener("click", () => void attachProjectContext(projectForWorkspace(rooms.get(activeId)?.workspace)));
+$("attach-project-context").addEventListener("click", () => {
+  const place = toolsPlace() || mainPlace;
+  const project = projectForWorkspace(rooms.get(place.id)?.workspace);
+  closeComposerPopover();
+  void attachProjectContext(project, place);
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && projectsOpen && !document.querySelector("dialog[open]")) {
     setProjectsView(false);
@@ -1887,6 +1907,7 @@ function renderControls() {
   renderChatMode(shownMode(room) || (workflow?.team ? "team" : target === "all" ? "all" : "single"), targetDisabled || Object.values(modes).some(mode => mode.holds?.(room)));
   renderModes(mainPlace);
   renderModeRuns(room);
+  if (typeof renderCustomActions === "function") renderCustomActions();
   const missingTarget = target.startsWith("acp-") && !providerInfo.has(target);
   $("missing-target").hidden = !missingTarget;
   for (const radio of composer.querySelectorAll('input[name="target"]')) {
@@ -1952,7 +1973,7 @@ function renderContext() {
   $('tool-title').textContent = (toolTitles[panel] || tr('Просмотр')) + (room && !activeId ? ` · ${room.title}` : '');
   syncInspectorSection(panel);
   const used = usedContextAgents(room);
-  renderContextPopover(room, used);
+  if (activeId) renderContextPopover(room, mainPlace, used);
   for (const agent of agents) {
     const status = $("status-" + agent);
     status.parentElement.hidden = !used.includes(agent);
@@ -2515,6 +2536,7 @@ function applyEvent(event) {
     refreshLiveTurns();
     if(stuck!==entry.stuck)renderControls();
     if (activeId === id) renderContextPopover(room);
+    else if (contextPlace()?.id === id) renderOpenContext();
   } else if (event.type === "agent_plan" && room) {
     const entry = turnEntry(id, event.agent, true);
     entry.last = Date.now();
@@ -2524,6 +2546,10 @@ function applyEvent(event) {
     room.context = { ...room.context, [event.agent]: event.usage };
     if (event.report) keepContextReport(id, event.usage, event.report);
     if (activeId === id) renderContext();
+    else {
+      const pane = paneFor(id);
+      if (pane) renderContextPopover(room, pane);
+    }
   } else if (event.type === "project_permissions_changed") {
     void refreshProjectPermissions().catch((error) => showError("inline-error", error));
   } else if (event.type === "acp_profiles_changed") {
@@ -2837,25 +2863,8 @@ function connect() {
   });
 }
 
-const suggestions = new SuggestionList({ input: draft, list: $("mention-list"), form: composer,
-  changed: () => { drafts.set(activeId, draft.value); renderControls(); }, submit: () => composer.requestSubmit() });
-
-draft.addEventListener("input", () => {
-  drafts.set(activeId, draft.value);
-  renderControls();
-});
-draft.addEventListener("keydown", (event) => {
-  if (event.isComposing) return;
-  if (suggestions.key(event)) return;
-  if (event.key === "Enter" && !event.shiftKey && (settingsPreferences.sendKey === "enter" || event.ctrlKey)) {
-    event.preventDefault();
-    if (!$("send").disabled) {
-      composer.dataset.invert = settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey) ? "1" : "";
-      composer.requestSubmit();
-      composer.dataset.invert = "";
-    }
-  }
-});
+const suggestions = bindComposerDraft(mainPlace, renderControls,
+  () => createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true }));
 
 const profileOverflow = $("profile-overflow");
 const profileSummary = profileOverflow.querySelector("summary");
@@ -2942,33 +2951,6 @@ function followChatTarget() {
   return true;
 }
 
-composer.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if ($("send").disabled) return;
-  const raw = draft.value;
-  const opened = activeId;
-  const now = sendsNow(composer.dataset.invert === "1") || composer.dataset.now === "1";
-  composer.dataset.invert = composer.dataset.now = "";
-  suggestions.close();
-  const text = await commandText(opened, raw, (value) => {
-    drafts.set(opened, value);
-    if (activeId !== opened) return;
-    draft.value = value;
-    renderControls();
-  });
-  if (text === null) return;
-  // Пока готовился текст, можно было перейти в другой чат: сообщение принадлежит тому, где его писали.
-  const id = opened || await createQuickChat(newChatWorkspace || defaultWorkspace, null, { fromComposer: true });
-  if (!id) return;
-  await sendChatMessage(id, raw, now, text);
-});
-
-$("send-now").addEventListener("click", () => {
-  composer.dataset.now = "1";
-  composer.requestSubmit();
-  composer.dataset.now = "";
-});
-
 // Ctrl+Enter делает обратное выбранному в настройках поведению Enter.
 function sendsNow(invert) {
   return (settingsPreferences.followup === "steer") !== invert;
@@ -2991,12 +2973,14 @@ async function sendChatMessage(id, raw, now, text = raw) {
   if (activeId === id) uiMotion.launch($("send").querySelector("svg"));
   holiday?.shed(activeId === id ? $("composer") : paneFor(id)?.root.querySelector(".composer"));
   // Своё сообщение видно всегда, даже если лента была отлистана вверх.
-  if (activeId === id && !$("jump-latest").hidden) $("jump-latest").click();
-  else if (paneFor(id) && historyPages.get(id)?.next == null) paneFor(id).toEnd();
+  const place = composerForRoom(id);
+  const jump = place?.part("jump-latest");
+  if (jump && (place !== mainPlace || !jump.hidden)) jump.click();
   if (activeId === id) renderDraftFiles();
   showChatError(id, null);
   renderControls();
   try {
+    if (window.mecodeCanvas?.holds(id) && !await window.mecodeCanvas.saveBeforeTurn()) return;
     const payload = { text: text.trim() };
     if (files.length) {
       payload.attachments = await uploadFiles(id, files);
@@ -3174,8 +3158,6 @@ async function openNewChatDraft() {
 
 $("new-room").addEventListener("click", openNewChatDraft);
 $("change-workspace").addEventListener("click", () => void chooseWorkspace());
-$("rename-room").addEventListener("click", () => openRoomDialog("rename"));
-$("delete-room").addEventListener("click", () => openRoomDialog("delete"));
 async function clearRoomContext(id = activeId) {
   if (!id || !rooms.get(id)) return;
   if (!await confirmChatAction(tr("Очистить контекст?"), tr("Агенты забудут разговор до этого места. История останется в чате."), tr("Очистить"))) return;
@@ -3188,7 +3170,6 @@ async function clearRoomContext(id = activeId) {
     showChatError(id, error);
   }
 }
-$("clear-context").addEventListener("click", () => void clearRoomContext());
 
 const compactDialog = $("compact-dialog");
 const compactForm = $("compact-form");
@@ -3210,10 +3191,6 @@ async function compactRoomContext(id = activeId, keep = "") {
   compactSummary.focus();
 }
 
-$("compact-context").addEventListener("click", () => {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  void compactRoomContext();
-});
 $("cancel-compact").addEventListener("click", () => compactDialog.close());
 compactForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -3228,7 +3205,9 @@ compactForm.addEventListener("submit", async (event) => {
     const room = await request(roomPath(id, "/compact"), "POST", body);
     compactDialog.close();
     applyEvent({ type: "room_updated", room });
-    if (activeId === id) await loadHistory(id, true);
+    const pane = paneFor(id);
+    if (pane) await pane.load();
+    else if (activeId === id) await loadHistory(id, true);
   } catch (error) {
     showError("compact-error", error);
   } finally {
@@ -3237,6 +3216,7 @@ compactForm.addEventListener("submit", async (event) => {
 });
 
 const codeDialog = $("code-dialog");
+const codeRunning = new Set();
 const codeOps = ["list_files", "read_file", "search", "count_lines"];
 const codeOpLabels = { list_files: tr("Список файлов"), read_file: tr("Чтение файла"), search: tr("Поиск"), count_lines: tr("Число строк") };
 const codeStatus = { ok: tr("Готово"), error: tr("Ошибка"), limit: tr("Лимит подзапросов"), timeout: tr("Тайм-аут"), canceled: tr("Отменено"), disabled: tr("Выполнение отключено") };
@@ -3272,8 +3252,8 @@ function showCodeResult(record) {
 }
 
 async function runCodeProgram() {
-  const id = activeId;
-  if (!id || !rooms.get(id)) return;
+  const id = codeDialog.dataset.roomId;
+  if (!rooms.has(id) || codeRunning.has(id)) return;
   const program = $("code-program").value;
   const ops = [...document.querySelectorAll("#code-ops input:checked")].map((input) => input.value);
   if (!program.trim()) return showError("code-error", new Error(tr("Введите программу")));
@@ -3286,27 +3266,32 @@ async function runCodeProgram() {
   run.disabled = true;
   stop.hidden = false;
   stop.disabled = false;
+  codeRunning.add(id);
   try {
     const record = await request(roomPath(id, "/code"), "POST", { program, ops });
+    if (codeDialog.dataset.roomId !== id) return;
     showCodeResult(record);
     if (record.status === "disabled") showError("code-error", new Error(record.error || tr("выполнение отключено")));
   } catch (error) {
-    showError("code-error", error);
+    if (codeDialog.dataset.roomId === id) showError("code-error", error);
   } finally {
-    run.disabled = false;
-    stop.hidden = true;
+    codeRunning.delete(id);
+    if (codeDialog.dataset.roomId === id) {
+      run.disabled = false;
+      stop.hidden = true;
+    }
   }
 }
 
 async function cancelCodeProgram() {
-  const id = activeId;
+  const id = codeDialog.dataset.roomId;
   if (!id) return;
   const stop = $("code-cancel");
   stop.disabled = true;
   try {
     await request(roomPath(id, "/code/cancel"), "POST");
   } catch (error) {
-    showError("code-error", error);
+    if (codeDialog.dataset.roomId === id) showError("code-error", error);
   }
 }
 
@@ -3373,6 +3358,7 @@ function researchRequest() {
 }
 
 async function insertResearchMessage() {
+  const id = researchDialog.dataset.roomId;
   let query;
   try {
     query = researchRequest();
@@ -3384,11 +3370,13 @@ async function insertResearchMessage() {
   button.textContent = tr("Открываю источники…");
   try {
     const { text } = await request("/api/research/message", "POST", query);
-    const draft = $("draft");
-    draft.value = text;
-    draft.dispatchEvent(new Event("input"));
+    if (researchDialog.dataset.roomId !== id) return;
+    const input = composerForRoom(id)?.input;
+    if (!input) return;
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
     researchDialog.close();
-    draft.focus();
+    input.focus();
   } catch (error) {
     showError("research-error", error);
   } finally {
@@ -3415,6 +3403,7 @@ function researchReport(question, text) {
 }
 
 async function saveResearchArtifact() {
+  const id = researchDialog.dataset.roomId;
   let query;
   try {
     query = researchRequest();
@@ -3434,9 +3423,10 @@ async function saveResearchArtifact() {
       .join("\n");
     const report = researchReport(query.question, text)
       ?? tr`${text.trim()}\n\n## Источники\n\n${sources}`;
-    await request(roomPath(activeId, "/artifacts"), "POST", { title: query.question, kind: "md", text: report });
+    await request(roomPath(id, "/artifacts"), "POST", { title: query.question, kind: "md", text: report });
+    if (researchDialog.dataset.roomId !== id) return;
     researchDialog.close();
-    void openArtifacts();
+    void openArtifacts(id);
   } catch (error) {
     showError("research-error", error);
   } finally {
@@ -3449,9 +3439,9 @@ $("research-form").addEventListener("submit", (event) => void runResearchSearch(
 $("research-insert").addEventListener("click", () => void insertResearchMessage());
 $("research-save-artifact").addEventListener("click", () => void saveResearchArtifact());
 $("close-research").addEventListener("click", () => researchDialog.close());
-$("web-research").addEventListener("click", () => {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  if (!activeId || !rooms.get(activeId)) return;
+function openResearch(id) {
+  if (!rooms.has(id)) return;
+  researchDialog.dataset.roomId = id;
   showError("research-error", null);
   $("research-question").value = "";
   $("research-list").replaceChildren();
@@ -3459,7 +3449,7 @@ $("web-research").addEventListener("click", () => {
   $("research-question-field").hidden = true;
   researchDialog.showModal();
   $("research-query").focus();
-});
+}
 
 const runsDialog = $("runs-dialog");
 const runStatuses = {
@@ -3470,20 +3460,19 @@ const runStatuses = {
   interrupted: tr("Оборван перезапуском")
 };
 
-async function branchFromMessage(seq) {
-  const id = activeId;
+async function branchFromMessage(seq, id = activeId) {
+  const place = composerForRoom(id);
   const room = rooms.get(id);
-  if (!room) return;
+  if (!room || !place) return;
   const title = tr`${room.title} (ветка)`;
   if (!await confirmChatAction(tr("Создать ветку?"), tr("В новый чат попадёт история до выбранного сообщения включительно. Текущий чат не изменится."), tr("Создать ветку"))) return;
-  if (id !== activeId) return;
+  if (composerForRoom(id) !== place) return;
   try {
     const branch = await request(roomPath(id, "/branch"), "POST", { seq, title });
-    desiredRoom = branch.id;
     applyEvent({ type: "room_updated", room: branch });
-    selectRoom(branch.id);
+    showChatContinuation(id, branch.id, place);
   } catch (error) {
-    showError("inline-error", error);
+    showChatError(id, error);
   }
 }
 
@@ -3545,16 +3534,17 @@ function renderRuns(runs) {
       const resume=node("button","run-retry",tr("Продолжить в черновике"));
       resume.type="button";
       resume.onclick=()=>{
-        if(activeId!==run.room_id||!activeId)return;
-        const task=messagesFor(activeId).get(run.prompt_seq)?.text;
+        const input = composerForRoom(run.room_id)?.input;
+        if(!input)return;
+        const task=messagesFor(run.room_id).get(run.prompt_seq)?.text;
         const note=tr("Продолжи прерванную задачу. Сначала проверь уже сделанные изменения и состояние файлов. Не повторяй завершённые действия. Если результат внешнего действия неизвестен, спроси меня перед повтором.")+
           (task?tr("\nИсходная задача\n")+task.slice(0,6000):"")+
           (run.activities?.length?tr("\nПоследние действия\n")+run.activities.slice(-5).join("\n").slice(0,1500):"");
-        if(!draft.value.includes(note)){
-          draft.value=(draft.value?draft.value+"\n\n":"")+note;
-          draft.dispatchEvent(new Event("input"));
+        if(!input.value.includes(note)){
+          input.value=(input.value?input.value+"\n\n":"")+note;
+          input.dispatchEvent(new Event("input"));
         }
-        runsDialog.close();draft.focus();
+        runsDialog.close();input.focus();
       };
       row.append(resume,retry);
     }
@@ -3562,34 +3552,37 @@ function renderRuns(runs) {
   }
 }
 
-async function openRunJournal() {
-  const id = activeId;
+async function openRunJournal(id = activeId) {
   if (!id || !rooms.get(id)) return;
+  runsDialog.dataset.roomId = id;
   showError("runs-error", null);
   $("runs-list").replaceChildren(node("p", "tokens-empty", tr("Загружаю…")));
   runsDialog.showModal();
   try {
     const runs = await request(roomPath(id, "/runs?limit=50"));
-    if (runsDialog.open) renderRuns(runs);
+    if (runsDialog.open && runsDialog.dataset.roomId === id) renderRuns(runs);
   } catch (error) {
-    if (runsDialog.open) showError("runs-error", error);
+    if (runsDialog.open && runsDialog.dataset.roomId === id) showError("runs-error", error);
   }
 }
 
-$("run-journal").addEventListener("click", () => {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  void openRunJournal();
-});
 $("close-runs").addEventListener("click", () => runsDialog.close());
 
 initCodeOps();
-$("code-mode").addEventListener("click", () => {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  if (!activeId || !rooms.get(activeId)) return;
+function openCodeMode(id) {
+  if (!rooms.has(id)) return;
+  if (codeDialog.dataset.roomId !== id) {
+    $("code-output").hidden = true;
+    $("code-meta").textContent = "";
+  }
+  codeDialog.dataset.roomId = id;
+  $("code-run").disabled = codeRunning.has(id);
+  $("code-cancel").hidden = !codeRunning.has(id);
+  $("code-cancel").disabled = false;
   showError("code-error", null);
   codeDialog.showModal();
   $("code-program").focus();
-});
+}
 $("close-code").addEventListener("click", () => codeDialog.close());
 $("code-run").addEventListener("click", () => void runCodeProgram());
 $("code-cancel").addEventListener("click", () => void cancelCodeProgram());
@@ -3644,25 +3637,21 @@ function renderTokenReport({ entries, comparison }) {
   }
 }
 
-async function openTokenReport() {
-  const id = activeId;
+async function openTokenReport(id = activeId) {
   if (!id || !rooms.get(id)) return;
+  tokensDialog.dataset.roomId = id;
   showError("tokens-error", null);
   $("tokens-summary").replaceChildren();
   $("tokens-list").replaceChildren(node("p", "tokens-empty", tr("Загружаю…")));
   tokensDialog.showModal();
   try {
     const report = await request(`/api/tokens?room_id=${encodeURIComponent(id)}&limit=50`);
-    if (tokensDialog.open) renderTokenReport(report);
+    if (tokensDialog.open && tokensDialog.dataset.roomId === id) renderTokenReport(report);
   } catch (error) {
-    if (tokensDialog.open) showError("tokens-error", error);
+    if (tokensDialog.open && tokensDialog.dataset.roomId === id) showError("tokens-error", error);
   }
 }
 
-$("token-report").addEventListener("click", () => {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  void openTokenReport();
-});
 $("close-tokens").addEventListener("click", () => tokensDialog.close());
 $("archive-toggle").addEventListener("click", () => {
   showArchive = !showArchive;
@@ -3691,10 +3680,6 @@ async function setRoomArchived(id, archiving) {
   }
 }
 
-$("archive-room").addEventListener("click", () => {
-  const room = rooms.get(activeId);
-  if (room) void setRoomArchived(room.id, !room.archived);
-});
 $("cancel-room").addEventListener("click", () => dialog.close());
 dialog.addEventListener("close", () => {
   if (dialogTrigger?.getClientRects().length) dialogTrigger.focus();
@@ -3848,14 +3833,38 @@ function unfoldRoomMenu(open) {
 }
 $("room-actions-toggle").addEventListener("click", () => setRoomMenu($("room-action-list").hidden));
 $("room-actions-more").addEventListener("click", () => unfoldRoomMenu($("room-actions-rest").hidden));
-$("worktree-room").addEventListener("click", () => {
+
+const chatRoomActions = {
+  "rename-room": (id, trigger) => openRoomDialog("rename", id, trigger),
+  "continue-room": id => handoffComposer(null, composerForRoom(id)),
+  "compact-context": id => compactRoomContext(id),
+  "artifacts-open": id => openArtifacts(id),
+  "token-report": id => openTokenReport(id),
+  "archive-room": id => setRoomArchived(id, !rooms.get(id)?.archived),
+  "worktree-room": id => createWorktreeChat(rooms.get(id)),
+  "clear-context": id => clearRoomContext(id),
+  "run-journal": id => openRunJournal(id),
+  "checkpoints-open": id => openCheckpoints(id),
+  "code-mode": id => openCodeMode(id),
+  "web-research": id => openResearch(id),
+  "delete-room": (id, trigger) => openRoomDialog("delete", id, trigger)
+};
+
+for (const [key, run] of Object.entries(chatRoomActions)) $(key).addEventListener("click", () => {
   setRoomMenu(false);
-  void createWorktreeChat(rooms.get(activeId));
+  if (rooms.has(activeId)) void run(activeId, $("room-actions-toggle"));
 });
-$("continue-room").addEventListener("click", () => {
-  setRoomMenu(false);
-  void handoffComposer();
-});
+
+function chatRoomMenuItems(id, trigger) {
+  const room = rooms.get(id);
+  if (!room) return [];
+  return Object.entries(chatRoomActions).map(([key, run]) => ({
+    label: key === "archive-room" ? room.archived ? tr("Вернуть из архива") : tr("Архивировать") : $(key).textContent.trim(),
+    disabled: !connected || key === "worktree-room" && (!window.__TAURI__?.core?.invoke || worktreesInProgress.has(id)),
+    danger: key === "delete-room",
+    run: () => { if (rooms.has(id)) void run(id, trigger); }
+  }));
+}
 $("room-search").addEventListener("input", scheduleMessageSearch);
 // Поиск по всем перепискам живёт над списком чатов: сочетание клавиш открывает его там же.
 function searchMessagesEverywhere() {

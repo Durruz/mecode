@@ -27,6 +27,63 @@ let pickedForRoom = null;
 let promptRoom = null;
 let promptsBusy = false;
 
+function composerForRoom(id) {
+  return id === mainPlace.id ? mainPlace : paneFor(id);
+}
+
+function showChatContinuation(source, next, place) {
+  if (!place || composerForRoom(source) !== place) return;
+  const canvas = window.mecodeCanvas;
+  const onBoard = canvas?.paneFor(source) === place;
+  if (onBoard && canvas.current() !== source) return;
+  if (onBoard && canvas.show(next)) canvas.paneFor(next)?.input.focus({preventScroll: true});
+  else if (place === mainPlace || onBoard) {
+    selectRoom(next);
+    draft.focus();
+  } else place.open(next);
+}
+
+function bindComposerDraft(place, refresh, createRoom) {
+  const { input, form } = place;
+  const save = () => {
+    drafts.set(place.id, input.value);
+    refresh();
+  };
+  async function send(now) {
+    const opened = place.id;
+    if ((!opened && !createRoom) || place.part("send").disabled) return;
+    const raw = input.value;
+    suggestions.close();
+    const text = await commandText(opened, raw, (value) => {
+      drafts.set(opened, value);
+      if (place.id === opened) {
+        input.value = value;
+        refresh();
+      }
+    });
+    if (text === null) return;
+    const id = opened || await createRoom?.();
+    if (id) await sendChatMessage(id, raw, now, text);
+  }
+  const suggestions = new SuggestionList({input, list: place.part("mention-list"), form, changed: save,
+    submit: () => void send(sendsNow(false))});
+  input.addEventListener("input", save);
+  input.addEventListener("paste", event => handleDraftPaste(event, place.id));
+  input.addEventListener("keydown", event => {
+    if (event.isComposing || suggestions.key(event) || event.key !== "Enter" || event.shiftKey) return;
+    const modified = event.ctrlKey || event.metaKey;
+    if (settingsPreferences.sendKey !== "enter" && !modified) return;
+    event.preventDefault();
+    void send(sendsNow(settingsPreferences.sendKey === "enter" && modified));
+  });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    void send(sendsNow(false));
+  });
+  place.sendNowButton.onclick = () => void send(true);
+  return suggestions;
+}
+
 function modelEntries(agent, roomId = activeId) {
   const provider = providerInfo.get(agent);
   const visible = provider?.visible_models;
@@ -190,16 +247,8 @@ function renderComposerControls(room) {
     if (permissionAgent === composerAgent) renderPermissionPicker(settings);
     else closeComposerPopover();
   }
-  $("context-toggle").disabled = !room;
   renderContextPopover(room);
-  $("tools-toggle").disabled = !canEdit;
-  $("attach-files").disabled = $("attach-folder").disabled = sending.has(activeId);
-  $("toggle-plan").disabled = sending.has(activeId);
-  const planned = plannedRooms.has(activeId);
-  $("plan-chip").hidden = !planned;
-  $("plan-chip").disabled = sending.has(activeId);
-  $("toggle-plan").setAttribute("aria-pressed", String(planned));
-  paintComputerToggle();
+  renderComposerTools(mainPlace, !canEdit);
 }
 
 function contextPercent(usage) {
@@ -298,8 +347,17 @@ let contextReport = null;
 let contextCompactAt = null;
 const openContextLists = new Set();
 
+function contextPlace() {
+  return composerPanel === "context-toggle" ? composerPlace : null;
+}
+
+function renderOpenContext() {
+  const place = contextPlace();
+  if (place) renderContextPopover(rooms.get(place.id), place);
+}
+
 function keepContextReport(id, usage, data) {
-  if (id === activeId) contextReport = { room: id, used: usage.used, loading: false, data, error: null };
+  if (id === (contextPlace()?.id ?? activeId)) contextReport = { room: id, used: usage.used, loading: false, data, error: null };
 }
 
 async function loadContextCompactAt() {
@@ -307,19 +365,19 @@ async function loadContextCompactAt() {
     const value = Number((await request("/api/settings")).provider_options?.claude_compact_at) || 0;
     if (value === contextCompactAt) return;
     contextCompactAt = value;
-    renderContextPopover(rooms.get(activeId));
+    renderOpenContext();
   } catch { /* Без настройки панель покажет порог, который назвал сам Claude Code. */ }
 }
 
 // Подсчёт идёт при открытии панели и после каждого ответа, пока она открыта, но не на каждом шаге агента.
 async function loadContextReport(again = false) {
-  const id = activeId;
+  const id = contextPlace()?.id;
   const used = rooms.get(id)?.context?.claude?.used;
   if (!used || !connected) return;
   const known = contextReport?.room === id ? contextReport : null;
   if (known?.loading || known?.used === used && !again) return;
   const report = contextReport = { room: id, used, loading: true, data: known?.data || null, error: null };
-  const show = () => { if (contextReport === report && activeId === id) renderContextPopover(rooms.get(id)); };
+  const show = () => { if (contextReport === report && contextPlace()?.id === id) renderOpenContext(); };
   show();
   try {
     report.data = await request(roomPath(id, "/context"));
@@ -343,15 +401,16 @@ function contextCompactSelect(windowSize) {
   select.title = tr("Для всех чатов с Claude, со следующего сообщения");
   select.disabled = contextCompactAt === null;
   select.addEventListener("change", async () => {
+    const roomId = contextPlace()?.id;
     const before = contextCompactAt;
     contextCompactAt = Number(select.value);
-    renderContextPopover(rooms.get(activeId));
+    renderOpenContext();
     try {
       await saveCoreSettings({ provider_options: { claude_compact_at: contextCompactAt } });
     } catch (error) {
       contextCompactAt = before;
-      renderContextPopover(rooms.get(activeId));
-      showError("inline-error", error);
+      renderOpenContext();
+      showChatError(roomId, error);
     }
   });
   return select;
@@ -403,7 +462,7 @@ function appendPromptParts(block, agent, usage) {
   }
 }
 
-function contextAgentPanel(agent, usage, titled) {
+function contextAgentPanel(agent, usage, titled, report) {
   const block = node("section", `context-agent ${agent}`);
   if (titled) block.append(node("h3", "", names[agent]));
   if (usage?.used == null) {
@@ -419,7 +478,6 @@ function contextAgentPanel(agent, usage, titled) {
     return block;
   }
   const share = (value) => contextShare.format(value / size);
-  const report = agent === "claude" && contextReport?.room === activeId ? contextReport : null;
   const data = report?.data;
   const limit = agent === "claude" ? contextLimit(size, contextCompactAt ?? data?.compact_at ?? 0) : size;
   const rows = data ? claudeContextRows(data, used) : agent === "codex" ? contextRows(usage) : [];
@@ -501,33 +559,35 @@ function contextAgentPanel(agent, usage, titled) {
 }
 
 let contextPanelKey;
-function renderContextPopover(room, used = usedContextAgents(room)) {
+function renderContextPopover(room, place = mainPlace, used = usedContextAgents(room)) {
+  const toggle = place.contextButton, [ring, indicator] = toggle.children;
+  const target = place.agent;
   const measured = used.map((agent) => ({ agent, percent: contextPercent(room.context?.[agent]) }))
     .filter(({ percent }) => percent !== null);
   const largest = measured.reduce((max, entry) => !max || entry.percent > max.percent ? entry : max, null);
-  const ring = $("context-ring");
-  const selected = used.includes(composerAgent) ? composerAgent : largest?.agent || used[0];
+  const selected = used.includes(target) ? target : largest?.agent || used[0];
   const usage = room?.context?.[selected];
   const percent = contextPercent(usage);
-  const indicator = $("context-value");
   indicator.hidden = usage?.used == null;
   indicator.textContent = percent != null ? `${percent}%` : usage?.used != null ? tokenNumber.format(usage.used) : "";
-  ring.className = percent != null ? `known ${selected}` : "";
+  ring.className = percent != null ? `context-ring known ${selected}` : "context-ring";
   ring.style.setProperty("--used", `${percent ?? 0}%`);
   ring.classList.toggle("nearly-full", percent >= CONTEXT_NEARLY_FULL);
   const summary = used.map((agent) => `${names[agent]}: ${contextSummary(room.context?.[agent])}`).join(" · ");
-  const toggle = $("context-toggle");
+  toggle.disabled = !room;
   toggle.title = summary ? tr`Контекст: ${summary}` : tr("Окно контекста");
   toggle.setAttribute("aria-label", toggle.title);
-  if (composerPanel !== "context-toggle") return;
+  if (contextPlace() !== place) return;
   // Keep the disclosure, focus and scroll position across unrelated room events.
   const busy = Boolean(room?.busy.length || room?.queued?.length);
   const report = contextReport?.room === room?.id ? contextReport : null;
   // Пока панель открыта, она следит за контекстом сама: после ответа и после сжатия.
   const stale = room?.context?.claude?.used && report?.used !== room.context.claude.used;
-  if (stale && !report?.loading && !room.busy.includes("claude")) queueMicrotask(() => { if (composerPanel === "context-toggle") void loadContextReport(); });
+  if (stale && !report?.loading && !room.busy.includes("claude")) {
+    queueMicrotask(() => { if (contextPlace()?.id === room.id) void loadContextReport(); });
+  }
   const compacting = busy && room.busy.some((agent) => /^Сжимает контекст/.test(turnEntry(room.id, agent)?.action?.phase || ""));
-  const key = JSON.stringify([room?.id, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy, compacting, contextCompactAt,
+  const key = JSON.stringify([room?.id, selected, used.map(agent => [agent, names[agent], room?.context?.[agent]]), busy, compacting, contextCompactAt,
     report && [report.used, report.loading, report.error, report.data?.used]]);
   if (key === contextPanelKey) return;
   contextPanelKey = key;
@@ -539,7 +599,7 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
   // Выбранный агент первым: чаще всего смотрят именно его.
   const shown = [...used].sort((a, b) => (b === selected) - (a === selected));
   const contents = used.length
-    ? shown.map((agent) => contextAgentPanel(agent, room.context?.[agent], used.length > 1))
+    ? shown.map((agent) => contextAgentPanel(agent, room.context?.[agent], used.length > 1, agent === "claude" ? report : null))
     : [node("p", "context-empty", tr("Контекст появится после первого ответа агента."))];
   $("composer-context").replaceChildren(...contents);
   if (focused) $("composer-context-panel").focus({ preventScroll: true });
@@ -550,6 +610,8 @@ function renderContextPopover(room, used = usedContextAgents(room)) {
 let stopComposerFit = null;
 // Окно роли открывает карточка агента: она перерисовывается, поэтому каждый раз ищем её заново.
 function composerOpener(key) {
+  if (key === "context-toggle") return composerPlace.contextButton;
+  if (key === "tools-toggle") return composerPlace.toolsButton;
   return key === "mode-role" ? modeRoleCard() : key === "chat-mode" ? composerPlace.modeButton : key === "model-toggle" ? composerPlace.modelButton : $(key);
 }
 
@@ -695,13 +757,15 @@ function showComposerPopover(key, place = mainPlace) {
     renderPermissionPicker(composerAgentSettings(rooms.get(activeId)));
     ($("permission-options").querySelector('[aria-pressed="true"]') || $("permission-options").firstElementChild)?.focus();
   } else if (key === "context-toggle") {
-    renderContextPopover(rooms.get(activeId));
+    renderOpenContext();
     void loadContextReport();
     void loadContextCompactAt();
     $("composer-context-panel").focus({ preventScroll: true });
   } else if (key === "mode-role") {
     ($("composer-role-panel").querySelector('[aria-pressed="true"]') || $("composer-role-panel").querySelector("button"))?.focus({ preventScroll: true });
-  } else {
+  } else if (key === "tools-toggle") {
+    renderComposerTools(place, place.toolsButton.disabled);
+    renderProjectContext();
     $("attach-files").focus({preventScroll:true});
   }
 }
@@ -907,9 +971,6 @@ function renderModelPicker() {
   const levels = $("reasoning-options");
   const activeModel = modelEntry(edit.agent, edit.model, edit.id);
   const custom = Boolean(providerInfo.get(edit.agent)?.visible_models);
-  // Во втором чате и на доске агента выбирают в списке получателей, а продолжить в новом чате можно из диалога.
-  const main = composerPlace === mainPlace;
-  $("composer-model-panel").querySelector(".picker-agents").hidden = !main;
   const externalTabs = $("picker-custom-providers");
   externalTabs.replaceChildren();
   for (const profile of acpProfiles.filter((item) => item.visible_models && item.enabled)) {
@@ -927,7 +988,7 @@ function renderModelPicker() {
   const busy = edit.loading || agentWritePending || handoffPending;
   $("handoff-mode").hidden = !edit.handoff;
   $("cancel-handoff").disabled = handoffPending;
-  $("handoff").hidden = edit.handoff || !main;
+  $("handoff").hidden = edit.handoff;
   $("confirm-handoff").hidden = !edit.handoff;
   $("confirm-handoff").disabled = busy || !connected;
   for (const tab of document.querySelectorAll("[data-picker-agent]")) {
@@ -960,10 +1021,11 @@ function renderModelPicker() {
     if (providerInfo.get(edit.agent)?.freehand && entry.name !== entry.id) item.title = entry.id;
     item.append(dot, node("span", "", entry.name));
     if (canUseFast(edit.agent, entry)) {
-      const mark = node("span", "model-fast", "⚡");
+      const mark = node("span", "model-fast");
       mark.setAttribute("role", "img");
       mark.setAttribute("aria-label", tr("Есть ускорение"));
       mark.title = tr("Есть ускорение");
+      mark.append(icon("bolt", 14));
       item.append(mark);
     }
     item.append(check);
@@ -1093,9 +1155,11 @@ function switchModelEditor(agent, handoff) {
   void loadModelEditor(agent, handoff);
 }
 
-async function handoffComposer(edit = null) {
-  if (!activeId || !connected || handoffPending) return;
-  const id = activeId;
+async function handoffComposer(edit = null, place = edit ? composerPlace : mainPlace) {
+  const id = place?.id;
+  if (!id || (edit && edit.id !== id) || !connected || handoffPending) return;
+  const canvas = window.mecodeCanvas?.paneFor(id) === place ? window.mecodeCanvas : null;
+  const sourceOpen = () => place.id === id && (!canvas || canvas.current() === id);
   const body = edit ? { model: { agent: edit.agent, model: edit.model, effort: edit.effort, fast: edit.fast } } : {};
   handoffPending = true;
   renderModelPicker();
@@ -1103,17 +1167,18 @@ async function handoffComposer(edit = null) {
   try {
     if (edit) {
       const brief = await handoffBrief(id, edit.agent);
-      if (brief === false || activeId !== id) return;
+      if (brief === false || !sourceOpen()) return;
       if (brief) body.brief = brief;
     }
     const room = await request(roomPath(id, "/handoff"), "POST", body);
     applyEvent({ type: "room_updated", room });
-    if (activeId === id) {
-      selectRoom(room.id);
-      draft.focus();
-    }
+    if (!sourceOpen()) return;
+    if (composerPlace === place) closeComposerPopover();
+    showChatContinuation(id, room.id, place);
   } catch (error) {
-    if (activeId === id) showError(composerPanel === "model-toggle" ? "model-error" : "inline-error", error);
+    if (!sourceOpen()) return;
+    if (composerPanel === "model-toggle" && composerPlace === place) showError("model-error", error);
+    else showChatError(id, error);
   } finally {
     handoffPending = false;
     renderModelPicker();
@@ -1245,8 +1310,8 @@ function attachmentPreview(file, roomId, remove) {
   if (kind === "image") {
     const open = node("button", "attachment-image-button");
     open.type = "button";
-    open.setAttribute("aria-label", remove ? tr`Просмотреть ${file.name}` : tr`Открыть ${file.name} в панели`);
-    open.addEventListener("click", () => remove ? previewDraftImage(file) : openInViewer(file.path, file.name, roomId));
+    open.setAttribute("aria-label", tr`Открыть крупно: ${file.name}`);
+    open.addEventListener("click", () => remove ? previewDraftImage(file, roomId) : openChatPicture(roomId, file.path, file.name));
     open.append(media);
     card.append(open);
   } else {
@@ -1258,35 +1323,32 @@ function attachmentPreview(file, roomId, remove) {
     button.setAttribute("aria-label", tr`Убрать ${file.name}`);
     button.addEventListener("click", remove);
     card.append(button);
-    const url = URL.createObjectURL(file);
-    draftMediaUrls.push(url);
-    media.src = url;
+    media.src = draftPreviewUrl(file);
   } else {
     media.src = viewerSource(roomId, file.path, kind);
   }
   return card;
 }
 
-const draftMediaUrls = [];
-
-function renderDraftFiles() {
-  const id = activeId;
-  const container = $("draft-files");
-  const files = pendingFiles.get(id) || [];
-  drafts.mark(id);
-  pruneDraftPreviewUrls();
-  container.replaceChildren();
-  for (const url of draftMediaUrls.splice(0)) URL.revokeObjectURL(url);
-  container.hidden = !files.length;
-  renderDraftBar();
-  for (const entry of files) {
-    container.append(attachmentPreview(entry.file, id, () => {
-      if (sending.has(id)) return;
-      pendingFiles.set(id, files.filter((item) => item !== entry));
-      renderDraftFiles();
-      renderControls();
-    }));
+function renderDraftFiles(place = mainPlace) {
+  const {id, filesList: container} = place;
+  const files = pendingFiles.get(id);
+  if (container.shownDraft?.id !== id || container.shownDraft?.files !== files) {
+    container.shownDraft = {id, files};
+    container.hidden = !files?.length;
+    drafts.mark(id);
+    pruneDraftPreviewUrls();
+    container.replaceChildren();
+    for (const entry of files || []) {
+      container.append(attachmentPreview(entry.file, id, () => {
+        if (sending.has(id)) return;
+        pendingFiles.set(id, (pendingFiles.get(id) || []).filter(item => item !== entry));
+        renderDraftFiles(place);
+        renderControls();
+      }));
+    }
   }
+  renderDraftBar(place);
   for (const button of container.querySelectorAll("button")) button.disabled = sending.has(id);
 }
 
@@ -1299,14 +1361,15 @@ function attachmentSummary(files) {
     .filter(Boolean).join(" · ");
 }
 
-function renderDraftBar() {
-  const transfer = draftTransfers.get(activeId);
-  const files = pendingFiles.get(activeId) || [];
-  const progress = $("draft-progress");
-  const action = $("draft-action");
-  const caption = $("draft-caption");
-  $("draft-bar").hidden = !files.length;
-  action.hidden = !transfer && (files.length < 2 || sending.has(activeId));
+function renderDraftBar(place) {
+  const id = place.id;
+  const transfer = draftTransfers.get(id);
+  const files = pendingFiles.get(id) || [];
+  const progress = place.part("draft-progress");
+  const action = place.part("draft-action");
+  const caption = place.part("draft-caption");
+  place.part("draft-bar").hidden = !files.length;
+  action.hidden = !transfer && (files.length < 2 || sending.has(id));
   action.textContent = transfer ? tr("Отменить") : tr("Убрать все");
   action.disabled = Boolean(transfer?.cancelled);
   action.title = transfer ? tr("Отменить отправку и оставить черновик") : tr("Убрать все вложения из черновика");
@@ -1323,17 +1386,23 @@ function renderDraftBar() {
   caption.title = caption.textContent;
 }
 
-function draftAttachmentAction() {
-  const transfer = draftTransfers.get(activeId);
+function paintDraftTransfer(id) {
+  const place = composerForRoom(id);
+  if (place) renderDraftBar(place);
+}
+
+function draftAttachmentAction(place = mainPlace) {
+  const id = place.id;
+  const transfer = draftTransfers.get(id);
   if (transfer) {
     transfer.cancelled = true;
     transfer.request?.abort();
-    renderDraftBar();
-  } else if (!sending.has(activeId)) {
-    pendingFiles.delete(activeId);
-    renderDraftFiles();
+    renderDraftBar(place);
+  } else if (!sending.has(id)) {
+    pendingFiles.delete(id);
+    renderDraftFiles(place);
     renderControls();
-    draft.focus();
+    place.input.focus();
   }
 }
 
@@ -1350,7 +1419,7 @@ function uploadCopy(id, file, transfer, key) {
     xhr.upload.onprogress = (event) => {
       if (transfer.request !== xhr) return;
       transfer.loaded = Math.min(file.size, event.loaded);
-      if (activeId === id) renderDraftBar();
+      paintDraftTransfer(id);
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response?.id) resolve(xhr.response);
@@ -1371,7 +1440,7 @@ async function uploadFiles(id, files) {
       if (entry.id) continue;
       const file = entry.file;
       Object.assign(transfer, { current: file, index, loaded: 0, request: null });
-      if (activeId === id) renderDraftBar();
+      paintDraftTransfer(id);
       if (file.local) {
         const response = await settingInvoke("attach_local_reference", { roomId: id, path: file.path });
         entry.id = response.id;
@@ -1393,7 +1462,7 @@ async function uploadFiles(id, files) {
     throw new Error(`${transfer.current.name}: ${errorText(error)}`);
   } finally {
     draftTransfers.delete(id);
-    if (activeId === id) renderDraftBar();
+    paintDraftTransfer(id);
   }
 }
 
@@ -1486,14 +1555,13 @@ async function addDraftFiles(id, files, folders = new Set(), paste = false) {
   }
 }
 
-async function pickDraftFolder() {
-  const id = activeId;
+async function pickDraftFolder(id) {
   if (!canAttachFiles(id)) return;
   closeComposerPopover(true);
   try {
     const paths = await window.__TAURI__.dialog.open({ directory: true, multiple: true, title: tr("Прикрепить папки по пути") });
     if (paths) appendDraftItems(id, [paths].flat().map((path) => localDraftItem(path, "folder")));
-  } catch (error) { if (activeId === id) showError("inline-error", error); }
+  } catch (error) { showChatError(id, error); }
 }
 
 function initializeFileDrop() {
@@ -1575,6 +1643,7 @@ function handleDraftPaste(event, id = activeId) {
 
 // ---- Навыки, автоматизации и плагины из меню «＋» ----
 let skillsCache = null;
+let skillRoom = null;
 
 function drawSkills() {
   const list = $("skills-list");
@@ -1588,61 +1657,85 @@ function drawSkills() {
     button.append(node("strong", "", skill.name), node("small", "", labels[skill.source] || skill.source));
     if (skill.description) button.append(node("span", "skill-description", skill.description));
     button.addEventListener("click", () => {
+      const input = composerForRoom(skillRoom)?.input;
+      if (!input) return;
       const text = skill.source==="mecode" ? skill.text+"\n" : tr`Используй навык «${skill.name}»: `;
-      draft.value = draft.value ? `${draft.value.trimEnd()}\n${text}` : text;
-      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      input.value = input.value ? `${input.value.trimEnd()}\n${text}` : text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       $("skills-dialog").close();
-      draft.focus();
+      input.focus();
     });
     list.append(button);
   }
   if (!matches.length) list.append(node("p", "settings-empty", skillsCache?.length ? tr("Ничего не найдено.") : tr("Навыков не найдено. Они ищутся в ~/.claude/skills, ~/.codex/skills и .claude/skills проекта.")));
 }
 
-async function openSkills() {
+async function openSkills(id) {
+  skillRoom = id;
+  skillsCache = null;
   closeComposerPopover();
   showError("skills-error", null);
   $("skills-search").value = "";
   $("skills-dialog").showModal();
   $("skills-list").replaceChildren(node("p", "settings-empty", tr("Загружаем…")));
   try {
-    skillsCache = await request(`/api/skills${activeId ? `?room=${encodeURIComponent(activeId)}` : ""}`);
+    const skills = await request(`/api/skills${id ? `?room=${encodeURIComponent(id)}` : ""}`);
     const own=await settingInvoke("list_library",{kind:"skill"});
-    skillsCache.unshift(...own.map(entry=>({name:entry.title,description:entry.text.slice(0,120),text:entry.text,source:"mecode"})));
+    if (skillRoom !== id || !$("skills-dialog").open) return;
+    skillsCache = [...own.map(entry=>({name:entry.title,description:entry.text.slice(0,120),text:entry.text,source:"mecode"})), ...skills];
     drawSkills();
   } catch (error) {
+    if (skillRoom !== id || !$("skills-dialog").open) return;
     $("skills-list").replaceChildren();
     showError("skills-error", error);
   }
 }
 
 function openSettingsPage(id, missing) {
+  const roomId = (toolsPlace() || mainPlace).id;
   closeComposerPopover();
   if (typeof settingsSections === "undefined" || !settingsSections.some(([key]) => key === id)) {
-    showError("inline-error", missing);
+    showChatError(roomId, missing);
     return;
   }
   openSettings(id);
 }
 
-function togglePlan() {
-  if (sending.has(activeId)) return;
-  if (plannedRooms.has(activeId)) plannedRooms.delete(activeId);
-  else plannedRooms.add(activeId);
+function toolsPlace() {
+  return composerPanel === "tools-toggle" ? composerPlace : null;
+}
+
+function renderComposerTools(place, disabled) {
+  const {id, planChip, toolsButton} = place;
+  toolsButton.disabled = disabled;
+  const planned = plannedRooms.has(id), sendingDraft = sending.has(id);
+  planChip.hidden = !planned;
+  planChip.disabled = sendingDraft;
+  if (place === (toolsPlace() || mainPlace)) {
+    $("attach-files").disabled = $("attach-folder").disabled = !canAttachFiles(id);
+    $("toggle-plan").disabled = sendingDraft;
+    $("toggle-plan").setAttribute("aria-pressed", String(planned));
+  }
+  paintComputerToggle(place);
+}
+
+function togglePlan(place = mainPlace) {
+  const {id, input} = place;
+  if (sending.has(id)) return;
+  if (plannedRooms.has(id)) plannedRooms.delete(id);
+  else plannedRooms.add(id);
   closeComposerPopover();
   renderControls();
-  draft.focus();
+  input.focus();
 }
 
 function insertPromptText(text, dialog) {
-  if (promptRoom !== activeId) return;
-  const start = draft.selectionStart;
-  const end = draft.selectionEnd;
-  draft.setRangeText(text, start, end, "end");
-  drafts.set(activeId, draft.value);
+  const input = composerForRoom(promptRoom)?.input;
+  if (!input) return;
+  input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
   dialog.close();
-  renderControls();
-  draft.focus();
+  input.focus();
 }
 
 function promptSection(title) {
@@ -1838,18 +1931,21 @@ function initializeComposer() {
     const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: options.length - 1 }[event.key];
     (options[next] || $("model-search")).focus();
   });
+  $("fast-toggle").append(icon("bolt"));
   $("fast-toggle").addEventListener("click", () => { void toggleModelOption("fast", canUseFast); });
   $("ultracode-toggle").addEventListener("click", () => { void toggleModelOption("ultracode", canUltracode); });
   // Claude и Codex сжимают свою сессию сами. Панель остаётся открытой: видно, сколько места освободилось.
   $("context-compact").addEventListener("click", () => {
-    const id = activeId;
+    const id = contextPlace()?.id;
+    if (!id) return;
     const sessions = Object.keys(rooms.get(id)?.sessions || {});
     if (!sessions.length || sessions.some((agent) => !compactingAgents.includes(agent))) closeComposerPopover();
     compactCommand({ id, rest: "" }).catch((error) => {
-      closeComposerPopover();
+      if (contextPlace()?.id === id) closeComposerPopover();
       showChatError(id, error);
     });
   });
+  $("fast-mode").append(icon("bolt", 17));
   $("fast-mode").addEventListener("click", (event) => {
     if (!modelEdit || !canUseFast(modelEdit.agent,modelEntry(modelEdit.agent,modelEdit.model,modelEdit.id))) return;
     void changeModelSettings({fast: !modelEdit.fast},event.currentTarget);
@@ -1869,70 +1965,80 @@ function initializeComposer() {
     void changeModelSettings({effort:"",fast:false},$("reasoning-slider"));
   });
   $("handoff").addEventListener("click", () => {
-    switchModelEditor(composerAgent, true);
+    if (!modelEdit) return;
+    switchModelEditor(modelEdit.agent, true);
     $("model-search").focus({preventScroll:true});
   });
   $("cancel-handoff").addEventListener("click", () => {
-    switchModelEditor(composerAgent, false);
+    if (!composerPlace) return;
+    switchModelEditor(composerPlace.agent, false);
     $("model-search").focus({preventScroll:true});
   });
   $("confirm-handoff").addEventListener("click", () => {
     if (modelEdit?.handoff) void handoffComposer(modelEdit);
   });
   $("composer-model-panel").addEventListener("click", async (event) => {
-    const agent = event.target.closest("[data-picker-agent]")?.dataset.pickerAgent;
+    const tab = event.target.closest("[data-picker-agent]");
+    const agent = tab?.dataset.pickerAgent;
     const edit = modelEdit;
-    if (!agent || !edit || edit.agent === agent) return;
+    if (!agent || !edit || tab.disabled || edit.agent === agent || savingTarget.has(edit.id)) return;
     if (!edit.handoff) {
       // Один получатель меняется вместе с моделью: иначе сверху был бы один агент, а внизу модель другого.
       const target = edit.id ? rooms.get(edit.id)?.default_target : homeTarget;
       const external = providerInfo.get(agent)?.visible_models || providerInfo.get(edit.agent)?.visible_models;
-      if ((external || messageAgents.includes(target)) && !await changeComposerTarget(agent)) return;
+      if ((external || messageAgents.includes(target)) && !await changeComposerTarget(agent, edit.id)) return;
       if (modelEdit !== edit) return;
-      composerAgent = agent;
-      renderControls();
+      if (composerPlace === mainPlace) {
+        composerAgent = agent;
+        renderControls();
+      }
     }
     switchModelEditor(agent, edit.handoff);
+    $("model-search").focus({preventScroll:true});
   });
-  $("toggle-plan").addEventListener("click", togglePlan);
-  $("plan-chip").addEventListener("click", togglePlan);
-  for (const id of ["toggle-computer", "computer-chip"]) $(id).addEventListener("click", () => void toggleComputer());
-  $("draft-action").addEventListener("click", draftAttachmentAction);
+  $("toggle-plan").addEventListener("click", () => togglePlan(toolsPlace() || mainPlace));
+  $("plan-chip").addEventListener("click", () => togglePlan());
+  $("toggle-computer").addEventListener("click", () => void toggleComputer(toolsPlace() || mainPlace));
+  $("computer-chip").addEventListener("click", () => void toggleComputer());
+  $("draft-action").addEventListener("click", () => draftAttachmentAction());
   $("open-brain").hidden = !window.__TAURI__?.core?.invoke;
-  $("open-brain").addEventListener("click", () => openProjectMemory());
+  $("open-brain").addEventListener("click", () => openProjectMemory((toolsPlace() || mainPlace).id));
   $("attach-files").addEventListener("click", () => {
-    pickedForRoom = activeId;
+    pickedForRoom = (toolsPlace() || mainPlace).id;
+    if (!canAttachFiles(pickedForRoom)) return;
     closeComposerPopover(true);
     $("attachments-picker").click();
   });
   $("attach-folder").hidden = !window.__TAURI__?.dialog?.open;
-  $("attach-folder").addEventListener("click", pickDraftFolder);
+  $("attach-folder").addEventListener("click", () => void pickDraftFolder((toolsPlace() || mainPlace).id));
   initializeFileDrop();
   $("attachments-picker").addEventListener("change", addPickedFiles);
-  draft.addEventListener("paste", handleDraftPaste);
-  $("open-skills").addEventListener("click", () => void openSkills());
+  $("open-skills").addEventListener("click", () => void openSkills((toolsPlace() || mainPlace).id));
   $("close-skills").addEventListener("click", () => $("skills-dialog").close());
   $("skills-search").addEventListener("input", drawSkills);
   $("open-automations").addEventListener("click", () => openSettingsPage("automations", tr("Автоматизации пока недоступны")));
   $("open-plugins").addEventListener("click", () => openSettingsPage("ai-plugins", tr("Плагины для ИИ недоступны")));
+  $("open-speech").addEventListener("click", () => window.openSpeechSettings?.(toolsPlace() || mainPlace));
   $("open-prompts").addEventListener("click", () => {
+    const place = toolsPlace() || mainPlace;
     closeComposerPopover();
-    promptRoom = activeId;
+    promptRoom = place.id;
     const form = $("prompt-form");
     form.reset();
-    $("save-prompt").disabled = !draft.value.trim();
+    $("save-prompt").disabled = !place.input.value.trim();
     $("prompts-dialog").showModal();
     void renderPrompts();
   });
   $("close-prompts").addEventListener("click", () => $("prompts-dialog").close());
   $("prompt-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (promptsBusy || promptRoom !== activeId || !draft.value.trim()) return;
+    const text = composerForRoom(promptRoom)?.input.value.trim();
+    if (promptsBusy || !text) return;
     const submit = $("save-prompt");
     promptsBusy = submit.disabled = true;
     showError("prompt-error", null);
     try {
-      await request("/api/prompts", "POST", { title: event.target.elements.title.value.trim(), text: draft.value.trim() });
+      await request("/api/prompts", "POST", { title: event.target.elements.title.value.trim(), text });
       event.target.reset();
       await renderPrompts();
     } catch (error) {

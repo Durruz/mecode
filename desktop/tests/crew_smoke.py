@@ -60,7 +60,11 @@ def check(w):
     w.wait("id=>rooms.get(id).mode?.crew?.done_when && !savingModes.size", lead)
 
     # План: кто, что и насколько трудно. До согласия человека никто не начинает и окон на доске нет.
-    draft.fill("Собери корзину")
+    # Длинная цель вставляется как есть: остаётся в поле, а не уходит файлом, и доходит до главного целиком.
+    goal = "Собери корзину\n" + "Подробности задачи. " * 400 + "КОНЕЦ-ЦЕЛИ"
+    draft.evaluate("""(field, text) => { field.focus(); const data = new DataTransfer(); data.setData('text/plain', text);
+        if (field.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}))) document.execCommand('insertText', false, text); }""", goal)
+    assert draft.input_value() == goal and not win.locator(".attachment-preview").count(), len(draft.input_value())
     draft.press("Enter")
     title = lambda text: win.locator(".mode-run h3", has_text=text).wait_for()
     title("План готов, проверьте задания")
@@ -69,6 +73,7 @@ def check(w):
     assert len(board()["nodes"]) == 1 and not [ask for ask in agents.asked() if ask["who"] == "codex"]
     ask = next(ask for ask in agents.asked() if ask["who"] == "claude")
     assert "сумма пустого списка равна нулю" in ask["prompt"] and "check.py" in ask["prompt"] and "одно из: codex" in ask["prompt"], ask["prompt"]
+    assert "КОНЕЦ-ЦЕЛИ" in ask["prompt"], ("цель обрезана", len(ask["prompt"]))
     w.shot("plan")
     # Пока команда идёт, в окне доски стоит «Команда»: режим не переключают, а писать можно.
     team_mode()

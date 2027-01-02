@@ -89,6 +89,9 @@ pub struct CycleRun {
     pub rules: CycleRules,
     pub state: CycleState,
     pub pair: PairRun,
+    /// Часть расхода оценена по тексту: провайдер не прислал usage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
     /// Круг стоит: вопрос человеку, лимит или сбой. Агент ответит, и работа пойдёт дальше сама.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<String>,
@@ -118,7 +121,7 @@ pub struct CycleRun {
 impl CycleRun {
     pub(crate) fn new(peer: String, rules: CycleRules, mut pair: PairRun) -> Self {
         pair.max_rounds = rules.last_round(0);
-        Self { peer, rules, state: CycleState::Active, pair, hold: None, testing: false, open: Vec::new(), stuck: 0, edited: true, from_round: 0, from_spent: 0, from_time: Utc::now(), ended_seq: 0 }
+        Self { peer, rules, state: CycleState::Active, pair, estimated: false, hold: None, testing: false, open: Vec::new(), stuck: 0, edited: true, from_round: 0, from_spent: 0, from_time: Utc::now(), ended_seq: 0 }
     }
 
     pub fn active(&self) -> bool { self.state == CycleState::Active }

@@ -47,7 +47,7 @@ def check(w):
         outer, inner = page.locator("#canvas-view").bounding_box(), panel.bounding_box()
         assert inner["x"] >= outer["x"] and inner["y"] >= outer["y"] and inner["x"] + inner["width"] <= outer["x"] + outer["width"] \
             and inner["y"] + inner["height"] <= outer["y"] + outer["height"], (inner, outer)
-        assert panel.locator(".picker-agents").is_hidden() and page.locator("#handoff").is_hidden()
+        assert panel.locator(".picker-agents").is_visible() and page.locator("#handoff").is_visible()
         if model:
             panel.locator(f'.model-option[data-model="{model}"]').click()
             w.wait("!!modelEdit && !agentWritePending")
@@ -270,6 +270,19 @@ def check(w):
     assert parts.evaluate_all("list=>list.length===4&&list.every(el=>el.checkVisibility()&&el.scrollWidth<=el.clientWidth+1)")
     w.shot("narrow")
     print("PASS в узком окне уровень рассуждений не пропадает", flush=True)
+
+    # Продолжение берёт черновик исходного окна и открывается на той же доске.
+    draft = win["right"].locator("[data-part=split-draft]")
+    draft.fill("Сохранить этот следующий шаг")
+    win["right"].locator("[data-part=split-model]").click()
+    panel.locator("#handoff").click()
+    panel.locator("#confirm-handoff").click()
+    brief = page.get_by_role("dialog", name="Передать задачу", exact=False)
+    assert "Сохранить этот следующий шаг" in brief.locator("textarea").input_value()
+    brief.get_by_role("button", name="Только сводку").click()
+    w.wait("source => rooms.get(mecodeCanvas.current())?.parent_id === source", rooms["right"])
+    assert page.locator("#canvas-view").is_visible() and draft.input_value() == "Сохранить этот следующий шаг"
+    print("PASS продолжение использует исходный черновик и открывается на доске", flush=True)
 
 
 if __name__ == "__main__":

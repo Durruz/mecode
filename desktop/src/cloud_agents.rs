@@ -29,7 +29,7 @@ impl Recent {
 }
 /// Сколько сайтов держать открытыми. Число приходит из настроек окна.
 const LIVE: std::ops::RangeInclusive<usize> = 1..=5;
-fn live_limit(wanted:Option<usize>)->usize { wanted.unwrap_or(2).clamp(*LIVE.start(),*LIVE.end()) }
+fn live_limit(wanted:Option<usize>)->usize { wanted.unwrap_or(3).clamp(*LIVE.start(),*LIVE.end()) }
 
 /// Скрытые сайты. Номер отличает это скрытие от прежнего: страницу, которую успели показать, усыплять нельзя.
 #[derive(Default)]
@@ -407,11 +407,11 @@ mod tests {
     #[test]
     fn three_views_and_persistent_profiles(){
         let mut recent=Recent::default();
-        for key in ["dot","duet","a","dot"] {assert!(recent.touch(key,3).is_empty());}
+        for key in ["dot","duet","a","dot"] {assert!(recent.touch(key,live_limit(None)).is_empty());}
         assert_eq!(recent.touch("b",3),["duet"]);
         assert_eq!(recent.touch("a",2),["dot"]);
         assert_eq!(recent.touch("dot",1),["b","a"],"предел уменьшили: лишние закрываются сразу");
-        assert_eq!([None,Some(0),Some(4),Some(99)].map(live_limit),[2,1,4,5]);
+        assert_eq!([None,Some(0),Some(2),Some(4),Some(99)].map(live_limit),[3,1,2,4,5]);
         let root=std::path::Path::new("tmp");
         assert_eq!(profile_dir(root,"dot"),root.join("cloud-agents"));
         assert_ne!(profile_dir(root,"a"),profile_dir(root,"b"));

@@ -21,7 +21,7 @@
 .file-card-text small { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
 .file-card-more { flex: none; display: grid; place-items: center; width: 38px; padding: 0; color: var(--muted); }
 /* Абзац или пункт, где была одна ссылка: вместо неё карточка. */
-.file-card-line > .markdown-link, li.file-card-line::marker { display: none; }
+.file-card-line > .markdown-link, .file-card-line > code, li.file-card-line::marker { display: none; }
 li.file-card-line { list-style: none; margin-inline-start: -23px; }
 .file-card-line > .file-card { margin: 0; }
 .message-content p.file-card-line { margin-block: 10px; font-size: 0; }

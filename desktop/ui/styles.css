@@ -370,13 +370,16 @@ h1 { font-size: 17px; font-weight: 650; line-height: 1.3; margin: 0 0 5px; overf
 .model-control { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 0 6px; font-size: 12px; }
 .model-control strong { color: var(--text); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 #effort-current { white-space: nowrap; }
-.fast-control { --fast: light-dark(#6a35c0, #c9adff); display: inline-flex; align-items: center; flex: none; gap: 5px; min-height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; }
+.fast-control { --fast: var(--text); display: inline-flex; align-items: center; flex: none; gap: 5px; min-height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; }
 .fast-control[aria-pressed=true] { color: var(--fast); background: color-mix(in srgb, var(--fast) 14%, transparent); }
 .fast-control[aria-pressed=true] svg { fill: currentColor; }
 .fast-control:hover:enabled { border-color: var(--line-strong); }
+#fast-toggle { justify-content: center; width: 30px; padding: 0; }
+#fast-toggle[aria-pressed=true] { background: var(--selected); border-color: var(--selected-border); }
 .ultra-control { --fast: light-dark(#a34a12, #ffb68a); }
 .ultra-control[aria-pressed=true] svg { fill: none; }
-.model-fast { flex: none; font-size: 12px; }
+.model-fast { flex: none; color: var(--muted); }
+.model-control .model-fast .glyph-bolt { fill: currentColor; }
 .permission-control { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; padding: 0 5px; }
 .permission-control #permission-current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-chevron { display: block; flex: 0 0 auto; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-1px) rotate(45deg); }
@@ -384,11 +387,11 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .permission-control.full-access { color: var(--warning); }
 .model-control:hover:enabled, .permission-control:hover:enabled, .context-control:hover:enabled { background: var(--hover); border-color: var(--line); }
 .context-control { display: grid; place-items: center; width: 27px; padding: 0; }
-#context-ring { display: grid; place-items: center; color: var(--muted); width: 15px; height: 15px; font: 15px/1 var(--mono); }
-#context-ring.known { border-radius: 50%; background: conic-gradient(var(--context-accent, var(--accent)) var(--used), var(--line-strong) 0); color: transparent; position: relative; }
-#context-ring.claude { --context-accent: var(--claude); }
-#context-ring.codex { --context-accent: var(--codex); }
-#context-ring.known::after { content: ""; position: absolute; inset: 2px; background: var(--panel); border-radius: inherit; }
+.context-ring { display: grid; place-items: center; color: var(--muted); width: 15px; height: 15px; font: 15px/1 var(--mono); }
+.context-ring.known { border-radius: 50%; background: conic-gradient(var(--context-accent, var(--accent)) var(--used), var(--line-strong) 0); color: transparent; position: relative; }
+.context-ring.claude { --context-accent: var(--claude); }
+.context-ring.codex { --context-accent: var(--codex); }
+.context-ring.known::after { content: ""; position: absolute; inset: 2px; background: var(--panel); border-radius: inherit; }
 .plan-chip { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); background: var(--selected); border: 1px solid var(--selected-border); border-radius: 5px; padding: 2px 6px; font-size: 11px; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0; }
 .message-content .attachment-list { margin-top: 6px; }
@@ -406,7 +409,7 @@ button[aria-expanded="true"] > .menu-chevron { transform: translateY(1px) rotate
 .attachment-preview audio { width: min(280px, 100%); }
 .attachment-image-button { display: block; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
 .attachment-image-button:focus-visible { outline-offset: -2px; }
-#draft-files .attachment-preview :is(img, video) { max-height: 110px; }
+.draft-attachments .attachment-preview :is(img, video) { max-height: 110px; }
 .attachment-remove { position: absolute; top: 4px; right: 4px; border-radius: 6px; background: var(--raised); }
 .composer-popover { position: absolute; z-index: 3; left: 12px; bottom: 47px; max-width: calc(100% - 24px); max-height: min(490px, 68dvh); overflow: auto; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--raised); box-shadow: 0 10px 36px #0008; font-size: 12px; }
 .composer-popover:not([hidden]) { transform-origin: left bottom; animation: panel-pop 200ms cubic-bezier(.18,.8,.24,1); }
@@ -1202,11 +1205,19 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .viewer-browse { display: flex; gap: 6px; margin-bottom: 8px; }
 .viewer-browse input { flex: 1; min-width: 0; }
 .chat-picture { display: grid; justify-items: start; gap: 8px; min-width: 0; margin: 10px 0; }
-.chat-picture-open { display: block; max-width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); cursor: zoom-in; }
+.chat-picture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.chat-picture-open { position: relative; display: block; max-width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); cursor: zoom-in; }
 .chat-picture-open img { display: block; max-width: 100%; max-height: min(460px, 40dvh); object-fit: contain; }
+.chat-picture-expand {
+  position: absolute; inset: 5px 5px auto auto; display: grid; place-items: center; width: 25px; height: 25px;
+  border: 1px solid var(--line-strong); border-radius: 7px; color: var(--text);
+  background: color-mix(in srgb, var(--page) 90%, transparent); pointer-events: none;
+}
 .chat-picture-save { max-width: 100%; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
 .chat-picture-save:hover { text-decoration: underline; text-underline-offset: 3px; }
 .chat-picture-save:disabled { opacity: .6; cursor: progress; }
+.chat-picture-reveal { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; padding: 3px 7px; color: var(--body); font-size: 12px; }
+.chat-picture-reveal > svg { flex: none; }
 .chat-picture-missing { margin: 6px 0; color: var(--muted); }
 .attachment-open { cursor: pointer; }
 
@@ -1421,7 +1432,7 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .file-drop-hint::before { content: "＋"; color: var(--accent); font-size: 32px; }
 .file-drop-hint strong { font-size: 18px; }
 .file-drop-hint span { color: var(--muted); font-size: 13px; }
-#draft-files { max-height: min(26vh, 220px); overflow-y: auto; }
+.draft-attachments { max-height: min(26vh, 220px); overflow-y: auto; }
 
 .attachment-chip.local-reference { border-style: dashed; border-color: var(--accent); }
 .attachment-chip.local-reference .file-size { color: var(--accent); white-space: nowrap; }
@@ -1438,8 +1449,8 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
 .model-pin:focus-visible { outline-offset: -2px; }
 .model-row button:hover:enabled, .model-list-head button:hover:enabled, .draft-bar button:hover:enabled { color: var(--text); background: var(--hover); }
 .draft-bar { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); padding: 1px 0; }
-#draft-caption { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#draft-progress { width: clamp(42px, 18%, 170px); height: 6px; flex-shrink: 0; accent-color: var(--accent); }
+.draft-bar > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.draft-bar > progress { width: clamp(42px, 18%, 170px); height: 6px; flex-shrink: 0; accent-color: var(--accent); }
 .draft-bar button { flex-shrink: 0; margin-left: auto; }
 .picker-agents { overflow-x: auto; }
 .model-list-head { flex-shrink: 0; }
@@ -1470,11 +1481,12 @@ dialog .send { margin: 14px 0 0 auto; padding: 8px 11px; }
    the physical window does not. Anchor these drawers inside the shell. */
 .shell.effective-sidebar-drawer { --sidebar-width:0px; }
 .shell.effective-inspector-drawer { --inspector-width:0px; --inspector-reserved:0px; }
+/* grid-column:auto обязателен: своя колонка выдвижной панели нулевая, и ширина в процентах считалась бы от неё. */
 .shell.effective-sidebar-drawer .sidebar {
-  position:absolute; z-index:8; inset:0 auto 0 0; width:min(244px,90%); box-shadow:8px 0 28px #0006;
+  grid-column:auto; position:absolute; z-index:8; inset:0 auto 0 0; width:min(244px,90%); box-shadow:8px 0 28px #0006;
 }
 .shell.effective-inspector-drawer .inspector {
-  position:absolute; z-index:8; inset:0 0 0 auto; width:min(340px,90%); box-shadow:-8px 0 28px #0006;
+  grid-column:auto; position:absolute; z-index:8; inset:0 0 0 auto; width:min(340px,90%); box-shadow:-8px 0 28px #0006;
 }
 .shell.effective-inspector-drawer.inspector-wide .inspector { width:min(540px,94%); }
 .shell.effective-sidebar-drawer .panel-resizer-sidebar,

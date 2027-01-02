@@ -41,9 +41,9 @@
     client?.hide?.();
     return invoke("return_shtab");
   };
-  const openRoom = roomId => {
+  const openRoom = (roomId, files = false) => {
     if (typeof roomId !== "string" || !roomId || roomId.length > 200) return;
-    invoke("shtab_open_room", {roomId}).catch(report);
+    invoke("shtab_open_room", files ? {roomId, files} : {roomId}).catch(report);
   };
   const openCloud = id => {
     if (!Object.hasOwn(cloudIds, id) && !snapshot?.shared?.profiles?.some(p=>p.id===id)) return;
@@ -66,7 +66,10 @@
     save: tasks => client?.save?.(tasks),
     reply: (roomId, text) => client?.reply?.(roomId, text),
     openRoom,
+    openFiles: roomId => openRoom(roomId, true),
     openCloud,
+    openDrive: () => invoke("settings_open_url", {url: "https://drive.google.com/"}),
+    drive: args => invoke("shtab_drive", args),
     detach: () => {},
     attach: () => { leave().catch(report); },
     close: () => { leave().catch(report); },

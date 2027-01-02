@@ -30,16 +30,17 @@ function applyComputer(state) {
 // Codex на компьютере с его приложением управляет сам, остальным нужен драйвер.
 const computerUsable = agent => computerControl.state.ready || (agent === "codex" && computerControl.state.codex);
 
-async function toggleComputer() {
-  if (sending.has(activeId)) return;
-  const id = activeId, on = !computerOn(id);
+async function toggleComputer(place = mainPlace) {
+  const {id} = place;
+  if ((!id && place !== mainPlace) || sending.has(id)) return;
+  const on = !computerOn(id);
   closeComposerPopover();
-  if (on && !computerUsable(composerAgent)) return openSettings("computer");
+  if (on && !computerUsable(place.agent)) return openSettings("computer");
   if (!id) computerControl.fresh = on;
   else try { await request(roomPath(id, "/computer"), "PUT", {on}); }
   catch (error) { showChatError(id, error); }
   renderControls();
-  draft.focus();
+  if (place.id === id) place.input.focus();
 }
 // Первое сообщение создаёт чат: агент должен получить управление уже в нём.
 async function adoptComputer(id) {
@@ -48,12 +49,16 @@ async function adoptComputer(id) {
   await request(roomPath(id, "/computer"), "PUT", {on: true});
 }
 
-function paintComputerToggle() {
-  const on = computerOn(activeId), busy = sending.has(activeId), chip = $("computer-chip"), holder = computerControl.state.holder;
-  $("toggle-computer").setAttribute("aria-pressed", String(on));
-  $("toggle-computer").disabled = chip.disabled = busy;
+function paintComputerToggle(place = mainPlace) {
+  const {id, computerChip: chip} = place;
+  const on = computerOn(id), busy = sending.has(id), holder = computerControl.state.holder;
+  if (place === (toolsPlace() || mainPlace)) {
+    $("toggle-computer").setAttribute("aria-pressed", String(on));
+    $("toggle-computer").disabled = busy;
+  }
+  chip.disabled = busy;
   chip.hidden = !on;
-  const program = holder?.room_id === activeId ? holder.program : "";
+  const program = holder?.room_id === id ? holder.program : "";
   writeText(chip.firstElementChild, program ? tr`Компьютер · ${program}` : tr("Компьютер"));
   chip.title = tr("Агент может управлять программами. Нажмите, чтобы выключить.");
 }

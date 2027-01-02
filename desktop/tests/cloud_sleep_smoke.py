@@ -27,7 +27,7 @@ def check(page, folder, _url):
     page.set_default_timeout(15000)
     wait_for(page, "typeof connected !== 'undefined' && connected")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
-    assert page.evaluate("settingsPreferences.cloudLive") == 2
+    assert page.evaluate("settingsPreferences.cloudLive") == 3
 
     def shown(name):
         for _ in range(100):
@@ -71,17 +71,25 @@ def check(page, folder, _url):
     assert site.evaluate("ticks") > after[1] + 8, "после показа страница снова живая"
     print("PASS страница спит и просыпается", f"самая долгая тишина {after[2]} мс", flush=True)
 
-    # Живых не больше двух: третий сайт закрывает самый давний.
+    # Три сайта помещаются. Четвёртый закрывает самый давний.
+    second = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
     third = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
-    page.evaluate("mecodeCloud.open('duet')")
-    shown("Claude Duet")
-    page.evaluate("id => mecodeCloud.open(id, 'Третий')", third)
+    fourth = page.evaluate("request('/api/shtab/action','POST',{op:'add',kind:'dot'})")["result"]["id"]
+
+    def show_dot(id, title):
+        page.evaluate("([id, title]) => mecodeCloud.open(id, title)", [id, title])
+        wait_for(page, "id => mecodeShtab.lastOpened() === id", id)
+
+    show_dot(second, "Второй Dot")
+    show_dot(third, "Третий Dot")
+    assert not site.is_closed(), "третий сайт не должен вытеснять первый"
+    show_dot(fourth, "Четвёртый Dot")
     for _ in range(50):
         if site.is_closed():
             break
         page.wait_for_timeout(200)
     assert site.is_closed(), "самый давний сайт должен закрыться"
-    print("PASS живых не больше двух", flush=True)
+    print("PASS три сайта остаются, четвёртый вытесняет первый", flush=True)
 
 
 if __name__ == "__main__":

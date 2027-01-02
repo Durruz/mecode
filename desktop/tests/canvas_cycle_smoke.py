@@ -28,6 +28,13 @@ def check(w):
         page.wait_for_timeout(600)  # правки уходят в ядро с задержкой
         return page.evaluate("request('/api/canvas')")["boards"][0]["wires"]
 
+    def usage(room):
+        return page.evaluate("async id => (await request('/api/tokens?room_id=' + id)).entries", room)
+
+    def tokens(row):
+        return (row.get("input_tokens", row["prompt_tokens"]) + row.get("output_tokens", row["response_tokens"])
+                + row.get("cache_read_tokens", 0) + row.get("cache_write_tokens", 0))
+
     chats = [{"id": "a", "kind": "chat", "room": first, "x": 0, "y": 0, "w": 520, "h": 620}, {"id": "b", "kind": "chat", "room": second, "x": 700, "y": 0, "w": 520, "h": 620}]
     lay(chats)
     pill, label = page.locator(".canvas-pill"), page.locator(".canvas-wire.is-cycle .cwire-task")
@@ -45,17 +52,30 @@ def check(w):
     assert wire["cycle"] == {"rounds": 5, "tokens": 1000000, "minutes": 120, "done_when": "пустая корзина даёт ноль"} and not wire["wait"], wire
     assert label.text_content() == "По кругу, до 5 проверок"
 
+    # Меню остаётся у линии при сужении окна и даёт добраться до кнопок на низком экране.
+    for width, height in ((390, 740), (640, 380)):
+        page.set_viewport_size({"width": width, "height": height})
+        w.wait("""() => {
+            const view = document.querySelector('#canvas-view').getBoundingClientRect();
+            const pill = document.querySelector('.canvas-pill');
+            const box = pill.getBoundingClientRect();
+            return box.left >= view.left && box.top >= view.top && box.right <= view.right + 1
+                && box.bottom <= view.bottom && pill.scrollWidth <= pill.clientWidth + 1;
+        }""")
+        pill.get_by_role("button", name="Убрать").scroll_into_view_if_needed()
+        if width == 390:
+            w.shot("narrow")
+    page.set_viewport_size({"width": 1360, "height": 940})
+
     # Без предела кругов остаётся предел токенов.
     pill.locator("[data-key=rounds]").select_option("0")
     pill.locator("[data-key=tokens]").select_option("0")
     page.get_by_text("Без предела кругов остаётся предел токенов").wait_for()
     assert wires()[0]["cycle"]["tokens"] == 1000000
-    pill.locator("[data-key=rounds]").select_option("5")
-    page.keyboard.press("Escape")
-    page.keyboard.press("Escape")
-
     w.agents.hold("codex")
     draft = page.locator('.canvas-window[data-id="a"] [data-part=split-draft]')
+    # Отправляем сразу после смены предела, пока фоновое сохранение не успело сработать.
+    pill.locator("[data-key=rounds]").select_option("5")
     draft.fill("Добавь функцию суммы корзины")
     draft.press("Enter")
     w.wait("text=>document.querySelector('.canvas-wire.is-cycle .cwire-task').textContent.startsWith(text)", "Круг 1 из 5 · Codex проверяет", 30)
@@ -63,14 +83,36 @@ def check(w):
     w.agents.hold()
     w.wait("id=>rooms.get(id).cycle?.state==='done'", first, 40)
     run = page.evaluate("id=>rooms.get(id).cycle", first)
-    assert run["pair"]["approved"] and run["pair"]["round"] == 2 and run["pair"]["spent"] > 0, run
+    assert run["pair"]["approved"] and run["pair"]["round"] == 2, run
+    work, checks = usage(first), usage(second)
+    assert len(work) == len(checks) == 2, (work, checks)
+    assert checks[-1]["exact"] and tokens(checks[-1]) == 12300, checks
+    metered = work[:1] + checks  # журнал возвращает новые ходы первыми, первый ответ исполнителя вне круга
+    assert run["pair"]["spent"] == sum(map(tokens, metered)), (run, metered)
+    assert run.get("estimated", False) == any(not row["exact"] for row in metered), (run, metered)
     assert label.text_content().startswith("Цель достигнута · 2 круга"), label.text_content()
     assert (project / "total.js").read_text(encoding="utf8") == "fixed\n", "замечания проверяющего перенесены"
-    asked = [row for row in w.agents.asked() if "<mecode_review" in row["prompt"]]
+    turns = w.agents.asked()
+    assert [turn["who"] for turn in turns] == ["claude", "codex", "claude", "codex"], turns
+    asked = [row for row in turns if "<mecode_review" in row["prompt"]]
     assert len(asked) == 2 and all(row["who"] == "codex" and "пустая корзина даёт ноль" in row["prompt"] and "Добавь функцию суммы корзины" in row["prompt"] for row in asked), asked
     page.locator('.canvas-window[data-id="a"]').get_by_text("Цель достигнута").first.wait_for()
     w.shot("done")
     print("PASS круг между двумя чатами дошёл до цели сам", flush=True)
+
+    label.click()
+    pill.get_by_label("Сколько раз проверять").select_option(label="Одна проверка")
+    draft.fill("Проверь сумму для новой корзины")
+    draft.press("Enter")
+    w.wait("""([id, seq]) => {
+        const cycle = rooms.get(id)?.cycle;
+        return cycle?.state === 'done' && cycle.pair.task_seq > seq;
+    }""", [first, run["pair"]["task_seq"]], 30)
+    single = page.evaluate("id=>rooms.get(id).cycle", first)
+    check = usage(second)[0]
+    assert single["pair"]["round"] == 1 and single["pair"]["spent"] == tokens(check) and not single["pair"]["approved"], single
+    assert [turn["who"] for turn in w.agents.asked()[len(turns):]] == ["claude", "codex"]
+    print("PASS одна проверка закончилась без автоматического исправления", flush=True)
 
     # Провод ведут от чата к сайту и от сайта к чату: получается один и тот же, второй не появляется.
     lay([*chats, {"id": "s", "kind": "site", "x": 350, "y": 760, "w": 520, "h": 400, "url": "http://localhost:4173/"}])

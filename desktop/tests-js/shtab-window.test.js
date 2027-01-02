@@ -218,6 +218,13 @@ test('Separate Shtab window creates a standalone client and sends choices to the
   h.componentOpts.openRoom('');await h.flush();
   assert.deepEqual(h.calls.map(c=>c[0]),['shtab_open_room']);
   assert.equal(h.calls[0][1].roomId,'r1');
+  h.componentOpts.openFiles('r2');await h.flush();
+  assert.equal(h.calls.at(-1)[0],'shtab_open_room');
+  assert.equal(h.calls.at(-1)[1].roomId,'r2');
+  assert.equal(h.calls.at(-1)[1].files,true);
+  await h.componentOpts.openDrive();
+  assert.equal(h.calls.at(-1)[0],'settings_open_url');
+  assert.equal(h.calls.at(-1)[1].url,'https://drive.google.com/');
   h.componentOpts.openCloud('duet');await h.flush();
   h.componentOpts.openCloud('https://example.com');await h.flush();
   assert.equal(h.calls.at(-1)[0],'shtab_open_cloud');assert.equal(h.calls.at(-1)[1].id,'duet');

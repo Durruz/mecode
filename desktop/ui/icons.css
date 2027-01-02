@@ -58,4 +58,4 @@ details[open] > .fold::before { transform: none; }
 .monitor-row[open] summary::after { transform: none; }
 
 /* Кольцо контекста до первого ответа: пустая окружность, а не символ шрифта. */
-#context-ring:not(.known) { border: 1.8px dotted var(--muted); border-radius: 50%; box-sizing: border-box; width: 14px; height: 14px; }
+.context-ring:not(.known) { border: 1.8px dotted var(--muted); border-radius: 50%; box-sizing: border-box; width: 14px; height: 14px; }

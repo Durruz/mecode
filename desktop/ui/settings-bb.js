@@ -346,6 +346,7 @@ async function renderProviderOptions(page, agent) {
   const config = await request("/api/settings");
   const options = { ...(config.provider_options || {}) };
   const rows = providerOptionRows[agent].map(row => contextSettings.toggle(options, row));
+  rows.push(contextSettings.toggle(options, [`${agent}_code_mode`, tr("Code Mode"), tr("Разрешить агенту собирать данные из файлов проекта короткими программами Python в песочнице. Действует со следующего запроса.")]));
   if (agent === "claude") rows.push(bbToggle("commandDescriptions", tr("Описания команд"), tr("Заголовком строки Bash служит короткое описание от Claude, а не сама команда. Команда видна при раскрытии строки."), () => { if (activeId) renderFeed(false); }));
   if (rows.length) page.append(bbCard(agent === "claude" ? "Claude Code" : "Codex", ...rows));
   page.append(settingsHint(tr("Память, субагенты, сжатие и размер запросов"), tr("Эти настройки собраны вместе для всех агентов."), prefsLink(tr("Оптимизация контекста"), "context")));

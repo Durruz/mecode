@@ -290,7 +290,7 @@ async fn guard(
         }
     }
     // Агенты приходят со своим ключом, его проверяет сам вход.
-    let agent = matches!(req.uri().path(),mecode_core::computer::PATH | "/api/shtab/hook" | "/api/shtab/mcp") && req.method() == Method::POST;
+    let agent = matches!(req.uri().path(),mecode_core::computer::PATH | mecode_core::code_mode::MCP_PATH | "/api/shtab/hook" | "/api/shtab/mcp") && req.method() == Method::POST;
     if !agent && !keys.allow(&req) {
         let error = "Нужен ключ доступа. Откройте Mecode по ссылке из окна сервера: ключ меняется при каждом запуске.";
         return refuse(req, (StatusCode::UNAUTHORIZED, Json(json!({ "error": error })))).await;
@@ -350,10 +350,10 @@ async fn notification_worker() -> impl IntoResponse {
 async fn health(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
     async fn version(bin: &str) -> Option<String> {
         let mut cmd = tokio::process::Command::new(bin);
-        cmd.arg("--version");
+        cmd.arg("--version").kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000);
-        let out = cmd.output().await.ok()?;
+        let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await.ok()?.ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
     let cfg = hub.config();

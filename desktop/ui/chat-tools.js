@@ -149,7 +149,7 @@ function popMenu(trigger, items) {
   menu.querySelector("button:enabled")?.focus({ preventScroll: true });
 }
 
-function messageTool(label, title, action) {
+function messageTool(label, title, action, roomId = activeId) {
   const button = node("button", "chat-tool", label);
   button.type = "button";
   button.title = title;
@@ -157,14 +157,14 @@ function messageTool(label, title, action) {
   button.addEventListener("click", async () => {
     button.disabled = true;
     try { await action(button); }
-    catch (error) { showError("inline-error", error); }
+    catch (error) { showChatError(roomId, error); }
     finally { button.disabled = false; }
   });
   return button;
 }
 
-function chatAction(icon, title, action) {
-  const button = messageTool(undefined, title, action);
+function chatAction(icon, title, action, roomId) {
+  const button = messageTool(undefined, title, action, roomId);
   button.dataset.icon = icon;
   return button;
 }
@@ -182,15 +182,16 @@ async function copyChatText(text, button) {
 
 function messageTools(message) {
   const tools = node("div", "chat-tools");
-  const id = activeId;
-  if (message.text) tools.append(chatAction("copy", tr("Копировать исходный текст сообщения"), (button) => copyChatText(message.text, button)));
-  if (message.kind !== "chat" || !message.seq || (message.room_id && message.room_id !== id)) return tools;
+  const id = message.room_id ?? activeId;
+  const action = (icon, title, run) => chatAction(icon, title, run, id);
+  if (message.text) tools.append(action("copy", tr("Копировать исходный текст сообщения"), (button) => copyChatText(message.text, button)));
+  if (message.kind !== "chat" || !message.seq || !rooms.has(id)) return tools;
   if (window.__TAURI__?.core?.invoke && message.text && message.author !== "system") {
     if(message.author!=="user" && typeof proposeLocalImage==="function"){
-      tools.append(chatAction("image", tr("Открыть описание из ответа в ComfyUI"), ()=>proposeLocalImage(message.text)));
+      tools.append(action("image", tr("Открыть описание из ответа в ComfyUI"), ()=>proposeLocalImage(message.text)));
     }
     if(!rooms.get(id)?.workflow) {
-      const pin=chatAction("pin",tr("Сохранить цитату после сжатия контекста"), async btn=>{
+      const pin=action("pin",tr("Сохранить цитату после сжатия контекста"), async btn=>{
         const enabled=btn.getAttribute("aria-pressed")!=="true";
         const pins=await settingInvoke("codex_request",{op:{action:"pin",id,seq:message.seq,enabled}});
         const room=rooms.get(id);
@@ -198,30 +199,32 @@ function messageTools(message) {
         btn.setAttribute("aria-pressed",String(enabled));
       });
       pin.setAttribute("aria-pressed",String(!!rooms.get(id)?.context_pins?.includes(message.seq)));
-      tools.append(pin,chatAction("quote",tr("Добавить цитату в черновик"),()=>{
-        if(id!==activeId||sending.has(id))return;
+      tools.append(pin,action("quote",tr("Добавить цитату в черновик"),()=>{
+        const input = composerForRoom(id)?.input;
+        if(!input||sending.has(id))return;
         const quote=tr("Цитата №")+message.seq+"\n"+message.text.split("\n").map(line=>"> "+line).join("\n");
-        if(!draft.value.includes(quote)){
-          draft.value=(draft.value?draft.value+"\n\n":"")+quote;
-          draft.dispatchEvent(new Event("input"));
+        if(!input.value.includes(quote)){
+          input.value=(input.value?input.value+"\n\n":"")+quote;
+          input.dispatchEvent(new Event("input"));
         }
-        draft.focus();
+        input.focus();
       }));
     }
-    tools.append(chatAction("remember", tr("Сохранить заметку в памяти проекта"), () => openProjectMemory(id, message)));
+    tools.append(action("remember", tr("Сохранить заметку в памяти проекта"), () => openProjectMemory(id, message)));
   }
   if (message.author === "user" && message.text && !rooms.get(id)?.workflow) {
-    tools.append(chatAction("edit", tr("Изменить текст в новой ветке"), () => editAsBranch(id, message)));
-    if (!message.attachments?.length) tools.append(chatAction("retry", tr("Отправить текст снова в этот чат"), async () => {
-      if (id !== activeId || sending.has(id) || !connected) return;
+    tools.append(action("edit", tr("Изменить текст в новой ветке"), () => editAsBranch(id, message)));
+    if (!message.attachments?.length) tools.append(action("retry", tr("Отправить текст снова в этот чат"), async () => {
+      const place = composerForRoom(id);
+      if (!place || sending.has(id) || !connected) return;
       if (hasRoomDraft(id) || resolvingFiles.has(id)) throw new Error(tr("Уже есть черновик. Отправьте или очистите его перед повтором."));
       if (!await confirmChatAction(tr("Повторить сообщение?"), tr("Текст будет отправлен с текущими настройками чата. Агент может снова выполнить действия."), tr("Повторить"))) return;
-      if (id !== activeId || sending.has(id) || hasRoomDraft(id) || !connected) return;
+      if (composerForRoom(id) !== place || sending.has(id) || hasRoomDraft(id) || resolvingFiles.has(id) || !connected) return;
       prepareDraft(id, message);
-      if (!$("send").disabled) composer.requestSubmit();
+      if (!place.part("send").disabled) place.form.requestSubmit();
     }));
   }
-  tools.append(chatAction("branch", tr("Создать ветку до этого сообщения включительно"), () => branchFromMessage(message.seq)));
+  tools.append(action("branch", tr("Создать ветку до этого сообщения включительно"), () => branchFromMessage(message.seq, id)));
   tools.dataset.actions = tools.childElementCount;
   return tools;
 }
@@ -229,24 +232,23 @@ function messageTools(message) {
 function prepareDraft(id, message) {
   drafts.set(id, message.text);
   if (message.plan) plannedRooms.add(id);
-  if (id !== activeId) return;
-  draft.value = message.text;
-  draft.dispatchEvent(new Event("input", { bubbles: true }));
-  draft.focus();
-  draft.setSelectionRange(draft.value.length, draft.value.length);
+  const input = composerForRoom(id)?.input;
+  if (!input) return;
+  input.value = message.text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 }
 
 async function editAsBranch(id, message) {
-  if (id !== activeId || !rooms.has(id)) return;
+  const place = composerForRoom(id);
+  if (!place || !rooms.has(id)) return;
   const note = message.attachments?.length ? tr(" Вложения нужно добавить заново.") : "";
   if (!await confirmChatAction(tr("Изменить в новой ветке?"), tr`Исходный чат не изменится. История будет скопирована до этой реплики. Текст откроется в черновике.${note}`, tr("Изменить"))) return;
-  if (id !== activeId) return;
+  if (composerForRoom(id) !== place) return;
   const branch = await request(roomPath(id, "/branch"), "POST", { seq: message.seq, before: true });
   applyEvent({ type: "room_updated", room: branch });
-  if (id === activeId) {
-    desiredRoom = branch.id;
-    selectRoom(branch.id);
-  }
+  showChatContinuation(id, branch.id, place);
   prepareDraft(branch.id, message);
 }
 
@@ -262,37 +264,144 @@ function decorateCodeBlocks(body) {
   }
 }
 
-function previewDraftImage(file) {
-  const files = (pendingFiles.get(activeId) || []).map((item) => item.file)
+function previewDraftImage(file, roomId = activeId) {
+  const files = (pendingFiles.get(roomId) || []).map((item) => item.file)
     .filter((item) => !item.local && isImageAttachment(item));
   let index = files.indexOf(file);
   if (index < 0) return;
+  openGallery(files.map((item) => ({name: item.name, note: fileSize(item.size), src: () => draftPreviewUrl(item)})),
+    index, tr("Просмотр до отправки"));
+}
+
+// Оригинал изображения поверх рабочего окна, со своим масштабом и прокруткой.
+function openGallery(pictures, index, label) {
   const dialog = node("dialog", "draft-gallery");
-  dialog.setAttribute("aria-label", tr("Просмотр до отправки"));
+  dialog.setAttribute("aria-label", label);
   const title = node("strong");
   title.setAttribute("aria-live", "polite");
+  const viewport = node("div", "gallery-viewport"), frame = node("div", "gallery-frame");
   const image = node("img");
-  const controls = node("div", "gallery-controls");
-  const show = (shift) => {
-    index = (index + files.length + shift) % files.length;
-    const selected = files[index];
-    image.alt = selected.name;
-    image.src = draftPreviewUrl(selected);
-    title.textContent = `${index + 1} / ${files.length} · ${selected.name} · ${fileSize(selected.size)}`;
+  image.draggable = false;
+  const missing = node("p", "gallery-missing", tr("Не удалось показать изображение. Файл недоступен или находится вне папок чата."));
+  const error = node("p", "gallery-error");
+  error.setAttribute("role", "status");
+  const controls = node("div", "gallery-controls"), tools = node("div", "gallery-tools"), magnify = node("div", "gallery-zoom");
+  let scale = null, pan = null;
+  const fitScale = () => Math.min(1, viewport.clientWidth / image.naturalWidth, viewport.clientHeight / image.naturalHeight);
+  function paintZoom() {
+    const ready = !image.hidden && Boolean(image.naturalWidth), fitted = ready ? fitScale() : 1;
+    if (ready && scale !== null && scale <= fitted + .001) scale = null;
+    const zoom = scale ?? fitted;
+    if (ready) {
+      image.style.width = `${image.naturalWidth * zoom}px`;
+      image.style.height = `${image.naturalHeight * zoom}px`;
+    }
+    zoomOut.disabled = !ready || scale === null;
+    zoomIn.disabled = !ready || zoom >= 8;
+    fit.disabled = !ready;
+    fit.textContent = ready ? `${Math.round(zoom * 100)}%` : "—";
+    fit.setAttribute("aria-pressed", String(scale === null));
+    viewport.toggleAttribute("data-pannable", viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight);
+  }
+  function zoomTo(value, point) {
+    if (image.hidden || !image.naturalWidth) return;
+    const fitted = fitScale(), before = image.getBoundingClientRect(), view = viewport.getBoundingClientRect();
+    const {clientX, clientY} = point || {clientX: view.left + view.width / 2, clientY: view.top + view.height / 2};
+    scale = value <= fitted + .001 ? null : Math.min(value, 8);
+    paintZoom();
+    if (scale === null) return viewport.scrollTo(0, 0);
+    const after = image.getBoundingClientRect(), uiScale = viewport.currentCSSZoom || 1;
+    const x = after.left + after.width * (clientX - before.left) / before.width;
+    const y = after.top + after.height * (clientY - before.top) / before.height;
+    viewport.scrollBy((x - clientX) / uiScale, (y - clientY) / uiScale);
+  }
+  const zoomBy = (factor, point) => zoomTo((scale ?? fitScale()) * factor, point);
+  const button = (text, symbol, run, className = "") => {
+    const control = settingsButton("", run, `gallery-button ${className}`);
+    control.title = text;
+    control.setAttribute("aria-label", text);
+    if (symbol) control.append(icon(symbol));
+    return control;
   };
-  controls.append(title);
-  if (files.length > 1) controls.append(
-    messageTool("←", tr("Предыдущее изображение"), () => show(-1)),
-    messageTool("→", tr("Следующее изображение"), () => show(1)));
-  controls.append(messageTool("✕", tr("Закрыть просмотр"), () => dialog.close()));
-  dialog.append(controls, image);
-  dialog.addEventListener("keydown", (event) => {
-    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    event.preventDefault();
-    show(event.key === "ArrowLeft" ? -1 : 1);
+  const zoomOut = button(tr("Отдалить"), null, () => zoomBy(1 / 1.25));
+  zoomOut.textContent = "−";
+  const zoomIn = button(tr("Приблизить"), "plus", () => zoomBy(1.25));
+  const fit = button(tr("По размеру окна"), null, () => zoomTo(0), "gallery-fit");
+  magnify.append(zoomOut, fit, zoomIn);
+  const panel = button(tr("Открыть в панели чата"), "open", () => {
+    const {roomId, path, name} = pictures[index];
+    dialog.close();
+    openInViewer(path, name, roomId);
   });
-  dialog.addEventListener("close", () => dialog.remove(), { once:true });
+  const revealLabel = pictureRevealLabel();
+  const reveal = button(revealLabel, "folder", async () => {
+    const selected = pictures[index];
+    error.textContent = "";
+    reveal.disabled = true;
+    try { await revealPicture(selected.roomId, selected.path); }
+    catch (err) { if (pictures[index] === selected) error.textContent = errorText(err); }
+    finally { reveal.disabled = false; }
+  });
+  reveal.append(node("span", "", revealLabel));
+  const close = button(tr("Закрыть просмотр"), "close", () => dialog.close());
+  close.autofocus = true;
+  const show = shift => {
+    index = (index + pictures.length + shift) % pictures.length;
+    const selected = pictures[index];
+    scale = null;
+    image.hidden = missing.hidden = true;
+    error.textContent = "";
+    viewport.scrollTo(0, 0);
+    image.alt = selected.name;
+    image.src = selected.src();
+    title.textContent = [pictures.length > 1 && `${index + 1} / ${pictures.length}`, selected.name, selected.note].filter(Boolean).join(" · ");
+    title.title = title.textContent;
+    panel.hidden = !selected.roomId || !selected.path;
+    reveal.hidden = !canRevealPicture(selected.roomId, selected.path);
+    paintZoom();
+  };
+  image.addEventListener("load", () => { image.hidden = false; paintZoom(); });
+  image.addEventListener("error", () => { image.hidden = true; missing.hidden = false; paintZoom(); });
+  image.addEventListener("dblclick", event => zoomTo(scale === null ? Math.max(1, fitScale() * 2) : 0, event));
+  viewport.addEventListener("wheel", event => {
+    event.preventDefault();
+    const units = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 300 : 1;
+    zoomBy(Math.exp(-event.deltaY * units * .002), event);
+  }, {passive: false});
+  image.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "mouse" || event.button !== 0 || !viewport.hasAttribute("data-pannable")) return;
+    pan = {id: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop};
+    image.setPointerCapture(event.pointerId);
+    viewport.setAttribute("data-panning", "");
+  });
+  image.addEventListener("pointermove", event => {
+    if (pan?.id !== event.pointerId) return;
+    const uiScale = viewport.currentCSSZoom || 1;
+    viewport.scrollTo(pan.left + (pan.x - event.clientX) / uiScale, pan.top + (pan.y - event.clientY) / uiScale);
+  });
+  image.addEventListener("lostpointercapture", () => { pan = null; viewport.removeAttribute("data-panning"); });
+  if (pictures.length > 1) tools.append(
+    button(tr("Предыдущее изображение"), "left", () => show(-1)),
+    button(tr("Следующее изображение"), "right", () => show(1)));
+  tools.append(magnify, panel, reveal, close);
+  controls.append(title, tools);
+  frame.append(image, missing);
+  viewport.append(frame);
+  dialog.append(controls, viewport, error);
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (["+", "="].includes(event.key)) zoomBy(1.25);
+    else if (event.key === "-") zoomBy(1 / 1.25);
+    else if (event.key === "0") zoomTo(0);
+    else if (pictures.length > 1 && ["ArrowLeft", "ArrowRight"].includes(event.key)) show(event.key === "ArrowLeft" ? -1 : 1);
+    else return;
+    event.preventDefault();
+  });
+  const resize = new ResizeObserver(paintZoom);
+  dialog.addEventListener("close", () => { resize.disconnect(); dialog.remove(); }, {once: true});
   document.body.append(dialog);
-  show(0);
   dialog.showModal();
+  show(0);
+  resize.observe(viewport);
 }

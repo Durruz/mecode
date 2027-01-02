@@ -35,7 +35,9 @@ def check_op(name):
 
 def resolve(p):
     path = os.path.realpath(os.path.join(WORKSPACE, str(p)))
-    if path != WORKSPACE and not path.startswith(WORKSPACE + os.sep):
+    root = os.path.normcase(WORKSPACE)
+    candidate = os.path.normcase(path)
+    if candidate != root and not candidate.startswith(root.rstrip(os.sep) + os.sep):
         raise PermissionError("выход за пределы папки проекта запрещён: %s" % p)
     return path
 
@@ -48,7 +50,12 @@ def list_files(path=".", pattern="*"):
     for base, dirs, files in os.walk(root):
         dirs.sort()
         for f in sorted(files):
-            rel = os.path.relpath(os.path.join(base, f), WORKSPACE).replace("\\", "/")
+            full = os.path.join(base, f)
+            rel = os.path.relpath(full, WORKSPACE).replace("\\", "/")
+            try:
+                resolve(full)
+            except PermissionError:
+                continue
             if fnmatch.fnmatch(f, pattern) or fnmatch.fnmatch(rel, pattern):
                 out.append(rel)
             if len(out) >= 500:
@@ -81,7 +88,7 @@ def search(pattern, path=".", glob=None, max_hits=200):
             if glob and not (fnmatch.fnmatch(f, glob) or fnmatch.fnmatch(rel, glob)):
                 continue
             try:
-                fh = io.open(full, "r", encoding="utf-8", errors="replace")
+                fh = io.open(resolve(full), "r", encoding="utf-8", errors="replace")
             except OSError:
                 continue
             with fh:

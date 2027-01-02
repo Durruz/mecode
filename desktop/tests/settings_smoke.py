@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import browser_smoke
+from playwright.sync_api import expect
 
 # Заполненные разделы проверяются вместе с пустыми: проект с изменениями, подключение, сервер MCP, автоматизация, запись.
 SEED = """async folder=>{
@@ -138,6 +139,41 @@ def check(page, folder, _url):
     page.mouse.move(2, 2)
     sections = page.evaluate("settingsSections.map(([id])=>id)")
     assert page.evaluate("()=>{const [a,b]=['prefs-help','settings-close'].map(id=>$(id).getBoundingClientRect());return Math.abs(a.top+a.height/2-b.top-b.height/2)<=1&&a.right<b.left}"), "«Справка» и крестик не на одной линии"
+
+    # Обновлятор подставной, настройки Code Mode сохраняются в настоящем ядре.
+    page.evaluate("""async () => {
+        const invoke = settingInvoke, api = request;
+        const status = {claude: 'Claude Code 1.0', codex: 'Codex 1.0'};
+        request = (url, ...args) => url === '/api/health' ? Promise.resolve({...status}) : api(url, ...args);
+        settingInvoke = (name, args) => name !== 'setup_update_harness' ? invoke(name, args) : new Promise(resolve => {
+            window.finishHarnessUpdate = () => {
+                if (args.key === 'claude') status.claude = 'Claude Code 1.1';
+                resolve(args.key === 'claude' ? 'checked' : 'store');
+            };
+        });
+        window.restoreHarnessTest = () => { settingInvoke = invoke; request = api; };
+        await openSettingsSection('providers');
+    }""")
+    for agent, result in [("claude", "Обновлено"), ("codex", "Открыт раздел обновлений Microsoft Store")]:
+        button = page.locator(f'[data-harness-update="{agent}"]')
+        button.click()
+        expect(button).to_be_disabled()
+        page.evaluate("finishHarnessUpdate()")
+        expect(button).to_be_enabled()
+        expect(button.locator("xpath=ancestor::div[contains(@class,'provider-choice')]").locator("[data-harness-feedback]")).to_contain_text(result)
+    expect(page.locator(".provider-choice").first).to_contain_text("Claude Code 1.1")
+    page.evaluate("restoreHarnessTest()")
+
+    for agent, section in [("claude", "claude-code"), ("codex", "codex-provider")]:
+        page.evaluate("openSettingsSection", section)
+        switch = page.get_by_role("switch", name="Code Mode", exact=True)
+        expect(switch).not_to_be_checked()
+        switch.check()
+        expect(switch).to_be_enabled()
+        page.evaluate("openSettingsSection", section)
+        expect(switch).to_be_checked()
+        assert page.evaluate("async name => (await request('/api/settings')).provider_options[name + '_code_mode']", agent)
+    print("PASS обновление CLI и настройки Code Mode для двух провайдеров", flush=True)
 
     check_usage(page)
     views = [("clay", "dark", 1280, ""), ("clay", "light", 760, ""), ("clay", "dark", 390, ""), ("terminal", "dark", 1280, ""), ("orbit", "light", 1280, ""), ("clay", "dark", 1024, "verdana")]

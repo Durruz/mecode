@@ -328,6 +328,7 @@
     }
     return {
       el: root,
+      openDirect(id) { select(id); current.input.focus({preventScroll: true}); },
       remember() { remember(); detached = true; },
       update(snapshot) {
         if (!detached) remember();

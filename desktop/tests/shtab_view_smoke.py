@@ -60,6 +60,10 @@ window.__mount = function (config) {
   });
   window.__view = view;
   view.render(config.snapshot);
+  if (config.mode !== "phone") {
+    if (root.dataset.section !== "day" || !root.querySelector(".shtab-stage-host").hidden) throw new Error("Штаб открывается с Моего дня");
+    root.querySelector('[data-shtab-key="view-rooms"]').click();
+  }
   return true;
 };"""
 SMOKE_CSS = "html, body { height: 100%; margin: 0; overflow: hidden; }"
@@ -314,7 +318,6 @@ def check_keyboard(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     page.evaluate("s => window.__view.render(s)", make_snapshot(7))
     page.locator('[data-shtab-key="view-rooms"]').click()
-    page.locator('[data-shtab-key="tab-waiting"]').click()
     page.evaluate("document.body.focus()")
     seen = []
     for _ in range(45):
@@ -363,22 +366,37 @@ def check_keyboard(page):
     assert info["key"] == "room-open-dot", ("фокус не вернулся на комнату", info)
     print("ok  комната, персонаж, карточка и Escape", flush=True)
 
-    page.locator('[data-shtab-key="tab-waiting"]').focus()
+    page.locator('[data-shtab-key="tab-day"]').focus()
     page.keyboard.press("ArrowRight")
     page.wait_for_timeout(20)
-    assert page.locator('[data-shtab-key="tab-agents"]').get_attribute("aria-selected") == "true"
-    assert page.locator(".shtab-section--agents").count() == 1
-    assert outline_of_active(page)["key"] == "tab-agents"
+    assert page.locator('[data-shtab-key="tab-plan"]').get_attribute("aria-selected") == "true"
+    assert page.locator(".shtab-section--plan").count() == 1
+    assert outline_of_active(page)["key"] == "tab-plan"
     page.keyboard.press("End")
     page.wait_for_timeout(20)
-    assert page.locator('[data-shtab-key="tab-log"]').get_attribute("aria-selected") == "true"
-    assert page.locator(".shtab-section--log").count() == 1
+    assert page.locator('[data-shtab-key="tab-files"]').get_attribute("aria-selected") == "true"
     page.keyboard.press("Home")
     page.wait_for_timeout(20)
-    assert page.locator('[data-shtab-key="tab-talk"]').get_attribute("aria-selected") == "true"
-    assert outline_of_active(page)["key"] == "tab-talk"
+    assert page.locator('[data-shtab-key="tab-day"]').get_attribute("aria-selected") == "true"
+    assert outline_of_active(page)["key"] == "tab-day"
     print("ok  вкладки стрелками, Home и End", flush=True)
 
+    more = page.locator('[data-shtab-key="more-sections"]')
+    more.click()
+    page.keyboard.press("Escape")
+    assert page.locator('[data-shtab-key="tab-events"]').is_hidden()
+    more.click()
+    page.locator('[data-shtab-key="tab-events"]').click()
+    assert page.locator(".shtab-section--events").is_visible()
+    assert outline_of_active(page)["key"] == "more-sections"
+    page.set_viewport_size({"width": 850, "height": 600})
+    page.evaluate("s => window.__view.render(s)", make_snapshot(7, long_names=True))
+    assert page.locator(".shtab-event").first.evaluate("""row => {
+      const text = row.querySelector('.shtab-event-text');
+      return text.clientWidth >= row.clientWidth * 0.85 && row.scrollWidth <= row.clientWidth + 1;
+    }""")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.locator('[data-shtab-key="view-rooms"]').click()
     page.locator('[data-shtab-key="view-list"]').click()
     page.wait_for_timeout(20)
     row_key = page.locator(".shtab-list .shtab-row").first.get_attribute("data-shtab-key")

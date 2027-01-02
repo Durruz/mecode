@@ -31,6 +31,7 @@ pub mod runs;
 pub mod sandbox;
 pub mod secrets;
 pub mod shtab;
+pub mod shtab_drive;
 pub mod store;
 pub mod tokens;
 pub mod usage_chart;

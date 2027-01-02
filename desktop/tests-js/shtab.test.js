@@ -354,6 +354,7 @@ test("Штаб · повторный снимок, прокрутка, свор�
     Math: Object.assign(Object.create(Math), {random: () => 0})
   });
   const box = mount(doc, {now: () => NOW}, ctx);
+  box.panel().querySelector('[data-shtab-key="view-rooms"]').click();
   Object.defineProperty(box.panel().querySelector(".shtab-scene"), "clientWidth", {value: 1300});
   const show = status => box.view.render({agents: [agent("a", {kind: "dot", status})]});
   show("working");
@@ -488,8 +489,10 @@ test("Штаб · пустой снимок и один агент рисуют�
   assert.equal(panel.dataset.theme, "night", "ночь по умолчанию");
   assert.equal(panel.querySelectorAll(".shtab-room").length, 3);
   assert.equal(box.root.querySelectorAll(".shtab-char").length, 0);
-  assert.deepEqual(Array.from(panel.querySelectorAll(".shtab-tab"), el => el.dataset.tab), ["talk", "tasks", "plan", "waiting", "agents", "day", "projects", "files", "events", "log"]);
-  assert.match(panel.textContent, /Сейчас никто не ждёт ответа/);
+  assert.equal(panel.dataset.section, "day");
+  assert.equal(panel.querySelector(".shtab-stage-host").hidden, true);
+  assert.deepEqual(Array.from(panel.querySelectorAll(".shtab-tabs .shtab-tab"), el => el.dataset.tab), ["day", "plan", "tasks", "projects", "files"]);
+  assert.match(panel.querySelector(".shtab-section--day").textContent, /На сегодня встреч нет/);
   box.view.render({version: 1, revision: 1, agents: [agent("r1", {name: "Один", status: "working", line: "Пишу код"})], tasks: [], events: []});
   assert.equal(panel.querySelectorAll(".shtab-char").length, 1);
   assert.match(panel.textContent, /Пишу код/);
@@ -521,6 +524,7 @@ test("Штаб · «Нужен ответ» отправляет ответ об
   const box = mount(doc, {now: () => NOW});
   box.view.render(sample());
   const panel = box.panel();
+  panel.querySelector('[data-shtab-key="tab-waiting"]').click();
   const ask = panel.querySelector(".shtab-ask");
   assert.ok(ask);
   assert.equal(ask.querySelector(".shtab-ask-name").textContent, "Вопрос");
@@ -546,6 +550,7 @@ test("Штаб · отказ отправки сохраняет чернови�
   const send = () => panel.querySelector(".shtab-reply-send");
   const write = text => { input().value = text; fire(input(), "input"); };
   box.view.render(sample());
+  panel.querySelector('[data-shtab-key="tab-waiting"]').click();
   write("Первый ответ");
   for (reply of [() => { throw Error("Нет сети"); }, () => Promise.reject(Error("HTTP 503"))]) {
     send().click();
@@ -834,8 +839,11 @@ test("Штаб · плотный список, лента, проекты, со�
   assert.match(panel.querySelector(".shtab-section--agents").textContent, /Сейчас/);
   assert.equal(panel.querySelectorAll(".shtab-section--agents .shtab-now").length, 2, "только те, кто работает или ждёт, по строке на каждого");
   assert.match(panel.querySelector('[data-shtab-key="now-r2"]').textContent, /Ждёт вас/);
+  assert.equal(panel.querySelector(".shtab-section--agents .shtab-now").dataset.agentId, "r2");
   assert.match(panel.querySelector(".shtab-section--agents").textContent, /Остальные: 3/);
   assert.match(panel.querySelector(".shtab-section--agents").textContent, /Правлю комнаты/);
+  panel.querySelector('[data-shtab-key="now-r2"]').click();
+  assert.match(panel.querySelector('[data-shtab-key="waiting-r2"]').textContent, /Отправлять ответ/);
   panel.querySelector('[data-tab="projects"]').click();
   assert.match(panel.querySelector(".shtab-section--projects").textContent, /Mecode/);
   assert.match(panel.querySelector(".shtab-section--projects").textContent, /Комнаты/);
@@ -847,8 +855,16 @@ test("Штаб · плотный список, лента, проекты, со�
   panel.querySelector('[data-tab="day"]').click();
   const day = panel.querySelector(".shtab-section--day").textContent;
   assert.match(day, /Мой день/);
-  assert.match(day, /Ждут вас[^]*Отправлять ответ[^]*Задачи за сегодня/, "сначала ждущие, потом сделанное");
-  assert.match(day, /Задачи за сегодня/);
+  assert.match(day, /Ждут вас[^]*Отправлять ответ[^]*Телефон[^]*Завершено сегодня[^]*Комнаты/, "сначала ждущие, потом сделанное");
+  assert.ok(panel.querySelector('[data-shtab-key="day-task-task-1"]'));
+  const updated = sample();
+  updated.tasks[0].completed_at = iso(1440);
+  updated.agents.push(agent("r4", {name: "Сбой провайдера", status: "waiting", error: "HTTP 400"}));
+  box.view.render(updated);
+  assert.equal(panel.querySelector('[data-shtab-key="day-task-task-1"]'), null, "переименование не меняет дату завершения");
+  assert.doesNotMatch(panel.querySelector(".shtab-section--day").textContent, /Сбой провайдера/);
+  panel.querySelector('[data-shtab-key="tab-waiting"]').click();
+  assert.match(panel.querySelector(".shtab-section--waiting").textContent, /HTTP 400/);
 });
 
 test("Штаб · оформление Mecode и переходы из шапки", () => {
@@ -1036,6 +1052,7 @@ test("Штаб · Escape из карточки в приближённой ко�
   const box = mount(doc, {now: () => NOW});
   box.view.render(sample());
   const panel = box.panel();
+  panel.querySelector('[data-shtab-key="view-rooms"]').click();
   panel.querySelector('[data-shtab-key="room-open-pc"]').click();
   assert.equal(panel.querySelectorAll(".shtab-room--full").length, 1);
   panel.querySelector('[data-shtab-key="side-r2"]').click();
@@ -1112,6 +1129,7 @@ for (const mode of ["main","window"]) test("Штаб · скрытая пане�
     return node;
   };
   const view = ctx.mountShtab(panel, {mode});
+  panel.querySelector('[data-shtab-key="view-rooms"]').click();
   view.render(sample());
   assert.equal(draws, 0);
   assert.equal(panel.inert, true);
@@ -1343,14 +1361,14 @@ test("Штаб · календарь показывает местные дат�
     {id: "e", start: new Date(2027, 0, 4, 11).toISOString(), end: new Date(2027, 0, 4, 11, 45).toISOString(), title: "План"}
   ]}});
   const panel = box.panel(), zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const week = panel.querySelector(".shtab-section--week");
+  const week = panel.querySelector(".shtab-day-agenda");
   assert.ok(week.textContent.includes(zone));
   const when = week.querySelector(".shtab-plan--proposal time").textContent;
-  assert.match(when, /3 .*23:45/);
+  assert.equal(when, "23:45");
   panel.querySelector('[data-shtab-key="tab-plan"]').click();
   let plan = panel.querySelector(".shtab-section--plan");
   assert.ok(plan.textContent.includes(zone));
-  assert.ok(plan.querySelector(".shtab-proposal").textContent.startsWith(when));
+  assert.match(plan.querySelector(".shtab-proposal time").textContent, /3 .*23:45/);
   assert.match(plan.querySelector(".shtab-proposal time").textContent, /4 .*00:30/);
   assert.equal(plan.querySelector(".shtab-proposal strong").textContent, "Созвон");
   assert.equal(plan.querySelectorAll(".shtab-calendar-event").length, 1);
@@ -1365,21 +1383,21 @@ test("Штаб · календарь показывает местные дат�
   assert.deepEqual(plan.querySelectorAll("label").map(node => node.textContent), ["Начало", "Конец"]);
 });
 
-test("Штаб · календарь открывает день из недели, листает месяцы и сохраняет черновик до принятия", async () => {
+test("Штаб · календарь открывает ближайший план, листает месяцы и сохраняет черновик до принятия", async () => {
   const doc = makeDocument(), calls = [];
   let fail = true;
   const box = mount(doc, {now: () => new Date(2027, 0, 30, 12, 15), action: async c => {
     calls.push({...c});
     if (fail) throw new Error("offline");
   }});
-  const snapshot = {...sample(), shared: {proposals: [
+  const snapshot = {...sample(), shared: {week: [{id: "tomorrow", title: "Завтра", start: "2027-01-31", end: "2027-02-01"}], proposals: [
     {id: "summer", title: "Отпуск", start: "2027-07-14", end: "2027-07-21", author: "user"}
   ]}};
   box.view.render(snapshot);
   const panel = box.panel(), by = key => panel.querySelector('[data-shtab-key="' + key + '"]');
   const input = (key, value) => { by(key).value = value; fire(by(key), "input"); };
-  assert.doesNotMatch(panel.querySelector(".shtab-section--week").textContent, /Отпуск/);
-  by("week-2027-01-31").click();
+  assert.doesNotMatch(panel.querySelector(".shtab-day-agenda").textContent, /Отпуск/);
+  by("day-agenda-tomorrow").click();
   assert.equal(by("date-2027-01-31").getAttribute("aria-pressed"), "true");
   by("month-next").click();
   assert.equal(by("date-2027-02-28").getAttribute("aria-pressed"), "true");
@@ -1485,7 +1503,7 @@ test("Штаб · назначение двум, пошаговый календ
  box.view.render(snap);
  const panel=box.panel(),click=id=>panel.querySelector('[data-shtab-key="'+id+'"]').click();
  click("tab-day");assert.match(panel.textContent,/На сегодня встреч нет/);
- assert.match(panel.querySelector(".shtab-section--day").textContent,/Ждут вас[^]*Календарь на сегодня/,"календарь стоит после ждущих");
+ assert.match(panel.querySelector(".shtab-section--day").textContent,/Календарь на сегодня[^]*Ждут вас/,"календарь стоит первым");
  click("day-plan");
  assert.match(panel.textContent,/Google Calendar API/);assert.match(panel.textContent,/Client secret/);
  click("tab-files");assert.match(panel.textContent,/Общая память/);assert.match(panel.textContent,/Общие файлы/);
@@ -1519,7 +1537,7 @@ test("Штаб · камера показывает комнату целико�
   const ctx = loadShtab(makeDocument()), {cameraFor} = ctx.shtabLive, {ZONES, ROOM_IDS, GEO} = ctx.shtabRooms;
   for (const [W, H] of [[1196, 560], [900, 700], [1800, 620], [700, 900]]) {
     const all = cameraFor(W, H, null);
-    assert.ok(all.x >= -1 && all.y >= -1 && all.x + all.w <= W + 1 && all.y + all.w * GEO.ratio <= H + 1, "обзор " + W + "x" + H);
+    assert.ok(all.x >= -1 && all.y + all.w * GEO.ratio * .035 >= -1 && all.x + all.w <= W + 1 && all.y + all.w * GEO.ratio * .98 <= H + 1, "видимый край комнаты " + W + "x" + H);
     assert.ok(all.w > W * 0.98 || all.w * GEO.ratio > H * 0.98, "упирается хотя бы в одну сторону " + W + "x" + H);
     for (const id of ROOM_IDS) {
       const near = cameraFor(W, H, id), [x, y, w, h] = ZONES[id].view;

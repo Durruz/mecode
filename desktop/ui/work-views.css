@@ -80,31 +80,25 @@
 /* Preserve the mounted chat, drafts and live inspector while the layout changes. */
 .shell[data-work-view] {
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(370px, 46%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(350px, 32%, 560px);
 }
 .shell[data-work-view] :is(#sidebar, #inspector) { grid-column: auto; }
-.shell[data-work-view] #chat-panes { grid-column: 1; }
+.shell[data-work-view] #chat-panes { grid-column: 2; }
 #work-view {
-  grid-area: 1 / 2;
+  grid-area: 1 / 1;
   min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   container: workspace / inline-size;
-  border-inline-start: 1px solid var(--line-strong);
-  background: var(--page);
-}
-.shell[data-work-view=review] { grid-template-columns: minmax(0, 1fr) clamp(350px, 32%, 560px); }
-.shell[data-work-view=review] #chat-panes { grid-column: 2; }
-.shell[data-work-view=review] #work-view {
-  grid-column: 1;
-  border-inline-start: none;
   border-inline-end: 1px solid var(--line-strong);
+  background: var(--page);
 }
 .shell[data-work-view]:is([data-expanded], [data-work-narrow]) #chat-panes { display: none; }
 .shell[data-work-view]:is([data-expanded], [data-work-narrow]) #work-view { grid-column: 1 / -1; border: 0; }
 #work-view-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   background: var(--panel);
@@ -114,18 +108,20 @@
 }
 #work-view-tools .view-action { padding: 5px 7px; color: var(--muted); }
 #work-view-tools .view-action:enabled:hover { color: var(--text); }
-#work-view-tools .view-action[aria-pressed=true] {
+#work-view-tools .view-action:is([aria-pressed=true], [aria-expanded=true]) {
   color: var(--accent);
   font-weight: 600;
   background: var(--selected);
 }
-#work-view-tools [data-tool=terminal] { margin-inline-end: auto; }
-@container workspace (max-width: 648px) {
-  #work-view-tools [data-tool]:not([aria-pressed]) span { display: none; }
+#work-view-tools [data-tool=review] { margin-inline-end: 8px; }
+#work-view-tools [data-tool=panel] { margin-inline-end: auto; }
+@container workspace (max-width: 670px) {
+  #work-view-tools :is([data-tool=preview], [data-tool=activity]) span { display: none; }
 }
-@container workspace (max-width: 438px) {
+@container workspace (max-width: 470px) {
   #work-view-tools { padding: 0 5px; min-height: 42px; }
   #work-view-tools [data-tool] span { display: none; }
+  #work-view-tools [data-tool=review] { margin-inline-end: 3px; }
 }
 #work-view-content { min-width: 0; min-height: 0; overflow: hidden; }
 .work-empty {

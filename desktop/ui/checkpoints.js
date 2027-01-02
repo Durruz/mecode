@@ -3,7 +3,7 @@
 // ---- Снимки файлов: создать, посмотреть состав, вернуть выбранные ----
 
 const checkpointsDialog = document.getElementById("checkpoints-dialog");
-const checkpointState = { list: [], selected: null, checked: new Set() };
+let checkpointState;
 
 function checkpointTime(value) {
   const date = new Date(value);
@@ -104,7 +104,7 @@ async function showCheckpointPreview(checkpoint, path, holder) {
   holder.hidden = false;
   holder.replaceChildren(node("p", "checkpoint-meta", tr("Загружаю…")));
   try {
-    const preview = await request(roomPath(activeId, `/checkpoints/${encodeURIComponent(checkpoint.id)}/preview?path=${encodeURIComponent(path)}`));
+    const preview = await request(roomPath(checkpointState.room, `/checkpoints/${encodeURIComponent(checkpoint.id)}/preview?path=${encodeURIComponent(path)}`));
     const labels = { same: tr("совпадает со снимком"), changed: tr("изменён"), missing: tr("удалён") };
     holder.replaceChildren(
       node("p", "checkpoint-status", `${preview.path} · ${labels[preview.status] || preview.status}`),
@@ -123,9 +123,10 @@ async function showCheckpointPreview(checkpoint, path, holder) {
 }
 
 async function restoreCheckpoint() {
+  const state = checkpointState;
   const checkpoint = checkpointState.selected;
   if (!checkpoint) return;
-  const room = activeId;
+  const room = state.room;
   const paths = [...checkpointState.checked];
   if (!paths.length) return;
   if (!await confirmChatAction(tr("Вернуть файлы к снимку?"),
@@ -142,44 +143,49 @@ async function restoreCheckpoint() {
     if (result.skipped.length > 10) lines.push(tr`И ещё пропущено: ${result.skipped.length - 10}.`);
     for (const item of (result.failed || []).slice(0, 10)) lines.push(tr`Сбой ${item.path}: ${trCore(item.reason)}.`);
     if ((result.failed || []).length > 10) lines.push(tr`И ещё сбоев: ${result.failed.length - 10}.`);
-    notice.textContent = lines.join(" ");
+    if (checkpointState === state) notice.textContent = lines.join(" ");
   } catch (error) {
+    if (checkpointState !== state) return;
     notice.textContent = "";
     showError("checkpoints-error", error);
   }
 }
 
 async function createCheckpoint() {
+  const state = checkpointState;
   const button = $("checkpoint-create");
   button.disabled = true;
   button.textContent = tr("Снимаю…");
   showError("checkpoints-error", null);
   try {
-    const checkpoint = await request(roomPath(activeId, "/checkpoints"), "POST");
+    const checkpoint = await request(roomPath(state.room, "/checkpoints"), "POST");
+    if (checkpointState !== state) return;
     checkpointState.list.unshift(checkpoint);
     checkpointState.selected = checkpoint;
     checkpointState.checked = new Set(checkpoint.files.map((file) => file.path));
     renderCheckpointsList();
     renderCheckpointDetail();
   } catch (error) {
-    showError("checkpoints-error", error);
+    if (checkpointState === state) showError("checkpoints-error", error);
   } finally {
-    button.disabled = false;
-    button.textContent = tr("Сделать снимок");
+    if (checkpointState === state) {
+      button.disabled = false;
+      button.textContent = tr("Сделать снимок");
+    }
   }
 }
 
-async function openCheckpoints() {
-  document.getElementById("room-action-list")?.setAttribute("hidden", "");
-  if (!activeId || !rooms.get(activeId)) return;
-  checkpointState.list = [];
-  checkpointState.selected = null;
-  checkpointState.checked = new Set();
+async function openCheckpoints(room = activeId) {
+  if (!rooms.has(room)) return;
+  const state = checkpointState = {room, list: [], selected: null, checked: new Set()};
+  $("checkpoint-create").disabled = false;
+  $("checkpoint-create").textContent = tr("Сделать снимок");
   renderCheckpointsList();
   renderCheckpointDetail();
   checkpointsDialog.showModal();
   try {
-    checkpointState.list = await request(roomPath(activeId, "/checkpoints"));
+    state.list = await request(roomPath(room, "/checkpoints"));
+    if (checkpointState !== state) return;
     if (checkpointState.list.length) {
       checkpointState.selected = checkpointState.list[0];
       checkpointState.checked = new Set(checkpointState.selected.files.map((file) => file.path));
@@ -187,11 +193,10 @@ async function openCheckpoints() {
     renderCheckpointsList();
     renderCheckpointDetail();
   } catch (error) {
-    showError("checkpoints-error", error);
+    if (checkpointState === state) showError("checkpoints-error", error);
   }
 }
 
-$("checkpoints-open").addEventListener("click", () => void openCheckpoints());
 $("close-checkpoints").addEventListener("click", () => checkpointsDialog.close());
 $("checkpoint-create").addEventListener("click", () => void createCheckpoint());
 checkpointsDialog.addEventListener("click", (event) => {

@@ -243,10 +243,27 @@ async function savePicture(source) {
   return settingInvoke("save_comfy_image", { bytes: url.slice(url.indexOf(",") + 1) });
 }
 
-// Крупная картинка в ответе агента: клик открывает её в панели, ссылка сохраняет исходный файл.
+function pictureRevealLabel() {
+  return globalThis.MECODE_OS === "linux" ? tr("Показать в папке") : tr("Показать в Проводнике");
+}
+
+function canRevealPicture(roomId, path) {
+  return Boolean(window.__TAURI__?.core?.invoke && roomId && path && !isWebUrl(path));
+}
+
+function revealPicture(roomId, path) {
+  return settingInvoke("workspace_reveal_file", {roomId, path: viewerPathOf(path), revealOnly: true});
+}
+
+function openChatPicture(roomId, path, name) {
+  openGallery([{name, roomId, path, src: () => viewerSource(roomId, path, "image")}], 0, tr("Просмотр фото"));
+}
+
+// Крупная картинка в ответе агента: клик открывает оригинал поверх окна.
 function chatPicture(roomId, target, label, failed) {
   const card = node("figure", "chat-picture");
   const source = viewerSource(roomId, target, "image");
+  const actions = node("div", "chat-picture-actions");
   const format = savedPictures[pictureName(target).split(".").at(-1)];
   if (format && window.__TAURI__) {
     const save = settingsButton(tr`Скачать картинку в оригинальном качестве (${format})`, async () => {
@@ -260,8 +277,16 @@ function chatPicture(roomId, target, label, failed) {
         save.disabled = false;
       }
     }, "chat-picture-save");
-    card.append(save);
+    actions.append(save);
   }
+  if (canRevealPicture(roomId, target)) {
+    const text = pictureRevealLabel();
+    const reveal = messageTool(text, text, () => revealPicture(roomId, target), roomId);
+    reveal.className = "chat-picture-reveal";
+    reveal.prepend(icon("folder"));
+    actions.append(reveal);
+  }
+  if (actions.childElementCount) card.append(actions);
   const image = node("img");
   image.alt = label;
   image.loading = "lazy";
@@ -274,9 +299,12 @@ function chatPicture(roomId, target, label, failed) {
     if (gap <= card.offsetHeight + 90) scroll.scrollTop = scroll.scrollHeight;
   }, { once: true });
   image.src = source;
-  const open = settingsButton("", () => openInViewer(target, label, roomId), "chat-picture-open");
-  open.setAttribute("aria-label", tr`Открыть в панели: ${label}`);
-  open.append(image);
+  const open = settingsButton("", () => openChatPicture(roomId, target, label), "chat-picture-open");
+  open.title = tr`Открыть крупно: ${label}`;
+  open.setAttribute("aria-label", open.title);
+  const expand = node("span", "chat-picture-expand");
+  expand.append(icon("expand"));
+  open.append(image, expand);
   card.append(open);
   return card;
 }

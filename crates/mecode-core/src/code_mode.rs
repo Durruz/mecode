@@ -21,6 +21,15 @@ use tokio_util::sync::CancellationToken;
 
 /// Доступные программе операции. Первая поставка — только чтение.
 pub const CODE_OPS: [&str; 4] = ["list_files", "read_file", "search", "count_lines"];
+pub const MCP_SERVER: &str = "CodeMode";
+pub const MCP_PATH: &str = "/api/code-mode/mcp";
+
+pub(crate) fn mcp_address(server: &crate::mcp::McpServerConfig) -> Option<&str> {
+    if server.name != MCP_SERVER || server.env.len() != 1 { return None; }
+    let address = server.env.get(crate::computer::PLACE)?.as_str();
+    address.split_once('/').filter(|(_, key)| key.starts_with("code-"))?;
+    Some(address)
+}
 
 /// Исход программы и разрешённые операции; рабочая папка задаётся ядром.
 #[derive(Clone, Debug)]

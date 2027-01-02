@@ -286,6 +286,7 @@ pub async fn setup_inventory() -> Result<Inventory, String> {
 }
 
 pub mod essentials;
+pub mod harness;
 
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 

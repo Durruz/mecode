@@ -83,6 +83,9 @@ impl Launch {
                     server["default_tools_approval_mode"] = json!("approve");
                     server["tool_timeout_sec"] = json!(600);
                 }
+                if crate::code_mode::mcp_address(s).is_some() {
+                    server["default_tools_approval_mode"] = json!("approve");
+                }
                 (name, server)
             }).collect()),
             developer: spec.system.clone(),
@@ -153,6 +156,10 @@ impl Launch {
 }
 
 impl Pool {
+    pub(crate) fn release_idle(&self) {
+        self.idle.lock().unwrap().clear();
+    }
+
     /// Release only the idle processes that still hold this profile's files.
     pub(crate) fn forget_home(&self, home: Option<&std::path::Path>) {
         self.idle.lock().unwrap().retain(|entry| {

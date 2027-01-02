@@ -81,12 +81,17 @@ const fileCards = (() => {
     return box;
   }
 
+  // Установщик или документ часто названы полным путём в обратных кавычках, а не ссылкой: это тот же готовый файл.
+  const typedPath = text => /^(?:[a-z]:[\\/]|\/)[^<>"|?*\n]+$/i.test(text) && delivered.has(extensionOf(text));
+
   // Ставит карточки вместо отдельных ссылок и под абзацем, где документ назван среди фразы.
   function decorate(root, roomId) {
     if (!window.__TAURI__?.core?.invoke) return;
     const cards = [], last = new Map(), seen = new Set();
-    for (const link of root.querySelectorAll("[data-workspace-path]:not([data-line], [data-picture])")) {
-      const path = link.dataset.workspacePath, single = alone(link);
+    for (const link of root.querySelectorAll("[data-workspace-path]:not([data-line], [data-picture]), :not(pre) > code")) {
+      const linked = link.dataset.workspacePath, path = linked || link.textContent.trim();
+      if (!linked && (!typedPath(path) || link.closest("[data-workspace-path], [data-href]"))) continue;
+      const single = alone(link);
       if (seen.has(path.toLowerCase()) || cards.length >= MAX_CARDS || link.closest("table, blockquote")) continue;
       if (!single && !delivered.has(extensionOf(path))) continue;
       seen.add(path.toLowerCase());

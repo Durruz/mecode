@@ -94,7 +94,13 @@ function shownMode(room) {
 const mainPlace = {
   get id() { return activeId ?? null; }, get form() { return composer; }, get input() { return draft; }, get panels() { return composer; },
   get modeButton() { return $("chat-mode"); }, get modeSetup() { return $("mode-setup"); }, get agent() { return composerAgent; },
-  get modelButton() { return $("model-toggle"); }
+  get modelButton() { return $("model-toggle"); }, get contextButton() { return $("context-toggle"); },
+  get toolsButton() { return $("tools-toggle"); }, get planChip() { return $("plan-chip"); },
+  get computerChip() { return $("computer-chip"); }, get sendNowButton() { return $("send-now"); },
+  get filesList() { return $("draft-files"); },
+  get scroll() { return feedScroll; }, get feed() { return feed; },
+  nearBottom() { return nearBottom(); }, jumpHistory(seq) { return showHistoryAt(seq); },
+  part(key) { return $(key); }
 };
 function modePlace(id) { return (id ?? null) === mainPlace.id ? mainPlace : paneFor(id) || mainPlace; }
 // Сообщение начинает новую работу, а не дополняет идущую.

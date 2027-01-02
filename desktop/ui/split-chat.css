@@ -50,6 +50,8 @@
 :is(#split-chat,[data-part="split-chat"]) :is(#split-room,[data-part="split-room"]) { flex: 1; font-size: 16px; font-weight: 600; color: var(--text); }
 :is(#split-chat,[data-part="split-chat"]) :is(#split-target,[data-part="split-target"]) { max-width: 65%; background: var(--selected); color: var(--text); }
 :is(#split-workspace,[data-part="split-workspace"]) { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
+.split-draft-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.split-draft-tools:not(:has(button:not([hidden]))) { display: none; }
 :is(#split-form,[data-part="split-form"]) .composer-footer { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 /* Модель слева, доступ справа у кнопки отправки: так же стоит главное поле ввода. */
 :is(#split-model,[data-part="split-model"]) { flex: 0 1 auto; height: 32px; font-size: 13px; }
@@ -80,7 +82,7 @@
     .chat-panes.is-split .composer-area { padding-block: 4px 8px; }
     .chat-panes.is-split .composer { padding: 8px 10px; }
     .chat-panes.is-split .composer .composer-routing { padding-bottom: 4px; }
-    .chat-panes.is-split .composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) { min-height: 44px; height: 44px; padding-block: 9px; }
+    .chat-panes.is-split .composer textarea:is(#draft,:is(#split-draft,[data-part="split-draft"])) { min-height: 44px; max-height: 30dvh; padding-block: 9px; }
   }
 }
 
@@ -145,14 +147,14 @@
   }
 }
 @media (max-height: 800px) {
-  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > .conversation:not([data-count="3"] > .pane-leading) [data-part="split-draft"] { min-height: 44px; height: 44px; }
+  #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > .conversation:not([data-count="3"] > .pane-leading) [data-part="split-draft"] { min-height: 44px; max-height: 24dvh; }
 }
 @media (min-height: 721px) and (max-height: 800px) {
   #chat-panes.is-split:is(.stacked, [data-count="3"], [data-count="4"]) > main.conversation:not([data-count="3"] > .pane-leading) {
     & .composer-area { padding-block: 4px 8px; }
     & #composer { padding: 7px 10px; }
     & #composer .composer-routing { padding-bottom: 4px; }
-    & #draft { min-height: 44px; height: 44px; }
+    & #draft { min-height: 44px; max-height: 30dvh; }
     /* Подсказка в одну строку: вторая обрывалась бы посередине. */
     & #draft:placeholder-shown { white-space: nowrap; overflow: hidden; }
   }

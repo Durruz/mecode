@@ -209,6 +209,10 @@ impl Pool {
         self.remove(|idle| idle.room == room);
     }
 
+    pub(crate) fn release_idle(&self) {
+        self.idle.lock().unwrap().clear();
+    }
+
     /// Файлы аккаунта нельзя удалить, пока их держит процесс, поэтому здесь он завершается сразу.
     pub(crate) fn forget_home(&self, home: Option<&Path>) {
         self.idle.lock().unwrap().retain(|idle| idle.launch.home.as_deref() != home);

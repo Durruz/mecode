@@ -27,8 +27,8 @@
 .mic-preview {grid-template-columns:minmax(0,1fr)}
 #speech-signal {color:var(--accent)}
 .mic-level {height:13px;background:linear-gradient(to right,var(--accent) var(--level,0%),var(--line) var(--level,0%));mask:repeating-linear-gradient(90deg,black 0 4px,transparent 4px 7px)}
-#voice-meter {flex:0 0 72px}
-#voice-meter[hidden],#voice-note[hidden] {display:none}
+:is(#voice-meter,[data-part=split-voice-meter]) {flex:0 0 72px}
+:is(#voice-meter,#voice-note,[data-part=split-voice-meter],[data-part=split-voice-note])[hidden] {display:none}
 
 /* Dot or Claude Duet in place of the chat. The site itself is a native window laid over #cloud-panel-host. */
 .cloud-panel[hidden] {display:none}

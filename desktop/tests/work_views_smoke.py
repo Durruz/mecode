@@ -11,6 +11,9 @@ CODEX = r'''
 import json, sys
 from pathlib import Path
 sys.stdin.buffer.read()
+command = {"type":"command_execution","id":"status","command":"git status --short",
+           "aggregated_output":" M src/theme.js\n","exit_code":0}
+print(json.dumps({"type":"item.completed","item":command}))
 path = (Path.cwd() / "src/theme.js").as_posix()
 reply = f"В [theme.js](<{path}>) по умолчанию включена светлая тема. Проверьте, как выглядит модель на светлом фоне."
 print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":reply}}))
@@ -53,6 +56,11 @@ def check(page, folder, _url):
                         "-c", "commit.gpgSign=false", *args], cwd=folder, check=True, capture_output=True)
 
     def view(name):
+        if name in ("project", "review"):
+            if page.locator("#work-view").is_hidden():
+                view("workspace")
+            page.locator(f'#work-view-tools [data-tool="{name}"]').click()
+            return
         if page.locator("#work-view-toggle").is_visible():
             page.locator("#work-view-toggle").click()
         page.locator(f'#work-view-options [data-view="{name}"]').click()
@@ -73,8 +81,11 @@ def check(page, folder, _url):
     wait("typeof connected !== 'undefined' && connected && window.mecodeViews !== undefined")
     page.locator("#setup-wizard").get_by_text("Пропустить", exact=True).click()
     page.evaluate("chooseDesign('orbit')")
-    view("project")
+    assert page.locator('#work-view-options [data-view="workspace"]').count() == 1
+    assert page.locator('#work-view-options :is([data-view="project"], [data-view="review"])').count() == 0
+    view("workspace")
     page.locator(".work-empty").wait_for()
+    assert page.locator('#work-view-tools [data-tool="project"]').get_attribute("aria-pressed") == "true"
     view("chat")
 
     git("init", "-b", "main")
@@ -155,11 +166,23 @@ def check(page, folder, _url):
     assert page.locator("#draft").is_hidden()
     page.locator('#work-view-tools [aria-label="Показать чат рядом"]').click()
     assert page.locator("#draft").is_visible()
-    page.locator('[data-tool="terminal"]').click()
-    wait("!$('inspector').inert && panel === 'terminal'")
+    terminal = page.locator('#work-view-tools [data-tool="terminal"]')
+    terminal.click()
+    output = page.locator("#panel-content .shell-output").filter(has_text="M src/theme.js")
+    output.wait_for()
+    assert terminal.get_attribute("aria-pressed") == "true"
+    assert page.locator("#panel-content .shell-cmd").inner_text() == "git status --short"
+    view("review")
+    assert output.is_visible() and terminal.get_attribute("aria-pressed") == "true"
+    assert page.locator('#work-view-options [data-view="workspace"]').get_attribute("aria-pressed") == "true"
+    assert page.locator('#work-view-tools [data-tool="review"]').get_attribute("aria-pressed") == "true"
+    page.locator('#work-view-tools [data-tool="activity"]').click()
+    wait("panel === 'activity' && !document.querySelector('#work-view-tools [data-tool=terminal][aria-pressed=true]')")
+    page.locator("#inspector-section").select_option("changes")
+    wait("panel === 'changes'")
     page.keyboard.press("Escape")
     wait("$('inspector').inert")
-    print("PASS project files, 3D, full screen and terminal", flush=True)
+    print("PASS unified workspace, project files, 3D, full screen, agent terminal, activity and Git", flush=True)
 
     page.evaluate("settingsPreferences.colorMode = 'dark'; applyColorMode()")
     page.keyboard.press("Alt+3")
@@ -257,6 +280,9 @@ def check(page, folder, _url):
             check_layout()
             assert page.locator(".wr-add").is_visible()
             assert page.locator("#draft").is_hidden() == (width / zoom < 900)
+    view("chat")
+    view("workspace")
+    page.locator(".wr-note").wait_for()
     view("project")
     page.locator(".pp-stage pre").wait_for()
     page.evaluate("window.MECODE_OPEN_ROOM = activeId; window.dispatchEvent(new Event('mecode-open-room'))")

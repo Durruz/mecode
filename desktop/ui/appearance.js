@@ -99,68 +99,66 @@ function applyUiConfig(config) {
     }
   }
   renderCustomActions();
+  for (const pane of openPanes()) renderCustomActions(pane);
 }
 
-function customActionStatus(message, error = false) {
-  const status = $("custom-action-status");
-  if (!status) return;
-  status.textContent = message || "";
-  status.classList.toggle("error", Boolean(error));
-}
-
-async function runCustomButton(button) {
+async function runCustomButton(button, place, status) {
   const action = button.action || {};
+  const {id, input} = place;
+  const show = (message, error = false) => {
+    status.textContent = message;
+    status.classList.toggle("error", error);
+  };
   if (action.kind === "prompt") {
-    if (!activeId) {
-      customActionStatus(tr("Сначала откройте чат"), true);
+    if (!id) {
+      show(tr("Сначала откройте чат"), true);
       return;
     }
     const text = String(action.text || "");
-    if (typeof draft !== "undefined" && draft) {
-      draft.setRangeText(text, draft.selectionStart, draft.selectionEnd, "end");
-      drafts?.set(activeId, draft.value);
-      draft.dispatchEvent(new Event("input", { bubbles: true }));
-      draft.focus();
-    }
-    customActionStatus(tr`Вставлено: ${button.label}`);
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+    show(tr`Вставлено: ${button.label}`);
     return;
   }
   if (action.kind !== "command") return;
-  const workspace = rooms.get(activeId)?.workspace || "";
+  const workspace = rooms.get(id)?.workspace || "";
   if (!workspace) {
-    customActionStatus(tr("Сначала выберите рабочую папку чата"), true);
+    show(tr("Сначала выберите рабочую папку чата"), true);
     return;
   }
   const command = [action.program, ...(action.args || [])].join(" ");
   if (!await confirmChatAction(tr("Запустить команду?"), tr`${button.label}\n${command}\n\nПапка: ${workspace}`, tr("Запустить"))) return;
   try {
     await settingInvoke("ui_config_run", { buttonId: button.id, workspace });
-    customActionStatus(tr`Запущено: ${button.label}`);
+    show(tr`Запущено: ${button.label}`);
   } catch (error) {
-    customActionStatus(errorText(error), true);
+    show(errorText(error), true);
   }
 }
 
-function renderCustomActions() {
-  const container = $("custom-actions");
+function renderCustomActions(place = mainPlace) {
+  const container = place.part("custom-actions");
   if (!container) return;
+  const buttons = uiConfigState?.buttons;
+  if (container.shownActions?.buttons === buttons && container.shownActions?.id === place.id) return;
+  container.shownActions = {buttons, id: place.id};
   container.replaceChildren();
-  const buttons = uiConfigState?.buttons || [];
-  if (!buttons.length) {
+  if (!buttons?.length) {
     container.hidden = true;
     return;
   }
   container.hidden = false;
+  const status = node("span", "custom-action-status");
+  if (place === mainPlace) status.id = "custom-action-status";
+  status.setAttribute("role", "status");
   for (const button of buttons) {
     const control = node("button", "custom-action", button.label);
     control.type = "button";
     control.title = button.description || (button.action?.kind === "command" ? tr("Запустить команду") : tr("Вставить текст"));
-    control.addEventListener("click", () => void runCustomButton(button));
+    control.addEventListener("click", () => void runCustomButton(button, place, status));
     container.append(control);
   }
-  const status = node("span", "custom-action-status");
-  status.id = "custom-action-status";
-  status.setAttribute("role", "status");
   container.append(status);
 }
 

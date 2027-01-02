@@ -477,28 +477,45 @@ impl Hub {
         run: crate::code_mode::CodeRun,
         limits: crate::code_mode::CodeLimits,
     ) -> anyhow::Result<crate::code_mode::CodeRunRecord> {
+        self.run_code_with_token(room_id, run, limits, CancellationToken::new(), None).await
+    }
+
+    pub(super) async fn run_code_with_token(
+        self: &Arc<Self>,
+        room_id: &str,
+        run: crate::code_mode::CodeRun,
+        limits: crate::code_mode::CodeLimits,
+        cancel: CancellationToken,
+        expected_workspace: Option<&Path>,
+    ) -> anyhow::Result<crate::code_mode::CodeRunRecord> {
         // Папка комнаты — единственный корень: выход за неё обёртка пресекает сама.
         let workspace = {
             let rooms = self.rooms.lock().unwrap();
             let Some(st) = rooms.get(room_id) else { anyhow::bail!("комната не найдена") };
+            anyhow::ensure!(expected_workspace.is_none_or(|path| path == st.room.workspace), "Рабочая папка чата изменилась");
+            let mut runs = self.code_runs.lock().unwrap();
+            anyhow::ensure!(!runs.contains_key(room_id), "Code Mode уже выполняется в этом чате");
+            runs.insert(room_id.to_string(), cancel.clone());
             st.room.workspace.clone()
         };
         let program = run.program.clone();
         let run = crate::code_mode::CodeRun { workspace, ..run };
-        let cancel = CancellationToken::new();
-        self.code_runs.lock().unwrap().insert(room_id.to_string(), cancel.clone());
-        let out = crate::code_mode::run_code(run, limits, cancel).await;
-        self.code_runs.lock().unwrap().remove(room_id);
-        let record = crate::code_mode::CodeRunRecord::new(room_id.to_string(), &program, out);
-        {
-            let mut records = self.code_records.lock().unwrap();
-            records.push(record.clone());
-            let extra = records.len().saturating_sub(200);
-            records.drain(..extra);
-        }
-        crate::code_mode::append_record(&self.data_dir.join("code-runs.jsonl"), &record);
-        self.emit(Event::CodeRun { room_id: room_id.to_string(), run: record.clone() });
-        Ok(record)
+        let hub = self.clone();
+        let room_id = room_id.to_owned();
+        Ok(tokio::spawn(async move {
+            let out = crate::code_mode::run_code(run, limits, cancel).await;
+            let record = crate::code_mode::CodeRunRecord::new(room_id.clone(), &program, out);
+            {
+                let mut records = hub.code_records.lock().unwrap();
+                records.push(record.clone());
+                let extra = records.len().saturating_sub(200);
+                records.drain(..extra);
+                crate::code_mode::append_record(&hub.data_dir.join("code-runs.jsonl"), &record);
+            }
+            hub.code_runs.lock().unwrap().remove(&room_id);
+            hub.emit(Event::CodeRun { room_id, run: record.clone() });
+            record
+        }).await?)
     }
 }
 
@@ -721,7 +738,7 @@ impl Hub {
             .and_then(|st| st.room.pair.as_mut()).filter(|run| run.inflight && run.owner() == Some(agent)) {
             run.spent = run.spent.saturating_add(entry.total_input()).saturating_add(entry.total_output());
         }
-        self.count_in_cycle(room_id, entry.total_input().saturating_add(entry.total_output()));
+        self.count_in_cycle(room_id, entry.total_input().saturating_add(entry.total_output()), entry.exact);
         if let Some(id) = self.rooms.lock().unwrap().get(room_id).and_then(|st| st.run_ids.get(&agent))
             && let Some(run) = self.runs.lock().unwrap().iter_mut().find(|run| run.id == *id)
         {
@@ -1070,7 +1087,6 @@ impl Hub {
         if let Ok(Some(key)) = &credential {
             secrets.push(key.clone());
         }
-        let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         // Снимок папки до работы. Агент первые секунды думает, поэтому долгий снимок запуск не задерживает.
         let shots = if compacting || pair_review || spec.settings.permission == Permission::Read { None } else {
             let (data, workspace) = (self.data_dir.clone(), spec.workspace.clone());
@@ -1083,6 +1099,12 @@ impl Hub {
         }
         // Место у компьютера держится до конца хода: функция закончится, и его займёт другой чат.
         if spec.task==Task::Reply && !pair_review {self.attach_hq(&room_id,&mut spec);}
+        let _code_access = (spec.task == Task::Reply && !pair_review && claude_api.is_none() && chat.is_none() && chat_tools.is_none())
+            .then(|| self.attach_code_tool(&room_id, &mut spec, &token)).flatten();
+        if let Some((_, key)) = spec.mcp_servers.iter().find_map(crate::code_mode::mcp_address).and_then(|value| value.split_once('/')) {
+            secrets.push(key.into());
+        }
+        let redact = |text: String| secrets.iter().fold(text, |acc, secret| acc.replace(secret.as_str(), "•••"));
         let computer = (spec.task == Task::Reply && !pair_review && self.rooms.lock().unwrap().get(&room_id).is_some_and(|st| st.room.computer))
             .then(|| self.sit_at_computer(&room_id, &mut spec, agent == AgentId::Codex && cfg!(windows) && agents::codex::own_computer(&cfg.codex), &token))
             .flatten();

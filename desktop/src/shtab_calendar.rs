@@ -30,20 +30,20 @@ fn encode(data:&[(&str,&str)])->String{
 fn status(code:u16)->Result<()> {
     match code {200..=299=>Ok(()),401|403=>Err("auth".into()),410=>Err("reset".into()),_=>Err("network".into())}
 }
-async fn grant(http:&reqwest::Client,google:&Google,params:&[(&str,&str)])->Result<Value>{
-    let res=http.post(&google.token).header("Content-Type","application/x-www-form-urlencoded").body(encode(params)).send().await.map_err(|_|"network")?;
+async fn grant(http:&reqwest::Client,token:&str,params:&[(&str,&str)])->Result<Value>{
+    let res=http.post(token).header("Content-Type","application/x-www-form-urlencoded").body(encode(params)).send().await.map_err(|_|"network")?;
     // Сбой у Google или лимит запросов не значит, что доступ отозван: входить заново не нужно.
     match res.status().as_u16(){200..=299=>{},429|500..=599=>return Err("network".into()),_=>return Err("auth".into())}
     res.json().await.map_err(|_|"auth".into())
 }
-async fn authorize(http:&reqwest::Client,google:&Google,client:&str,secret:&str)->Result<Value>{
+pub(super) async fn authorize_scoped(http:&reqwest::Client,token:&str,client:&str,secret:&str,scope:&str)->Result<Value>{
     if client.is_empty() || secret.is_empty(){return Err("auth".into())}
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|_|"network")?;
     let redirect=format!("http://{}/",listener.local_addr().map_err(|_|"network")?);
     let verifier=random();let state=random();
     let challenge=URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let mut auth=Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
-    auth.query_pairs_mut().extend_pairs([("client_id",client),("redirect_uri",&redirect),("response_type","code"),("scope","https://www.googleapis.com/auth/calendar.events"),("access_type","offline"),("prompt","consent"),("code_challenge",&challenge),("code_challenge_method","S256"),("state",&state)]);
+    auth.query_pairs_mut().extend_pairs([("client_id",client),("redirect_uri",&redirect),("response_type","code"),("scope",scope),("access_type","offline"),("prompt","consent"),("code_challenge",&challenge),("code_challenge_method","S256"),("state",&state)]);
     crate::settings::settings_open_url(auth.as_str()).map_err(|_|"auth")?;
     let wait=async {
         loop {
@@ -63,7 +63,10 @@ async fn authorize(http:&reqwest::Client,google:&Google,client:&str,secret:&str)
         }
     };
     let code=tokio::time::timeout(std::time::Duration::from_secs(180),wait).await.map_err(|_|"auth")??;
-    let data=grant(http,google,&[("client_id",client),("client_secret",secret),("code",&code),("code_verifier",&verifier),("redirect_uri",&redirect),("grant_type","authorization_code")]).await?;
+    let data=grant(http,token,&[("client_id",client),("client_secret",secret),("code",&code),("code_verifier",&verifier),("redirect_uri",&redirect),("grant_type","authorization_code")]).await?;
+    if let Some(granted) = data["scope"].as_str() {
+        if !scope.split_whitespace().all(|needed| granted.split_whitespace().any(|item| item == needed)) { return Err("auth".into()); }
+    }
     Ok(json!({"client":client,"secret":secret,"refresh":data["refresh_token"].as_str().ok_or("auth")?}))
 }
 
@@ -97,7 +100,7 @@ pub async fn shtab_calendar(window:tauri::WebviewWindow,hub:tauri::State<'_,Arc<
     let http=reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(30)).build().map_err(|_|"network")?;
     let google=Google::default();
     let mut cred:Value=if op=="connect" {
-        let v=authorize(&http,&google,client.as_deref().unwrap_or_default(),secret.as_deref().unwrap_or_default()).await?;
+        let v=authorize_scoped(&http,&google.token,client.as_deref().unwrap_or_default(),secret.as_deref().unwrap_or_default(),"https://www.googleapis.com/auth/calendar.events").await?;
         secrets::save(STORE,dir,&v.to_string()).map_err(|_|"storage")?;
         hub.calendar_cache(true,vec![],None).map_err(|_|"storage")?;
         v
@@ -109,7 +112,7 @@ pub async fn shtab_calendar(window:tauri::WebviewWindow,hub:tauri::State<'_,Arc<
 }
 /// Весь обмен с Google после входа. Ключи не сохраняет: `cred` записывает команда.
 async fn exchange(http:&reqwest::Client,google:&Google,hub:&Hub,cred:&mut Value,op:&str,id:Option<String>)->Result<()>{
-    let token=grant(http,google,&[("grant_type","refresh_token"),("client_id",cred["client"].as_str().ok_or("auth")?),("client_secret",cred["secret"].as_str().ok_or("auth")?),("refresh_token",cred["refresh"].as_str().ok_or("auth")?)]).await?;
+    let token=grant(http,&google.token,&[("grant_type","refresh_token"),("client_id",cred["client"].as_str().ok_or("auth")?),("client_secret",cred["secret"].as_str().ok_or("auth")?),("refresh_token",cred["refresh"].as_str().ok_or("auth")?)]).await?;
     let access=token["access_token"].as_str().ok_or("auth")?;
     let shared=hub.shtab().shared;
     let mut posted=None;

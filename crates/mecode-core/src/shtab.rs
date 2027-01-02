@@ -42,6 +42,8 @@ pub struct Task {
     pub status: TaskStatus,
     pub agent_id: Option<String>,
     pub updated_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<DateTime<Utc>>,
 }
 
 /// Задача из тела запроса: `updated_at` и `id` можно не присылать, сервер заполнит их сам.
@@ -111,6 +113,8 @@ pub struct Agent {
     pub status: AgentStatus,
     pub room_id: Option<String>,
     pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub line: Option<String>,
     pub question: Option<String>,
     pub error: Option<String>,
@@ -141,6 +145,20 @@ pub struct FeedEvent {
     pub agent_id: String,
     pub text: String,
     pub at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<FeedEventKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedEventKind {
+    Started,
+    Question,
+    Finished,
+    Error,
+    Stopped,
 }
 
 /// Полный ответ `GET /api/shtab` и тело успешного `PUT /api/shtab`.
@@ -189,6 +207,8 @@ pub struct Shtab {
     pub(crate) undo: Option<serde_json::Value>,
     #[serde(default)]
     pub(crate) access: BTreeMap<String,String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) drive: Option<crate::shtab_drive::Folder>,
     #[serde(default)]
     pub shared: Shared,
     pub version: u32,
@@ -207,7 +227,7 @@ pub struct Shtab {
 
 impl Default for Shtab {
     fn default() -> Self {
-        Self { local_turns:vec![], task_rev:BTreeMap::new(),hook:None, pulse:false, undo:None, access:BTreeMap::new(), shared: Shared::default(), version: VERSION, revision: 0, reserved: 0, tasks: Vec::new(), opened: BTreeMap::new() }
+        Self { local_turns:vec![], task_rev:BTreeMap::new(),hook:None, pulse:false, undo:None, access:BTreeMap::new(), drive:None, shared: Shared::default(), version: VERSION, revision: 0, reserved: 0, tasks: Vec::new(), opened: BTreeMap::new() }
     }
 }
 
@@ -219,7 +239,11 @@ impl Shtab {
     pub(crate) fn track_tasks(&mut self,old:&Self){
         self.task_rev.retain(|key,_|self.tasks.iter().any(|t|t.id==*key));
         self.shared.texts.retain(|key,_|self.tasks.iter().any(|t|t.id==*key));
-        for t in &self.tasks {
+        for t in &mut self.tasks {
+            t.completed_at = if t.status == TaskStatus::Done {
+                Some(old.tasks.iter().find(|before| before.id == t.id && before.status == TaskStatus::Done)
+                    .map(|before| before.completed_at.unwrap_or(before.updated_at)).unwrap_or(t.updated_at))
+            } else { None };
             if !old.tasks.contains(t){self.task_rev.insert(t.id.clone(),self.revision);}
         }
     }
@@ -296,7 +320,8 @@ pub fn normalize_tasks(input: Vec<TaskInput>, current: &[Task], now: DateTime<Ut
         } else {
             item.updated_at.unwrap_or(now)
         };
-        out.push(Task { id, title, status: item.status, agent_id, updated_at });
+        let completed_at = known.and_then(|task| task.completed_at);
+        out.push(Task { id, title, status: item.status, agent_id, updated_at, completed_at });
     }
     Ok(out)
 }
@@ -546,7 +571,7 @@ mod tests {
     fn tasks_are_validated_and_keep_time_of_change() {
         let now = Utc::now();
         let old = now - chrono::Duration::hours(2);
-        let current = vec![Task { id: "a".into(), title: "Старое".into(), status: TaskStatus::Queued, agent_id: None, updated_at: old }];
+        let current = vec![Task { id: "a".into(), title: "Старое".into(), status: TaskStatus::Queued, agent_id: None, updated_at: old, completed_at: None }];
         let moved = normalize_tasks(vec![TaskInput { id: "a".into(), title: "Старое".into(), status: TaskStatus::Working, agent_id: Some("dot".into()), updated_at: None }], &current, now).unwrap();
         assert_eq!(moved[0].status, TaskStatus::Working);
         assert_eq!(moved[0].updated_at, now, "изменённой задаче ставится время сервера");
@@ -557,6 +582,22 @@ mod tests {
         for bad in [vec![task("a", "")], vec![task("a", "x"), task("a", "y")], vec![task("плохой id", "x")]] {
             assert!(normalize_tasks(bad, &[], now).is_err());
         }
+    }
+
+    #[test]
+    fn shtab_task_keeps_completion_time_when_renamed_and_clears_it_when_reopened() {
+        let completed = Utc::now() - chrono::Duration::days(1);
+        let task = Task { id: "a".into(), title: "Старое".into(), status: TaskStatus::Done, agent_id: None, updated_at: completed, completed_at: None };
+        let old = Shtab { tasks: vec![task], ..Default::default() };
+        let mut edited = old.clone();
+        edited.tasks[0].title = "Новое имя".into();
+        edited.tasks[0].updated_at = Utc::now();
+        edited.track_tasks(&old);
+        assert_eq!(edited.tasks[0].completed_at, Some(completed));
+        let mut reopened = edited.clone();
+        reopened.tasks[0].status = TaskStatus::Queued;
+        reopened.track_tasks(&edited);
+        assert_eq!(reopened.tasks[0].completed_at, None);
     }
 
     #[test]

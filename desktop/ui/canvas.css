@@ -1,4 +1,4 @@
-/* Доска чатов (canvas.js). Цвета берёт у выбранного дизайна, своих здесь только семь меток окон. */
+/* Доска чатов (canvas.js). Цвета темы дополняют метки окон и режимов связи. */
 .shell[data-canvas] #chat-panes { display: none; }
 .canvas-view {
   --grid: color-mix(in srgb, var(--text) 6%, transparent);
@@ -130,7 +130,7 @@
   /* В Clay лента уходит под поле ввода плавно. Здесь над полем стоит строка агента, затемнять её нельзя. */
   & .composer-area::before { display: none; }
   & .composer { padding: 7px 9px; border-radius: 13px; }
-  & [data-part=split-draft] { min-height: 40px; height: 40px; padding: 6px 4px; font-size: 14px; field-sizing: content; }
+  & textarea:is(#split-draft,[data-part=split-draft]) { min-height: 40px; max-height: 34cqh; padding: 6px 4px; font-size: 14px; }
   & .composer-footer { gap: 4px; }
   & .send-now span { display: none; }
   /* В Orbit перед списком стоит слово «Модель»: в окне доски на него нет места. */
@@ -145,6 +145,9 @@
 .cw-blank { display: grid; justify-items: center; gap: 6px; padding: 18% 12px 12px; text-align: center; color: var(--muted); font-size: 13px; }
 .cw-blank strong { font-size: 16px; color: var(--text); }
 .cw-blank p { margin: 0 0 6px; }
+/* Растянутое окно отдаёт переписке всю ширину: колонка чтения обычного чата здесь оставляла узкую полосу. */
+.canvas-view .canvas-window:not(.is-full),
+.canvas-view .canvas-window:not(.is-full) .conversation { --reading-width: 100%; }
 /* Строка работы: ширина и отступы — как у поля ввода, по центру окна. */
 .cw-turn { flex: none; width: min(100%, var(--reading-width)); margin: 0 auto; display: grid; gap: 4px; padding: 6px var(--cw-gutter) 2px; font-size: 12.5px; color: var(--muted); }
 .cw-turn-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -189,7 +192,7 @@
   & .conversation .feed { padding: 24px var(--cw-gutter) 14px; }
   & .conversation .live-drafts { padding-block: 0; }
   & .conversation .composer-area { padding: 8px var(--cw-gutter) 18px; }
-  & [data-part=split-draft] { min-height: 58px; height: 58px; max-height: 38vh; font-size: 15px; }
+  & .conversation textarea:is(#split-draft,[data-part=split-draft]) { min-height: 58px; max-height: 40cqh; font-size: 15px; }
   & .send-now span { display: inline; }
   & .cw-note { padding: 28px max(24px, calc(50% - 380px)); font-size: 16px; }
 }
@@ -280,28 +283,46 @@
 .canvas-view { --wire: color-mix(in oklab, var(--accent) 45%, #8fa3e8); }
 .canvas-wires { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .canvas-wires path { fill: none; stroke-linecap: round; }
-.canvas-wire[data-color] { --wire: var(--tint); }
+.canvas-wire { --wire-width: 2px; --wire-selected: 0px; }
+.canvas-wire[data-color], .canvas-pill[data-color] { --wire: var(--tint); }
 /* Провода команды: синий несёт задачу и ответ, красный читает, зелёный исправляет. */
-.canvas-wire[data-role=task] { --wire: light-dark(#3f63d8, #6f90f5); }
-.canvas-wire[data-role=read] { --wire: light-dark(#cf4038, #ee6b62); }
-.canvas-wire[data-role=fix] { --wire: light-dark(#1f9a5b, #55c786); }
-.canvas-wire[data-role] .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); }
+.canvas-view [data-wire=task] { --wire: light-dark(#3f63d8, #6f90f5); }
+.canvas-view [data-wire=read] { --wire: light-dark(#cf4038, #ee6b62); }
+.canvas-view [data-wire=fix] { --wire: light-dark(#1f9a5b, #55c786); }
+.canvas-view [data-wire=wait] { --wire: light-dark(#a05d09, #f3ba69); }
+.canvas-view [data-wire=cycle] { --wire: light-dark(#7547b9, #be9df8); }
+.canvas-view [data-wire=note] { --wire: light-dark(#a03f75, #ef9bc8); }
+.canvas-view [data-wire=site] { --wire: light-dark(#077c83, #67d4d4); }
+.canvas-wire:is([data-role], .is-waiting) { --wire-width: 2.3px; }
+.canvas-wire.is-cycle { --wire-width: 2.7px; }
+.canvas-wire.is-chosen { --wire-selected: .7px; }
 .cwire-hit { stroke: transparent; stroke-width: calc(18px / var(--zoom, 1)); pointer-events: stroke; cursor: pointer; }
-.cwire-glow { stroke: var(--wire); stroke-width: calc(8px / var(--zoom, 1)); opacity: .13; }
-.cwire-line { stroke: var(--wire); stroke-width: calc(1.8px / var(--zoom, 1)); opacity: .85; }
-.canvas-wire circle { fill: var(--wire); r: calc(3.6px / var(--zoom, 1)); }
-.canvas-wire:is(:hover, .is-chosen) .cwire-glow { opacity: .32; }
-.canvas-wire.is-chosen .cwire-line { stroke-width: calc(2.8px / var(--zoom, 1)); opacity: 1; }
+.cwire-glow { stroke: var(--wire); stroke-width: calc(8px / var(--zoom, 1)); opacity: .12; }
+.cwire-line { stroke: var(--wire); stroke-width: calc((var(--wire-width) + var(--wire-selected)) / var(--zoom, 1)); opacity: .9; }
+.cwire-start { fill: var(--wire); r: calc(3px / var(--zoom, 1)); }
+.cwire-end, .canvas-wire.is-cycle .cwire-start { fill: var(--sheet); r: calc(3.6px / var(--zoom, 1)); stroke: var(--wire); stroke-width: calc(1.7px / var(--zoom, 1)); }
+.canvas-wire.is-waiting .cwire-line { stroke-dasharray: calc(7px / var(--zoom, 1)) calc(5px / var(--zoom, 1)); }
+.canvas-wire.is-cycle .cwire-line { stroke-dasharray: calc(1px / var(--zoom, 1)) calc(6px / var(--zoom, 1)); }
+.canvas-wire:is(:hover, .is-chosen) .cwire-glow { opacity: .28; }
+.canvas-wire:is(:hover, .is-chosen) .cwire-line { opacity: 1; }
+.cwire-direction { opacity: 0; offset-distance: 68%; offset-anchor: 0 0; }
+.canvas-wire:not(.is-cycle):is(:hover, .is-chosen) .cwire-direction { opacity: 1; }
+.cwire-direction path {
+  transform: scale(calc(1 / var(--zoom, 1)));
+  fill: var(--wire);
+  stroke: var(--sheet);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
 /* Изгибы видно у выбранной линии: за них и за саму линию её можно тянуть. */
 .cwire-bends { display: none; }
 .canvas-wire:is(:hover, .is-chosen) .cwire-bends { display: inline; }
 .canvas-wire .cwire-bends circle { r: calc(4.6px / var(--zoom, 1)); fill: var(--page); stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); pointer-events: all; cursor: move; }
 .canvas-view.is-bending { cursor: move; & .canvas-pill { visibility: hidden; } }
 .canvas-wire .cwire-spark { r: calc(6px / var(--zoom, 1)); fill: color-mix(in oklab, var(--wire) 35%, white); filter: drop-shadow(0 0 calc(7px / var(--zoom, 1)) var(--wire)); }
-.canvas-wire.is-waiting .cwire-line { stroke-width: calc(2.2px / var(--zoom, 1)); stroke-dasharray: calc(6px / var(--zoom, 1)) calc(4px / var(--zoom, 1)); opacity: .95; }
-.canvas-wire.is-waiting .cwire-glow { opacity: .26; }
-.canvas-wire.is-waiting circle { r: calc(4.6px / var(--zoom, 1)); }
 .cwire-task { fill: var(--text); font-size: calc(12.5px / var(--zoom, 1)); text-anchor: middle; paint-order: stroke; stroke: var(--sheet); stroke-width: calc(5px / var(--zoom, 1)); stroke-linejoin: round; pointer-events: all; cursor: pointer; }
+.canvas-wire.is-held .cwire-task { fill: var(--warning); }
 .canvas-view[data-tiny] .cwire-task { display: none; }
 .canvas-loose { stroke: var(--wire); stroke-width: calc(2px / var(--zoom, 1)); stroke-dasharray: calc(7px / var(--zoom, 1)) calc(6px / var(--zoom, 1)); }
 .canvas-pill {
@@ -309,35 +330,86 @@
   z-index: 1000;
   top: 0;
   left: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  width: max-content;
-  max-width: 420px;
-  padding: 7px 8px 7px 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  width: min(396px, calc(100cqw - 16px));
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   transform-origin: 0 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 11px;
-  background: var(--raised);
+  border: 1px solid color-mix(in oklab, var(--wire) 24%, var(--line-strong));
+  border-radius: 14px;
+  background: linear-gradient(155deg, color-mix(in oklab, var(--wire) 8%, var(--raised)), var(--raised) 70%);
   box-shadow: var(--lift);
+  color: var(--text);
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
   cursor: default;
 }
-.canvas-pill-remove, .canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
-.canvas-pill-wait { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
-.canvas-pill-wait input { accent-color: var(--accent); }
-.canvas-pill > span { flex: 1 1 180px; }
-.canvas-pill:has(.canvas-pill-straight) > span { flex-basis: 100%; }
-.canvas-pill.has-task { width: 420px; }
-.canvas-pill-task { flex: 1 1 100%; min-height: 56px; max-height: 220px; margin: 1px 5px 1px 0; padding: 7px 10px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
+.canvas-pill-head { display: flex; align-items: flex-start; gap: 10px; }
+.canvas-pill-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--wire) 16%, var(--raised));
+  color: color-mix(in oklab, var(--wire) 78%, var(--text));
+}
+.canvas-pill-summary { min-width: 0; margin: 2px 0 0; overflow-wrap: anywhere; }
+.canvas-pill-toggles, .canvas-pill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.canvas-pill-toggle {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--body);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.canvas-pill-toggle:hover, .canvas-pill-toggle:has(input:focus-visible) {
+  border-color: color-mix(in oklab, var(--wire) 48%, var(--line-strong));
+}
+.canvas-pill-toggle:has(input:checked) {
+  border-color: color-mix(in oklab, var(--wire) 52%, var(--line-strong));
+  background: color-mix(in oklab, var(--wire) 12%, var(--raised));
+  color: var(--text);
+}
+.canvas-pill-toggle input { flex: none; margin: 0; accent-color: var(--wire); }
+.canvas-pill-sample { flex: none; width: 16px; margin-inline-start: auto; border-top: 2px dashed var(--wire); }
+.canvas-pill-toggle[data-wire=cycle] .canvas-pill-sample { border-top-style: dotted; }
+.canvas-pill-actions { padding-top: 8px; border-top: 1px solid var(--line-strong); }
+.canvas-pill-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--body);
+  font-size: 12.5px;
+}
+.canvas-pill-action > svg { flex: none; }
+.canvas-pill-action:hover { background: var(--hover); color: var(--text); }
+.canvas-pill-remove { margin-inline-start: auto; color: var(--danger); }
+.canvas-pill-remove:hover { background: color-mix(in oklab, var(--danger) 12%, var(--raised)); color: var(--danger); }
+.canvas-undo { flex: none; padding: 4px 9px; border: 0; border-radius: 7px; background: var(--hover); color: var(--text); font-size: 12.5px; }
+.canvas-pill-task { width: 100%; min-height: 62px; max-height: 220px; padding: 8px 10px; resize: vertical; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
 .canvas-pill-task::placeholder { color: var(--muted); }
-.canvas-wire.is-cycle .cwire-line { stroke-width: calc(2.6px / var(--zoom, 1)); stroke-dasharray: calc(2px / var(--zoom, 1)) calc(5px / var(--zoom, 1)); stroke-linecap: round; opacity: 1; }
-.canvas-wire.is-cycle .cwire-glow { opacity: .3; }
-.canvas-wire.is-held .cwire-task { fill: var(--warning); }
-.cycle-form { flex: 1 1 100%; display: grid; gap: 6px; margin-right: 5px; }
-.cycle-field { display: grid; grid-template-columns: minmax(130px, auto) 1fr; align-items: center; gap: 10px; color: var(--muted); }
+.cycle-form { display: grid; gap: 7px; }
+.cycle-budget-note { margin: 0; color: var(--muted); font-size: 12px; }
+.cycle-field { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 8px; color: var(--muted); overflow-wrap: anywhere; }
 .cycle-field input { min-width: 0; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--page); color: var(--text); font: inherit; }
 .canvas-guides i { position: absolute; top: 0; left: 0; z-index: 900; background: var(--accent); pointer-events: none; }
 .canvas-label { position: absolute; top: 0; left: 0; display: flex; align-items: baseline; gap: 12px; width: max-content; font-size: 30px; color: var(--muted); pointer-events: none; }
@@ -418,9 +490,11 @@
   .canvas-zoom { min-width: 50px; }
   .canvas-bar > i { margin: 0 2px; }
 }
+@container canvas-window (max-width: 500px) {
+  .canvas-window :is(#split-form, [data-part=split-form]) .composer-footer { flex-wrap: wrap; }
+}
 @container canvas-window (max-width: 360px) {
   /* Модель с уровнем рассуждений и доступ в одну строку не помещаются. */
-  .canvas-window :is(#split-form, [data-part=split-form]) .composer-footer { flex-wrap: wrap; }
   .canvas-window :is(#split-model, [data-part=split-model]) { flex: 1 1 calc(100% - 44px); }
   .cw-agent { display: none; }
 }

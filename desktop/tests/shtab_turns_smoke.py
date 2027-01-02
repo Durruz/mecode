@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import browser_smoke
-from shtab_smoke import wait_for
+from shtab_smoke import open_tab, wait_for
 
 
 # Обе комнаты временные. Первый ответ выдаётся только после отправки второго
@@ -121,7 +121,7 @@ def check_turns(page, folder):
     page.set_viewport_size({"width": 1920, "height": 1080})
     page.screenshot(path=shots / "shtab-tasks-question.png")
     page.set_viewport_size({"width": 1440, "height": 900})
-    key("tab-waiting").click()
+    open_tab(panel, "waiting")
     panel.get_by_role("button", name="Синий", exact=True).click()
     reply = key(f"answer-{task}-{seq}")
     assert reply.input_value() == "Синий"
@@ -147,7 +147,7 @@ def check_turns(page, folder):
     card(task, "done").get_by_text("Новый текст получен").wait_for()
 
     # Два обращения через общий чат. Сверяем привязку к исходной реплике.
-    key("tab-talk").click()
+    open_tab(panel, "talk")
     for word in ("АЛЬФА", "БЕТА"):
         key("talk-input").fill("@codex Обсудим " + word)
         key("talk-input").press("Enter")

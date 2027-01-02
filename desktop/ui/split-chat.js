@@ -14,6 +14,11 @@ class SplitChat {
     this.scroll = this.el("split-scroll");
     this.follow = followEnd(this.scroll);
     this.picker = this.el("split-room");
+    this.scroll.addEventListener("scroll", () => this.updateHistoryNavigation(), { passive: true });
+    this.part("jump-latest").onclick = () => {
+      if (historyPages.get(this.id)?.next != null) void this.load();
+      else this.toEnd();
+    };
 
     if (!suffix) $("split-toggle").onclick = () => {
       if (this.id) this.close();
@@ -22,39 +27,19 @@ class SplitChat {
     };
     this.el("split-close").onclick = () => this.close();
     this.picker.onchange = () => this.open(this.picker.value);
-    this.input.oninput = () => {
-      drafts.set(this.id, this.input.value);
-      this.updateSend();
-    };
-    this.suggestions = new SuggestionList({ input: this.input, list: this.el("split-mention-list"), form: this.el("split-form"),
-      changed: () => { drafts.set(this.id, this.input.value); this.updateSend(); }, submit: () => void this.send(sendsNow(false)) });
-    this.input.onpaste = event => handleDraftPaste(event, this.id);
-    this.input.onkeydown = event => {
-      if (this.suggestions.key(event)) return;
-      if (event.isComposing || event.key !== "Enter" || event.shiftKey) return;
-      if (settingsPreferences.sendKey !== "enter" && !event.ctrlKey) return;
-      event.preventDefault();
-      void this.send(sendsNow(settingsPreferences.sendKey === "enter" && (event.ctrlKey || event.metaKey)));
-    };
-    this.el("split-form").onsubmit = event => {
-      event.preventDefault();
-      void this.send(sendsNow(false));
-    };
-    this.el("split-now").onclick = () => void this.send(true);
+    this.suggestions = bindComposerDraft(this, () => this.updateSend());
     this.el("split-stop").onclick = () => stopChat(this.id);
     this.el("split-target").onchange = event => changeComposerTarget(event.target.value, this.id);
+    this.modelButton.querySelector(".model-fast").append(icon("bolt", 14));
     this.modelButton.onclick = () => showComposerPopover("model-toggle", this);
+    this.contextButton.onclick = () => showComposerPopover("context-toggle", this);
     this.el("split-permission").onchange = event => this.allow(event.target.value);
     initializeModeButton(this);
-    const files = this.el("split-picker");
-    this.el("split-attach").onclick = () => {
-      const roomId = this.id;
-      files.onchange = () => {
-        void addDraftFiles(roomId, [...files.files]);
-        files.value = "";
-      };
-      files.click();
-    };
+    this.toolsButton.onclick = () => showComposerPopover("tools-toggle", this);
+    this.planChip.onclick = () => togglePlan(this);
+    this.computerChip.onclick = () => void toggleComputer(this);
+    this.part("draft-action").onclick = () => draftAttachmentAction(this);
+    window.bindPaneSpeech?.(this);
   }
 
   // Место, где выбирают режим и модель (modes.js, composer.js): второй чат и окно доски устроены как главное поле ввода.
@@ -63,6 +48,13 @@ class SplitChat {
   get modeButton() { return this.el("split-mode"); }
   get modeSetup() { return this.el("split-mode-setup"); }
   get modelButton() { return this.el("split-model"); }
+  get contextButton() { return this.el("split-context"); }
+  get toolsButton() { return this.el("split-attach"); }
+  get planChip() { return this.el("split-plan"); }
+  get computerChip() { return this.el("split-computer"); }
+  get sendNowButton() { return this.el("split-now"); }
+  get filesList() { return this.el("split-files"); }
+  part(key) { return this.el("split-" + key); }
   get agent() {
     const target = rooms.get(this.id)?.default_target;
     return messageAgents.includes(target) ? target : "";
@@ -138,9 +130,11 @@ class SplitChat {
     this.paintModes();
     renderModes(this);
     this.feed.replaceChildren();
+    renderChatTimeline(this);
+    updateJumpButton(this);
     this.el("split-live").replaceChildren();
-    this.el("split-files").replaceChildren();
-    this.files = null;
+    this.filesList.replaceChildren();
+    this.filesList.shownDraft = null;
     this.input.value = "";
     this.suggestions.close();
     showError(this.el("split-error").id, null);
@@ -200,6 +194,8 @@ class SplitChat {
       this.scroll.scrollTop = 0;
       this.follow.end = false;
     }
+    renderChatTimeline(this);
+    updateJumpButton(this);
   }
 
   more(next) {
@@ -217,7 +213,10 @@ class SplitChat {
     this.scheduleStreams();
     if (!page) return;
     updateHistoryPage(page, message);
-    if (page.next != null) return;
+    if (page.next != null) {
+      if (message.kind === "chat") renderChatTimeline(this);
+      return;
+    }
     const follow = this.nearBottom();
     const rows = history.get(this.id);
     if (rows.has(message.seq)) return;
@@ -232,11 +231,25 @@ class SplitChat {
     } else {
       this.append(message);
       if (follow) this.follow.afterAppend(message.kind);
+      if (message.kind === "chat") renderChatTimeline(this);
     }
   }
 
   toEnd() {
     this.follow.toEnd();
+    this.updateHistoryNavigation();
+  }
+
+  updateHistoryNavigation() {
+    updateJumpButton(this);
+    syncChatTimeline(this);
+  }
+
+  async jumpHistory(seq) {
+    const id = this.id;
+    const target = () => this.feed.querySelector(`[data-seq="${seq}"]`);
+    if (!target()) await this.load(seq, null, false);
+    if (this.id === id && target()) jumpToChatMessage(target());
   }
 
   nearBottom() {
@@ -264,27 +277,6 @@ class SplitChat {
       || this.writing.has(id) || resolvingFiles.has(id) || !this.el("split-target").value
       || (!this.input.value.trim() && !pendingFiles.get(id)?.length);
     renderSendNow(this.el("split-now"), rooms.get(id), this.el("split-send").disabled);
-  }
-
-  renderFiles() {
-    const id = this.id;
-    const files = pendingFiles.get(id);
-    const container = this.el("split-files");
-    if (this.files !== files) {
-      this.files = files;
-      container.hidden = !files?.length;
-      container.replaceChildren();
-      drafts.mark(id);
-      pruneDraftPreviewUrls();
-      for (const entry of files || []) {
-        container.append(attachmentChip(entry.file, () => {
-          if (sending.has(id)) return;
-          pendingFiles.set(id, files.filter(item => item !== entry));
-          this.renderControls();
-        }, id));
-      }
-    }
-    for (const button of container.querySelectorAll("button")) button.disabled = sending.has(id);
   }
 
   // Ход работы «С проверкой», «Команды» и «Автопилота»: план и вопросы видны и в этом чате.
@@ -318,10 +310,12 @@ class SplitChat {
     }
     this.el("split-stop").hidden = !room.busy.length && !room.queued?.length;
     this.el("split-stop").disabled = !connected || stopping.has(id);
-    this.el("split-attach").disabled = sending.has(id);
+    renderComposerTools(this, disabled || room.workflow);
+    renderContextPopover(room, this);
     renderChatMode(shownMode(room) || (target === "all" ? "all" : "single"), disabled || Object.values(modes).some(mode => mode.holds?.(room)), this);
     renderModes(this);
-    this.renderFiles();
+    if (typeof renderCustomActions === "function") renderCustomActions(this);
+    renderDraftFiles(this);
     this.updateSend();
   }
 
@@ -331,7 +325,7 @@ class SplitChat {
     button.hidden = !settings || !modelEntries(agent, this.id).length;
     button.disabled = disabled;
     if (button.hidden || disabled) {
-      if (composerPanel === "model-toggle" && composerPlace === this) closeComposerPopover();
+      if (composerPanel === "model-toggle" && composerPlace === this && (button.hidden || !savingTarget.has(this.id))) closeComposerPopover();
       if (button.hidden) return;
     }
     const entry = modelEntry(agent, settings.model || "", this.id), {effort = ""} = settings;
@@ -368,19 +362,6 @@ class SplitChat {
     }
   }
 
-  async send(now) {
-    if (!this.id || this.el("split-send").disabled) return;
-    const id = this.id;
-    const raw = this.input.value;
-    this.suggestions.close();
-    const text = await commandText(id, raw, (value) => {
-      drafts.set(id, value);
-      if (this.id !== id) return;
-      this.input.value = value;
-      this.updateSend();
-    });
-    if (text !== null) await sendChatMessage(id, raw, now, text);
-  }
 }
 
 const gridKey = "mecode.chatGrid.v1";

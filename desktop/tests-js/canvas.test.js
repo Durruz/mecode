@@ -281,12 +281,14 @@ test('Доска · провод к заметке: с любой стороны
 });
 
 test('Доска · подпись круга: номер, кто работает и сколько потрачено', () => {
-  const ctx = vm.createContext({names: {claude: 'Claude', codex: 'Codex'}, modeSpent: n => n ? n + ' токенов' : '', trCore: text => text});
+  const ctx = vm.createContext({names: {claude: 'Claude', codex: 'Codex'}, modeSpent: (n, estimated) => n ? `${estimated ? '≈ ' : ''}${n} токенов` : '', trCore: text => text});
   vm.runInContext(read('canvas-cycle.js'), ctx);
   const rules = {rounds: 5, tokens: 1000}, pair = {round: 2, max_rounds: 5, stage: 'reviewing', doer: 'claude', reviewer: 'codex', spent: 900, findings: []};
   const label = (run, own = rules) => ctx.cycleLabel(own, run);
   assert.equal(label(null), 'По кругу, до 5 проверок');
   assert.equal(label({state: 'active', pair}), 'Круг 2 из 5 · Codex проверяет · 900 токенов');
+  assert.equal(label({state: 'active', pair, estimated: true}), 'Круг 2 из 5 · Codex проверяет · ≈ 900 токенов');
+  assert.equal(label({state: 'active', pair: {...pair, max_rounds: 255}, rules: {rounds: 0}}), 'Круг 2 · Codex проверяет · 900 токенов');
   assert.equal(label({state: 'active', pair: {...pair, stage: 'fixing'}}, {rounds: 0}), 'Круг 2 · Claude исправляет · 900 токенов');
   assert.equal(label({state: 'active', testing: true, pair: {...pair, round: 0, spent: 0}}), 'Круг 1 из 5 · идёт проверка командой');
   assert.equal(label({state: 'active', hold: 'Лимит исчерпан', pair: {...pair, spent: 0}}), 'Круг 2 из 5 · ждёт вас: Лимит исчерпан');

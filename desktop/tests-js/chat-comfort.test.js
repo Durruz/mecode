@@ -100,8 +100,11 @@ function transfers() {
     apiBase:'http://localhost', apiKeys:{api:'api-key',files:'files-key'}, roomPath:(id,path)=>`/${id}${path}`, pendingFiles:new Map(), sending:new Set(['a','b']),
     $:id=>(elements[id]??={}), fileSize:n=>`${n} Б`, settingInvoke:async()=>({id:'local-id'}),
     renderDraftFiles(){},renderControls(){},draft:{focus(){}}});
+  ctx.mainPlace = {get id(){return ctx.activeId;}, part:ctx.$, input:ctx.draft};
+  const panes = new Map();
+  ctx.composerForRoom = id => id === ctx.activeId ? ctx.mainPlace : panes.get(id);
   vm.runInContext(code.slice(code.indexOf('const draftTransfers'),code.indexOf('function addPickedFiles')),ctx);
-  return {ctx, requests, elements};
+  return {ctx, requests, elements, panes};
 }
 
 test('Отмена загрузки сохраняет готовые файлы, повтор загружает только остаток, пути не входят в объём', async () => {
@@ -129,17 +132,19 @@ test('Отмена загрузки сохраняет готовые файлы
 });
 
 test('Отмена и очистка действуют только на открытый чат', async () => {
-  const {ctx, requests, elements} = transfers();
+  const {ctx, requests, elements, panes} = transfers();
+  const board = {id:'b', part:key=>ctx.$('board-'+key), input:ctx.draft};
+  panes.set(board.id, board);
   for(const id of ['a','b']) ctx.pendingFiles.set(id,[{file:{name:id,size:10}}]);
   const a = ctx.uploadFiles('a',ctx.pendingFiles.get('a'));
-  ctx.activeId='b';
   const b = ctx.uploadFiles('b',ctx.pendingFiles.get('b'));
   requests[0].upload.onprogress({loaded:8});
-  assert.equal(elements['draft-progress'].value,0);
-  ctx.draftAttachmentAction();
+  assert.equal(elements['draft-progress'].value,0.8);
+  assert.equal(elements['board-draft-progress'].value,0);
+  ctx.draftAttachmentAction(board);
   assert.equal(await b,null);
   ctx.sending.delete('b');
-  ctx.draftAttachmentAction();
+  ctx.draftAttachmentAction(board);
   assert.equal(ctx.pendingFiles.has('b'),false);
   assert.equal(ctx.pendingFiles.has('a'),true);
   requests[0].finish('a-ok');

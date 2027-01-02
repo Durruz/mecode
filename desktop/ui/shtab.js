@@ -18,7 +18,9 @@
   const TASK_IDS = ["queued", "working", "review", "waiting", "done"];
   const KIND_IDS = ["chat", "dot", "duet"];
   const ROOM_IDS = ["dot", "pc", "duet"];
-  const TAB_IDS = ["talk", "tasks", "plan", "waiting", "agents", "day", "projects", "files", "events", "log"];
+  const MAIN_TABS = ["day", "plan", "tasks", "projects", "files"];
+  const OTHER_TABS = ["waiting", "talk", "agents", "events", "log"];
+  const TAB_IDS = [...MAIN_TABS, ...OTHER_TABS];
   const PHONE_ANCHORS = ["waiting", "talk", "agents", "tasks", "projects", "events", "day", "plan", "files"];
 
   const textOf = value => value == null ? null : String(value);
@@ -46,7 +48,8 @@
     const status = STATUS_IDS.includes(raw.status) ? raw.status : kind === "chat" ? "idle" : "disconnected";
     return {
       id: String(raw.id), kind, name: textOf(raw.name), status,
-      room_id: textOf(raw.room_id), project: textOf(raw.project), line: kind === "chat" ? coreText(raw.line) : textOf(raw.line),
+      room_id: textOf(raw.room_id), project: textOf(raw.project), project_id: textOf(raw.project_id),
+      line: kind === "chat" ? coreText(raw.line) : textOf(raw.line),
       question: coreText(raw.question), error: coreText(raw.error),
       last_opened_at: textOf(raw.last_opened_at), updated_at: textOf(raw.updated_at), run_id: textOf(raw.run_id),
       since: textOf(raw.since), listens: Boolean(raw.listens), by: (Array.isArray(raw.by) ? raw.by : []).filter(item => item && item.id).map(item => ({id: String(item.id), name: String(item.name || item.id)}))
@@ -65,12 +68,14 @@
       title: raw.title == null ? "" : String(raw.title),
       status: TASK_IDS.includes(raw.status) ? raw.status : "queued",
       agent_id: textOf(raw.agent_id),
-      updated_at: textOf(raw.updated_at)
+      updated_at: textOf(raw.updated_at),
+      completed_at: textOf(raw.completed_at)
     };
   }
   function normalizeEvent(raw) {
     if (!raw || typeof raw !== "object" || raw.id == null) return null;
-    return {id: String(raw.id), agent_id: textOf(raw.agent_id), text: coreText(raw.text) || "", at: textOf(raw.at)};
+    return {id: String(raw.id), agent_id: textOf(raw.agent_id), task_id: textOf(raw.task_id),
+      kind: textOf(raw.kind), text: coreText(raw.text) || "", at: textOf(raw.at)};
   }
   function normalizeSnapshot(raw) {
     const source = raw && typeof raw === "object" ? raw : {};
@@ -279,6 +284,10 @@
   function sortedAgents(agents) {
     return (agents || []).slice().sort((a, b) => statusRank(a.status) - statusRank(b.status) || agentTime(b) - agentTime(a) || displayName(a).localeCompare(displayName(b), "ru"));
   }
+  function activeAgents(agents) {
+    const sorted = sortedAgents(agents);
+    return [...sorted.filter(agent => agent.status === "waiting"), ...sorted.filter(agent => agent.status === "working")];
+  }
   function groupAgents(agents) {
     const map = {waiting: [], working: [], idle: [], quiet: []};
     for (const agent of sortedAgents(agents)) map[groupOf(agent.status)].push(agent);
@@ -291,6 +300,7 @@
     for (const task of tasks || []) byId.get(task.status === "review" ? "waiting" : byId.has(task.status) ? task.status : "queued").tasks.push(task);
     return columns;
   }
+  const taskNeedsAttention = task => task.status === "waiting" || task.status === "review";
   function nextTaskId(tasks) {
     // У двух окон общий список и один «следующий номер». Выдаём ID до первого
     // сохранения, чтобы очередь и повтор после 409 ссылались на ту же задачу.
@@ -340,24 +350,24 @@
       id: String(task.id), title: task.title == null ? "" : String(task.title),
       status: TASK_IDS.includes(task.status) ? task.status : "queued",
       agent_id: task.agent_id == null ? null : String(task.agent_id),
-      updated_at: task.updated_at == null ? null : String(task.updated_at)
+      updated_at: task.updated_at == null ? null : String(task.updated_at),
+      ...(task.completed_at ? {completed_at: String(task.completed_at)} : {})
     }));
   }
   function projectGroups(agents, tasks) {
     const byId = new Map((agents || []).map(agent => [String(agent.id), agent]));
     const map = new Map();
-    const ensure = name => {
-      if (!map.has(name)) map.set(name, {project: name, agents: [], tasks: []});
-      return map.get(name);
-    };
     for (const agent of agents || []) {
       const name = clean(agent && agent.project);
-      if (name) ensure(name).agents.push(agent);
+      if (!name) continue;
+      const id = agent.project_id || name;
+      if (!map.has(id)) map.set(id, {id, project: name, agents: [], tasks: []});
+      map.get(id).agents.push(agent);
     }
     for (const task of tasks || []) {
       const agent = task && task.agent_id ? byId.get(String(task.agent_id)) : null;
-      const name = agent ? clean(agent.project) : null;
-      if (name) ensure(name).tasks.push(task);
+      const group = agent && map.get(agent.project_id || clean(agent.project));
+      if (group) group.tasks.push(task);
     }
     return Array.from(map.values()).sort((a, b) => a.project.localeCompare(b.project, "ru"));
   }
@@ -367,7 +377,7 @@
   function daySummary(snapshot, nowMs) {
     const date = new Date(nowMs);
     const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-    const end = start + 24 * 3600 * 1000;
+    const end = calendarDay(date, 1).getTime();
     const inDay = iso => {
       const time = parseTime(iso);
       return time != null && time >= start && time < end;
@@ -377,10 +387,8 @@
     const todayTasks = [], doneToday = [];
     for (const task of tasks) {
       counts[task.status] = (counts[task.status] || 0) + 1;
-      if (inDay(task.updated_at)) {
-        todayTasks.push(task);
-        if (task.status === "done") doneToday.push(task);
-      }
+      if (inDay(task.updated_at)) todayTasks.push(task);
+      if (task.status === "done" && inDay(task.completed_at || task.updated_at)) doneToday.push(task);
     }
     const todayEvents = sortedEvents(events.filter(event => inDay(event.at)));
     const waiting = waitingAgents(agents);
@@ -451,7 +459,8 @@
 
     const state = {
       snapshot: normalizeSnapshot(null), mode, theme: panel.dataset.theme, view: "rooms", zoomRoom: null,
-      tab: "waiting", side: null, sideRun: null, tabPicked: false, selectedAgentId: null, visible: !panel.hidden, minimized: false, destroyed: false,
+      tab: mode === "phone" ? "waiting" : "day", sections: mode !== "phone", side: null, sideRun: null,
+      selectedAgentId: null, visible: !panel.hidden, minimized: false, destroyed: false,
       replyDrafts: new Map(), pendingReplies: new Set(), taskDrafts: new Map(), newTask: "", lastFocus: null,
     };
     const completions = new Map();
@@ -489,8 +498,8 @@
       button.addEventListener("click", run);
       return button;
     }
-    const statWait = stat("waiting", tr("Нужен ответ"), () => setTab("waiting", true));
-    const statWork = stat("working", tr("Сейчас"), () => setTab("agents", true));
+    const statWait = stat("waiting", tr("Нужен ответ"), () => setTab("waiting"));
+    const statWork = stat("working", tr("Сейчас"), () => setTab("agents"));
     const statAll = stat("all", tr("Показать всех списком"), () => setView("list"));
     appendAll(stats, [statWait, statWork, statAll]);
     appendAll(hero, [brand, stats]);
@@ -571,7 +580,7 @@
     viewbar.appendChild(viewSwitch);
     if (mode === "phone") viewbar.appendChild(finder);
     else header.insertBefore(finder, actions);
-    panel.dataset.sections = "off";
+    panel.dataset.sections = state.sections ? "on" : "off";
 
     const errorBar = makeEl("div", "shtab-error", {role: "alert", hidden: true});
 
@@ -580,6 +589,10 @@
     stageHost.id = "shtab-anchor-rooms";
     const tabsEl = makeEl("div", "shtab-tabs", {role: "tablist"});
     tabsEl.setAttribute("aria-label", tr("Разделы Штаба"));
+    const more = makeEl("details", "shtab-more");
+    const moreToggle = markKey(makeEl("summary", "shtab-btn shtab-btn--ghost", {text: tr("Ещё")}), "more-sections");
+    const moreList = makeEl("div", "shtab-more-list");
+    appendAll(more, [moreToggle, moreList]);
     // В узком окне строка вкладок длиннее места: колесо мыши двигает её вбок.
     tabsEl.addEventListener("wheel", event => { if (tabsEl.scrollWidth > tabsEl.clientWidth && !event.deltaX) { tabsEl.scrollLeft += event.deltaY; event.preventDefault(); } }, {passive: false});
     const tabButtons = new Map();
@@ -589,31 +602,36 @@
       plan: "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M8 2v4M16 2v4M8 15h1M13 15h1",
     };
     for (const id of TAB_IDS) {
+      const primary = MAIN_TABS.includes(id);
       const button = markKey(makeEl("button", "shtab-tab", {type: "button"}), "tab-" + id);
-      button.setAttribute("role", "tab");
+      if (primary) button.setAttribute("role", "tab");
       button.id = "shtab-tab-" + id;
       button.setAttribute("aria-controls", "shtab-section-" + id);
       button.dataset.tab = id;
       const label = makeEl("span", "shtab-tab-label", {text: tabTitle(id)});
       const badge = makeEl("span", "shtab-tab-badge", {hidden: true});
       appendAll(button, [tabIcons[id] && icon(tabIcons[id]), label, badge]);
-      button.addEventListener("click", () => { setTab(id); revealTabs(); });
-      button.addEventListener("keydown", event => {
-        const index = TAB_IDS.indexOf(id);
+      button.addEventListener("click", () => {
+        setTab(id);
+        revealTabs();
+        if (!primary) moreToggle.focus();
+      });
+      if (primary) button.addEventListener("keydown", event => {
+        const index = MAIN_TABS.indexOf(id);
         let next = null;
-        if (event.key === "ArrowRight") next = TAB_IDS[(index + 1) % TAB_IDS.length];
-        else if (event.key === "ArrowLeft") next = TAB_IDS[(index - 1 + TAB_IDS.length) % TAB_IDS.length];
-        else if (event.key === "Home") next = TAB_IDS[0];
-        else if (event.key === "End") next = TAB_IDS[TAB_IDS.length - 1];
+        if (event.key === "ArrowRight") next = MAIN_TABS[(index + 1) % MAIN_TABS.length];
+        else if (event.key === "ArrowLeft") next = MAIN_TABS[(index - 1 + MAIN_TABS.length) % MAIN_TABS.length];
+        else if (event.key === "Home") next = MAIN_TABS[0];
+        else if (event.key === "End") next = MAIN_TABS.at(-1);
         if (next) {
           event.preventDefault();
-          setTab(next, true);
+          setTab(next);
           const target = tabButtons.get(next);
           if (target && target.focus) target.focus();
         }
       });
       tabButtons.set(id, button);
-      tabsEl.appendChild(button);
+      (primary ? tabsEl : moreList).appendChild(button);
     }
     const tabStrip = makeEl("div", "shtab-tab-strip");
     function tabArrow(direction, label) {
@@ -625,7 +643,7 @@
     }
     const prevTab = tabArrow(-1, tr("Предыдущие разделы")), nextTab = tabArrow(1, tr("Следующие разделы"));
     appendAll(tabStrip, [prevTab, tabsEl, nextTab]);
-    if (mode !== "phone") viewbar.appendChild(tabStrip);
+    if (mode !== "phone") appendAll(viewbar, [tabStrip, more]);
     function updateTabArrows() {
       if (mode === "phone" || !tabStrip.clientWidth) return;
       prevTab.hidden = nextTab.hidden = tabsEl.scrollWidth <= tabStrip.clientWidth;
@@ -634,7 +652,7 @@
     }
     function revealTab() {
       updateTabArrows();
-      if (mode === "phone" || !state.sections || !tabsEl.clientWidth) return;
+      if (mode === "phone" || !state.sections || !MAIN_TABS.includes(state.tab) || !tabsEl.clientWidth) return;
       const box = tabsEl.getBoundingClientRect(), active = tabButtons.get(state.tab).getBoundingClientRect();
       if (active.left < box.left) tabsEl.scrollLeft += active.left - box.left;
       else if (active.right > box.right) tabsEl.scrollLeft += active.right - box.right;
@@ -669,7 +687,7 @@
     for (const target of phoneTargets) {
       const button = markKey(makeEl("button", "shtab-phone-btn", {type: "button", text: phoneTargetLabel(target)}), "phone-" + target);
       button.dataset.target = target;
-      button.addEventListener("click", () => target === "rooms" ? setView("rooms") : setTab(target, true));
+      button.addEventListener("click", () => target === "rooms" ? setView("rooms") : setTab(target));
       phoneNavButtons.set(target, button);
       phoneNav.appendChild(button);
     }
@@ -757,12 +775,11 @@
       state.theme = next;
       renderAll();
     }
-    function setTab(id, force) {
+    function setTab(id) {
       if (!TAB_IDS.includes(id)) return;
+      more.open = false;
       if (id !== "events") state.eventHit = null;
-      state.tabPicked = true;
       if (state.zoomRoom) leaveRoom(false);
-      else if (state.tab === id && state.sections && !force) return setView(state.view);
       if (!state.sections || state.tab !== id) scroll.scrollTop = 0;
       state.sections = true; panel.dataset.sections = "on";
       state.tab = id;
@@ -803,10 +820,12 @@
       renderStage();
       renderSide();
       if (restore && returnTab) {
-        setTab(returnTab, true);
+        setTab(returnTab);
         restoreFocus(returnFocus);
         if (!returnFocus || doc.activeElement?.dataset?.shtabKey !== returnFocus.key) {
-          (mode === "phone" ? phoneNavButtons : tabButtons).get(returnTab)?.focus();
+          if (mode === "phone") phoneNavButtons.get(returnTab)?.focus();
+          else if (OTHER_TABS.includes(returnTab)) moreToggle.focus();
+          else tabButtons.get(returnTab)?.focus();
         }
         return;
       }
@@ -898,8 +917,13 @@
     function renderTabs() {
       const current = state.sections ? state.tab : "rooms";
       panel.dataset.section = current;
-      stageHost.hidden = state.sections && (mode === "phone" || ["tasks", "talk", "plan"].includes(current));
-      dock.hidden = current === "talk" || current === "plan";
+      stageHost.hidden = state.sections;
+      dock.hidden = state.sections && current !== "tasks";
+      if (mode !== "phone") {
+        stats.hidden = state.sections;
+        viewRoomsBtn.textContent = state.sections ? tr("Агенты") : tr("Комната");
+        viewListBtn.hidden = state.sections;
+      }
       viewRoomsBtn.setAttribute("aria-pressed", String(!stageHost.hidden && state.view === "rooms"));
       viewListBtn.setAttribute("aria-pressed", String(!stageHost.hidden && state.view === "list"));
       if (mode === "phone") for (const [id, button] of phoneNavButtons) {
@@ -908,10 +932,14 @@
       }
       const waiting = waitingAgents(state.snapshot.agents).length;
       const openTasks = state.snapshot.tasks.filter(task => task.status !== "done").length;
+      moreToggle.textContent = OTHER_TABS.includes(current) ? tabTitle(current) : tr("Ещё");
       for (const [id, button] of tabButtons) {
-        const active = id === state.tab;
-        button.setAttribute("aria-selected", active && state.sections ? "true" : "false");
-        button.tabIndex = active ? 0 : -1;
+        const active = id === current;
+        if (MAIN_TABS.includes(id)) {
+          button.setAttribute("aria-selected", String(active));
+          button.tabIndex = active || (!MAIN_TABS.includes(current) && id === MAIN_TABS[0]) ? 0 : -1;
+        } else if (active) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
         const badge = button.querySelector(".shtab-tab-badge");
         const count = id === "waiting" ? waiting : id === "tasks" ? openTasks : 0;
         if (badge) {
@@ -955,7 +983,7 @@
         mode: state.mode, theme: state.theme, zoom: state.zoomRoom,
         rooms: ROOM_IDS.map(id => {
           const all = state.snapshot.agents.filter(agent => roomOf(agent) === id), agents = id === "pc" ? runners(all) : all;
-          return {id, title: roomTitle(id), counts: roomCountsText(id, all, nowMs), agents, waiting: all.filter(agent => agent.status === "waiting").length, board: boardFor(agents, nowMs)};
+          return {id, title: roomTitle(id), counts: roomCountsText(id, all), agents, waiting: all.filter(agent => agent.status === "waiting").length, board: boardFor(agents, nowMs)};
         }),
         describe: agent => describeAgent(agent, nowMs)
       });
@@ -1108,10 +1136,9 @@
       scene.foot.appendChild(details);
     }
 
-    function roomCountsText(roomId, agents, nowMs) {
+    function roomCountsText(roomId, agents) {
       const cloud = roomId === "dot" || roomId === "duet";
       if (!agents.length) return cloud ? tr("Нет подключения") : tr("Пока нет чатов");
-      if (!cloud && !agents.some(agent => agent.status === "working")) return tr`Никто не работает · чатов: ${agents.length}`;
       // Время последнего открытия сайта есть в карточке.
       if (cloud && agents.length === 1) return agents[0].status === "waiting" ? tr("Нужен ответ") : "";
       const waiting = agents.filter(agent => agent.status === "waiting").length;
@@ -1119,7 +1146,8 @@
       const parts = [];
       if (waiting) parts.push(tr`Ждут ответа: ${waiting}`);
       if (working) parts.push(tr`Работают: ${working}`);
-      parts.push(tr`Всего: ${agents.length}`);
+      if (cloud) parts.push(tr`Всего: ${agents.length}`);
+      else if (!parts.length) return tr("Никто не работает");
       return parts.join(" · ");
     }
 
@@ -1206,9 +1234,10 @@
     }
     function renderSections() {
       if (state.tab !== "plan" || !state.sections) clearCalendarCredentials();
+      if (state.tab !== "files" || !state.sections) driveView?.clear();
       const phone = mode === "phone", showDock = opts.action && !phone;
       if (sectionHost.parentNode !== scroll) arrange([], showDock ? [dock, sectionHost] : [sectionHost]);
-      if (showDock) { if (state.updateDock) state.updateDock(); else state.updateDock = composer(dock); }
+      if (showDock && !dock.hidden) { if (state.updateDock) state.updateDock(); else state.updateDock = composer(dock); }
       const next = state.sections ? state.tab : null;
       // Общий чат сохраняет свой DOM, выделение и положение ленты между снимками.
       if (talk && next === "talk" && state.shownTab === next) {
@@ -1222,19 +1251,15 @@
       const outer = same ? scroll.scrollTop || 0 : 0;
       state.shownTab = next;
       clearNode(sectionHost);
-      if (!next && phone) return;
-      if (!next && state.tab !== "waiting") return;
+      if (!next) return;
       const active = renderSectionById(state.tab);
       if (!phone) {
-        active.setAttribute("role", "tabpanel");
+        active.setAttribute("role", MAIN_TABS.includes(state.tab) ? "tabpanel" : "region");
         active.setAttribute("aria-labelledby", "shtab-tab-" + state.tab);
       }
       sectionHost.appendChild(active);
       if (next === "talk") talk?.update(state.snapshot);
-      if (state.tab === "waiting") {
-        if (opts.action) sectionHost.appendChild(renderWeek());
-        if (!phone) sectionHost.appendChild(renderProjectsSection());
-      }
+      if (next === "files" && !same && driveView?.el.open) void driveView.refresh();
       sectionHost.scrollTop = keep;
       if (boardLeft) sectionHost.querySelector(".shtab-board").scrollLeft = boardLeft;
       if (outer) scroll.scrollTop = outer;
@@ -1255,7 +1280,17 @@
       if (id === "day") return renderDaySection();
       if (id === "talk") return renderTalkSection();
       if (id === "plan") { const section = sectionShell("plan"); planner(section); return section; }
-      if (id === "files") { const section = sectionShell("files"); if (opts.action) sharedData(section); return section; }
+      if (id === "files") {
+        const section = sectionShell("files");
+        if (opts.openDrive) markKey(control(section, tr("Открыть Google Диск"), opts.openDrive), "open-drive");
+        if (opts.drive) {
+          driveView ||= driveSettings();
+          section.appendChild(driveView.el);
+          driveView.render();
+        }
+        if (opts.action) sharedData(section);
+        return section;
+      }
       if (id === "log") return renderLogSection();
       return renderAgentsSection();
     }
@@ -1312,7 +1347,7 @@
         return section;
       }
       for (const agent of waiting) {
-        const item = makeEl("article", "shtab-ask");
+        const item = markKey(makeEl("article", "shtab-ask"), "waiting-" + agent.id);
         item.dataset.agentId = agent.id;
         const head = makeEl("div", "shtab-ask-head");
         const avatar = makeEl("span", "shtab-ask-avatar");
@@ -1413,15 +1448,25 @@
       const face = makeEl("span", "shtab-who-face", {"aria-hidden": "true"});
       if (roomsApi) roomsApi.applyCharacterArt(face, agent.kind, agent.id, agent.status, agent.look);
       const by = isCloud(agent) ? "" : agent.by.map(item => item.name).join(", ");
-      appendAll(row, [face, makeEl("strong", null, {text: displayName(agent) + (by ? " · " + by : "")}),
-        makeEl("span", "shtab-now-what", {text: waiting ? clean(agent.question) || clean(agent.error) || tr("Ждёт вашего ответа") : clean(agent.line) || tr("Работает")}),
-        makeEl("span", "shtab-now-time", {text: (waiting && !brief ? tr("Ждёт вас") + " · " : "") + elapsed(waiting ? agent.updated_at : agent.since || agent.updated_at, nowMs)})]);
-      row.addEventListener("click", () => openAgent(agent.id));
+      const active = state.snapshot.tasks.filter(task => task.agent_id === agent.id && task.status === (waiting ? "waiting" : "working"));
+      const task = active.length === 1 ? active[0] : null;
+      const what = waiting ? clean(agent.question) || clean(agent.error) || tr("Ждёт вашего ответа") : clean(agent.line) || tr("Работает");
+      const name = displayName(agent);
+      const subject = [by && !brief ? name : "", task?.title].filter(Boolean).join(" · ");
+      const age = elapsed(waiting ? agent.updated_at : agent.since || agent.updated_at, nowMs);
+      appendAll(row, [face, makeEl("strong", null, {text: by || name}),
+        makeEl("span", "shtab-now-what", {text: subject ? subject + " · " + what : what}),
+        makeEl("span", "shtab-now-time", {text: [waiting && !brief ? tr("Ждёт вас") : "", age].filter(Boolean).join(" · ")})]);
+      row.addEventListener("click", () => {
+        if (waiting) openWaiting(agent.id);
+        else if (task) openFound({type: "task", id: task.id});
+        else openAgent(agent.id);
+      });
       return row;
     }
     function renderAgentsSection() {
       const section = sectionShell("agents"), nowMs = nowMsOf(opts);
-      const agents = sortedAgents(state.snapshot.agents), live = agents.filter(agent => agent.status === "waiting" || agent.status === "working");
+      const agents = state.snapshot.agents, live = activeAgents(agents);
       sectionHeading(section, tr("Сейчас"), live.length);
       if (!live.length) section.appendChild(makeEl("p", "shtab-empty", {text: tr("Сейчас никто не работает и не ждёт вас. Поручите задачу в поле под комнатой.")}));
       for (const agent of live) section.appendChild(nowRow(agent, nowMs));
@@ -1457,9 +1502,16 @@
       const key = found.type === "file" ? "file-history-" + encodeURIComponent(found.id)
         : ({task: "task-title-", memory: "note-", event: "event-"})[found.type] + found.id;
       if (event) state.eventHit = found.id;
-      setTab(tab, true);
+      setTab(tab);
+      if (!focusEntry(key)) showError(tr("Запись изменилась. Повторите поиск."));
+    }
+    function openWaiting(id) {
+      setTab("waiting");
+      if (!focusEntry("waiting-" + id)) openAgent(id);
+    }
+    function focusEntry(key) {
       const field = Array.from(sectionHost.querySelectorAll("[data-shtab-key]")).find(el => el.dataset.shtabKey === key);
-      if (!field) { showError(tr("Запись изменилась. Повторите поиск.")); return; }
+      if (!field) return false;
       const hit = field.closest(".shtab-task") || field;
       // Не вызываем экранную клавиатуру при переходе из поиска.
       const target = mode === "phone" && hit.tagName === "INPUT" ? hit.parentNode : hit;
@@ -1468,10 +1520,15 @@
       hit.scrollIntoView({block: "center", inline: "nearest"});
       hit.classList.add("shtab-search-hit");
       global.setTimeout(() => hit.classList.remove("shtab-search-hit"), 2500);
+      return true;
     }
     function openEvent(event) {
-      const agent = event && findAgent(event.agent_id);
-      if (agent) openAgent(agent.id);
+      if (state.snapshot.tasks.some(task => task.id === event.task_id)) return openFound({type: "task", id: event.task_id});
+      const agent = findAgent(event.agent_id);
+      if (!agent) return;
+      if (event.kind === "question" && (agent.status === "waiting" || agent.question)) openWaiting(agent.id);
+      else if (agent.room_id) openAgent(agent.id);
+      else openCard(agent.id);
     }
     function showFound() {
       const s = state.snapshot.shared || {}, jobs = new Map((s.profiles || []).map(p => [p.id, p.job]));
@@ -1583,7 +1640,7 @@
       });
       let drawn=null;
       function update(){
-        const live=sortedAgents(state.snapshot.agents).filter(a=>a.status==="waiting"||a.status==="working").slice(0,8);
+        const live = activeAgents(state.snapshot.agents).slice(0, 8);
         strip.hidden=!live.length;
         clearNode(strip);
         for(const a of live)strip.appendChild(markKey(nowRow(a,nowMsOf(opts),true),"strip-"+a.id));
@@ -1624,32 +1681,6 @@
       }
       const until = start.toDateString() === end.toDateString() ? formatClock(event.end) : formatDateTime(event.end);
       return formatDateTime(event.start) + " — " + until;
-    }
-    /** Ближайшие семь дней: встречи Штаба, события Google и предложения. */
-    function renderWeek(){
-      const section=sectionShell("week"), s=state.snapshot.shared||{};
-      const start = new Date(nowMsOf(opts)), days = Array.from({length: 7}, (_, i) => calendarDay(start, i));
-      const items = calendarItems(s).filter(e => e.until > days[0] && e.from < calendarDay(start, 7));
-      sectionHeading(section,tr("Календарь"));
-      const strip=makeEl("div","shtab-week");
-      const locale=doc.documentElement?.lang||undefined;
-      for(const day of days){
-        const cell=markKey(makeEl("button","shtab-week-day"+(day===days[0]?" shtab-week-day--now":"")+(eventsOn(items, day).length?" shtab-week-day--busy":""),{type:"button","aria-label":formatDay(day)}), "week-" + calendarKey(day));
-        cell.addEventListener("click", () => selectCalendarDay(day));
-        appendAll(cell,[makeEl("small",null,{text:day.toLocaleDateString(locale,{weekday:"short"})}),makeEl("b",null,{text:String(day.getDate())})]);
-        strip.appendChild(cell);
-      }
-      section.appendChild(strip);
-      if(items.length)calendarZone(section);
-      for(const v of items.slice(0,6)){
-        const line=makeEl("div","shtab-plan"+(v.proposal?" shtab-plan--proposal":""));
-        const when=String(v.start).length===10?new Date(v.from).toLocaleDateString(locale,{day:"numeric",month:"short"}):formatDateTime(v.start);
-        appendAll(line,[makeEl("time",null,{text:when}),makeEl("span",null,{text:(v.title||"")+(v.proposal?" · "+(findAgent(v.author)?tr`предлагает ${findAgent(v.author).name}`:tr("ждёт подтверждения")):"")})]);
-        section.appendChild(line);
-      }
-      if(!items.length)note(section,tr("На ближайшую неделю событий нет."));
-      control(section, tr("Открыть календарь"), openCalendar);
-      return section;
     }
     // Снимки состояния не должны закрывать историю, которую сейчас читают.
     const expandedTaskSections = new Set();
@@ -1711,13 +1742,25 @@
       if(s.authors?.[t.id] && s.authors[t.id]!=="user") note(card,tr("Автор")+" · "+(findAgent(s.authors[t.id])?.name||s.authors[t.id]));
       if (s.chat_questions?.[t.id]) taskQuestion(card, t, s.chat_questions[t.id]);
       else if (run?.state === "waiting") taskQuestion(card, t, run);
-      if(run?.state==="started" && Date.now()-Date.parse(t.updated_at)>=1800000)note(card,tr("Нет вестей 30 минут"));
+      if(run?.state==="started" && nowMsOf(opts)-Date.parse(t.updated_at)>=1800000)note(card,tr("Нет вестей 30 минут"));
       // Имя чата часто совпадает с первым поручением. У ответа показываем
       // фактического исполнителя, чтобы не спутать его с названием другой задачи.
-      for (const result of s.results?.[t.id] || []) {
+      const results = s.results?.[t.id] || [];
+      const showResult = (parent, result) => {
         const author = result.agent ? localNames.get(result.agent)
           : result.author !== t.agent_id ? displayName(findAgent(result.author)) : "";
-        note(card, author ? author + " · " + result.text : result.text);
+        note(parent, author ? author + " · " + result.text : result.text);
+      };
+      if (results.length) {
+        const result = makeEl("div", "shtab-task-result");
+        result.appendChild(makeEl("h4", null, {text: tr("Результат")}));
+        showResult(result, results.at(-1));
+        if (results.length > 1) {
+          const history = taskDetails(result, "task-results-" + t.id, tr("Предыдущие результаты"));
+          for (const item of results.slice(0, -1).reverse()) showResult(history, item);
+        }
+        if (a?.room_id) control(result, tr("Открыть чат"), () => openAgent(a.id));
+        card.appendChild(result);
       }
       if(t.status==="queued" && setupReason(a)) control(card,tr("Настроить"),()=>openCard(a.id,"links"));
       if(t.agent_id&&!s.chat_seq?.[t.id]&&t.status!=="done")control(card,tr("Забрать"),()=>opts.action({op:"release",id:t.id}));
@@ -1754,6 +1797,90 @@
           control(preview,tr("Отмена"),renderSections);
         });
     }
+    let driveView = null;
+    function driveSettings() {
+      const el = makeEl("details", "shtab-edit shtab-drive");
+      const summary = markKey(makeEl("summary", null, {text: tr("Доступ секретарей к Google Диску")}), "drive-setup");
+      const body = makeEl("fieldset", "shtab-drive-fields");
+      const client = markKey(makeEl("input", "shtab-field", {placeholder: "Client ID", "aria-label": "Client ID", autocomplete: "off"}), "drive-client");
+      const secret = markKey(makeEl("input", "shtab-field", {placeholder: "Client secret", "aria-label": "Client secret", type: "password", autocomplete: "off"}), "drive-secret");
+      const folder = markKey(makeEl("input", "shtab-field", {placeholder: tr("Ссылка или ID папки"), "aria-label": tr("Ссылка или ID папки"), autocomplete: "off"}), "drive-folder");
+      const notice = makeEl("p", "shtab-note", {role: "status", hidden: true});
+      appendAll(el, [summary, body, notice]);
+      let status = null, busy = false;
+      const clear = () => { client.value = secret.value = ""; };
+      const errors = {
+        folder: tr("Откройте нужную папку на Google Диске и скопируйте её ссылку."),
+        folder_write: tr("У этого аккаунта нет права создавать документы в папке."),
+        permission: tr("Сначала разрешите секретарю доступ к «Штабу»."),
+        access: tr("Google Диск отказал в доступе. Проверьте права на папку."),
+        auth: tr("Войдите в Google заново. Проверьте идентификатор и секрет клиента."),
+        busy: tr("Подключение Google Диска уже идёт."),
+        storage: tr("Не удалось сохранить настройки Google Диска."),
+      };
+      async function apply(args) {
+        if (busy) return;
+        busy = body.disabled = true;
+        notice.hidden = true;
+        try {
+          status = await opts.drive(args);
+          if (args.op === "select") folder.value = "";
+          if (args.op === "disconnect") clear();
+        } catch (error) {
+          notice.textContent = errors[String(error)] || tr("Не удалось связаться с Google Диском.");
+          notice.hidden = false;
+        } finally {
+          busy = body.disabled = false;
+          if (!state.destroyed) render();
+        }
+      }
+      const refresh = () => apply({op: "status"});
+      el.addEventListener("toggle", () => {
+        if (!panel.contains(el)) return;
+        if (el.open) void refresh();
+        else clear();
+      });
+      function render() {
+        if (busy || !el.open) return;
+        clearNode(body);
+        if (!status) return;
+        if (!status.connected) {
+          note(body, tr("Включите Google Drive API в Google Cloud и создайте клиент OAuth для компьютера."));
+          note(body, tr("Google запрашивает чтение всего Диска. Секретари получают доступ к выбранной папке и её подпапкам, новые документы создаются в выбранной папке."));
+          appendAll(body, [client, secret]);
+          markKey(control(body, tr("Подключить Google Диск"), () => {
+            const args = {op: "connect", client: client.value.trim(), secret: secret.value.trim()};
+            if (!args.client || !args.secret) throw new Error(tr("Введите Client ID и Client secret."));
+            clear();
+            return apply(args);
+          }, true), "drive-connect");
+          return;
+        }
+        if (status.folder) note(body, tr`Папка на Google Диске · ${status.folder}`);
+        body.appendChild(folder);
+        const actions = row(body);
+        markKey(control(actions, tr("Выбрать папку"), () => apply({op: "select", folder: folder.value.trim()}), true), "drive-select");
+        markKey(control(actions, tr("Отключить"), () => apply({op: "disconnect"})), "drive-disconnect");
+        if (!status.folder) return;
+        const permissions = state.snapshot.shared?.permissions || {};
+        const agents = sortedAgents(state.snapshot.agents).filter(agent => !agent.external && ["read", "write"].includes(permissions[agent.id]));
+        if (!agents.length) { note(body, errors.permission); return; }
+        const list = makeEl("div", "shtab-drive-agents");
+        note(body, tr("Доступ к папке"));
+        for (const agent of agents) {
+          const label = makeEl("label", "shtab-drive-agent");
+          const check = markKey(makeEl("input", null, {type: "checkbox"}), "drive-agent-" + agent.id);
+          check.checked = status.agents.includes(agent.id);
+          check.addEventListener("change", () => apply({op: "grant", agent: agent.id, allow: check.checked}));
+          const capability = permissions[agent.id] === "write" ? tr("Чтение и создание документов") : tr("Только чтение");
+          appendAll(label, [check, makeEl("span", null, {text: displayName(agent) + " · " + capability})]);
+          list.appendChild(label);
+        }
+        body.appendChild(list);
+      }
+      return {el, clear, refresh, render};
+    }
+
     function sharedData(section){
       const s=state.snapshot.shared||{};
       sectionHeading(section,tr("Общая память"),s.memory?.length||0);
@@ -1935,14 +2062,14 @@
     let chosenDay = null, setupOpen = false, proposalsOpen = false, creatingEvent = false;
     function openCalendar() {
       chosenDay = calendarDay(new Date(nowMsOf(opts)));
-      setTab("plan", true);
+      setTab("plan");
       const target = sectionHost.querySelector('.shtab-date[aria-pressed="true"]');
       target?.focus();
       target?.scrollIntoView?.({block: "nearest"});
     }
     function selectCalendarDay(day, focusKey) {
       chosenDay = calendarDay(day);
-      setTab("plan", true);
+      setTab("plan");
       const key = focusKey || "date-" + calendarKey(chosenDay);
       sectionHost.querySelector('[data-shtab-key="' + key + '"]')?.focus();
     }
@@ -2060,7 +2187,7 @@
       if (connected && outsideWeek) note(parent, tr("События Google видны только на ближайшие 7 дней."));
       else if (!events.length) note(parent, tr("На этот день ничего не запланировано."));
       for (const e of events) {
-        const block = makeEl("article", "shtab-calendar-event" + (e.proposal ? " shtab-proposal" : ""));
+        const block = markKey(makeEl("article", "shtab-calendar-event" + (e.proposal ? " shtab-proposal" : "")), "agenda-" + e.id);
         const author = e.author && e.author !== "user" ? displayName(findAgent(e.author)) || e.author : tr("Вы");
         const label = e.proposal ? author + " · " + tr("ждёт подтверждения") : e.local && !e.google ? tr("В Штабе") : tr("Google Календарь");
         appendAll(block, [
@@ -2325,7 +2452,7 @@
             const name = displayName(owner);
             const ownerEl = makeEl("span", "shtab-task-owner", {text: owner.room_id ? tr`Чат «${name}»` : name, title: name});
             meta.appendChild(ownerEl);
-          }
+          } else meta.appendChild(makeEl("span", "shtab-task-owner", {text: tr("Исполнитель не назначен")}));
           if (task.updated_at) meta.appendChild(makeEl("span", "shtab-task-time", {text: relativeText(task.updated_at, nowMs)}));
           cardEl.appendChild(meta);
           const step = nextStep(task, owner);
@@ -2363,6 +2490,7 @@
       }
       for (const group of groups) {
         const cardEl = makeEl("article", "shtab-project");
+        cardEl.dataset.projectId = group.id;
         const head = makeEl("div", "shtab-project-head");
         head.appendChild(makeEl("h3", "shtab-project-name", {text: group.project}));
         const chips = makeEl("div", "shtab-project-chips");
@@ -2375,8 +2503,9 @@
         head.appendChild(chips);
         cardEl.appendChild(head);
         if (group.agents.length) {
+          cardEl.appendChild(makeEl("h4", "shtab-project-sub", {text: tr("Чаты")}));
           const list = makeEl("ul", "shtab-project-list");
-          for (const agent of group.agents) {
+          for (const agent of sortedAgents(group.agents)) {
             const item = makeEl("li", "shtab-project-agent");
             const name = markKey(makeEl("button", "shtab-project-agent-name shtab-link", {type: "button", text: displayName(agent)}), "project-open-" + agent.id);
             name.addEventListener("click", () => openAgent(agent.id));
@@ -2388,11 +2517,15 @@
           }
           cardEl.appendChild(list);
         }
-        if (group.tasks.length) {
+        const attention = group.tasks.filter(taskNeedsAttention);
+        const other = group.tasks.filter(task => !taskNeedsAttention(task));
+        for (const [title, tasks] of [[tr("Требуют внимания"), attention], [tr("Задачи"), other]]) {
+          if (!tasks.length) continue;
+          cardEl.appendChild(makeEl("h4", "shtab-project-sub", {text: title}));
           const list = makeEl("ul", "shtab-project-tasks");
-          for (const task of group.tasks) {
+          for (const task of tasks) {
             const item = makeEl("li", "shtab-project-task");
-            const title = makeEl("button", "shtab-project-task-title shtab-link", {type: "button", text: task.title});
+            const title = markKey(makeEl("button", "shtab-project-task-title shtab-link", {type: "button", text: task.title}), "project-task-" + task.id);
             title.addEventListener("click", () => openFound({type:"task", id:task.id}));
             const stateEl = makeEl("span", "shtab-project-task-state", {text: taskStatusLabel(task.status)});
             appendAll(item, [title, stateEl]);
@@ -2409,15 +2542,22 @@
 
     function eventRows(section, events, nowMs) {
       const names = new Map(state.snapshot.agents.map(agent => [String(agent.id), displayName(agent)]));
+      const tasks = new Set(state.snapshot.tasks.map(task => task.id));
+      const labels = {question: tr("Вопрос"), finished: tr("Завершено"), error: tr("Ошибка")};
       const list = makeEl("div", "shtab-events");
       for (const event of events) {
         const known = event.agent_id && names.has(String(event.agent_id));
-        const row = markKey(makeEl(known ? "button" : "div", "shtab-event", known ? {type: "button"} : null), "event-" + event.id);
+        const opens = known || tasks.has(event.task_id);
+        const row = markKey(makeEl(opens ? "button" : "div", "shtab-event", opens ? {type: "button"} : null), "event-" + event.id);
         const time = makeEl("time", "shtab-event-time", {text: event.at ? formatDateTime(event.at) : formatClock(event.at), datetime: event.at || ""});
         const actor = makeEl("span", "shtab-event-actor", {text: known ? names.get(String(event.agent_id)) : tr("Штаб")});
         const text = makeEl("span", "shtab-event-text", {text: event.text + (event.count > 1 ? " · " + tr`повторов: ${event.count}` : "")});
         text.title = event.at ? relativeText(event.at, nowMs) : "";
-        if (known) row.addEventListener("click", () => openEvent(event));
+        if (Object.hasOwn(labels, event.kind)) {
+          row.dataset.eventKind = event.kind;
+          text.insertBefore(makeEl("strong", "shtab-event-kind", {text: labels[event.kind]}), text.firstChild);
+        }
+        if (opens) row.addEventListener("click", () => openEvent(event));
         appendAll(row, [time, actor, text]);
         list.appendChild(row);
       }
@@ -2428,7 +2568,21 @@
       const events = state.eventHit || !global.shtabFind ? sorted : global.shtabFind.fold(sorted);
       sectionHeading(section, tr("События"), events.length);
       if (!events.length) section.appendChild(makeEl("p", "shtab-empty", {text: tr("Событий пока нет. Здесь видно, кто начал, закончил или споткнулся.")}));
-      else eventRows(section, state.eventHit ? events : events.slice(0, 80), nowMsOf(opts));
+      else if (state.eventHit) eventRows(section, events, nowMsOf(opts));
+      else {
+        const important = event => ["question", "error", "finished"].includes(event.kind);
+        const priority = events.filter(important);
+        const rest = events.filter(event => !important(event));
+        const now = nowMsOf(opts);
+        if (priority.length) {
+          section.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Вопросы, результаты и ошибки")}));
+          eventRows(section, priority.slice(0, 80), now);
+        }
+        if (rest.length) {
+          if (priority.length) section.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Другие события")}));
+          eventRows(section, rest.slice(0, 80), now);
+        }
+      }
       return section;
     }
     /** Полная история запусков, без складывания, по дням. */
@@ -2447,68 +2601,82 @@
       return section;
     }
 
-    const isToday = (iso, nowMs) => { const at = parseTime(iso); return at != null && new Date(at).toDateString() === new Date(nowMs).toDateString(); };
     function todayPlan(section) {
-      const s = state.snapshot.shared || {}, nowMs = nowMsOf(opts);
-      const items = eventsOn(calendarItems(s), new Date(nowMs));
+      const today = calendarDay(new Date(nowMsOf(opts)));
+      const all = calendarItems(state.snapshot.shared || {});
+      const items = eventsOn(all, today);
+      const tomorrow = +calendarDay(today, 1), weekEnd = +calendarDay(today, 7);
+      const upcoming = all.filter(event => event.from >= tomorrow && event.from < weekEnd).slice(0, 3);
       section.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Календарь на сегодня")}));
-      if(items.length)calendarZone(section);
-      for (const v of items) {
+      if (items.length || upcoming.length) calendarZone(section);
+      const meeting = (v, day, stamp) => {
         const line = makeEl("div", "shtab-plan" + (v.proposal ? " shtab-plan--proposal" : ""));
-        appendAll(line, [makeEl("time", null, {text: String(v.start).length === 10 ? tr("Весь день") : formatClock(v.start)}), makeEl("span", null, {text: (v.title || "") + (v.proposal ? " · " + tr("ждёт подтверждения") : "")})]);
+        const open = markKey(makeEl("button", "shtab-link", {type: "button", text: (v.title || "") + (v.proposal ? " · " + tr("ждёт подтверждения") : "")}), "day-agenda-" + v.id);
+        open.addEventListener("click", () => {
+          chosenDay = day;
+          setTab("plan");
+          focusEntry("agenda-" + v.id);
+        });
+        appendAll(line, [makeEl("time", null, {text: stamp}), open]);
         section.appendChild(line);
-      }
+      };
+      for (const v of items) meeting(v, today, String(v.start).length === 10 ? tr("Весь день") : formatClock(v.start));
       if (!items.length) note(section, tr("На сегодня встреч нет."));
+      if (upcoming.length) {
+        section.appendChild(makeEl("h3", "shtab-day-sub shtab-day-upcoming", {text: tr("Ближайшие планы")}));
+        for (const v of upcoming) {
+          const date = calendarDay(new Date(v.from));
+          meeting(v, date, String(v.start).length === 10 ? formatDay(date) : formatDateTime(v.start));
+        }
+      }
       markKey(control(section, tr("Открыть календарь"), openCalendar), "day-plan");
     }
     function renderDaySection() {
       const section = sectionShell("day");
       const nowMs = nowMsOf(opts);
       const summary = daySummary(state.snapshot, nowMs);
-      const names = new Map(state.snapshot.agents.map(agent => [String(agent.id), displayName(agent)]));
+      const waiting = summary.waiting.filter(agent => !agent.questions?.length && (!agent.error || clean(agent.question)));
+      const attention = state.snapshot.tasks.filter(taskNeedsAttention);
       sectionHeading(section, tr("Мой день"));
       const dayLine = makeEl("p", "shtab-day-date", {text: formatDay(summary.date)});
       section.appendChild(dayLine);
-      let any = false;
-      if (summary.waiting.length) {
-        any = true;
+      const overview = makeEl("div", "shtab-day-overview");
+      section.appendChild(overview);
+      const agenda = makeEl("section", "shtab-day-block shtab-day-agenda");
+      todayPlan(agenda);
+      overview.appendChild(agenda);
+      if (waiting.length || attention.length) {
         const block = makeEl("div", "shtab-day-block");
         block.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Ждут вас")}));
         const list = makeEl("ul", "shtab-day-list");
-        for (const agent of summary.waiting) {
+        for (const agent of waiting) {
           const item = makeEl("li", "shtab-day-item");
           const open = markKey(makeEl("button", "shtab-link", {type: "button", text: displayName(agent)}), "day-open-" + agent.id);
-          open.addEventListener("click", () => openAgent(agent.id));
+          open.addEventListener("click", () => openWaiting(agent.id));
           item.appendChild(open);
           item.appendChild(makeEl("span", null, {text: agentSummary(agent) || tr("Ждёт ответа")}));
           list.appendChild(item);
         }
+        for (const task of attention) list.appendChild(dayTask(task));
         block.appendChild(list);
-        section.appendChild(block);
-      } else section.appendChild(makeEl("p", "shtab-empty", {text: tr("Сейчас никто не ждёт ответа.")}));
-      if (opts.action) todayPlan(section);
-      const finished = sortedEvents(state.snapshot.events).filter(event => /:end$/.test(event.id) && isToday(event.at, nowMs));
-      if (finished.length) {
-        any = true;
-        section.appendChild(makeEl("h3", "shtab-day-sub", {text: tr`Агенты закончили сегодня · ${finished.length}`}));
-        eventRows(section, finished.slice(0, 20), nowMs);
+        overview.appendChild(block);
       }
-      if (summary.todayTasks.length) {
-        any = true;
-        const block = makeEl("div", "shtab-day-block");
-        block.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Задачи за сегодня")}));
-        const list = makeEl("ul", "shtab-day-list");
-        for (const task of summary.todayTasks) {
-          const item = makeEl("li", "shtab-day-item");
-          item.appendChild(makeEl("strong", null, {text: task.title}));
-          item.appendChild(makeEl("span", null, {text: taskStatusLabel(task.status)}));
-          list.appendChild(item);
-        }
-        block.appendChild(list);
-        section.appendChild(block);
+      const completed = makeEl("div", "shtab-day-block");
+      completed.appendChild(makeEl("h3", "shtab-day-sub", {text: tr("Завершено сегодня")}));
+      const list = makeEl("ul", "shtab-day-list");
+      for (const task of summary.doneToday.slice().sort((a, b) => parseTime(b.completed_at || b.updated_at) - parseTime(a.completed_at || a.updated_at))) list.appendChild(dayTask(task));
+      if (list.firstChild) {
+        completed.appendChild(list);
+        section.appendChild(completed);
       }
-      if (!any) section.appendChild(makeEl("p", "shtab-empty", {text: tr("На сегодня записей нет.")}));
       return section;
+    }
+    function dayTask(task) {
+      const item = makeEl("li", "shtab-day-item");
+      const open = markKey(makeEl("button", "shtab-link", {type: "button", text: task.title}), "day-task-" + task.id);
+      open.addEventListener("click", () => openFound({type: "task", id: task.id}));
+      appendAll(item, [open, makeEl("span", null, {text: taskStatusLabel(task.status)})]);
+      return item;
     }
 
     function openCard(agentId, tab = "chat") {
@@ -2877,6 +3045,13 @@
       const closeBottom = markKey(makeEl("button", "shtab-btn shtab-btn--ghost shtab-card-close", {type: "button", text: tr("Закрыть")}), "card-close");
       closeBottom.addEventListener("click", closeCard);
       buttons.appendChild(primary);
+      if (isCloud(agent) && opts.action && global.shtabTalk) {
+        markKey(control(buttons, tr("Написать лично"), () => {
+          closeCard();
+          setTab("talk");
+          talk?.openDirect(agent.id);
+        }), "card-direct");
+      }
       if (action.type === "cloud" && typeof opts.openBrowser === "function") {
         const browser = markKey(makeEl("button", "shtab-btn", {type: "button", text: tr("В браузере")}), "card-browser");
         browser.addEventListener("click", () => handler("openBrowser", action.id));
@@ -2942,6 +3117,7 @@
       if (state.destroyed || event.defaultPrevented) return;
       if (event.key === "Escape") {
         if (addMenu.open) { event.preventDefault(); addMenu.open = false; addToggle.focus(); }
+        else if (more.open) { event.preventDefault(); more.open = false; moreToggle.focus(); }
         else if (!results.hidden) { event.preventDefault(); results.hidden = true; search.focus(); }
         else if (state.selectedAgentId) { event.preventDefault(); closeCard(); }
         else if (state.zoomRoom) { event.preventDefault(); leaveRoom(); }
@@ -2949,6 +3125,7 @@
     }
     function dismissMenus(event) {
       if (addMenu.open && !addMenu.contains(event.target)) addMenu.open = false;
+      if (more.open && !more.contains(event.target)) more.open = false;
       if (!results.hidden && !finder.contains(event.target)) results.hidden = true;
     }
     search.addEventListener("focus", () => { if (search.value.trim()) showFound(); });
@@ -3031,7 +3208,6 @@
       const next = normalizeSnapshot(snapshot);
       trackCompletions(next);
       state.snapshot = next;
-      if (!state.tabPicked) state.tab = "waiting";
       if (state.selectedAgentId && !findAgent(state.selectedAgentId)) state.selectedAgentId = null;
       renderAll();
     }
@@ -3049,6 +3225,7 @@
       if (!visible && state.selectedAgentId) closeCard();
       state.visible = Boolean(visible);
       panel.inert = panel.hidden = !state.visible;
+      if (!visible) driveView?.clear();
       sizePhoneChat();
       renderSide();
       updateMotion();
@@ -3057,6 +3234,7 @@
     function destroy() {
       if (state.destroyed) return;
       closeSide();state.link=null;state.oauth=null;
+      driveView?.clear();
       if (ticker) global.clearInterval?.(ticker);
       modeChanges?.disconnect();
       appearance?.close();

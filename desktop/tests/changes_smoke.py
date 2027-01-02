@@ -122,6 +122,60 @@ def check(page, folder, _url):
     assert subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=folder, capture_output=True, text=True).stdout == ""
     print("PASS undo brings the files back, never touches newer edits", flush=True)
 
+    # Миниатюра открывает фото крупно поверх окна: стрелки листают, клик по фото и Esc закрывают.
+    gallery = page.locator("dialog.draft-gallery")
+
+    def enlarge(shot):
+        shot.click()
+        wait("document.querySelector('dialog.draft-gallery img')?.naturalWidth > 0")
+        width, height = page.evaluate("[innerWidth, innerHeight]")
+        box = gallery.bounding_box()
+        assert width * .9 < box["width"] <= width and height * .9 < box["height"] <= height, box
+        image = gallery.locator("img")
+        image_box = image.bounding_box()
+        assert image_box["width"] > width * .9 and image_box["height"] > height * .8, image_box
+        assert image.evaluate("img => getComputedStyle(img).objectFit") == "contain"
+        assert gallery.locator("strong").inner_text() == "4 / 4 · four.png"
+
+    enlarge(page.locator("#feed .step-shot").last)
+    (Path(folder) / "one.png").unlink()
+    page.keyboard.press("ArrowRight")
+    gallery.get_by_text("Не удалось показать изображение").wait_for()
+    page.keyboard.press("ArrowRight")
+    wait("document.querySelector('dialog.draft-gallery img')?.alt === 'two.png'")
+    gallery.locator("img").click()
+    gallery.wait_for(state="detached")
+    print("PASS a thumbnail opens the picture large, a deleted file says so", flush=True)
+
+    # Минимальный вид: обе панели выезжают поверх чата и должны быть видны.
+    page.evaluate("window.mecodeViews.toggleMinimal()")
+    wide = "document.querySelector('%s').getBoundingClientRect().width > 200"
+    page.evaluate("openInViewer('two.png')")
+    wait(wide % "#inspector")
+    page.locator("#panel-content img.viewer-image").wait_for()
+    page.locator("#navigation-toggle").click()
+    wait(wide % "#sidebar")
+    # То же самое на доске.
+    page.keyboard.press("Alt+4")
+    guide = page.locator(".canvas-guide")
+    guide.get_by_role("button", name="Понятно").click()
+    guide.wait_for(state="detached")
+    page.evaluate("selectPanel('activity'); setPanelVisibility(document.querySelector('#inspector'), false)")
+    enlarge(page.locator(".canvas-window .step-shot").last)
+    page.keyboard.press("Escape")
+    gallery.wait_for(state="detached")
+    # То же в окне, развёрнутом на весь холст.
+    page.locator(".canvas-window").first.get_by_role("button", name="Развернуть").click()
+    full = page.locator(".canvas-window.is-full")
+    enlarge(full.locator(".step-shot").last)
+    page.keyboard.press("Escape")
+    gallery.wait_for(state="detached")
+    assert full.count() == 1, "Esc закрыл фото, а окно осталось развёрнутым"
+    full.get_by_role("button", name="Свернуть").click()
+    page.keyboard.press("Alt+1")
+    page.evaluate("window.mecodeViews.toggleMinimal()")
+    print("PASS in the minimal view the panels have width and a picture opens large on the board", flush=True)
+
     send("только ответь")
     assert page.locator("#feed .changes-card").count() == 1, "без правок карточки нет"
     page.evaluate("setLanguage('en')")

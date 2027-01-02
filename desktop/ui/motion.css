@@ -88,7 +88,7 @@
   .bb-switch:enabled:active::after { width: 17px; }
   .bb-switch:enabled:checked:active::after { margin-left: -3px; }
   progress::-webkit-progress-value { transition: inline-size 420ms var(--glide); }
-  #context-ring { transition: --used 520ms var(--glide); }
+  .context-ring { transition: --used 520ms var(--glide); }
 }
 
 /* Выбранный пункт не перепрыгивает, а переезжает. */

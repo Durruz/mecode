@@ -280,6 +280,7 @@ pub struct Hub {
     prompts_lock: Mutex<()>,
     /// Действующие запуски Code Mode: ID → отмена дерева процессов.
     code_runs: Mutex<HashMap<String, CancellationToken>>,
+    code_access: Mutex<HashMap<(String, AgentId), code_tools::Access>>,
     /// Журнал вызовов Code Mode: сохранённые записи и выполняющиеся сейчас.
     code_records: Mutex<Vec<crate::code_mode::CodeRunRecord>>,
     /// Журнал запусков агентов: последние записи по всем чатам.
@@ -415,6 +416,7 @@ impl Hub {
             context_probe: tokio::sync::Mutex::default(),
             prompts_lock: Mutex::new(()),
             code_runs: Mutex::new(HashMap::new()),
+            code_access: Mutex::new(HashMap::new()),
             code_records: Mutex::new(code_records),
             runs: Mutex::new(runs),
             passes: Mutex::new(replay::load(data_dir)),
@@ -576,6 +578,14 @@ impl Hub {
 
     pub fn data_dir(&self) -> &std::path::Path {
         &self.data_dir
+    }
+
+    pub fn release_idle_cli(&self, agent: AgentId) -> Result<(), String> {
+        self.while_idle_for_update(|| match agent {
+            AgentId::Claude => self.claude_live.release_idle(),
+            AgentId::Codex => self.codex_servers.release_idle(),
+            _ => (),
+        })
     }
 
     pub fn preferences(&self) -> Preferences {
@@ -1244,6 +1254,7 @@ mod auto_pick;
 mod canvas;
 mod changes;
 mod shtab;
+mod shtab_drive;
 mod desk_turns;
 mod shared;
 mod shtab_mcp;
@@ -1258,6 +1269,7 @@ mod commands;
 mod compaction;
 mod cycle;
 mod computer;
+mod code_tools;
 mod context;
 mod context_report;
 mod pair;

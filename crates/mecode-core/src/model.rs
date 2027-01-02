@@ -500,6 +500,8 @@ pub struct ProviderOptions {
     pub claude_keep_open: bool,
     /// Выполнять Bash в песочнице Claude Code в режимах «Разрешать правки» и «Авто» (macOS, Linux, WSL2).
     pub claude_sandbox: bool,
+    /// Предоставлять Claude Code чтение папки чата через изолированный Code Mode.
+    pub claude_code_mode: bool,
     /// Включить память Codex (`features.memories`).
     pub codex_memories: bool,
     /// Запретить Codex собственные субагенты.
@@ -508,6 +510,8 @@ pub struct ProviderOptions {
     pub codex_disable_fast: bool,
     /// Запускать Codex в обычной песочнице Windows, даже если в его настройках выбрана песочница с правами администратора.
     pub codex_plain_sandbox: bool,
+    /// Предоставлять Codex CLI чтение папки чата через изолированный Code Mode.
+    pub codex_code_mode: bool,
     pub codex_prompt_mode: CodexPromptMode,
     /// Общий бюджет цитат от агентов за ход. Ноль оставляет полные ответы.
     pub handoff_chars: usize,
@@ -527,10 +531,12 @@ impl Default for ProviderOptions {
             claude_mecode_servers_only: false,
             claude_keep_open: true,
             claude_sandbox: false,
+            claude_code_mode: false,
             codex_memories: false,
             codex_disable_subagents: false,
             codex_disable_fast: false,
             codex_plain_sandbox: false,
+            codex_code_mode: false,
             codex_prompt_mode: CodexPromptMode::default(),
             handoff_chars: 4000,
         }
@@ -538,6 +544,14 @@ impl Default for ProviderOptions {
 }
 
 impl ProviderOptions {
+    pub(crate) fn code_mode(&self, agent: AgentId) -> bool {
+        match agent {
+            AgentId::Claude => self.claude_code_mode,
+            AgentId::Codex => self.codex_code_mode,
+            _ => false,
+        }
+    }
+
     /// Claude Code сжимает переписку за столько токенов до конца заданного окна (проверено на 2.1.355).
     const CLAUDE_COMPACT_RESERVE: u64 = 33_000;
 
